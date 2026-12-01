@@ -12,6 +12,21 @@ const configPath = (scope: McpScope, workspace: string) => scope === 'user'
   ? path.join(os.homedir(), '.config', 'codey', 'antigravity-mcp.json')
   : path.join(workspace, '.antigravity', 'mcp.json');
 
+const optionalPositiveInt = (value: unknown): number | undefined => (
+  typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined
+);
+
+const optionalToolList = (primary: unknown, fallback: unknown): string[] | undefined => {
+  const raw = primary !== undefined ? primary : fallback;
+  return Array.isArray(raw) ? readStringArray(raw) : undefined;
+};
+
+export type AntigravityRuntimeMcpServer = ProviderMcpServer & {
+  enabled_tools?: string[];
+  disabled_tools?: string[];
+  timeout_seconds?: number;
+};
+
 /** The registry/settings edit MCP servers passed explicitly to each SDK run. */
 export class AntigravityMcpProvider extends McpProvider {
   constructor() { super('antigravity', ['user', 'project'], ['stdio', 'http']); }
@@ -23,6 +38,31 @@ export class AntigravityMcpProvider extends McpProvider {
   protected async writeScopedServers(scope: McpScope, workspace: string, servers: Record<string, unknown>) {
     const file = configPath(scope, workspace);
     await writeJsonConfig(file, { ...await readJsonConfig(file), mcpServers: servers });
+  }
+
+  /** Returns merged user+project MCP servers including optional SDK allowlist/denylist and timeout fields. */
+  async listRuntimeServers(workspace: string): Promise<AntigravityRuntimeMcpServer[]> {
+    const merged = new Map<string, AntigravityRuntimeMcpServer>();
+    for (const scope of ['user', 'project'] as const) {
+      const rawServers = await this.readScopedServers(scope, workspace);
+      for (const [name, raw] of Object.entries(rawServers)) {
+        const base = this.normalizeServerConfig(scope, name, raw);
+        if (!base) continue;
+        const value = readObjectRecord(raw) ?? {};
+        const enabledTools = optionalToolList(value.enabled_tools, value.enabledTools);
+        const disabledTools = enabledTools === undefined
+          ? optionalToolList(value.disabled_tools, value.disabledTools)
+          : undefined;
+        const timeoutSeconds = optionalPositiveInt(value.timeout_seconds ?? value.timeoutSeconds);
+        merged.set(name, {
+          ...base,
+          ...(enabledTools !== undefined ? { enabled_tools: enabledTools } : {}),
+          ...(disabledTools !== undefined ? { disabled_tools: disabledTools } : {}),
+          ...(timeoutSeconds !== undefined ? { timeout_seconds: timeoutSeconds } : {}),
+        });
+      }
+    }
+    return [...merged.values()];
   }
 
   protected buildServerConfig(input: UpsertProviderMcpServerInput): Record<string, unknown> {

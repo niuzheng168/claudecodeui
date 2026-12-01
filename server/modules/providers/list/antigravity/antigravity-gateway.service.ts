@@ -2,6 +2,12 @@ import { readBoundedJsonResponse, readCodeyModelApiConfiguration, readObjectReco
 import type { ProviderModelsDefinition, ProviderModelOption } from '@/shared/index.js';
 import { startAntigravityCopilotBridge } from '@/modules/providers/list/antigravity/antigravity-copilot-bridge.service.js';
 
+const CANONICAL_EFFORTS = new Set(['minimal', 'low', 'medium', 'high', 'extra_high']);
+const normalizeEffort = (value: string): string | undefined => {
+  const canonical = value === 'xhigh' ? 'extra_high' : value;
+  return CANONICAL_EFFORTS.has(canonical) ? canonical : undefined;
+};
+
 /** Auth, catalog and runtime share the same managed gateway, never ambient Google credentials. */
 export function createAntigravityGateway(dependencies: {
   environment?: () => NodeJS.ProcessEnv;
@@ -11,6 +17,7 @@ export function createAntigravityGateway(dependencies: {
   const request = dependencies.fetch ?? globalThis.fetch;
   // Usage/history reads must not refetch the catalog for every streamed step.
   let contextWindows = new Map<string, number>();
+  let upstreamEfforts = new Map<string, Map<string, string>>();
   let catalogReadAt = 0;
   let catalogRequest: Promise<unknown> | undefined;
   async function getModels(): Promise<ProviderModelsDefinition> {
@@ -26,6 +33,7 @@ export function createAntigravityGateway(dependencies: {
     const body = await readBoundedJsonResponse(response, 4 * 1024 * 1024).catch(() => null);
     if (!Array.isArray(body?.data)) throw new Error('Invalid Codey model catalog.');
     const options: ProviderModelOption[] = [];
+    const nextUpstreamEfforts = new Map<string, Map<string, string>>();
     for (const raw of body.data) {
       const model = readObjectRecord(raw);
       if (typeof model?.id !== 'string' || !/(^|\/)gemini-/i.test(model.id)
@@ -38,20 +46,25 @@ export function createAntigravityGateway(dependencies: {
       const window = readObjectRecord(capabilities?.limits)?.max_context_window_tokens;
       const contextWindow = typeof window === 'number' && Number.isSafeInteger(window) && window > 0 ? window : undefined;
       const supports = readObjectRecord(capabilities?.supports);
-      const efforts = Array.isArray(supports?.reasoning_effort)
-        ? supports.reasoning_effort.filter((v): v is string => (
-          typeof v === 'string' && ['minimal', 'low', 'medium', 'high', 'extra_high'].includes(v)
-        )) : [];
+      const effortMap = new Map<string, string>();
+      for (const rawEffort of Array.isArray(supports?.reasoning_effort) ? supports.reasoning_effort : []) {
+        if (typeof rawEffort !== 'string') continue;
+        const canonical = normalizeEffort(rawEffort);
+        if (canonical && !effortMap.has(canonical)) effortMap.set(canonical, rawEffort);
+      }
+      const efforts = [...effortMap.keys()];
+      nextUpstreamEfforts.set(model.id, effortMap);
       options.push({
         value: model.id, label: typeof model.name === 'string' ? model.name : model.id,
         description: 'Antigravity SDK · Copilot proxy (no Google login)',
         ...(contextWindow ? { contextWindow } : {}),
         ...(efforts.length ? { effort: { default: efforts.includes('high') ? 'high' : efforts[0],
-          values: [...new Set(efforts)].map(value => ({ value })) } } : {}),
+          values: efforts.map(value => ({ value })) } } : {}),
       });
     }
     options.sort((a, b) => Number(b.value === 'gemini-4-carbon') - Number(a.value === 'gemini-4-carbon'));
     contextWindows = new Map(options.flatMap(option => option.contextWindow ? [[option.value, option.contextWindow]] : []));
+    upstreamEfforts = nextUpstreamEfforts;
     catalogReadAt = Date.now();
     return { OPTIONS: options, DEFAULT: options[0]?.value ?? '', modelApiManaged: true };
   }
@@ -69,11 +82,15 @@ export function createAntigravityGateway(dependencies: {
     async open(model: string, effort?: string) {
       const option = (await getModels()).OPTIONS.find(item => item.value === model);
       if (!option) throw new Error(`The Copilot proxy does not offer ${model}. Check Copilot model access and proxy discovery; Google login is not required.`);
-      if (effort && !option.effort?.values.some(value => value.value === effort)) {
+      const canonicalEffort = effort ? normalizeEffort(effort) : undefined;
+      if (effort && (!canonicalEffort || !option.effort?.values.some(value => value.value === canonicalEffort))) {
         throw new Error(`The Copilot proxy does not offer thinking level ${effort} for ${model}.`);
       }
+      const upstreamEffort = canonicalEffort
+        ? upstreamEfforts.get(model)?.get(canonicalEffort) ?? canonicalEffort
+        : undefined;
       return startAntigravityCopilotBridge({
-        ...readCodeyModelApiConfiguration(environment()), model, effort, fetch: request,
+        ...readCodeyModelApiConfiguration(environment()), model, effort: upstreamEffort, fetch: request,
       });
     },
   };

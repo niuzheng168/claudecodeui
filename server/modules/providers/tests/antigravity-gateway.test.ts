@@ -65,3 +65,34 @@ test('unsafe gateway URLs or missing credentials cannot forward model requests',
     await assert.rejects(() => gateway.getModels(), /Codey/);
   }
 });
+
+test('Copilot xhigh reasoning_effort is exposed as extra_high and forwarded as xhigh upstream', async t => {
+  const requests: Record<string, unknown>[] = [];
+  const gateway = createAntigravityGateway({ environment, fetch: async (url, init) => {
+    if (String(url).endsWith('/models')) {
+      return Response.json({
+        data: [{
+          ...row('gemini-4-neon'),
+          capabilities: {
+            supports: { reasoning_effort: ['low', 'medium', 'high', 'xhigh'] },
+            limits: { max_context_window_tokens: 1_048_576 },
+          },
+        }],
+      });
+    }
+    requests.push(JSON.parse(String(init?.body)));
+    const sse = `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: 'ok' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`;
+    return new Response(sse, { headers: { 'Content-Type': 'text/event-stream' } });
+  } });
+  const models = await gateway.getModels();
+  assert.deepEqual(models.OPTIONS[0].effort?.values.map(v => v.value), ['low', 'medium', 'high', 'extra_high']);
+  const bridge = await gateway.open('gemini-4-neon', 'extra_high');
+  t.after(() => bridge.close());
+  const response = await fetch(`${bridge.credentials.baseUrl}/v1beta/models/gemini-4-neon:generateContent`, {
+    method: 'POST', headers: { 'x-goog-api-key': bridge.credentials.apiKey },
+    body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
+  });
+  assert.equal(response.status, 200);
+  await response.text();
+  assert.equal(requests[0].reasoning_effort, 'xhigh');
+});

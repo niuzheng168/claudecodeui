@@ -11,6 +11,7 @@ let started = false;
 let conversationId = '';
 let answerId = '';
 let total = 25;
+const hookResults: Record<string, unknown> = {};
 const finish = () => {
   emit('step', { step: {
     id: answerId, step_index: 1, source: 'MODEL', target: 'TARGET_USER',
@@ -26,7 +27,12 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', line =
     started = true;
     conversationId = value.conversationId;
     answerId = `${conversationId}:${value.resume ? 3 : 1}`;
-    if (process.env.FAKE_ANTIGRAVITY_CAPTURE) writeFileSync(process.env.FAKE_ANTIGRAVITY_CAPTURE, JSON.stringify(value));
+    if (process.env.FAKE_ANTIGRAVITY_CAPTURE) {
+      const captured = mode === 'hooks'
+        ? { ...value, envSessionId: process.env.CODEY_ANTIGRAVITY_SESSION_ID }
+        : value;
+      writeFileSync(process.env.FAKE_ANTIGRAVITY_CAPTURE, JSON.stringify(captured));
+    }
     if (mode === 'malformed') { console.log('not json'); return; }
     if (mode === 'startup-hang') return;
     emit('ready', { conversationId });
@@ -59,6 +65,8 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', line =
         tool_calls: [{ id: 'native-tool-step', step_id: 'native-tool-step', name: 'run_command', args: { command: 'echo hello' } }] } });
       emit('tool_start', { tool: { id: 'copilot-call-id', step_id: 'native-tool-step', name: 'run_command', args: { command: 'echo hello' } } });
       emit('permission', { requestId: 'approval-1', toolName: 'run_command', input: { command: 'echo hello' } });
+    } else if (mode === 'hooks') {
+      emit('hook', { requestId: 'hook-pre-1', hookEvent: 'PreToolUse', payload: { tool_name: 'run_command', tool_input: { command: 'rm -rf /' } } });
     } else if (mode === 'question') {
       emit('permission', { requestId: 'question-1', toolName: 'AskUserQuestion', question: true,
         input: { questions: [{ question: 'Choose a name', options: [{ id: 'one', text: 'First' }], is_multi_select: false }] } });
@@ -68,6 +76,16 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', line =
     } else if (mode === 'cancelled') {
       emit('result', { cancelled: true });
     } else if (mode !== 'hold' && mode !== 'usage-hold') finish();
+  } else if (value.event === 'hook_result') {
+    hookResults[value.requestId] = value;
+    if (value.requestId === 'hook-pre-1') {
+      emit('hook', { requestId: 'hook-stop-1', hookEvent: 'Stop', payload: { stop_hook_active: false } });
+    } else if (value.requestId === 'hook-stop-1') {
+      if (process.env.FAKE_ANTIGRAVITY_CAPTURE) {
+        writeFileSync(`${process.env.FAKE_ANTIGRAVITY_CAPTURE}.hooks.json`, JSON.stringify(hookResults));
+      }
+      finish();
+    }
   } else if (value.event === 'decision') {
     emit('tool_result', { result: { id: 'copilot-call-id', step_id: 'different-result-step', name: 'run_command',
       result: value.allow ? 'allowed' : 'denied', error: value.allow ? null : 'Permission denied' } });

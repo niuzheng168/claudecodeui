@@ -29,6 +29,7 @@ export class MemoryHooksService {
     for (const [provider,file] of [
       ['codex',path.join(this.environment.CODEX_HOME ?? path.join(this.home,'.codex'),'hooks.json')],
       ['claude',path.join(this.environment.CLAUDE_CONFIG_DIR ?? path.join(this.home,'.claude'),'settings.json')],
+      ['antigravity',path.resolve(this.environment.CODEY_ANTIGRAVITY_HOOKS || path.join(this.home,'.config','codey','antigravity-hooks.json'))],
     ]) {
       try {
         const old=await readFile(file,'utf8').catch((error: NodeJS.ErrnoException) => {
@@ -53,7 +54,7 @@ export class MemoryHooksService {
           }
           config.hooks[event]=[...others,{hooks:[{
             type:'command',command:cacheModule ? `${command} ${event} ${provider}` : command,timeout:2,
-            ...(provider==='codex' && event==='SessionStart' && cacheModule ? {additionalContextLimit:6000} : {}),
+            ...((provider==='codex' || provider==='antigravity') && event==='SessionStart' && cacheModule ? {additionalContextLimit:6000} : {}),
           }]}];
         }
         const next=`${JSON.stringify(config,null,2)}\n`;

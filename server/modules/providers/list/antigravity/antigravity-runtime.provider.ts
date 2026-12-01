@@ -6,6 +6,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 
+import {
+  loadAntigravityHooks, runAntigravityHooks,
+  type AntigravityHookEvent, type AntigravityHooksConfig,
+} from '@/modules/providers/list/antigravity/antigravity-hooks.service.js';
 import { AntigravityMcpProvider } from '@/modules/providers/list/antigravity/antigravity-mcp.provider.js';
 import { antigravityGateway } from '@/modules/providers/list/antigravity/antigravity-gateway.service.js';
 import { readAntigravityTokenUsage } from '@/modules/providers/list/antigravity/antigravity-usage.service.js';
@@ -137,8 +141,14 @@ export function createAntigravityRuntime(dependencies: {
       await record(emit({ kind: 'status', text: 'token_budget', tokenBudget }));
     };
     let startupTimer: ReturnType<typeof setTimeout> | undefined;
+    let resolvedCwd: string | undefined;
+    let hookEnv: NodeJS.ProcessEnv | undefined;
+    let hooksConfig: AntigravityHooksConfig = {};
+    let sessionStartRan = false;
+    const pendingHooks = new Set<Promise<void>>();
     try {
       const cwd = await realpath(readOptionalString(options.cwd) ?? readOptionalString(options.projectPath) ?? process.cwd());
+      resolvedCwd = cwd;
       const existing = await antigravitySessionStore.read(nativeId);
       if (existing && await realpath(existing.projectPath) !== cwd) {
         throw new Error('Antigravity session belongs to another workspace.');
@@ -150,8 +160,10 @@ export function createAntigravityRuntime(dependencies: {
         throw new Error('Google Antigravity SDK is not installed. Run codey antigravity install.');
       }
       const requestedEffort = readOptionalString(options.reasoningEffort) ?? readOptionalString(options.effort);
-      // The shared composer sends "default" for the model's native setting.
-      const effort = requestedEffort === 'default' ? undefined : requestedEffort;
+      // The shared composer sends "default" for the model's native setting; normalize Copilot's xhigh alias.
+      const effort = requestedEffort === 'default'
+        ? undefined
+        : requestedEffort === 'xhigh' ? 'extra_high' : requestedEffort;
       if (effort && !['minimal', 'low', 'medium', 'high', 'extra_high'].includes(effort)) {
         throw new Error(`Unsupported Google thinking level: ${effort}`);
       }
@@ -178,12 +190,38 @@ export function createAntigravityRuntime(dependencies: {
         }
         return canonical;
       }));
-      const childEnvironment: NodeJS.ProcessEnv = { ...process.env, PYTHONUTF8: '1', PYTHONUNBUFFERED: '1' };
+      const childEnvironment: NodeJS.ProcessEnv = {
+        ...process.env, PYTHONUTF8: '1', PYTHONUNBUFFERED: '1',
+        CODEY_ANTIGRAVITY_SESSION_ID: nativeId,
+      };
       if (managed) {
         for (const name of ['CODEY_MODEL_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY',
           'GOOGLE_APPLICATION_CREDENTIALS', 'GOOGLE_GENAI_USE_VERTEXAI',
           'GOOGLE_CLOUD_PROJECT', 'GOOGLE_CLOUD_LOCATION']) delete childEnvironment[name];
       }
+      hookEnv = childEnvironment;
+      hooksConfig = await loadAntigravityHooks(cwd, { env: childEnvironment });
+      const contextBlocks: string[] = [];
+      if (hooksConfig.SessionStart?.length) {
+        const launchId = !existing ? readOptionalString(options.memoryLaunchId) : undefined;
+        const startEnv = launchId ? { ...childEnvironment, CODEY_MEMORY_LAUNCH_ID: launchId } : childEnvironment;
+        const startHook = await runAntigravityHooks(hooksConfig, 'SessionStart', {
+          session_id: nativeId, cwd, source: existing ? 'resume' : 'startup',
+        }, { cwd, env: startEnv });
+        sessionStartRan = true;
+        if (startHook.additionalContext) contextBlocks.push(startHook.additionalContext);
+      }
+      if (hooksConfig.UserPromptSubmit?.length) {
+        const promptHook = await runAntigravityHooks(hooksConfig, 'UserPromptSubmit', {
+          session_id: nativeId, cwd, prompt: command,
+        }, { cwd, env: childEnvironment });
+        if (promptHook.blocked) {
+          throw new Error(promptHook.reason || 'Blocked by UserPromptSubmit hook.');
+        }
+        if (promptHook.additionalContext) contextBlocks.push(promptHook.additionalContext);
+      }
+      const hookEvents = (['PreToolUse', 'PostToolUse', 'Stop'] as const)
+        .filter(eventName => Boolean(hooksConfig[eventName]?.length));
       const child = dependencies.createBridge?.(cwd, childEnvironment) ?? spawn(antigravityPython(), [antigravityBridge()], {
         cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
         detached: process.platform !== 'win32',
@@ -202,14 +240,16 @@ export function createAntigravityRuntime(dependencies: {
         reportError(new Error('Antigravity SDK did not start within 60 seconds.'));
         void stopChild(turn!, false);
       }, dependencies.startupTimeoutMs ?? 60_000);
-      const mcp = await new AntigravityMcpProvider().listServers({ workspacePath: cwd });
-      const servers = new Map([...mcp.user, ...mcp.project].map(server => [server.name, server]));
+      const mcpServers = await new AntigravityMcpProvider().listRuntimeServers(cwd);
       child.stdin.write(JSON.stringify({
-        prompt: command, cwd, model, effort, credentials, managed,
+        prompt: command,
+        ...(contextBlocks.length ? { context: contextBlocks.join('\n\n') } : {}),
+        ...(hookEvents.length ? { hookEvents } : {}),
+        cwd, model, effort, credentials, managed,
         conversationId: nativeId, resume: Boolean(existing),
         stateDir: path.join(antigravitySessionStore.directory(nativeId), 'sdk'),
         permissionMode: readOptionalString(options.permissionMode) ?? 'default',
-        attachments: attachmentPaths, mcpServers: [...servers.values()],
+        attachments: attachmentPaths, mcpServers,
         skillsPaths: [path.join(cwd, '.agents', 'skills'), path.join(os.homedir(), '.agents', 'skills')].filter(existsSync),
         instructions: await workspaceInstructions(cwd),
       }) + '\n');
@@ -234,6 +274,24 @@ export function createAntigravityRuntime(dependencies: {
             provider, sessionId: key, images: options.images, files: options.files,
           }));
           await new AntigravitySessionSynchronizer().synchronizeFile(antigravitySessionStore.transcript(nativeId));
+        } else if (event.event === 'hook') {
+          const requestId = readOptionalString(event.requestId);
+          const hookEvent = readOptionalString(event.hookEvent) as AntigravityHookEvent | undefined;
+          if (!requestId || !hookEvent || turn.aborted) continue;
+          const hookPayload = {
+            ...(readObjectRecord(event.payload) ?? {}),
+            session_id: nativeId,
+            cwd,
+          };
+          const task = runAntigravityHooks(hooksConfig, hookEvent, hookPayload, { cwd, env: childEnvironment })
+            .catch(() => ({ blocked: false }))
+            .then(result => {
+              if (!turn?.aborted && child.stdin.writable) {
+                child.stdin.write(JSON.stringify({ event: 'hook_result', requestId, result }) + '\n');
+              }
+            })
+            .finally(() => { pendingHooks.delete(task); });
+          pendingHooks.add(task);
         } else if (event.event === 'tool_start') {
           const tool = readObjectRecord(event.tool) ?? {};
           const toolId = String(tool.id || `${tool.step_id}:${tool.name}`);
@@ -342,6 +400,12 @@ export function createAntigravityRuntime(dependencies: {
         turns.delete(key);
       }
       await proxy?.close();
+      await Promise.allSettled([...pendingHooks]);
+      if ((ready || sessionStartRan) && resolvedCwd && hookEnv && hooksConfig.SessionEnd?.length) {
+        await runAntigravityHooks(hooksConfig, 'SessionEnd', {
+          session_id: nativeId, cwd: resolvedCwd, reason: turn?.aborted ? 'aborted' : 'other',
+        }, { cwd: resolvedCwd, env: hookEnv }).catch(() => undefined);
+      }
       if (ready) {
         // Preserve an interrupted answer so a reload does not erase streamed work.
         for (const [id, text] of texts) {

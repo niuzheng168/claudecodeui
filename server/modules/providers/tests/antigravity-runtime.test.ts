@@ -34,6 +34,7 @@ async function setup(mode: string, run: (fixture: {
   await writeFile(process.env.DATABASE_PATH, '');
   process.env.CODEY_ANTIGRAVITY_HOME = path.join(root, 'google');
   process.env.CODEY_ANTIGRAVITY_CONFIG = path.join(root, 'config.json');
+  process.env.CODEY_ANTIGRAVITY_HOOKS = path.join(root, 'hooks.json');
   delete process.env.GOOGLE_GENAI_USE_VERTEXAI;
   delete process.env.GEMINI_API_KEY;
   await writeFile(process.env.CODEY_ANTIGRAVITY_CONFIG, '{"apiKey":"test-credential"}');
@@ -288,3 +289,71 @@ test('Google attachments cannot expose files outside the workspace/upload roots'
     assert.equal(events.some(event => event.kind === 'session_created'), false);
   });
 });
+
+test('Google runtime wires hooks, MCP tool filters, CODEY_ANTIGRAVITY_SESSION_ID, and xhigh effort', async () => {
+  await setup('hooks', async ({ runtime, context, cwd, root, capture, events, writer }) => {
+    const sessionEndLog = path.join(root, 'session-end.json');
+    const hookScript = path.join(root, 'hook.mjs');
+    await writeFile(hookScript, [
+      'import { readFileSync, writeFileSync } from "node:fs";',
+      'const payload = JSON.parse(readFileSync(0, "utf8"));',
+      'if (payload.hook_event_name === "SessionStart") {',
+      '  console.log(JSON.stringify({ hookSpecificOutput: { additionalContext: `brief:${process.env.CODEY_MEMORY_LAUNCH_ID || ""}` } }));',
+      '} else if (payload.hook_event_name === "PreToolUse") {',
+      '  console.log(JSON.stringify({ hookSpecificOutput: { permissionDecision: "deny", permissionDecisionReason: "dangerous rm blocked" } }));',
+      '} else if (payload.hook_event_name === "Stop") {',
+      '  console.log(JSON.stringify({ decision: "block", reason: "run tests first" }));',
+      '} else if (payload.hook_event_name === "SessionEnd") {',
+      `  writeFileSync(${JSON.stringify(sessionEndLog)}, JSON.stringify(payload));`,
+      '}',
+    ].join('\n'));
+    await writeFile(process.env.CODEY_ANTIGRAVITY_HOOKS!, JSON.stringify({
+      hooks: {
+        SessionStart: [{ hooks: [{ type: 'command', command: `${JSON.stringify(process.execPath)} ${JSON.stringify(hookScript)}` }] }],
+        PreToolUse: [{ matcher: 'run_command', hooks: [{ type: 'command', command: `${JSON.stringify(process.execPath)} ${JSON.stringify(hookScript)}` }] }],
+        Stop: [{ hooks: [{ type: 'command', command: `${JSON.stringify(process.execPath)} ${JSON.stringify(hookScript)}` }] }],
+        SessionEnd: [{ hooks: [{ type: 'command', command: `${JSON.stringify(process.execPath)} ${JSON.stringify(hookScript)}` }] }],
+      },
+    }));
+    await mkdir(path.join(cwd, '.antigravity'), { recursive: true });
+    await writeFile(path.join(cwd, '.antigravity', 'mcp.json'), JSON.stringify({
+      mcpServers: {
+        agency_teams: {
+          command: 'codey',
+          args: ['agency', 'mcp', 'teams'],
+          enabled_tools: ['ListChats'],
+          timeout_seconds: 120,
+        },
+      },
+    }));
+
+    await runtime.run('Check hooks', {
+      sessionId: 'app-google',
+      cwd,
+      model: 'gemini-4-neon',
+      effort: 'xhigh',
+      memoryLaunchId: 'launch-ticket-42',
+    }, writer, context);
+
+    const request = JSON.parse(await readFile(capture, 'utf8'));
+    assert.equal(request.effort, 'extra_high');
+    assert.equal(request.context, 'brief:launch-ticket-42');
+    assert.equal(request.envSessionId, request.conversationId);
+    assert.deepEqual(request.hookEvents, ['PreToolUse', 'Stop']);
+    const teamsServer = request.mcpServers.find((entry: AnyRecord) => entry.name === 'agency_teams');
+    assert.deepEqual(teamsServer?.enabled_tools, ['ListChats']);
+    assert.equal(teamsServer?.timeout_seconds, 120);
+
+    const hookResults = JSON.parse(await readFile(`${capture}.hooks.json`, 'utf8'));
+    assert.equal(hookResults['hook-pre-1'].result.permissionDecision, 'deny');
+    assert.equal(hookResults['hook-pre-1'].result.permissionDecisionReason, 'dangerous rm blocked');
+    assert.equal(hookResults['hook-stop-1'].result.blocked, true);
+    assert.equal(hookResults['hook-stop-1'].result.reason, 'run tests first');
+
+    const sessionEnd = JSON.parse(await readFile(sessionEndLog, 'utf8'));
+    assert.equal(sessionEnd.hook_event_name, 'SessionEnd');
+    assert.equal(sessionEnd.session_id, request.conversationId);
+    assert.equal(events.find(event => event.kind === 'complete')?.success, true);
+  });
+});
+

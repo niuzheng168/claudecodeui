@@ -19,7 +19,7 @@ export class ArchiveJobsService {
       || typeof body?.jobId!=='string' || !/^[a-f0-9]{64}$/.test(body.jobId) || !source
       || Object.keys(source).some(key=>!['nodeId','sessionId','nativeSessionId','provider','archiveRevision','contentRevision'].includes(key))
       || !/^n-[a-f0-9]{24}$/.test(source.nodeId) || !/^[A-Za-z0-9._:-]{1,160}$/.test(source.sessionId)
-      || !/^[A-Za-z0-9._:-]{1,160}$/.test(source.nativeSessionId) || !['claude','codex'].includes(source.provider)
+      || !/^[A-Za-z0-9._:-]{1,160}$/.test(source.nativeSessionId) || !['claude','codex','antigravity'].includes(source.provider)
       || !/^[1-9][0-9]{0,14}$/.test(source.archiveRevision) || !/^[a-f0-9]{64}$/.test(source.contentRevision)) {
       throw new AppError('Invalid archive job.',{statusCode:400});
     }

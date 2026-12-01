@@ -71,6 +71,8 @@ async def run(request):
     state = Path(request["stateDir"])
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
 
+    hook_events = set(request.get("hookEvents") or [])
+
     async def cancel():
         nonlocal cancelled
         if finished:
@@ -78,14 +80,14 @@ async def run(request):
         cancelled = True
         for future in list(pending.values()):
             if not future.done():
-                future.set_result({"allow": False, "message": "Run cancelled."})
+                future.set_result({"allow": False, "message": "Run cancelled.", "blocked": False})
         if agent is not None and agent.is_started:
             await agent.conversation.cancel()
 
     def receive(value):
         if value.get("event") == "cancel":
             asyncio.create_task(cancel())
-        elif value.get("event") == "decision":
+        elif value.get("event") in ("decision", "hook_result"):
             future = pending.get(value.get("requestId"))
             if future is not None and not future.done():
                 future.set_result(value)
@@ -119,6 +121,20 @@ async def run(request):
         finally:
             pending.pop(request_id, None)
 
+    async def call_hook(hook_event, payload):
+        if cancelled or hook_event not in hook_events:
+            return {}
+        request_id = str(uuid.uuid4())
+        future = loop.create_future()
+        pending[request_id] = future
+        emit("hook", requestId=request_id, hookEvent=hook_event, payload=payload)
+        try:
+            reply = await future
+            result = reply.get("result")
+            return result if isinstance(result, dict) else {}
+        finally:
+            pending.pop(request_id, None)
+
     read_tools = {"view_file", "list_directory", "search_directory", "find_file",
                   "search_web", "read_url_content", "finish", "ask_question",
                   "list_skills", "lookup_skill", "lookup_skills", "get_skill_resources"}
@@ -136,21 +152,47 @@ async def run(request):
             return types.HookResult(allow=False, message="Plan mode permits only workspace reads.")
         if cancelled:
             return types.HookResult(allow=False, message="Run cancelled.")
-        if mode == "bypassPermissions" or (
-            inside and not tool.server_name
+        tool_args = tool.args
+        hook_modified_args = None
+        hook_decision = None
+        if "PreToolUse" in hook_events:
+            hook_result = await call_hook("PreToolUse", {
+                "tool_name": name,
+                "tool_input": tool_args,
+                "tool_use_id": tool.id,
+            })
+            if cancelled:
+                return types.HookResult(allow=False, message="Run cancelled.")
+            if isinstance(hook_result.get("updatedInput"), dict):
+                hook_modified_args = hook_result["updatedInput"]
+                tool_args = hook_modified_args
+            if hook_result.get("blocked") or hook_result.get("permissionDecision") == "deny":
+                reason = hook_result.get("permissionDecisionReason") or hook_result.get("reason") or "Denied by PreToolUse hook."
+                return types.HookResult(allow=False, message=str(reason))
+            hook_decision = hook_result.get("permissionDecision")
+        if hook_decision == "allow" or mode == "bypassPermissions" or (
+            hook_decision != "ask" and inside and not tool.server_name
             and (name in read_tools or (mode == "acceptEdits" and name in edit_tools))
         ):
-            return types.HookResult(allow=True)
-        answer = await ask(name, tool.args)
+            return types.HookResult(allow=True, modified_args=hook_modified_args)
+        answer = await ask(name, tool_args)
+        modified = answer.get("updatedInput") if isinstance(answer.get("updatedInput"), dict) else hook_modified_args
         return types.HookResult(
             allow=answer.get("allow") is True,
             message=str(answer.get("message") or ""),
-            modified_args=answer.get("updatedInput") if isinstance(answer.get("updatedInput"), dict) else None,
+            modified_args=modified,
         )
 
     @hooks.post_tool_call
     async def tool_result(result: types.ToolResult):
-        emit("tool_result", result=result.model_dump(mode="json"))
+        dumped = result.model_dump(mode="json")
+        emit("tool_result", result=dumped)
+        if "PostToolUse" in hook_events and not cancelled:
+            await call_hook("PostToolUse", {
+                "tool_name": str(result.name),
+                "tool_use_id": dumped.get("id"),
+                "tool_response": dumped.get("error") if dumped.get("error") else dumped.get("result"),
+            })
 
     @hooks.on_interaction
     async def question(spec: types.AskQuestionInteractionSpec):
@@ -168,6 +210,21 @@ async def run(request):
                 option.text == label or option.id == label for option in entry.options))
             responses.append(types.QuestionResponse(selected_option_ids=ids, freeform_response=freeform))
         return types.QuestionHookResult(responses=responses)
+
+    @hooks.stop
+    async def stop_hook(args: types.StopArgs):
+        if "Stop" not in hook_events or cancelled:
+            return types.StopHookResult(decision=types.StopDecision.ALLOW_STOP)
+        hook_result = await call_hook("Stop", {
+            "stop_hook_active": bool(args.continuation_count and args.continuation_count > 0),
+            "last_assistant_message": args.response or "",
+        })
+        if hook_result.get("blocked"):
+            return types.StopHookResult(
+                decision=types.StopDecision.CONTINUE,
+                reason=str(hook_result.get("reason") or "Continue requested by Stop hook."),
+            )
+        return types.StopHookResult(decision=types.StopDecision.ALLOW_STOP)
 
     credentials = request.get("credentials", {})
     options = types.GeminiModelOptions(
@@ -197,10 +254,16 @@ async def run(request):
     mcp_servers = []
     for server in request.get("mcpServers", []):
         common = {"name": server["name"]}
+        if server.get("timeout_seconds") is not None:
+            common["timeout_seconds"] = server["timeout_seconds"]
+        if server.get("enabled_tools") is not None:
+            common["enabled_tools"] = server["enabled_tools"]
+        elif server.get("disabled_tools") is not None:
+            common["disabled_tools"] = server["disabled_tools"]
         if server.get("transport") == "stdio":
             mcp_servers.append(types.McpStdioServer(
                 **common, command=server["command"], args=server.get("args") or [],
-                env=server.get("env") or {}, cwd=server.get("cwd"),
+                env=server.get("env") or {},
             ))
         else:
             mcp_servers.append(types.McpStreamableHttpServer(
@@ -212,6 +275,9 @@ async def run(request):
     # back to Google. The managed adapter rejects every non-selected model.
     models.append(types.ModelTarget(name="gemini-3.1-flash-lite-image",
                                    types=[types.ModelType.IMAGE], endpoint=endpoint))
+    registered_hooks = [permission, tool_result, question]
+    if "Stop" in hook_events:
+        registered_hooks.append(stop_hook)
     config = LocalAgentConfig(
         models=models,
         conversation_id=request["conversationId"],
@@ -226,7 +292,7 @@ async def run(request):
             enabled_tools=enabled,
         ),
         # All decisions, including MCP calls, pass through the UI-aware hook.
-        policies=[], hooks=[permission, tool_result, question],
+        policies=[], hooks=registered_hooks,
         mcp_servers=mcp_servers,
         skills_paths=request.get("skillsPaths") or [],
         system_instructions=request.get("instructions") or None,
@@ -239,7 +305,10 @@ async def run(request):
         # The SDK populates conversation_id lazily when the first step arrives.
         # LocalAgentConfig has already accepted our explicit conversation ID.
         emit("ready", conversationId=agent.conversation_id or request["conversationId"])
-        prompt = [request["prompt"]]
+        prompt = []
+        if request.get("context"):
+            prompt.append(str(request["context"]))
+        prompt.append(request["prompt"])
         for attachment in request.get("attachments", []):
             prompt.append(types.from_file(attachment))
         last_usage = None

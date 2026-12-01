@@ -366,7 +366,7 @@ export class ProjectMemoryService {
     const note = text(request.text, 8192);
     if (redact(note) !== note) fail('请去掉凭据，只描述在哪里获取');
     const from = fields(request.source, ['nodeId', 'provider', 'sessionId']);
-    if (typeof from.nodeId !== 'string' || !/^n-[a-f0-9]{24}$/.test(from.nodeId) || !['claude', 'codex'].includes(from.provider as string)
+    if (typeof from.nodeId !== 'string' || !/^n-[a-f0-9]{24}$/.test(from.nodeId) || !['claude', 'codex', 'antigravity'].includes(from.provider as string)
       || typeof from.sessionId !== 'string' || !/^[A-Za-z0-9._:-]{1,160}$/.test(from.sessionId)) fail('提交记录的会话不正确');
     const source = `session:${from.nodeId}/${from.sessionId}`;
     const dir = this.directory(owner, project);

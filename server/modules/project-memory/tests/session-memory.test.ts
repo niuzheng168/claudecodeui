@@ -201,3 +201,17 @@ test('runtime refresh resolves native aliases, keeps an offline snapshot and cle
     assert.deepEqual(await readdir(path.join(f.root, 'cache', 'launches')), []);
   }
 });
+
+test('MemoryHooksService installs Codey project-memory hooks into Antigravity hooks config', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'antigravity-mem-hooks-'));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const service = new MemoryHooksService(root, {});
+  const states = await service.install();
+  assert.equal(states.antigravity, 'installed');
+  const installed = JSON.parse(
+    await readFile(path.join(root, '.config', 'codey', 'antigravity-hooks.json'), 'utf8'),
+  );
+  assert.equal(installed.hooks.SessionStart.length, 1);
+  assert.equal(installed.hooks.SessionEnd.length, 1);
+});
+

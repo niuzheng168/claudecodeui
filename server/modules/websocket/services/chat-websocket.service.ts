@@ -532,7 +532,7 @@ async function dispatchRun(
         memoryModule = await import('@/modules/project-memory/index.js');
         memoryLaunch = await memoryModule.prepareMemoryLaunch(clientOptions.workbenchProjectId, runtimeOptions.cwd, provider);
       } catch { /* Optional memory integration must not block a native chat. */ }
-      if (provider === 'claude' && memoryLaunch) runtimeOptions.memoryLaunchId = memoryLaunch;
+      if ((provider === 'claude' || provider === 'antigravity') && memoryLaunch) runtimeOptions.memoryLaunchId = memoryLaunch;
     }
     await dependencies.runtime.run(provider, command, runtimeOptions, run.writer);
   } catch (error) {
