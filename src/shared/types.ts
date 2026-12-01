@@ -2467,3 +2467,21 @@ export type SharedSessionLive = {
   waitingForOwner: boolean;
   messages: SharedSessionOutgoingMessage[];
 };
+
+// ---------------------------
+//----------------- SESSION PULL REQUESTS ------------
+
+/** Hosting platform for a pull request created during a session. */
+export type PullRequestPlatform = 'github' | 'ado';
+
+/** A GitHub or Azure DevOps pull request created by a session, returned by `GET /api/providers/sessions/:sessionId/pull-requests`. */
+export type SessionPullRequest = {
+  url: string;
+  platform: PullRequestPlatform;
+  number: number;
+  title?: string;
+  repository?: string;
+  isDraft?: boolean;
+  createdAt?: string;
+};
+

@@ -278,5 +278,23 @@
       "closeSidebar": "關閉側邊欄",
       "resizeSidebar": "調整側邊欄寬度"
     }
+  },
+  "sessionPullRequests": {
+    "button": "PR",
+    "ariaLabel": "目前會話建立的 PR",
+    "ariaLabelWithCount": "目前會話建立的 PR（{{count}}）",
+    "title": "會話建立的 PR",
+    "empty": "目前會話尚未建立 PR",
+    "emptyHint": "此會話在 GitHub 或 Azure DevOps 建立的 PR 會自動列在這裡。",
+    "loading": "正在載入 PR…",
+    "error": "載入 PR 清單失敗",
+    "refresh": "重新整理 PR 清單",
+    "copyUrl": "複製 PR 連結",
+    "copied": "已複製",
+    "openInNewTab": "在新分頁開啟 PR",
+    "draft": "草稿",
+    "github": "GitHub",
+    "ado": "ADO",
+    "fallbackTitle": "Pull Request #{{number}}"
   }
 }

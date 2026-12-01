@@ -1,0 +1,337 @@
+import { Check, ChevronDown, Copy, ExternalLink, GitPullRequest, Loader2, RefreshCw } from 'lucide-react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useTranslation } from 'react-i18next';
+
+import { useSessionPullRequests } from '@/modules/project-workspace/hooks/useSessionPullRequests';
+import type { PullRequestPlatform, SessionPullRequest } from '@/shared/types';
+import { Tooltip } from '@/shared/ui';
+import { cn } from '@/shared/utils';
+
+type SessionPullRequestsMenuProps = {
+  sessionId: string;
+};
+
+type PopoverCoords = {
+  top: number;
+  right: number;
+};
+
+type OpenMenuState = {
+  sessionId: string;
+  coords: PopoverCoords;
+};
+
+function PlatformIcon({ platform }: { platform: PullRequestPlatform }) {
+  if (platform === 'github') {
+    return (
+      <svg viewBox="0 0 16 16" className="h-3 w-3 shrink-0 fill-current" aria-hidden="true">
+        <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 16 16" className="h-3 w-3 shrink-0 fill-current" aria-hidden="true">
+      <path d="M15 3.622v8.512L11.5 15l-5.425-1.975v1.958L3.004 10.97l8.951.7V4.005L15 3.622zm-2.984.428L6.994 1v2.001L2.382 4.356 1 6.13v4.029l1.978.873V5.869l9.038-1.818z" />
+    </svg>
+  );
+}
+
+function formatCreatedTime(iso?: string): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const now = new Date();
+  const sameDay = date.getFullYear() === now.getFullYear()
+    && date.getMonth() === now.getMonth()
+    && date.getDate() === now.getDate();
+  if (sameDay) {
+    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+  return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+
+/** Rendered by WorkspaceHeader to the right of Source Control to list GitHub and Azure DevOps PRs created by the active session. */
+export default function SessionPullRequestsMenu({ sessionId }: SessionPullRequestsMenuProps) {
+  const { t } = useTranslation();
+  const { pullRequests, loading, error, refresh } = useSessionPullRequests(sessionId);
+  // Tracks which session has the PR popover open along with its anchored viewport coordinates; keying by sessionId automatically closes it on session switches.
+  const [openMenu, setOpenMenu] = useState<OpenMenuState | null>(null);
+  // Tracks which PR URL was just copied so its row can show brief checkmark confirmation feedback.
+  const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
+
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const popoverId = useId();
+
+  const isOpen = openMenu?.sessionId === sessionId;
+  const coords = isOpen ? openMenu.coords : null;
+
+  const measureCoords = useCallback((): PopoverCoords | null => {
+    const rect = triggerRef.current?.getBoundingClientRect();
+    if (!rect) return null;
+    return {
+      top: Math.round(rect.bottom + 6),
+      right: Math.max(8, Math.round(window.innerWidth - rect.right)),
+    };
+  }, []);
+
+  const closeMenu = useCallback((restoreFocus = false) => {
+    setOpenMenu(null);
+    if (restoreFocus) {
+      triggerRef.current?.focus();
+    }
+  }, []);
+
+  useEffect(() => () => {
+    clearTimeout(copyTimerRef.current);
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handleMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (!triggerRef.current?.contains(target) && !popoverRef.current?.contains(target)) {
+        closeMenu(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeMenu(true);
+      }
+    };
+    const handleResize = () => {
+      const next = measureCoords();
+      if (next) {
+        setOpenMenu({ sessionId, coords: next });
+      }
+    };
+
+    document.addEventListener('mousedown', handleMouseDown);
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleResize);
+    return () => {
+      document.removeEventListener('mousedown', handleMouseDown);
+      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleResize);
+    };
+  }, [isOpen, sessionId, measureCoords, closeMenu]);
+
+  const handleToggle = () => {
+    if (isOpen) {
+      closeMenu(false);
+      return;
+    }
+    const nextCoords = measureCoords();
+    if (!nextCoords) return;
+    setOpenMenu({ sessionId, coords: nextCoords });
+    refresh();
+  };
+
+  const handleCopyUrl = async (url: string) => {
+    try {
+      await navigator.clipboard?.writeText(url);
+      setCopiedUrl(url);
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        setCopiedUrl((current) => (current === url ? null : current));
+      }, 1500);
+    } catch {
+      // Clipboard may be unavailable in non-secure contexts; ignore silently.
+    }
+  };
+
+  const count = pullRequests.length;
+  const triggerAriaLabel = count > 0
+    ? t('sessionPullRequests.ariaLabelWithCount', { count, defaultValue: `Pull requests created in this session (${count})` })
+    : t('sessionPullRequests.ariaLabel', { defaultValue: 'Pull requests created in this session' });
+
+  const renderPullRequestRow = (pr: SessionPullRequest) => {
+    const isGitHub = pr.platform === 'github';
+    const platformLabel = isGitHub
+      ? t('sessionPullRequests.github', { defaultValue: 'GitHub' })
+      : t('sessionPullRequests.ado', { defaultValue: 'ADO' });
+    const displayTitle = pr.title || t('sessionPullRequests.fallbackTitle', {
+      number: pr.number,
+      defaultValue: `Pull Request #${pr.number}`,
+    });
+    const timestamp = formatCreatedTime(pr.createdAt);
+    const isCopied = copiedUrl === pr.url;
+
+    return (
+      <li key={pr.url} className="group flex items-start gap-1.5 px-3 py-2.5 transition-colors hover:bg-accent/50">
+        <a
+          href={pr.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={`${platformLabel} #${pr.number} ${displayTitle}`}
+          onClick={() => closeMenu(false)}
+          className="min-w-0 flex-1 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+        >
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span
+              className={cn(
+                'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium leading-none',
+                isGitHub
+                  ? 'bg-foreground/10 text-foreground'
+                  : 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
+              )}
+            >
+              <PlatformIcon platform={pr.platform} />
+              <span>{platformLabel}</span>
+            </span>
+            <span className="font-mono text-xs font-semibold text-foreground/90">
+              #{pr.number}
+            </span>
+            {pr.isDraft && (
+              <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium leading-none text-amber-700 dark:text-amber-300">
+                {t('sessionPullRequests.draft', { defaultValue: 'Draft' })}
+              </span>
+            )}
+            {timestamp && (
+              <span className="ml-auto text-[11px] text-muted-foreground">
+                {timestamp}
+              </span>
+            )}
+          </div>
+          <p className="mt-1 line-clamp-2 text-sm font-medium leading-snug text-foreground group-hover:text-primary">
+            {displayTitle}
+          </p>
+          <div className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
+            <span className="truncate">{pr.repository || pr.url}</span>
+            <ExternalLink className="h-3 w-3 shrink-0 opacity-60 transition-opacity group-hover:opacity-100" aria-hidden="true" />
+          </div>
+        </a>
+        <button
+          type="button"
+          onClick={() => { void handleCopyUrl(pr.url); }}
+          aria-label={isCopied
+            ? t('sessionPullRequests.copied', { defaultValue: 'Copied' })
+            : t('sessionPullRequests.copyUrl', { defaultValue: 'Copy PR link' })}
+          title={isCopied
+            ? t('sessionPullRequests.copied', { defaultValue: 'Copied' })
+            : t('sessionPullRequests.copyUrl', { defaultValue: 'Copy PR link' })}
+          className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-background hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/60"
+        >
+          {isCopied ? <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+        </button>
+      </li>
+    );
+  };
+
+  const popover = isOpen && coords
+    ? createPortal(
+      <div
+        ref={popoverRef}
+        id={popoverId}
+        role="region"
+        aria-label={t('sessionPullRequests.title', { defaultValue: 'Session Pull Requests' })}
+        style={{ top: `${coords.top}px`, right: `${coords.right}px` }}
+        className="fixed z-50 w-80 max-w-[calc(100vw-1rem)] overflow-hidden rounded-xl border border-border/80 bg-popover text-popover-foreground shadow-lg sm:w-96"
+      >
+        <div className="flex items-center justify-between border-b border-border/60 px-3 py-2">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+            <GitPullRequest className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+            <span>{t('sessionPullRequests.title', { defaultValue: 'Session Pull Requests' })}</span>
+            {count > 0 && (
+              <span className="rounded-full bg-muted px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground">
+                {count}
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={refresh}
+            disabled={loading}
+            aria-label={t('sessionPullRequests.refresh', { defaultValue: 'Refresh pull requests' })}
+            title={t('sessionPullRequests.refresh', { defaultValue: 'Refresh pull requests' })}
+            className="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/60 disabled:opacity-50"
+          >
+            <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
+          </button>
+        </div>
+
+        {loading && count === 0 ? (
+          <div className="flex items-center justify-center gap-2 px-4 py-6 text-xs text-muted-foreground">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <span>{t('sessionPullRequests.loading', { defaultValue: 'Loading pull requests…' })}</span>
+          </div>
+        ) : error && count === 0 ? (
+          <div className="flex flex-col items-center gap-2 px-4 py-6 text-center">
+            <p className="text-xs text-destructive">
+              {t('sessionPullRequests.error', { defaultValue: 'Failed to load pull requests' })}
+            </p>
+            <button
+              type="button"
+              onClick={refresh}
+              className="rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+            >
+              {t('buttons.retry', { defaultValue: 'Retry' })}
+            </button>
+          </div>
+        ) : count === 0 ? (
+          <div className="px-4 py-6 text-center">
+            <GitPullRequest className="mx-auto h-6 w-6 text-muted-foreground/50" aria-hidden="true" />
+            <p className="mt-2 text-xs font-medium text-foreground">
+              {t('sessionPullRequests.empty', { defaultValue: 'No pull requests created in this session' })}
+            </p>
+            <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+              {t('sessionPullRequests.emptyHint', {
+                defaultValue: 'GitHub and Azure DevOps PRs created during this session appear here.',
+              })}
+            </p>
+          </div>
+        ) : (
+          <ul className="max-h-80 divide-y divide-border/50 overflow-y-auto">
+            {pullRequests.map(renderPullRequestRow)}
+          </ul>
+        )}
+      </div>,
+      document.body,
+    )
+    : null;
+
+  return (
+    <>
+      <Tooltip content={isOpen ? undefined : triggerAriaLabel} position="bottom">
+        <button
+          ref={triggerRef}
+          type="button"
+          onClick={handleToggle}
+          aria-label={triggerAriaLabel}
+          aria-expanded={isOpen}
+          aria-haspopup="true"
+          aria-controls={isOpen ? popoverId : undefined}
+          className={cn(
+            'inline-flex h-[38px] shrink-0 touch-manipulation items-center gap-1.5 rounded-lg border px-2.5 text-sm font-medium outline-none transition-all duration-150 focus-visible:ring-2 focus-visible:ring-primary/60',
+            isOpen
+              ? 'border-border/70 bg-background text-foreground shadow-sm'
+              : count > 0
+                ? 'border-primary/30 bg-primary/[0.06] text-foreground hover:border-primary/45 hover:bg-primary/[0.11]'
+                : 'border-border/40 bg-muted/50 text-muted-foreground shadow-inner shadow-black/[0.025] hover:bg-background/60 hover:text-foreground dark:shadow-black/10',
+          )}
+        >
+          <GitPullRequest
+            className={cn('h-3.5 w-3.5 shrink-0', count > 0 && 'text-primary')}
+            strokeWidth={count > 0 || isOpen ? 2.1 : 1.8}
+          />
+          <span className="hidden sm:inline">
+            {t('sessionPullRequests.button', { defaultValue: 'PRs' })}
+          </span>
+          {count > 0 && (
+            <span className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-primary/15 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums leading-none text-primary">
+              {count}
+            </span>
+          )}
+          <ChevronDown
+            className={cn('h-3 w-3 shrink-0 opacity-70 transition-transform duration-150', isOpen && 'rotate-180')}
+          />
+        </button>
+      </Tooltip>
+      {popover}
+    </>
+  );
+}

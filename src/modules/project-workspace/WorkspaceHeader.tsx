@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import type { AppTab, Project, ProjectSession, SessionActivityState } from '@/shared/types';
 import { cn } from '@/shared/utils';
 import MobileMenuButton from '@/modules/project-workspace/MobileMenuButton';
+import SessionPullRequestsMenu from '@/modules/project-workspace/SessionPullRequestsMenu';
 import WorkspaceConnectionStatus from '@/modules/project-workspace/WorkspaceConnectionStatus';
 import WorkspaceTabs from '@/modules/project-workspace/WorkspaceTabs';
 import WorkspaceTitle from '@/modules/project-workspace/WorkspaceTitle';
@@ -114,8 +115,8 @@ export default function WorkspaceHeader({
           <WorkspaceConnectionStatus />
         </div>
 
-        <div className="-mx-3 min-w-0 sm:mx-0 sm:flex-1">
-          <div className="relative ml-auto w-fit max-w-full">
+        <div className="-mx-3 flex min-w-0 items-center justify-end gap-1.5 sm:mx-0 sm:flex-1 sm:gap-2">
+          <div className="relative min-w-0 max-w-full">
             {canScrollLeft && (
               <div className="pointer-events-none absolute inset-y-0 left-0 z-10 w-12 bg-gradient-to-r from-background via-background/90 to-transparent" />
             )}
@@ -123,7 +124,8 @@ export default function WorkspaceHeader({
               ref={scrollRef}
               onScroll={updateScrollState}
               className={cn(
-                'scrollbar-hide max-w-full scroll-smooth overflow-x-auto overscroll-x-contain px-3 [-webkit-overflow-scrolling:touch]',
+                'scrollbar-hide max-w-full scroll-smooth overflow-x-auto overscroll-x-contain [-webkit-overflow-scrolling:touch]',
+                selectedSession ? 'pl-3 pr-1' : 'px-3',
                 hasOverflow ? 'sm:px-9' : 'sm:pl-3 sm:pr-0',
               )}
             >
@@ -159,6 +161,11 @@ export default function WorkspaceHeader({
               </button>
             )}
           </div>
+          {selectedSession && (
+            <div className="shrink-0 pr-3 sm:pr-0">
+              <SessionPullRequestsMenu sessionId={selectedSession.id} />
+            </div>
+          )}
         </div>
       </div>
     </header>

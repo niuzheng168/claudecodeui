@@ -1,0 +1,1115 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+
+import { sessionsDb } from '@/modules/database/index.js';
+import { sessionsService } from '@/modules/providers/services/sessions.service.js';
+import type {
+  NormalizedMessage,
+  SessionPullRequest,
+  SubagentActivity,
+} from '@/shared/index.js';
+
+const execFileAsync = promisify(execFile);
+
+const SHELL_TOOL_NAMES = new Set([
+  'bash',
+  'shell',
+  'exec',
+  'exec_command',
+  'run_command',
+  'terminal',
+  'command_execution',
+  'local_shell',
+  'run_shell_command',
+  'powershell',
+  'cmd',
+]);
+
+const SUBAGENT_TOOL_NAMES = new Set([
+  'agent',
+  'task',
+  'spawn_agent',
+  'invoke_subagent',
+]);
+
+const NON_CREATION_MCP_SEGMENTS = /(?:comment|review|thread|check|status|label|reviewer|work[_-]?item|iteration|property|reaction|issue)/i;
+const CREATION_MCP_NAME = /(?:create|open|new)[_-]?(?:pull[_-]?request|pr)\b|\b(?:pull[_-]?request|pr)[_-]?create\b/i;
+const ANY_PR_MCP_NAME = /pull[_-]?request|\bpr\b/i;
+
+const READ_ONLY_SHELL_PR_CMD = /\b(?:gh\s+pr\s+(?:view|list|diff|checks|status|checkout|comment|review|merge|edit|close|reopen|ready)\b|az\s+repos\s+pr\s+(?:show|list|checkout|update|reviewer|work-item|policy|set-vote)\b)/i;
+const GH_PR_CREATE_CMD = /\bgh\s+pr\s+create\b/i;
+const AZ_PR_CREATE_CMD = /\baz\s+repos\s+pr\s+create\b/i;
+const HTTP_CLIENT_CMD = /\b(?:gh\s+api|az\s+devops\s+invoke|curl|http|fetch|invoke-restmethod|irm|python3?|node|pwsh)\b/i;
+const HTTP_POST_FLAG = /(?:-X\s*['"]?POST['"]?|--request(?:=|\s+)['"]?POST['"]?|--method(?:=|\s+)['"]?POST['"]?|--http-method(?:=|\s+)['"]?POST['"]?|-Method\s+Post\b|\s-d\b|--data(?:-[a-z]+)?(?:=|\s+)|\s-[fF]\b|--input\b|--in-file\b|\bmethod\s*[:=]\s*['"]POST['"])/i;
+const GH_API_PULLS_PATH = /\/repos\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/pulls\b|createPullRequest/i;
+const ADO_API_PULLS_PATH = /_apis\/git\/repositories\/[^/\s'"]+\/pullrequests\b/i;
+const CUSTOM_PR_CREATE_CMD = /\b(?:create|open|new|submit)[_-]?pr\b|\bpr[_-]?create\b|createPullRequest|create_pull_request/i;
+
+const ASSISTANT_CREATION_SIGNAL = new RegExp(
+  [
+    '\\b(?:creat(?:ed|ing)|open(?:ed|ing)|submitt(?:ed|ing)|rais(?:ed|ing)|filed|published)\\b[\\s\\S]{0,80}\\b(?:pull\\s*request|pr)\\b',
+    '\\b(?:pull\\s*request|pr)\\b[\\s\\S]{0,60}\\b(?:created|opened|submitted|is\\s+up|is\\s+live|has\\s+been\\s+created)\\b',
+    '(?:已|已经|成功)?(?:创建|提交|新建|发起|开了)(?:了)?[\\s\\S]{0,40}(?:PR|Pull\\s*Request|合并请求|拉取请求)',
+    '(?:PR|Pull\\s*Request|合并请求|拉取请求)[\\s\\S]{0,30}(?:已创建|创建成功|已提交|已新建|已开启)',
+  ].join('|'),
+  'i',
+);
+
+const GITHUB_PR_URL_RE = /\b(https?):\/\/([A-Za-z0-9.-]+(?::\d+)?)\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/pull\/([1-9]\d*)(?:\/(?:files|commits|checks|changes))?(?:[?#][^\s)"'<>]*)?(?=$|[\s)"'<>.,;:\]])/gi;
+const GITHUB_API_PR_URL_RE = /\b(https?):\/\/([A-Za-z0-9.-]+(?::\d+)?)(?:\/api\/v3)?\/repos\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/pulls\/([1-9]\d*)(?:[/?#][^\s)"'<>]*)?(?=$|[\s)"'<>.,;:\]])/gi;
+
+const ADO_DEV_URL_RE = /\b(https?):\/\/(dev\.azure\.com)\/([^/\s?#"'<>]+)(?:\/([^/\s?#"'<>]+))?\/_git\/([^/\s?#"'<>]+)\/pullrequest\/([1-9]\d*)(?:[/?#][^\s)"'<>]*)?(?=$|[\s)"'<>.,;:\]])/gi;
+const ADO_VSTS_URL_RE = /\b(https?):\/\/([A-Za-z0-9-]+)\.visualstudio\.com(?:\/DefaultCollection)?(?:\/([^/\s?#"'<>]+))?\/_git\/([^/\s?#"'<>]+)\/pullrequest\/([1-9]\d*)(?:[/?#][^\s)"'<>]*)?(?=$|[\s)"'<>.,;:\]])/gi;
+const ADO_GENERIC_URL_RE = /\b(https?):\/\/([A-Za-z0-9.-]+(?::\d+)?)\/([^/\s?#"'<>]+)\/([^/\s?#"'<>]+)\/_git\/([^/\s?#"'<>]+)\/pullrequest\/([1-9]\d*)(?:[/?#][^\s)"'<>]*)?(?=$|[\s)"'<>.,;:\]])/gi;
+
+const MARKDOWN_LINK_RE = /\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]+)\)/g;
+
+type ToolCreationKind = 'github' | 'ado' | 'generic' | null;
+
+type ParsedPullRequest = SessionPullRequest & {
+  dedupeKey: string;
+};
+
+type ToolHint = {
+  title?: string;
+  isDraft?: boolean;
+  adoOrg?: string;
+  adoProject?: string;
+  adoRepo?: string;
+};
+
+type AdoBaseInfo = {
+  baseWebUrl: string;
+  org: string;
+  project: string;
+  repo: string;
+};
+
+type ToolInvocation = {
+  toolName: string;
+  toolInput: unknown;
+  resultContent: string;
+  resultPayload: unknown;
+  isError: boolean;
+  hasResult: boolean;
+  timestamp?: string;
+};
+
+type ExtractionOptions = {
+  /** Lazily resolves the session project's `origin` remote URL when an `az repos pr create` call returns only a numeric ID. */
+  getGitRemoteUrl?: () => Promise<string | null> | string | null;
+};
+
+function decodeSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
+function isKnownGitHubHost(host: string): boolean {
+  const lower = host.toLowerCase().replace(/:\d+$/, '');
+  return lower === 'github.com' || lower.endsWith('.ghe.com') || lower.includes('github');
+}
+
+function isGuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+}
+
+function normalizeGitHubPr(
+  protocol: string,
+  host: string,
+  owner: string,
+  repo: string,
+  number: number,
+  extra: Partial<Pick<SessionPullRequest, 'title' | 'isDraft' | 'createdAt'>> = {},
+): ParsedPullRequest {
+  const cleanProtocol = protocol.toLowerCase() === 'http' ? 'http' : 'https';
+  const cleanHost = host.toLowerCase();
+  return {
+    dedupeKey: `github:${cleanHost}/${owner.toLowerCase()}/${repo.toLowerCase()}#${number}`,
+    url: `${cleanProtocol}://${cleanHost}/${owner}/${repo}/pull/${number}`,
+    platform: 'github',
+    number,
+    repository: `${owner}/${repo}`,
+    ...(extra.title ? { title: extra.title } : {}),
+    ...(extra.isDraft !== undefined ? { isDraft: extra.isDraft } : {}),
+    ...(extra.createdAt ? { createdAt: extra.createdAt } : {}),
+  };
+}
+
+function normalizeAdoPr(
+  url: string,
+  org: string,
+  project: string | undefined,
+  repo: string,
+  number: number,
+  extra: Partial<Pick<SessionPullRequest, 'title' | 'isDraft' | 'createdAt'>> = {},
+): ParsedPullRequest {
+  const decodedOrg = decodeSegment(org);
+  const decodedRepo = decodeSegment(repo);
+  const decodedProject = project ? decodeSegment(project) : decodedRepo;
+  const repository = project && decodedProject.toLowerCase() !== decodedRepo.toLowerCase()
+    ? `${decodedProject}/${decodedRepo}`
+    : decodedRepo;
+  return {
+    dedupeKey: `ado:${decodedOrg.toLowerCase()}/${decodedProject.toLowerCase()}/${decodedRepo.toLowerCase()}#${number}`,
+    url,
+    platform: 'ado',
+    number,
+    repository,
+    ...(extra.title ? { title: extra.title } : {}),
+    ...(extra.isDraft !== undefined ? { isDraft: extra.isDraft } : {}),
+    ...(extra.createdAt ? { createdAt: extra.createdAt } : {}),
+  };
+}
+
+function parseAdoBaseUrl(rawUrl: string): AdoBaseInfo | null {
+  const trimmed = rawUrl.trim().replace(/\.git$/i, '').replace(/\/+$/, '');
+  if (!trimmed) {
+    return null;
+  }
+
+  // SSH forms: git@ssh.dev.azure.com:v3/org/project/repo or org@vs-ssh.visualstudio.com:v3/org/project/repo
+  const sshMatch = trimmed.match(/^(?:[^@\s]+@)?(?:ssh\.dev\.azure\.com|vs-ssh\.visualstudio\.com):v3\/([^/\s]+)\/([^/\s]+)\/([^/\s]+)$/i);
+  if (sshMatch) {
+    const [, org, project, repo] = sshMatch;
+    return {
+      baseWebUrl: `https://dev.azure.com/${encodeURIComponent(decodeSegment(org))}/${encodeURIComponent(decodeSegment(project))}/_git/${encodeURIComponent(decodeSegment(repo))}`,
+      org: decodeSegment(org),
+      project: decodeSegment(project),
+      repo: decodeSegment(repo),
+    };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return null;
+  }
+  parsed.username = '';
+  parsed.password = '';
+  parsed.search = '';
+  parsed.hash = '';
+  const host = parsed.host.toLowerCase();
+  const segments = parsed.pathname.split('/').filter(Boolean);
+  const gitIndex = segments.findIndex((segment) => segment.toLowerCase() === '_git');
+  if (gitIndex < 0 || !segments[gitIndex + 1]) {
+    return null;
+  }
+
+  const repo = segments[gitIndex + 1];
+  const basePath = `/${segments.slice(0, gitIndex + 2).join('/')}`;
+  const baseWebUrl = `${parsed.protocol}//${parsed.host}${basePath}`;
+
+  if (host === 'dev.azure.com') {
+    const org = segments[0];
+    if (!org || gitIndex < 1) {
+      return null;
+    }
+    const project = gitIndex >= 2 ? segments[1] : repo;
+    return {
+      baseWebUrl,
+      org: decodeSegment(org),
+      project: decodeSegment(project),
+      repo: decodeSegment(repo),
+    };
+  }
+
+  const vstsMatch = host.match(/^([a-z0-9-]+)\.visualstudio\.com$/i);
+  if (vstsMatch) {
+    const org = vstsMatch[1];
+    const beforeGit = segments.slice(0, gitIndex).filter((segment) => segment.toLowerCase() !== 'defaultcollection');
+    const project = beforeGit[0] ?? repo;
+    return {
+      baseWebUrl,
+      org,
+      project: decodeSegment(project),
+      repo: decodeSegment(repo),
+    };
+  }
+
+  const org = segments[0] ?? host;
+  const project = gitIndex >= 2 ? segments[gitIndex - 1] : repo;
+  return {
+    baseWebUrl,
+    org: `${host}/${decodeSegment(org)}`,
+    project: decodeSegment(project),
+    repo: decodeSegment(repo),
+  };
+}
+
+function buildAdoBaseFromFlags(orgInput?: string, projectInput?: string, repoInput?: string): AdoBaseInfo | null {
+  if (!orgInput || !repoInput) {
+    return null;
+  }
+
+  const cleanOrg = orgInput.trim().replace(/\/+$/, '');
+  const cleanRepo = repoInput.trim();
+  const cleanProject = projectInput?.trim() || cleanRepo;
+  if (!cleanOrg || !cleanRepo) {
+    return null;
+  }
+
+  const devMatch = cleanOrg.match(/^https?:\/\/dev\.azure\.com\/([^/\s]+)$/i);
+  if (devMatch) {
+    const org = decodeSegment(devMatch[1]);
+    return {
+      baseWebUrl: `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(cleanProject)}/_git/${encodeURIComponent(cleanRepo)}`,
+      org,
+      project: cleanProject,
+      repo: cleanRepo,
+    };
+  }
+
+  const vstsMatch = cleanOrg.match(/^https?:\/\/([a-z0-9-]+)\.visualstudio\.com$/i);
+  if (vstsMatch) {
+    const org = vstsMatch[1];
+    return {
+      baseWebUrl: `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(cleanProject)}/_git/${encodeURIComponent(cleanRepo)}`,
+      org,
+      project: cleanProject,
+      repo: cleanRepo,
+    };
+  }
+
+  if (!cleanOrg.includes('://') && /^[A-Za-z0-9._-]+$/.test(cleanOrg)) {
+    return {
+      baseWebUrl: `https://dev.azure.com/${encodeURIComponent(cleanOrg)}/${encodeURIComponent(cleanProject)}/_git/${encodeURIComponent(cleanRepo)}`,
+      org: cleanOrg,
+      project: cleanProject,
+      repo: cleanRepo,
+    };
+  }
+
+  return null;
+}
+
+function parseSinglePrUrl(
+  rawUrl: string,
+  options: { allowAnyGitHubHost?: boolean; createdAt?: string } = {},
+): ParsedPullRequest | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  for (const match of trimmed.matchAll(ADO_DEV_URL_RE)) {
+    const [, protocol, , org, project, repo, idStr] = match;
+    const number = Number(idStr);
+    const cleanUrl = project
+      ? `${protocol.toLowerCase() === 'http' ? 'http' : 'https'}://dev.azure.com/${org}/${project}/_git/${repo}/pullrequest/${number}`
+      : `${protocol.toLowerCase() === 'http' ? 'http' : 'https'}://dev.azure.com/${org}/_git/${repo}/pullrequest/${number}`;
+    return normalizeAdoPr(cleanUrl, org, project, repo, number, { createdAt: options.createdAt });
+  }
+
+  for (const match of trimmed.matchAll(ADO_VSTS_URL_RE)) {
+    const [, protocol, org, project, repo, idStr] = match;
+    const number = Number(idStr);
+    const cleanProtocol = protocol.toLowerCase() === 'http' ? 'http' : 'https';
+    const cleanUrl = project
+      ? `${cleanProtocol}://${org}.visualstudio.com/${project}/_git/${repo}/pullrequest/${number}`
+      : `${cleanProtocol}://${org}.visualstudio.com/_git/${repo}/pullrequest/${number}`;
+    return normalizeAdoPr(cleanUrl, org, project, repo, number, { createdAt: options.createdAt });
+  }
+
+  for (const match of trimmed.matchAll(ADO_GENERIC_URL_RE)) {
+    const [, protocol, host, collection, project, repo, idStr] = match;
+    if (isKnownGitHubHost(host)) {
+      continue;
+    }
+    const number = Number(idStr);
+    const cleanProtocol = protocol.toLowerCase() === 'http' ? 'http' : 'https';
+    const cleanUrl = `${cleanProtocol}://${host}/${collection}/${project}/_git/${repo}/pullrequest/${number}`;
+    return normalizeAdoPr(cleanUrl, `${host}/${collection}`, project, repo, number, { createdAt: options.createdAt });
+  }
+
+  for (const match of trimmed.matchAll(GITHUB_PR_URL_RE)) {
+    const [, protocol, host, owner, repo, numStr] = match;
+    if (!options.allowAnyGitHubHost && !isKnownGitHubHost(host)) {
+      continue;
+    }
+    return normalizeGitHubPr(protocol, host, owner, repo, Number(numStr), { createdAt: options.createdAt });
+  }
+
+  for (const match of trimmed.matchAll(GITHUB_API_PR_URL_RE)) {
+    const [, protocol, host, owner, repo, numStr] = match;
+    const lowerHost = host.toLowerCase();
+    const webHost = lowerHost === 'api.github.com' ? 'github.com' : lowerHost;
+    if (!options.allowAnyGitHubHost && !isKnownGitHubHost(webHost)) {
+      continue;
+    }
+    return normalizeGitHubPr(protocol, webHost, owner, repo, Number(numStr), { createdAt: options.createdAt });
+  }
+
+  return null;
+}
+
+function extractPrUrlsFromText(
+  text: string,
+  options: { allowAnyGitHubHost?: boolean; createdAt?: string } = {},
+): ParsedPullRequest[] {
+  if (!text) {
+    return [];
+  }
+
+  const found: ParsedPullRequest[] = [];
+  const pushMatch = (pr: ParsedPullRequest | null) => {
+    if (pr) {
+      found.push(pr);
+    }
+  };
+
+  for (const match of text.matchAll(ADO_DEV_URL_RE)) {
+    pushMatch(parseSinglePrUrl(match[0], options));
+  }
+  for (const match of text.matchAll(ADO_VSTS_URL_RE)) {
+    pushMatch(parseSinglePrUrl(match[0], options));
+  }
+  for (const match of text.matchAll(ADO_GENERIC_URL_RE)) {
+    const host = match[2]?.toLowerCase() ?? '';
+    if (host === 'dev.azure.com' || host.endsWith('.visualstudio.com')) {
+      continue;
+    }
+    pushMatch(parseSinglePrUrl(match[0], options));
+  }
+  for (const match of text.matchAll(GITHUB_PR_URL_RE)) {
+    pushMatch(parseSinglePrUrl(match[0], options));
+  }
+  for (const match of text.matchAll(GITHUB_API_PR_URL_RE)) {
+    pushMatch(parseSinglePrUrl(match[0], options));
+  }
+
+  return found;
+}
+
+function readCleanTitle(value: unknown): string | undefined {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const normalized = value.replace(/\s+/g, ' ').trim();
+  if (!normalized || normalized.length > 240) {
+    return undefined;
+  }
+  return normalized;
+}
+
+function extractPrsFromStructuredObject(
+  value: unknown,
+  hint: ToolHint,
+  options: { allowAnyGitHubHost?: boolean; createdAt?: string; remoteBase?: AdoBaseInfo | null },
+  depth = 0,
+): ParsedPullRequest[] {
+  if (depth > 6 || !value || typeof value !== 'object') {
+    return [];
+  }
+
+  if (Array.isArray(value)) {
+    return value.flatMap((entry) => extractPrsFromStructuredObject(entry, hint, options, depth + 1));
+  }
+
+  const record = value as Record<string, unknown>;
+  const results: ParsedPullRequest[] = [];
+
+  // Azure DevOps PR payload (`az repos pr create`, ADO REST API, ADO MCP)
+  const rawPrId = record.pullRequestId ?? record.pull_request_id;
+  const prId = typeof rawPrId === 'number'
+    ? rawPrId
+    : typeof rawPrId === 'string' && /^[1-9]\d*$/.test(rawPrId.trim())
+      ? Number(rawPrId.trim())
+      : null;
+
+  if (prId && Number.isInteger(prId) && prId > 0) {
+    const title = readCleanTitle(record.title) ?? hint.title;
+    const isDraft = typeof record.isDraft === 'boolean'
+      ? record.isDraft
+      : typeof record.draft === 'boolean'
+        ? record.draft
+        : hint.isDraft;
+
+    const repoObj = (record.repository && typeof record.repository === 'object')
+      ? record.repository as Record<string, unknown>
+      : null;
+    const projectObj = (repoObj?.project && typeof repoObj.project === 'object')
+      ? repoObj.project as Record<string, unknown>
+      : null;
+
+    let adoBase: AdoBaseInfo | null = null;
+    const candidateWebUrl = typeof repoObj?.webUrl === 'string'
+      ? repoObj.webUrl
+      : typeof repoObj?.remoteUrl === 'string'
+        ? repoObj.remoteUrl
+        : typeof record.webUrl === 'string'
+          ? record.webUrl
+          : null;
+    if (candidateWebUrl) {
+      adoBase = parseAdoBaseUrl(candidateWebUrl);
+    }
+
+    if (!adoBase && typeof record.url === 'string') {
+      const apiMatch = record.url.match(/^(https?:\/\/(?:dev\.azure\.com\/[^/\s]+|[a-z0-9-]+\.visualstudio\.com))(?:\/([^/\s]+))?\/_apis\/git\/repositories\/([^/\s]+)\/pullrequests\/(\d+)/i);
+      if (apiMatch) {
+        const [, orgUrl, pathProject, pathRepoId] = apiMatch;
+        const repoName = readCleanTitle(repoObj?.name) ?? hint.adoRepo ?? pathRepoId;
+        const projectName = readCleanTitle(projectObj?.name)
+          ?? hint.adoProject
+          ?? (pathProject && !isGuid(pathProject) ? decodeSegment(pathProject) : undefined);
+        adoBase = buildAdoBaseFromFlags(orgUrl, projectName, repoName);
+      }
+    }
+
+    if (!adoBase) {
+      adoBase = buildAdoBaseFromFlags(
+        hint.adoOrg,
+        readCleanTitle(projectObj?.name) ?? hint.adoProject,
+        readCleanTitle(repoObj?.name) ?? hint.adoRepo,
+      ) ?? options.remoteBase ?? null;
+    }
+
+    if (adoBase) {
+      results.push(
+        normalizeAdoPr(
+          `${adoBase.baseWebUrl}/pullrequest/${prId}`,
+          adoBase.org,
+          adoBase.project,
+          adoBase.repo,
+          prId,
+          { title, isDraft, createdAt: options.createdAt },
+        ),
+      );
+    }
+  }
+
+  // GitHub PR payload (`gh api`, GitHub REST API, GitHub MCP)
+  const htmlUrl = typeof record.html_url === 'string'
+    ? record.html_url
+    : typeof record.htmlUrl === 'string'
+      ? record.htmlUrl
+      : typeof record.url === 'string' && /\/(?:pulls?|pullrequest)\/[1-9]\d*/i.test(record.url)
+        ? record.url
+        : null;
+
+  if (htmlUrl) {
+    const parsed = parseSinglePrUrl(htmlUrl, {
+      allowAnyGitHubHost: options.allowAnyGitHubHost,
+      createdAt: options.createdAt,
+    });
+    if (parsed) {
+      const title = readCleanTitle(record.title) ?? hint.title;
+      const isDraft = typeof record.draft === 'boolean'
+        ? record.draft
+        : typeof record.isDraft === 'boolean'
+          ? record.isDraft
+          : hint.isDraft;
+      results.push({
+        ...parsed,
+        ...(title ? { title } : {}),
+        ...(isDraft !== undefined ? { isDraft } : {}),
+      });
+    }
+  }
+
+  // Recurse into common wrapper fields (MCP `{ content: [...] }`, `{ pull_request: {...} }`, `{ data: {...} }`).
+  for (const key of ['pull_request', 'pullRequest', 'data', 'result', 'content', 'stdout']) {
+    const nested = record[key];
+    if (nested && typeof nested === 'object') {
+      results.push(...extractPrsFromStructuredObject(nested, hint, options, depth + 1));
+    } else if (typeof nested === 'string' && nested.trim().startsWith('{')) {
+      const parsedJson = tryParseJson(nested);
+      if (parsedJson) {
+        results.push(...extractPrsFromStructuredObject(parsedJson, hint, options, depth + 1));
+      }
+    }
+  }
+
+  return results;
+}
+
+function tryParseJson(text: string): unknown | null {
+  const trimmed = text.trim();
+  if (!trimmed || (!trimmed.startsWith('{') && !trimmed.startsWith('['))) {
+    return null;
+  }
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return null;
+  }
+}
+
+function tryParseEmbeddedJson(text: string): unknown[] {
+  const direct = tryParseJson(text);
+  if (direct !== null) {
+    return [direct];
+  }
+
+  const parsed: unknown[] = [];
+  const firstBrace = text.indexOf('{');
+  const lastBrace = text.lastIndexOf('}');
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
+    const slice = tryParseJson(text.slice(firstBrace, lastBrace + 1));
+    if (slice !== null) {
+      parsed.push(slice);
+    }
+  }
+  return parsed;
+}
+
+/** Handles truncated ADO JSON payloads where `JSON.parse` fails after `pullRequestId` and `webUrl` were already emitted. */
+function extractTruncatedAdoJsonPr(
+  text: string,
+  hint: ToolHint,
+  options: { createdAt?: string; remoteBase?: AdoBaseInfo | null },
+): ParsedPullRequest | null {
+  const idMatch = text.match(/"pullRequestId"\s*:\s*([1-9]\d*)/);
+  if (!idMatch) {
+    return null;
+  }
+  const prId = Number(idMatch[1]);
+  const titleMatch = text.match(/"title"\s*:\s*"((?:\\.|[^"\\])*)"/);
+  let title = hint.title;
+  if (titleMatch) {
+    try {
+      title = readCleanTitle(JSON.parse(`"${titleMatch[1]}"`)) ?? title;
+    } catch {
+      title = readCleanTitle(titleMatch[1]) ?? title;
+    }
+  }
+  const draftMatch = text.match(/"isDraft"\s*:\s*(true|false)/);
+  const isDraft = draftMatch ? draftMatch[1] === 'true' : hint.isDraft;
+
+  const webUrlMatch = text.match(/"(?:webUrl|remoteUrl)"\s*:\s*"(https?:\/\/[^"]+)"/);
+  let adoBase = webUrlMatch ? parseAdoBaseUrl(webUrlMatch[1]) : null;
+  if (!adoBase) {
+    adoBase = buildAdoBaseFromFlags(hint.adoOrg, hint.adoProject, hint.adoRepo) ?? options.remoteBase ?? null;
+  }
+  if (!adoBase) {
+    return null;
+  }
+
+  return normalizeAdoPr(
+    `${adoBase.baseWebUrl}/pullrequest/${prId}`,
+    adoBase.org,
+    adoBase.project,
+    adoBase.repo,
+    prId,
+    { title, isDraft, createdAt: options.createdAt },
+  );
+}
+
+function readShellCommand(toolInput: unknown): string {
+  if (typeof toolInput === 'string') {
+    const parsed = tryParseJson(toolInput);
+    if (parsed && typeof parsed === 'object') {
+      return readShellCommand(parsed);
+    }
+    return toolInput;
+  }
+  if (!toolInput || typeof toolInput !== 'object') {
+    return '';
+  }
+  const record = toolInput as Record<string, unknown>;
+  for (const key of ['command', 'CommandLine', 'cmd', 'script', 'input']) {
+    const value = record[key];
+    if (typeof value === 'string' && value.trim()) {
+      return value;
+    }
+    if (Array.isArray(value) && value.every((item) => typeof item === 'string')) {
+      return value.join(' ');
+    }
+  }
+  return '';
+}
+
+function readCliFlagValue(command: string, flagNames: string[]): string | undefined {
+  const escaped = flagNames.map((flag) => flag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const pattern = new RegExp(
+    `(?:^|\\s)(?:${escaped})(?:=|\\s+)(?:"((?:\\\\.|[^"\\\\])*)"|'([^']*)'|([^\\s;|&]+))`,
+  );
+  const match = command.match(pattern);
+  if (!match) {
+    return undefined;
+  }
+  const raw = match[1] !== undefined
+    ? match[1].replace(/\\(["\\$`])/g, '$1')
+    : match[2] !== undefined
+      ? match[2]
+      : match[3];
+  return readCleanTitle(raw);
+}
+
+function readCliDraftFlag(command: string): boolean | undefined {
+  const explicitBool = command.match(/(?:^|\s)--draft(?:=|\s+)(true|false)\b/i);
+  if (explicitBool) {
+    return explicitBool[1].toLowerCase() === 'true';
+  }
+  if (/(?:^|\s)(?:--draft|-d)(?=\s|$|[;|&])/.test(command)) {
+    return true;
+  }
+  return undefined;
+}
+
+function extractToolHint(toolName: string, toolInput: unknown): ToolHint {
+  if (SHELL_TOOL_NAMES.has(toolName.toLowerCase())) {
+    const command = readShellCommand(toolInput);
+    return {
+      title: readCliFlagValue(command, ['--title', '-t']),
+      isDraft: readCliDraftFlag(command),
+      adoOrg: readCliFlagValue(command, ['--organization', '--org']),
+      adoProject: readCliFlagValue(command, ['--project', '-p']),
+      adoRepo: readCliFlagValue(command, ['--repository', '-r']),
+    };
+  }
+
+  const record = typeof toolInput === 'string' ? tryParseJson(toolInput) : toolInput;
+  if (!record || typeof record !== 'object' || Array.isArray(record)) {
+    return {};
+  }
+  const obj = record as Record<string, unknown>;
+  const isDraft = typeof obj.draft === 'boolean'
+    ? obj.draft
+    : typeof obj.isDraft === 'boolean'
+      ? obj.isDraft
+      : undefined;
+  return {
+    title: readCleanTitle(obj.title),
+    isDraft,
+    adoOrg: readCleanTitle(obj.organization ?? obj.org),
+    adoProject: readCleanTitle(obj.project),
+    adoRepo: readCleanTitle(obj.repository ?? obj.repositoryId ?? obj.repo),
+  };
+}
+
+function classifyToolCreation(toolName: string, toolInput: unknown): ToolCreationKind {
+  const lower = toolName.toLowerCase();
+  if (SHELL_TOOL_NAMES.has(lower)) {
+    const command = readShellCommand(toolInput);
+    if (!command) {
+      return null;
+    }
+    if (GH_PR_CREATE_CMD.test(command)) {
+      return 'github';
+    }
+    if (AZ_PR_CREATE_CMD.test(command)) {
+      return 'ado';
+    }
+    if (HTTP_CLIENT_CMD.test(command) && HTTP_POST_FLAG.test(command)) {
+      if (GH_API_PULLS_PATH.test(command)) {
+        return 'github';
+      }
+      if (ADO_API_PULLS_PATH.test(command)) {
+        return 'ado';
+      }
+    }
+    if (!READ_ONLY_SHELL_PR_CMD.test(command) && CUSTOM_PR_CREATE_CMD.test(command)) {
+      return 'generic';
+    }
+    return null;
+  }
+
+  if (CREATION_MCP_NAME.test(toolName) && !NON_CREATION_MCP_SEGMENTS.test(toolName)) {
+    if (/github/i.test(toolName)) {
+      return 'github';
+    }
+    if (/ado|azure[_-]?devops/i.test(toolName)) {
+      return 'ado';
+    }
+    return 'generic';
+  }
+
+  return null;
+}
+
+function isReadOnlyPrTool(toolName: string, toolInput: unknown): boolean {
+  const lower = toolName.toLowerCase();
+  if (SHELL_TOOL_NAMES.has(lower)) {
+    const command = readShellCommand(toolInput);
+    return Boolean(command && READ_ONLY_SHELL_PR_CMD.test(command));
+  }
+  return ANY_PR_MCP_NAME.test(toolName) && classifyToolCreation(toolName, toolInput) === null;
+}
+
+function stringifyPayloadText(payload: unknown): string {
+  if (payload === null || payload === undefined) {
+    return '';
+  }
+  if (typeof payload === 'string') {
+    return payload;
+  }
+  try {
+    return JSON.stringify(payload);
+  } catch {
+    return '';
+  }
+}
+
+function collectToolInvocations(messages: NormalizedMessage[]): {
+  invocations: ToolInvocation[];
+  userTexts: string[];
+  assistantTexts: Array<{ text: string; timestamp?: string }>;
+} {
+  const toolResultsById = new Map<string, { content: string; payload: unknown; isError: boolean }>();
+  for (const message of messages) {
+    if (message.kind !== 'tool_result' || !message.toolId) {
+      continue;
+    }
+    const content = typeof message.content === 'string'
+      ? message.content
+      : typeof message.toolResult?.content === 'string'
+        ? message.toolResult.content
+        : '';
+    const payload = message.toolUseResult ?? message.toolResult?.toolUseResult;
+    const isError = Boolean(message.isError || message.toolResult?.isError);
+    toolResultsById.set(message.toolId, { content, payload, isError });
+  }
+
+  const invocations: ToolInvocation[] = [];
+  const userTexts: string[] = [];
+  const assistantTexts: Array<{ text: string; timestamp?: string }> = [];
+
+  for (const message of messages) {
+    if (message.kind === 'text' && typeof message.content === 'string' && message.content.trim()) {
+      if (message.role === 'user') {
+        userTexts.push(message.content);
+      } else if (message.role === 'assistant') {
+        assistantTexts.push({ text: message.content, timestamp: message.timestamp });
+      }
+    }
+
+    if (message.kind === 'tool_use' && message.toolName) {
+      const linkedResult = message.toolId ? toolResultsById.get(message.toolId) : undefined;
+      const inlineResult = message.toolResult;
+      const hasResult = Boolean(inlineResult || linkedResult);
+      const resultContent = typeof inlineResult?.content === 'string'
+        ? inlineResult.content
+        : linkedResult?.content ?? '';
+      const resultPayload = inlineResult?.toolUseResult ?? linkedResult?.payload;
+      const isError = Boolean(inlineResult?.isError || linkedResult?.isError);
+
+      invocations.push({
+        toolName: message.toolName,
+        toolInput: message.toolInput,
+        resultContent,
+        resultPayload,
+        isError,
+        hasResult,
+        timestamp: message.timestamp,
+      });
+
+      if (Array.isArray(message.subagentTools)) {
+        for (const activity of message.subagentTools as SubagentActivity[]) {
+          if (activity.kind === 'tool' && activity.toolName) {
+            invocations.push({
+              toolName: activity.toolName,
+              toolInput: activity.toolInput,
+              resultContent: typeof activity.toolResult?.content === 'string' ? activity.toolResult.content : '',
+              resultPayload: undefined,
+              isError: Boolean(activity.toolResult?.isError),
+              hasResult: Boolean(activity.toolResult),
+              timestamp: activity.timestamp ?? message.timestamp,
+            });
+          } else if (activity.kind === 'text' && typeof activity.content === 'string' && activity.content.trim()) {
+            assistantTexts.push({ text: activity.content, timestamp: activity.timestamp ?? message.timestamp });
+          }
+        }
+      }
+    }
+  }
+
+  return { invocations, userTexts, assistantTexts };
+}
+
+function mergePullRequest(existing: ParsedPullRequest | undefined, incoming: ParsedPullRequest): ParsedPullRequest {
+  if (!existing) {
+    return incoming;
+  }
+
+  // Prefer canonical dev.azure.com URL over legacy *.visualstudio.com when both refer to the same ADO PR.
+  const preferIncomingUrl = existing.platform === 'ado'
+    && existing.url.includes('.visualstudio.com')
+    && incoming.url.includes('dev.azure.com');
+
+  const title = existing.title ?? incoming.title;
+  const repository = existing.repository ?? incoming.repository;
+  const isDraft = existing.isDraft ?? incoming.isDraft;
+  const createdAt = existing.createdAt ?? incoming.createdAt;
+
+  return {
+    dedupeKey: existing.dedupeKey,
+    url: preferIncomingUrl ? incoming.url : existing.url,
+    platform: existing.platform,
+    number: existing.number,
+    ...(title ? { title } : {}),
+    ...(repository ? { repository } : {}),
+    ...(isDraft !== undefined ? { isDraft } : {}),
+    ...(createdAt ? { createdAt } : {}),
+  };
+}
+
+function extractMarkdownTitles(text: string): Map<string, string> {
+  const titles = new Map<string, string>();
+  for (const match of text.matchAll(MARKDOWN_LINK_RE)) {
+    const label = readCleanTitle(match[1]);
+    const url = match[2];
+    if (!label || !url) {
+      continue;
+    }
+    // Skip labels that are just the URL itself or a bare PR number (`#123`, `PR #123`).
+    if (/^https?:\/\//i.test(label) || /^(?:pr\s*)?#?\d+$/i.test(label)) {
+      continue;
+    }
+    const parsed = parseSinglePrUrl(url);
+    if (parsed && !titles.has(parsed.dedupeKey)) {
+      titles.set(parsed.dedupeKey, label);
+    }
+  }
+  return titles;
+}
+
+function extractAssistantCreatedPrs(
+  text: string,
+  excludedKeys: Set<string>,
+  timestamp?: string,
+): ParsedPullRequest[] {
+  const results: ParsedPullRequest[] = [];
+  const markdownTitles = extractMarkdownTitles(text);
+  const urlPatterns = [ADO_DEV_URL_RE, ADO_VSTS_URL_RE, ADO_GENERIC_URL_RE, GITHUB_PR_URL_RE];
+
+  for (const pattern of urlPatterns) {
+    for (const match of text.matchAll(pattern)) {
+      if (pattern === ADO_GENERIC_URL_RE) {
+        const host = match[2]?.toLowerCase() ?? '';
+        if (host === 'dev.azure.com' || host.endsWith('.visualstudio.com')) {
+          continue;
+        }
+      }
+      const rawUrl = match[0];
+      const index = match.index ?? 0;
+      const parsed = parseSinglePrUrl(rawUrl, { createdAt: timestamp });
+      if (!parsed || excludedKeys.has(parsed.dedupeKey)) {
+        continue;
+      }
+
+      const windowStart = Math.max(0, index - 160);
+      const windowEnd = Math.min(text.length, index + rawUrl.length + 80);
+      const surrounding = text.slice(windowStart, windowEnd);
+      if (!ASSISTANT_CREATION_SIGNAL.test(surrounding)) {
+        continue;
+      }
+
+      const title = markdownTitles.get(parsed.dedupeKey);
+      results.push({
+        ...parsed,
+        ...(title ? { title } : {}),
+      });
+    }
+  }
+
+  return results;
+}
+
+async function resolveGitOriginRemote(projectPath: string): Promise<string | null> {
+  if (!projectPath.trim()) {
+    return null;
+  }
+  try {
+    const { stdout } = await execFileAsync('git', ['remote', 'get-url', 'origin'], {
+      cwd: projectPath,
+      timeout: 3000,
+    });
+    const trimmed = stdout.trim();
+    return trimmed || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Pure extractor used by `sessionPullRequestsService` and its unit tests to find
+ * every GitHub or Azure DevOps pull request created during a normalized session transcript.
+ */
+export async function extractSessionPullRequestsFromMessages(
+  messages: NormalizedMessage[],
+  options: ExtractionOptions = {},
+): Promise<SessionPullRequest[]> {
+  const { invocations, userTexts, assistantTexts } = collectToolInvocations(messages);
+
+  const excludedKeys = new Set<string>();
+  for (const userText of userTexts) {
+    for (const pr of extractPrUrlsFromText(userText)) {
+      excludedKeys.add(pr.dedupeKey);
+    }
+  }
+
+  let cachedRemoteBase: AdoBaseInfo | null | undefined;
+  const getRemoteBase = async (): Promise<AdoBaseInfo | null> => {
+    if (cachedRemoteBase !== undefined) {
+      return cachedRemoteBase;
+    }
+    const remoteUrl = options.getGitRemoteUrl ? await options.getGitRemoteUrl() : null;
+    cachedRemoteBase = remoteUrl ? parseAdoBaseUrl(remoteUrl) : null;
+    return cachedRemoteBase;
+  };
+
+  const discoveredOrder: string[] = [];
+  const byKey = new Map<string, ParsedPullRequest>();
+  const recordPr = (pr: ParsedPullRequest) => {
+    if (!byKey.has(pr.dedupeKey)) {
+      discoveredOrder.push(pr.dedupeKey);
+    }
+    byKey.set(pr.dedupeKey, mergePullRequest(byKey.get(pr.dedupeKey), pr));
+  };
+
+  // Pass 1: Direct PR creation tool calls and read-only PR tool exclusions.
+  for (const invocation of invocations) {
+    if (!invocation.hasResult || invocation.isError) {
+      continue;
+    }
+
+    const creationKind = classifyToolCreation(invocation.toolName, invocation.toolInput);
+    const combinedText = [invocation.resultContent, stringifyPayloadText(invocation.resultPayload)]
+      .filter(Boolean)
+      .join('\n');
+
+    if (creationKind === null) {
+      if (isReadOnlyPrTool(invocation.toolName, invocation.toolInput)) {
+        for (const pr of extractPrUrlsFromText(combinedText)) {
+          excludedKeys.add(pr.dedupeKey);
+        }
+      }
+      // Subagent tool results may report a PR created inside a provider that did not inline subagentTools.
+      if (SUBAGENT_TOOL_NAMES.has(invocation.toolName.toLowerCase()) && invocation.resultContent.trim()) {
+        assistantTexts.push({ text: invocation.resultContent, timestamp: invocation.timestamp });
+      }
+      continue;
+    }
+
+    const hint = extractToolHint(invocation.toolName, invocation.toolInput);
+    const allowAnyGitHubHost = creationKind === 'github';
+    let extractedCount = 0;
+
+    const structuredObjects: unknown[] = [
+      ...(invocation.resultPayload && typeof invocation.resultPayload === 'object' ? [invocation.resultPayload] : []),
+      ...tryParseEmbeddedJson(invocation.resultContent),
+    ];
+
+    for (const obj of structuredObjects) {
+      const prs = extractPrsFromStructuredObject(obj, hint, {
+        allowAnyGitHubHost,
+        createdAt: invocation.timestamp,
+      });
+      for (const pr of prs) {
+        recordPr(pr);
+        extractedCount += 1;
+      }
+    }
+
+    for (const pr of extractPrUrlsFromText(combinedText, { allowAnyGitHubHost, createdAt: invocation.timestamp })) {
+      recordPr({
+        ...pr,
+        ...(hint.title ? { title: hint.title } : {}),
+        ...(hint.isDraft !== undefined ? { isDraft: hint.isDraft } : {}),
+      });
+      extractedCount += 1;
+    }
+
+    if (extractedCount === 0 && (creationKind === 'ado' || creationKind === 'generic')) {
+      const remoteBase = creationKind === 'ado' && !buildAdoBaseFromFlags(hint.adoOrg, hint.adoProject, hint.adoRepo)
+        ? await getRemoteBase()
+        : null;
+
+      if (remoteBase) {
+        for (const obj of structuredObjects) {
+          const prs = extractPrsFromStructuredObject(obj, hint, {
+            allowAnyGitHubHost,
+            createdAt: invocation.timestamp,
+            remoteBase,
+          });
+          for (const pr of prs) {
+            recordPr(pr);
+            extractedCount += 1;
+          }
+        }
+      }
+
+      if (extractedCount === 0) {
+        const truncatedAdo = extractTruncatedAdoJsonPr(combinedText, hint, {
+          createdAt: invocation.timestamp,
+          remoteBase,
+        });
+        if (truncatedAdo) {
+          recordPr(truncatedAdo);
+          extractedCount += 1;
+        }
+      }
+
+      // Fallback for `az repos pr create --query pullRequestId -o tsv` printing only the numeric PR ID.
+      if (extractedCount === 0 && creationKind === 'ado') {
+        const trimmedOutput = invocation.resultContent.trim();
+        const bareIdMatch = trimmedOutput.match(/^([1-9]\d*)$/);
+        if (bareIdMatch) {
+          const adoBase = buildAdoBaseFromFlags(hint.adoOrg, hint.adoProject, hint.adoRepo) ?? remoteBase;
+          if (adoBase) {
+            const prId = Number(bareIdMatch[1]);
+            recordPr(
+              normalizeAdoPr(
+                `${adoBase.baseWebUrl}/pullrequest/${prId}`,
+                adoBase.org,
+                adoBase.project,
+                adoBase.repo,
+                prId,
+                { title: hint.title, isDraft: hint.isDraft, createdAt: invocation.timestamp },
+              ),
+            );
+          }
+        }
+      }
+    }
+  }
+
+  // Pass 2: Assistant/subagent fallback for custom scripts or unexpanded subagents, plus title enrichment.
+  for (const { text, timestamp } of assistantTexts) {
+    const markdownTitles = extractMarkdownTitles(text);
+    for (const [key, title] of markdownTitles) {
+      const existing = byKey.get(key);
+      if (existing && !existing.title) {
+        byKey.set(key, { ...existing, title });
+      }
+    }
+
+    for (const pr of extractAssistantCreatedPrs(text, excludedKeys, timestamp)) {
+      recordPr(pr);
+    }
+  }
+
+  // Return newest created PR first so the latest PR is immediately at the top of the panel menu.
+  return discoveredOrder
+    .reverse()
+    .map((key) => {
+      const entry = byKey.get(key)!;
+      const { dedupeKey: _dedupeKey, ...pullRequest } = entry;
+      return pullRequest;
+    });
+}
+
+/**
+ * Used by `provider.routes.ts` to list GitHub and Azure DevOps pull requests created by a session.
+ */
+export const sessionPullRequestsService = {
+  async listSessionPullRequests(sessionId: string): Promise<{ pullRequests: SessionPullRequest[] }> {
+    const history = await sessionsService.fetchHistory(sessionId, { limit: null, offset: 0 });
+    const session = sessionsDb.getSessionById(sessionId);
+    const projectPath = session?.project_path?.trim() ?? '';
+
+    const pullRequests = await extractSessionPullRequestsFromMessages(history.messages, {
+      getGitRemoteUrl: projectPath ? () => resolveGitOriginRemote(projectPath) : undefined,
+    });
+
+    return { pullRequests };
+  },
+};

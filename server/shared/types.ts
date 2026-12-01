@@ -2175,3 +2175,22 @@ export type AzureDevOpsTarget = {
   kind: 'query' | 'item';
   id: string;
 };
+// ---------------------------
+//----------------- SESSION PULL REQUESTS ------------
+/** Hosting platform for a pull request created during a session. */
+export type PullRequestPlatform = 'github' | 'ado';
+
+/**
+ * Pull request created by an agent session, extracted from its normalized transcript.
+ * `url` is always a normalized http(s) browser URL suitable for opening directly.
+ */
+export type SessionPullRequest = {
+  url: string;
+  platform: PullRequestPlatform;
+  number: number;
+  title?: string;
+  repository?: string;
+  isDraft?: boolean;
+  createdAt?: string;
+};
+

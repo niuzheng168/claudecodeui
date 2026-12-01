@@ -415,5 +415,23 @@
     "stoppingTask": "Stopping…",
     "hideTasks": "Hide"
   },
+  "sessionPullRequests": {
+    "button": "PRs",
+    "ariaLabel": "Pull requests created in this session",
+    "ariaLabelWithCount": "Pull requests created in this session ({{count}})",
+    "title": "Session Pull Requests",
+    "empty": "No pull requests created in this session",
+    "emptyHint": "GitHub and Azure DevOps PRs created during this session appear here.",
+    "loading": "Loading pull requests…",
+    "error": "Failed to load pull requests",
+    "refresh": "Refresh pull requests",
+    "copyUrl": "Copy PR link",
+    "copied": "Copied",
+    "openInNewTab": "Open PR in new tab",
+    "draft": "Draft",
+    "github": "GitHub",
+    "ado": "ADO",
+    "fallbackTitle": "Pull Request #{{number}}"
+  },
   "cancel": "Cancel"
 }

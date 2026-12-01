@@ -1,0 +1,452 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { extractSessionPullRequestsFromMessages } from '@/modules/providers/services/session-pull-requests.service.js';
+import type { NormalizedMessage } from '@/shared/index.js';
+
+function makeMessage(fields: Partial<NormalizedMessage>): NormalizedMessage {
+  return {
+    id: fields.id ?? 'msg-1',
+    sessionId: fields.sessionId ?? 'session-1',
+    timestamp: fields.timestamp ?? '2026-12-01T10:00:00.000Z',
+    provider: fields.provider ?? 'claude',
+    kind: fields.kind ?? 'tool_use',
+    ...fields,
+  };
+}
+
+test('extracts GitHub PR from gh pr create with title and draft flags', async () => {
+  const messages = [
+    makeMessage({
+      id: 'm1',
+      timestamp: '2026-12-01T10:01:00.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: {
+        command: 'git push -u origin feat/pr-list && gh pr create --draft --title "feat: list session PRs" --body "Adds PR menu"',
+      },
+      toolResult: {
+        content: 'https://github.com/acme/codey/pull/42\n',
+        isError: false,
+      },
+    }),
+  ];
+
+  const prs = await extractSessionPullRequestsFromMessages(messages);
+  assert.deepEqual(prs, [
+    {
+      url: 'https://github.com/acme/codey/pull/42',
+      platform: 'github',
+      number: 42,
+      title: 'feat: list session PRs',
+      repository: 'acme/codey',
+      isDraft: true,
+      createdAt: '2026-12-01T10:01:00.000Z',
+    },
+  ]);
+});
+
+test('extracts GitHub PR from gh api POST JSON and GitHub MCP create_pull_request', async () => {
+  const messages = [
+    makeMessage({
+      id: 'm1',
+      timestamp: '2026-12-01T10:01:00.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: {
+        command: 'gh api -X POST /repos/acme/web/pulls -f title="Fix login" -f head=fix -f base=main',
+      },
+      toolResult: {
+        content: JSON.stringify({
+          number: 108,
+          title: 'Fix login',
+          draft: false,
+          html_url: 'https://github.com/acme/web/pull/108',
+        }),
+        isError: false,
+      },
+    }),
+    makeMessage({
+      id: 'm2',
+      timestamp: '2026-12-01T10:05:00.000Z',
+      kind: 'tool_use',
+      toolName: 'mcp__github__create_pull_request',
+      toolInput: {
+        owner: 'acme',
+        repo: 'enterprise-app',
+        title: 'Upgrade router',
+        draft: true,
+      },
+      toolResult: {
+        content: JSON.stringify({
+          html_url: 'https://github.enterprise.internal/acme/enterprise-app/pull/7',
+          number: 7,
+          title: 'Upgrade router',
+          draft: true,
+        }),
+        isError: false,
+      },
+    }),
+  ];
+
+  const prs = await extractSessionPullRequestsFromMessages(messages);
+  assert.deepEqual(prs, [
+    {
+      url: 'https://github.enterprise.internal/acme/enterprise-app/pull/7',
+      platform: 'github',
+      number: 7,
+      title: 'Upgrade router',
+      repository: 'acme/enterprise-app',
+      isDraft: true,
+      createdAt: '2026-12-01T10:05:00.000Z',
+    },
+    {
+      url: 'https://github.com/acme/web/pull/108',
+      platform: 'github',
+      number: 108,
+      title: 'Fix login',
+      repository: 'acme/web',
+      isDraft: false,
+      createdAt: '2026-12-01T10:01:00.000Z',
+    },
+  ]);
+});
+
+test('extracts ADO PR from az repos pr create JSON output with repository.webUrl', async () => {
+  const messages = [
+    makeMessage({
+      id: 'm1',
+      timestamp: '2026-12-01T10:10:00.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: {
+        command: 'az repos pr create --title "Add telemetry" --source-branch feat/tel --target-branch main',
+      },
+      toolResult: {
+        content: JSON.stringify({
+          pullRequestId: 98765,
+          title: 'Add telemetry',
+          isDraft: false,
+          url: 'https://dev.azure.com/contoso/11111111-2222-3333-4444-555555555555/_apis/git/repositories/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/pullRequests/98765',
+          repository: {
+            id: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+            name: 'portal-service',
+            webUrl: 'https://dev.azure.com/contoso/Engineering/_git/portal-service',
+            remoteUrl: 'https://contoso@dev.azure.com/contoso/Engineering/_git/portal-service',
+            project: {
+              id: '11111111-2222-3333-4444-555555555555',
+              name: 'Engineering',
+            },
+          },
+        }),
+        isError: false,
+      },
+    }),
+  ];
+
+  const prs = await extractSessionPullRequestsFromMessages(messages);
+  assert.deepEqual(prs, [
+    {
+      url: 'https://dev.azure.com/contoso/Engineering/_git/portal-service/pullrequest/98765',
+      platform: 'ado',
+      number: 98765,
+      title: 'Add telemetry',
+      repository: 'Engineering/portal-service',
+      isDraft: false,
+      createdAt: '2026-12-01T10:10:00.000Z',
+    },
+  ]);
+});
+
+test('extracts ADO PR from remoteUrl credentials, truncated JSON, bare ID + SSH remote, and ADO MCP', async () => {
+  const messages = [
+    makeMessage({
+      id: 'm1',
+      timestamp: '2026-12-01T10:01:00.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: { command: 'az repos pr create --draft true --title "Credential strip"' },
+      toolResult: {
+        content: JSON.stringify({
+          pullRequestId: 101,
+          title: 'Credential strip',
+          isDraft: true,
+          repository: {
+            name: 'api',
+            remoteUrl: 'https://user@contoso.visualstudio.com/DefaultCollection/Core/_git/api',
+          },
+        }),
+        isError: false,
+      },
+    }),
+    makeMessage({
+      id: 'm2',
+      timestamp: '2026-12-01T10:02:00.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: { command: 'az repos pr create --title "Truncated payload"' },
+      toolResult: {
+        content: '{"pullRequestId": 202, "title": "Truncated payload", "isDraft": false, "repository": {"webUrl": "https://dev.azure.com/contoso/Core/_git/web", "huge": "cut off...',
+        isError: false,
+      },
+    }),
+    makeMessage({
+      id: 'm3',
+      timestamp: '2026-12-01T10:03:00.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: { command: 'az repos pr create --title "Bare id PR" --query pullRequestId -o tsv' },
+      toolResult: {
+        content: '303\n',
+        isError: false,
+      },
+    }),
+    makeMessage({
+      id: 'm4',
+      timestamp: '2026-12-01T10:04:00.000Z',
+      kind: 'tool_use',
+      toolName: 'mcp__ado__repo_create_pull_request',
+      toolInput: {
+        organization: 'contoso',
+        project: 'Core',
+        repositoryId: 'worker',
+        title: 'MCP ADO PR',
+      },
+      toolResult: {
+        content: JSON.stringify({
+          pullRequestId: 404,
+          title: 'MCP ADO PR',
+          url: 'https://dev.azure.com/contoso/Core/_apis/git/repositories/worker/pullRequests/404',
+        }),
+        isError: false,
+      },
+    }),
+  ];
+
+  const prs = await extractSessionPullRequestsFromMessages(messages, {
+    getGitRemoteUrl: () => 'git@ssh.dev.azure.com:v3/contoso/Core/infra',
+  });
+
+  assert.equal(prs.length, 4);
+  assert.deepEqual(
+    prs.map((pr) => ({ url: pr.url, number: pr.number, title: pr.title, repository: pr.repository })),
+    [
+      {
+        url: 'https://dev.azure.com/contoso/Core/_git/worker/pullrequest/404',
+        number: 404,
+        title: 'MCP ADO PR',
+        repository: 'Core/worker',
+      },
+      {
+        url: 'https://dev.azure.com/contoso/Core/_git/infra/pullrequest/303',
+        number: 303,
+        title: 'Bare id PR',
+        repository: 'Core/infra',
+      },
+      {
+        url: 'https://dev.azure.com/contoso/Core/_git/web/pullrequest/202',
+        number: 202,
+        title: 'Truncated payload',
+        repository: 'Core/web',
+      },
+      {
+        url: 'https://contoso.visualstudio.com/DefaultCollection/Core/_git/api/pullrequest/101',
+        number: 101,
+        title: 'Credential strip',
+        repository: 'Core/api',
+      },
+    ],
+  );
+});
+
+test('deduplicates visualstudio.com and dev.azure.com URLs for the same ADO PR and prefers dev.azure.com', async () => {
+  const messages = [
+    makeMessage({
+      id: 'm1',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: { command: 'az repos pr create --title "Unified PR"' },
+      toolResult: {
+        content: 'Created https://contoso.visualstudio.com/Engineering/_git/app/pullrequest/555',
+        isError: false,
+      },
+    }),
+    makeMessage({
+      id: 'm2',
+      kind: 'text',
+      role: 'assistant',
+      content: '已创建 PR：[Unified PR](https://dev.azure.com/contoso/Engineering/_git/app/pullrequest/555)',
+    }),
+  ];
+
+  const prs = await extractSessionPullRequestsFromMessages(messages);
+  assert.equal(prs.length, 1);
+  assert.equal(prs[0]?.url, 'https://dev.azure.com/contoso/Engineering/_git/app/pullrequest/555');
+  assert.equal(prs[0]?.title, 'Unified PR');
+});
+
+test('supports separate tool_use + tool_result messages and subagentTools', async () => {
+  const messages = [
+    makeMessage({
+      id: 'm1',
+      provider: 'antigravity',
+      kind: 'tool_use',
+      toolId: 'call-1',
+      toolName: 'run_command',
+      toolInput: { CommandLine: 'gh pr create -t "Separate result PR"' },
+    }),
+    makeMessage({
+      id: 'm2',
+      provider: 'antigravity',
+      kind: 'tool_result',
+      toolId: 'call-1',
+      content: 'https://github.com/acme/sdk/pull/19',
+      isError: false,
+    }),
+    makeMessage({
+      id: 'm3',
+      provider: 'claude',
+      kind: 'tool_use',
+      toolName: 'Agent',
+      toolInput: { description: 'Open PR' },
+      toolResult: { content: 'Done', isError: false },
+      subagentTools: [
+        {
+          kind: 'tool',
+          timestamp: '2026-12-01T10:20:00.000Z',
+          toolId: 'sub-1',
+          toolName: 'Bash',
+          toolInput: { command: 'gh pr create --title "Subagent PR"' },
+          toolResult: { content: 'https://github.com/acme/sdk/pull/20', isError: false },
+        },
+      ],
+    }),
+  ];
+
+  const prs = await extractSessionPullRequestsFromMessages(messages);
+  assert.deepEqual(
+    prs.map((pr) => ({ number: pr.number, title: pr.title })),
+    [
+      { number: 20, title: 'Subagent PR' },
+      { number: 19, title: 'Separate result PR' },
+    ],
+  );
+});
+
+test('ignores failed creations, read-only PR views, review/comment tools, and user-pasted PR links', async () => {
+  const messages = [
+    makeMessage({
+      id: 'u1',
+      kind: 'text',
+      role: 'user',
+      content: 'Please review https://github.com/acme/repo/pull/900 and https://dev.azure.com/acme/proj/_git/repo/pullrequest/901',
+    }),
+    makeMessage({
+      id: 't1',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: { command: 'gh pr view 900 --json url,title' },
+      toolResult: {
+        content: JSON.stringify({ url: 'https://github.com/acme/repo/pull/900', title: 'Existing PR' }),
+        isError: false,
+      },
+    }),
+    makeMessage({
+      id: 't2',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: { command: 'az repos pr show --id 902' },
+      toolResult: {
+        content: 'https://dev.azure.com/acme/proj/_git/repo/pullrequest/902',
+        isError: false,
+      },
+    }),
+    makeMessage({
+      id: 't3',
+      kind: 'tool_use',
+      toolName: 'mcp__github__create_pull_request_review',
+      toolInput: { pull_number: 900 },
+      toolResult: {
+        content: JSON.stringify({ html_url: 'https://github.com/acme/repo/pull/900#pullrequestreview-1' }),
+        isError: false,
+      },
+    }),
+    makeMessage({
+      id: 't4',
+      kind: 'tool_use',
+      toolName: 'mcp__ado__repo_create_pull_request_thread',
+      toolInput: { pullRequestId: 901 },
+      toolResult: {
+        content: JSON.stringify({ pullRequestId: 901 }),
+        isError: false,
+      },
+    }),
+    makeMessage({
+      id: 't5',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: { command: 'gh pr create --title "Failed PR"' },
+      toolResult: {
+        content: 'pull request create failed: a pull request already exists: https://github.com/acme/repo/pull/903',
+        isError: true,
+      },
+    }),
+    makeMessage({
+      id: 't6',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: { command: 'git push -u origin feat/test' },
+      toolResult: {
+        content: 'remote: Create a pull request for feat/test on GitHub by visiting:\nremote:   https://github.com/acme/repo/pull/new/feat/test',
+        isError: false,
+      },
+    }),
+    makeMessage({
+      id: 'a1',
+      kind: 'text',
+      role: 'assistant',
+      content: 'I reviewed https://github.com/acme/repo/pull/900 and also looked at https://dev.azure.com/acme/proj/_git/repo/pullrequest/902.',
+    }),
+  ];
+
+  const prs = await extractSessionPullRequestsFromMessages(messages);
+  assert.deepEqual(prs, []);
+});
+
+test('captures PRs announced as created by assistant fallback when not mentioned by user or read-only tools', async () => {
+  const messages = [
+    makeMessage({
+      id: 'a1',
+      kind: 'text',
+      role: 'assistant',
+      timestamp: '2026-12-01T11:00:00.000Z',
+      content: '已创建 PR：[Fix flaky test](https://github.com/acme/app/pull/777)',
+    }),
+    makeMessage({
+      id: 'a2',
+      kind: 'text',
+      role: 'assistant',
+      timestamp: '2026-12-01T11:05:00.000Z',
+      content: 'Created pull request https://dev.azure.com/acme/platform/_git/core/pullrequest/888 for the follow-up fix.',
+    }),
+  ];
+
+  const prs = await extractSessionPullRequestsFromMessages(messages);
+  assert.deepEqual(prs, [
+    {
+      url: 'https://dev.azure.com/acme/platform/_git/core/pullrequest/888',
+      platform: 'ado',
+      number: 888,
+      repository: 'platform/core',
+      createdAt: '2026-12-01T11:05:00.000Z',
+    },
+    {
+      url: 'https://github.com/acme/app/pull/777',
+      platform: 'github',
+      number: 777,
+      title: 'Fix flaky test',
+      repository: 'acme/app',
+      createdAt: '2026-12-01T11:00:00.000Z',
+    },
+  ]);
+});
