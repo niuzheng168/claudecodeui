@@ -6,6 +6,21 @@ import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 
+import { sessionsDb } from '@/modules/database/index.js';
+import {
+  antigravityDesktopClient,
+  findDesktopProjectIdForPath,
+  type AntigravityDesktopClient,
+} from '@/modules/providers/list/antigravity/antigravity-desktop.client.js';
+import {
+  followAntigravityDesktopTurn,
+  prepareAntigravityDesktopObservation,
+} from '@/modules/providers/list/antigravity/antigravity-desktop-observer.service.js';
+import {
+  desktopTranscriptPath,
+  hasDesktopConversation,
+  isDesktopTranscriptPath,
+} from '@/modules/providers/list/antigravity/antigravity-desktop-store.service.js';
 import {
   loadAntigravityHooks, runAntigravityHooks,
   type AntigravityHookEvent, type AntigravityHooksConfig,
@@ -21,7 +36,7 @@ import {
 } from '@/modules/providers/list/antigravity/antigravity-sessions.provider.js';
 import { stripHostSessionLineageEnv } from '@/modules/providers/services/session-lineage.service.js';
 import {
-  createCompleteMessage, createNormalizedMessage, readObjectRecord, readOptionalString,
+  AppError, createCompleteMessage, createNormalizedMessage, readObjectRecord, readOptionalString,
   normalizeAttachmentDescriptors, resolveImageAbsolutePath, isAllowedImageSourcePath,
 } from '@/shared/index.js';
 import type {
@@ -55,9 +70,15 @@ export function createAntigravityRuntime(dependencies: {
   startupTimeoutMs?: number;
   approvalTimeoutMs?: number;
   gateway?: typeof antigravityGateway;
+  desktopClient?: AntigravityDesktopClient;
+  desktopPollMs?: number;
+  desktopHome?: string;
+  desktopProjectsDir?: string;
 } = {}): IProviderRuntime {
   const gateway = dependencies.gateway ?? antigravityGateway;
+  const desktopClient = dependencies.desktopClient ?? antigravityDesktopClient;
   const turns = new Map<string, Turn>();
+  const desktopObservers = new Map<string, AbortController>();
   const prompts = new Map<string, PendingPrompt>();
 
   async function workspaceInstructions(cwd: string): Promise<string> {
@@ -109,6 +130,7 @@ export function createAntigravityRuntime(dependencies: {
     let turn: Turn | undefined;
     let proxy: Awaited<ReturnType<typeof gateway.open>> | undefined;
     let failed: string | null = null;
+    let failedError: unknown = null;
     let ready = false;
     let resultReceived = false;
     const requestIds = new Set<string>();
@@ -126,6 +148,7 @@ export function createAntigravityRuntime(dependencies: {
       const message = error instanceof Error ? error.message : String(error);
       if (!failed) emit({ kind: 'error', content: message });
       failed ??= message;
+      failedError ??= error;
     };
     let model = '';
     let contextWindow: number | undefined;
@@ -152,6 +175,82 @@ export function createAntigravityRuntime(dependencies: {
       const cwd = await realpath(readOptionalString(options.cwd) ?? readOptionalString(options.projectPath) ?? process.cwd());
       resolvedCwd = cwd;
       const existing = await antigravitySessionStore.read(nativeId);
+      const existingRow = appId ? sessionsDb.getSessionById(appId) : null;
+      const existingProviderId = context.resolveProviderSessionId(appId);
+      const isExistingDesktopSession = Boolean(existingProviderId) && !existing && (
+        isDesktopTranscriptPath(existingRow?.jsonl_path, dependencies.desktopHome)
+        || await hasDesktopConversation(nativeId, dependencies.desktopHome)
+      );
+      if (isExistingDesktopSession) {
+        throw new AppError(
+          'This conversation is owned by Antigravity Desktop, whose public API does not support sending follow-up turns from external clients. Continue in Antigravity Desktop, or Fork the session in Codey to continue independently with Codey.',
+          { code: 'ANTIGRAVITY_DESKTOP_FOLLOWUP_UNSUPPORTED', statusCode: 409 },
+        );
+      }
+
+      // Optional opt-in creation on Antigravity Desktop via documented ConversationService/CreateConversation.
+      // When requested (`options.target === 'desktop'` or `CODEY_ANTIGRAVITY_CREATE_IN_DESKTOP=1`)
+      // on a brand-new session without attachments, create it directly in Desktop so it appears
+      // immediately in Antigravity Desktop's sidebar and stream its progress back into Codey.
+      const attachmentsList = [
+        ...normalizeAttachmentDescriptors(options.images),
+        ...normalizeAttachmentDescriptors(options.files),
+      ];
+      const wantsDesktopCreation = !existingProviderId
+        && !existing
+        && attachmentsList.length === 0
+        && (options.target === 'desktop' || /^(true|1)$/i.test(process.env.CODEY_ANTIGRAVITY_CREATE_IN_DESKTOP || ''));
+      if (wantsDesktopCreation) {
+        const desktopProjectId = await findDesktopProjectIdForPath(cwd, dependencies.desktopProjectsDir);
+        const requestedModel = readOptionalString(options.model);
+        const requestedEffort = readOptionalString(options.reasoningEffort) ?? readOptionalString(options.effort);
+        const desktopEffort = requestedEffort === 'extra_high' ? 'xhigh' : requestedEffort;
+        const desktopModel = requestedModel && desktopEffort && desktopEffort !== 'default'
+          ? `${requestedModel}-${desktopEffort}`
+          : requestedModel;
+        const created = await desktopClient.createConversation({
+          projectId: desktopProjectId ?? undefined,
+          title: existingRow?.custom_name ?? command.split('\n')[0].slice(0, 100),
+          model: desktopModel,
+          prompt: command,
+          tags: ['codey'],
+        });
+        if (created?.id) {
+          const desktopTranscript = desktopTranscriptPath(created.id, dependencies.desktopHome);
+          writer.setSessionId?.(created.id);
+          emit({ kind: 'session_created', newSessionId: created.id });
+          if (appId) {
+            sessionsDb.updateSessionTranscriptPath(appId, desktopTranscript);
+          }
+          const controller = new AbortController();
+          desktopObservers.set(key, controller);
+          try {
+            await followAntigravityDesktopTurn({
+              sessionId: key,
+              nativeId: created.id,
+              transcriptPath: desktopTranscript,
+              writer,
+              signal: controller.signal,
+              client: desktopClient,
+              pollMs: dependencies.desktopPollMs,
+              desktopHome: dependencies.desktopHome,
+              projectsDir: dependencies.desktopProjectsDir,
+              initialModel: requestedModel,
+              baselineSignatures: new Map(),
+            });
+          } finally {
+            if (desktopObservers.get(key) === controller) desktopObservers.delete(key);
+          }
+          return;
+        }
+        if (options.target === 'desktop') {
+          throw new AppError(
+            'Antigravity Desktop server is not running locally. Start Antigravity Desktop or switch to the default Codey SDK mode.',
+            { code: 'ANTIGRAVITY_DESKTOP_UNAVAILABLE', statusCode: 503 },
+          );
+        }
+      }
+
       if (existing && await realpath(existing.projectPath) !== cwd) {
         throw new Error('Antigravity session belongs to another workspace.');
       }
@@ -429,17 +528,31 @@ export function createAntigravityRuntime(dependencies: {
     }
     if (turn?.aborted) return; // The authenticated abort gateway owns the terminal event.
     emit(createCompleteMessage({ provider, sessionId: key, exitCode: failed ? 1 : 0 }));
-    if (failed) throw new Error(failed);
+    if (failed) throw (failedError instanceof AppError ? failedError : new Error(failed));
   }
 
   return {
     run,
     canInterrupt: sessionId => turns.has(sessionId),
+    prepareObservation: (sessionId, context) => prepareAntigravityDesktopObservation(sessionId, context, {
+      client: desktopClient,
+      pollMs: dependencies.desktopPollMs,
+      desktopHome: dependencies.desktopHome,
+      projectsDir: dependencies.desktopProjectsDir,
+    }),
     abort(sessionId) {
       const turn = turns.get(sessionId);
-      if (!turn) return false;
-      turn.stopping ??= stopChild(turn);
-      return turn.stopping;
+      if (turn) {
+        turn.stopping ??= stopChild(turn);
+        return turn.stopping;
+      }
+      const observer = desktopObservers.get(sessionId);
+      if (observer) {
+        desktopObservers.delete(sessionId);
+        observer.abort();
+        return true;
+      }
+      return false;
     },
     permissions: {
       resolve: (requestId, decision) => prompts.get(requestId)?.answer(decision),

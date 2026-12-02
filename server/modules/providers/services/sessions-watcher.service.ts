@@ -12,9 +12,10 @@ import {
 import { retireClaudeProcessesOpenedElsewhere } from '@/modules/providers/list/claude/claude-runtime.provider.js';
 import { readForeignRegistrationSessionId } from '@/modules/providers/list/claude/claude-session-owner.service.js';
 import { synchronizeCodexDaemonSessions, synchronizeCodexSessionIndex } from '@/modules/providers/list/codex/codex-session-synchronizer.provider.js';
-import { broadcastSessionUpsertedBatch } from '@/modules/websocket/index.js';
+import { synchronizeAntigravityDesktopSessions } from '@/modules/providers/list/antigravity/antigravity-sessions.provider.js';
+import { broadcastSessionsArchived, broadcastSessionUpsertedBatch } from '@/modules/websocket/index.js';
 import { resolveCodexHomeDirectory } from '@/shared/index.js';
-import { antigravityHome } from '@/modules/providers/list/antigravity/antigravity-settings.service.js';
+import { antigravityDesktopHome, antigravityHome } from '@/modules/providers/list/antigravity/antigravity-settings.service.js';
 import type { LLMProvider } from '@/shared/index.js';
 
 type WatcherEventType = 'add' | 'change';
@@ -101,6 +102,7 @@ const CLAUDE_DESKTOP_ARCHIVE_POLL_MS = 10_000;
 
 const watchers: FSWatcher[] = [];
 let codexIndexPoll: ReturnType<typeof setInterval> | null = null;
+let antigravityDesktopPoll: ReturnType<typeof setInterval> | null = null;
 let claudeDesktopArchivePoll: ReturnType<typeof setInterval> | null = null;
 let claudeDesktopArchivePass: Promise<void> | null = null;
 
@@ -346,6 +348,23 @@ export async function initializeSessionsWatcher(): Promise<void> {
     codexIndexPoll.unref();
   }
 
+  // Antigravity Desktop conversations live in `~/.gemini/antigravity` and are
+  // indexed from `conversation_summaries.db` + `ConversationService`. Poll
+  // periodically so new sessions, renames, and archive transitions appear in
+  // Codey without interfering with Desktop's live language_server.
+  if (!antigravityDesktopPoll) {
+    antigravityDesktopPoll = setInterval(() => {
+      void synchronizeAntigravityDesktopSessions()
+        .then(({ changed, archived }) => {
+          if (archived.length > 0) broadcastSessionsArchived(archived);
+          if (changed.length > 0) return broadcastSessionUpsertedBatch(changed);
+          return undefined;
+        })
+        .catch((error: unknown) => console.warn('[Antigravity] Desktop index refresh failed:', error instanceof Error ? error.message : String(error)));
+    }, 6_000);
+    antigravityDesktopPoll.unref();
+  }
+
   // Claude Desktop's archive lives in its own files on the computer it runs on.
   if (!claudeDesktopArchivePoll) {
     void synchronizeClaudeDesktopArchiveOnce();
@@ -400,6 +419,60 @@ export async function initializeSessionsWatcher(): Promise<void> {
   }
 
   await watchClaudeRegistrations();
+  await watchAntigravityDesktopBrain();
+}
+
+/**
+ * Watches Antigravity Desktop's brain transcripts (`~/.gemini/antigravity/brain/<uuid>/.system_generated/logs/transcript_full.jsonl`)
+ * only when `~/.gemini/antigravity/brain` already exists on this host, so
+ * headless nodes without Antigravity Desktop never create spurious `~/.gemini` directories.
+ */
+async function watchAntigravityDesktopBrain(): Promise<void> {
+  const brainDir = path.join(antigravityDesktopHome(), 'brain');
+  try {
+    const info = await fsPromises.stat(brainDir);
+    if (!info.isDirectory()) return;
+  } catch {
+    return;
+  }
+
+  try {
+    const watcher = chokidar.watch(brainDir, {
+      ignored: (filePath: string) => {
+        const relativePath = path.relative(brainDir, filePath);
+        if (!relativePath || relativePath.startsWith('..') || path.isAbsolute(relativePath)) {
+          return false;
+        }
+        const segments = relativePath.split(path.sep);
+        // Only descend into `<uuid>/.system_generated/logs/transcript_full.jsonl`.
+        if (segments.length === 1) return !/^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i.test(segments[0]);
+        if (segments.length === 2) return segments[1] !== '.system_generated';
+        if (segments.length === 3) return segments[2] !== 'logs';
+        if (segments.length === 4) return segments[3] !== 'transcript_full.jsonl';
+        return true;
+      },
+      persistent: true,
+      ignoreInitial: true,
+      followSymlinks: false,
+      depth: 4,
+      usePolling: true,
+      interval: 6_000,
+      binaryInterval: 6_000,
+    });
+
+    watcher
+      .on('add', (filePath: string) => { void onUpdate('add', filePath, 'antigravity'); })
+      .on('change', (filePath: string) => { void onUpdate('change', filePath, 'antigravity'); })
+      .on('error', (error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error('Antigravity Desktop brain watcher error', { error: message });
+      });
+
+    watchers.push(watcher);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error('Failed to watch Antigravity Desktop brain directory', { brainDir, error: message });
+  }
 }
 
 /**
@@ -409,6 +482,8 @@ export async function closeSessionsWatcher(): Promise<void> {
   clearPendingWatcherFlushTimer();
   if (codexIndexPoll) clearInterval(codexIndexPoll);
   codexIndexPoll = null;
+  if (antigravityDesktopPoll) clearInterval(antigravityDesktopPoll);
+  antigravityDesktopPoll = null;
   if (claudeDesktopArchivePoll) clearInterval(claudeDesktopArchivePoll);
   claudeDesktopArchivePoll = null;
 

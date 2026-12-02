@@ -3,9 +3,14 @@ import { access } from 'node:fs/promises';
 
 import { scanStateDb, sessionsDb } from '@/modules/database/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
+import type { LLMProvider } from '@/shared/types.js';
+
+import {
+  desktopConversationDbPath,
+  isDesktopTranscriptPath,
+} from '../list/antigravity/antigravity-desktop-store.service.js';
 import { refreshCodexTranscriptLocation } from '../list/codex/codex-sessions.provider.js';
 import { readCodexHistoryMode } from '../list/codex/codex-thread-storage.repository.js';
-import type { LLMProvider } from '@/shared/types.js';
 
 type SessionSynchronizeResult = {
   processedByProvider: Record<LLMProvider, number>;
@@ -51,6 +56,15 @@ const pruneOrphanedSessions = async (): Promise<number> => {
         const mode=await readCodexHistoryMode(session?.provider_session_id ?? sessionId);
         if (mode && mode!=='legacy') continue; // An optional export is not native history.
       } catch { continue; } // A locked/unavailable native index is not proof of deletion.
+    }
+    if (provider === 'antigravity' && isDesktopTranscriptPath(jsonlPath)) {
+      const session = sessionsDb.getSessionById(sessionId);
+      const nativeId = session?.provider_session_id ?? sessionId;
+      try {
+        if (await pathExists(desktopConversationDbPath(nativeId))) continue;
+      } catch {
+        // Invalid native ID falls through to normal directory check.
+      }
     }
 
     const directory = path.dirname(jsonlPath);

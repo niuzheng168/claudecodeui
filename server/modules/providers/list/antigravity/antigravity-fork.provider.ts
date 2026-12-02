@@ -5,6 +5,15 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 
 import { antigravitySessionStore } from '@/modules/providers/list/antigravity/antigravity-sessions.provider.js';
+import {
+  desktopBrainDir,
+  desktopConversationDbPath,
+  desktopTranscriptPath,
+  hasDesktopConversation,
+  isDesktopTranscriptPath,
+  readDesktopConversationSummary,
+  readDesktopTranscriptMessages,
+} from '@/modules/providers/list/antigravity/antigravity-desktop-store.service.js';
 import { AppError } from '@/shared/index.js';
 import type { IProviderFork } from '@/shared/interfaces.js';
 
@@ -112,14 +121,16 @@ export class AntigravityForkProvider implements IProviderFork {
     }
 
     const sourceMetadata = await antigravitySessionStore.read(input.providerSessionId);
-    if (!sourceMetadata) {
+    const isDesktopSource = !sourceMetadata && (
+      isDesktopTranscriptPath(input.jsonlPath) || await hasDesktopConversation(input.providerSessionId)
+    );
+    if (!sourceMetadata && !isDesktopSource) {
       throw new AppError('Source Antigravity session metadata not found on disk.', {
         code: 'SESSION_NOT_FOUND',
         statusCode: 404,
       });
     }
 
-    const sourceRoot = antigravitySessionStore.directory(input.providerSessionId);
     const forkNativeId = randomUUID();
     const forkRoot = antigravitySessionStore.directory(forkNativeId);
     const forkTranscriptPath = antigravitySessionStore.transcript(forkNativeId);
@@ -127,6 +138,60 @@ export class AntigravityForkProvider implements IProviderFork {
     try {
       await mkdir(forkRoot, { recursive: true, mode: 0o700 });
 
+      if (isDesktopSource) {
+        // Clone Desktop's trajectory DB safely via SQLite's online backup API
+        // (capturing uncheckpointed WAL frames without touching Desktop's live DB),
+        // copy brain artifacts, and materialize a normalized Codey SDK journal so
+        // the forked session becomes a standalone resumable SDK session.
+        const sourceDbPath = desktopConversationDbPath(input.providerSessionId);
+        if (!(await pathExists(sourceDbPath))) {
+          throw new AppError('Source Antigravity Desktop trajectory database not found on disk.', {
+            code: 'SESSION_NOT_FOUND',
+            statusCode: 404,
+          });
+        }
+        const targetTrajDb = path.join(forkRoot, 'sdk', 'trajectories', `${input.providerSessionId}.db`);
+        await backupSqliteFile(sourceDbPath, targetTrajDb);
+
+        const sourceBrain = desktopBrainDir(input.providerSessionId);
+        if (await pathExists(sourceBrain)) {
+          const targetBrain = path.join(forkRoot, 'sdk', 'app', 'brain', input.providerSessionId);
+          await mkdir(path.dirname(targetBrain), { recursive: true, mode: 0o700 });
+          await cp(sourceBrain, targetBrain, {
+            recursive: true,
+            filter: (candidate) => !SQLITE_SIDECAR_SUFFIXES.some((suffix) => candidate.endsWith(suffix)),
+          });
+        }
+
+        const sourceTranscript = isDesktopTranscriptPath(input.jsonlPath)
+          ? input.jsonlPath
+          : desktopTranscriptPath(input.providerSessionId);
+        const parsed = await readDesktopTranscriptMessages(sourceTranscript, forkNativeId);
+        const serialized = parsed.messages.map((message) => JSON.stringify(message)).join('\n');
+        await writeFile(forkTranscriptPath, serialized ? `${serialized}\n` : '', { mode: 0o600 });
+
+        const desktopSummary = await readDesktopConversationSummary(input.providerSessionId).catch(() => null);
+        const metadata = {
+          id: forkNativeId,
+          sdkConversationId: input.providerSessionId,
+          forkedFromNativeId: input.providerSessionId,
+          projectPath: input.projectPath || desktopSummary?.projectPath || '',
+          title: input.title?.trim() || desktopSummary?.title || 'Antigravity Session',
+          createdAt: new Date().toISOString(),
+          model: parsed.latestModel ?? 'gemini-4-carbon',
+        };
+        const metadataPath = path.join(forkRoot, 'metadata.json');
+        const tempMetadataPath = `${metadataPath}.tmp`;
+        await writeFile(tempMetadataPath, `${JSON.stringify(metadata)}\n`, { mode: 0o600 });
+        await rename(tempMetadataPath, metadataPath);
+
+        return {
+          providerSessionId: forkNativeId,
+          jsonlPath: forkTranscriptPath,
+        };
+      }
+
+      const sourceRoot = antigravitySessionStore.directory(input.providerSessionId);
       const sourceTranscript = antigravitySessionStore.transcript(input.providerSessionId);
       if (await pathExists(sourceTranscript)) {
         await copyFile(sourceTranscript, forkTranscriptPath);
@@ -139,12 +204,12 @@ export class AntigravityForkProvider implements IProviderFork {
 
       const metadata = {
         id: forkNativeId,
-        sdkConversationId: sourceMetadata.sdkConversationId ?? input.providerSessionId,
+        sdkConversationId: sourceMetadata!.sdkConversationId ?? input.providerSessionId,
         forkedFromNativeId: input.providerSessionId,
-        projectPath: sourceMetadata.projectPath || input.projectPath,
-        title: input.title?.trim() || sourceMetadata.title,
+        projectPath: sourceMetadata!.projectPath || input.projectPath,
+        title: input.title?.trim() || sourceMetadata!.title,
         createdAt: new Date().toISOString(),
-        model: sourceMetadata.model,
+        model: sourceMetadata!.model,
       };
       const metadataPath = path.join(forkRoot, 'metadata.json');
       const tempMetadataPath = `${metadataPath}.tmp`;

@@ -11,6 +11,22 @@ export function antigravityHome(): string {
     || path.join(os.homedir(), '.local', 'share', 'codey-antigravity'));
 }
 
+/** Antigravity Desktop / SSH Hub Server data root (`~/.gemini/antigravity`). */
+export function antigravityDesktopHome(): string {
+  if (process.env.CODEY_ANTIGRAVITY_DESKTOP_HOME) {
+    return path.resolve(process.env.CODEY_ANTIGRAVITY_DESKTOP_HOME);
+  }
+  return path.join(os.homedir(), '.gemini', 'antigravity');
+}
+
+/** Antigravity Desktop project config root (`~/.gemini/config/projects`). */
+export function antigravityDesktopProjectsDir(): string {
+  if (process.env.CODEY_ANTIGRAVITY_DESKTOP_PROJECTS_DIR) {
+    return path.resolve(process.env.CODEY_ANTIGRAVITY_DESKTOP_PROJECTS_DIR);
+  }
+  return path.join(path.dirname(antigravityDesktopHome()), 'config', 'projects');
+}
+
 /** The runtime/auth adapters use the same Python environment installed by Codey. */
 export function antigravityPython(): string {
   return process.env.CODEY_ANTIGRAVITY_PYTHON || path.join(

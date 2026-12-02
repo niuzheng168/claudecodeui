@@ -33,6 +33,7 @@ async function setup(mode: string, run: (fixture: {
   process.env.DATABASE_PATH = path.join(root, 'auth.db');
   await writeFile(process.env.DATABASE_PATH, '');
   process.env.CODEY_ANTIGRAVITY_HOME = path.join(root, 'google');
+  process.env.CODEY_ANTIGRAVITY_DESKTOP_HOME = path.join(root, 'google-desktop');
   process.env.CODEY_ANTIGRAVITY_CONFIG = path.join(root, 'config.json');
   process.env.CODEY_ANTIGRAVITY_HOOKS = path.join(root, 'hooks.json');
   delete process.env.GOOGLE_GENAI_USE_VERTEXAI;

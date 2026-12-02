@@ -36,11 +36,13 @@ async function withIsolatedDb<T>(run: (tempDir: string) => Promise<T>): Promise<
   const previousDatabasePath = process.env.DATABASE_PATH;
   const previousMemoryCacheRoot = process.env.CODEY_MEMORY_CACHE_ROOT;
   const previousAntigravityHome = process.env.CODEY_ANTIGRAVITY_HOME;
+  const previousAntigravityDesktopHome = process.env.CODEY_ANTIGRAVITY_DESKTOP_HOME;
   const tempDir = await mkdtemp(path.join(os.tmpdir(), 'session-hierarchy-'));
   closeConnection();
   process.env.DATABASE_PATH = path.join(tempDir, 'auth.db');
   process.env.CODEY_MEMORY_CACHE_ROOT = path.join(tempDir, 'memory-cache');
   process.env.CODEY_ANTIGRAVITY_HOME = path.join(tempDir, 'antigravity-home');
+  process.env.CODEY_ANTIGRAVITY_DESKTOP_HOME = path.join(tempDir, 'antigravity-desktop');
   await writeFile(process.env.DATABASE_PATH, '');
   await initializeDatabase();
 
@@ -54,6 +56,8 @@ async function withIsolatedDb<T>(run: (tempDir: string) => Promise<T>): Promise<
     else process.env.CODEY_MEMORY_CACHE_ROOT = previousMemoryCacheRoot;
     if (previousAntigravityHome === undefined) delete process.env.CODEY_ANTIGRAVITY_HOME;
     else process.env.CODEY_ANTIGRAVITY_HOME = previousAntigravityHome;
+    if (previousAntigravityDesktopHome === undefined) delete process.env.CODEY_ANTIGRAVITY_DESKTOP_HOME;
+    else process.env.CODEY_ANTIGRAVITY_DESKTOP_HOME = previousAntigravityDesktopHome;
     await rm(tempDir, { recursive: true, force: true });
   }
 }

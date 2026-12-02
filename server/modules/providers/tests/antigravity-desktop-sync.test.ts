@@ -1,0 +1,684 @@
+import assert from 'node:assert/strict';
+import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { once } from 'node:events';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { pathToFileURL } from 'node:url';
+
+import Database from 'better-sqlite3';
+
+import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
+import {
+  AntigravityDesktopClient,
+  discoverAntigravityDesktopEndpoint,
+  findDesktopProjectIdForPath,
+} from '@/modules/providers/list/antigravity/antigravity-desktop.client.js';
+import {
+  desktopConversationDbPath,
+  desktopTranscriptPath,
+  extractDesktopUserPromptText,
+  normalizeDesktopTranscriptRows,
+  parseAnnotationPbtxt,
+} from '@/modules/providers/list/antigravity/antigravity-desktop-store.service.js';
+import { AntigravityForkProvider } from '@/modules/providers/list/antigravity/antigravity-fork.provider.js';
+import { createAntigravityRuntime } from '@/modules/providers/list/antigravity/antigravity-runtime.provider.js';
+import {
+  AntigravitySessionsProvider,
+  AntigravitySessionSynchronizer,
+  antigravitySessionStore,
+  synchronizeAntigravityDesktopSessions,
+} from '@/modules/providers/list/antigravity/antigravity-sessions.provider.js';
+import { readAntigravityTokenUsage } from '@/modules/providers/list/antigravity/antigravity-usage.service.js';
+import { sessionsService } from '@/modules/providers/services/sessions.service.js';
+import { AppError } from '@/shared/index.js';
+import type { AnyRecord, NormalizedMessage, ProviderRuntimeContext } from '@/shared/index.js';
+
+type FakeDesktopServerState = {
+  conversations: Map<string, AnyRecord>;
+  calls: Array<{ method: string; body: AnyRecord; csrfToken?: string }>;
+};
+
+async function startFakeDesktopServer(state: FakeDesktopServerState) {
+  const csrfToken = 'test-csrf-token-1234';
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) as AnyRecord : {};
+    const method = (req.url ?? '').split('/').pop() ?? '';
+    const token = typeof req.headers['x-antigravity-csrf-token'] === 'string'
+      ? req.headers['x-antigravity-csrf-token']
+      : undefined;
+    state.calls.push({ method, body, csrfToken: token });
+
+    if (token !== csrfToken) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ code: 'permission_denied' }));
+      return;
+    }
+
+    if (method === 'ListConversations') {
+      const includeArchived = Boolean(body.includeArchived);
+      const list = [...state.conversations.values()].filter(
+        (conv) => includeArchived || !conv.annotations?.archived,
+      );
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ conversations: list }));
+      return;
+    }
+
+    if (method === 'GetConversation') {
+      const conv = state.conversations.get(String(body.conversationId ?? ''));
+      if (!conv) {
+        res.writeHead(404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ code: 'not_found' }));
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(conv));
+      return;
+    }
+
+    if (method === 'UpdateConversation') {
+      const conv = state.conversations.get(String(body.conversationId ?? ''));
+      if (!conv) {
+        res.writeHead(404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ code: 'not_found' }));
+        return;
+      }
+      const annotations = (body.annotations ?? {}) as AnyRecord;
+      conv.annotations = { ...(conv.annotations ?? {}), ...annotations };
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(conv));
+      return;
+    }
+
+    if (method === 'DeleteConversation') {
+      const id = String(body.conversationId ?? '');
+      state.conversations.delete(id);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({}));
+      return;
+    }
+
+    if (method === 'CreateConversation') {
+      const id = '99999999-9999-4999-8999-999999999999';
+      const now = new Date().toISOString();
+      const conv = {
+        id,
+        metadata: { createTime: now, projectId: body.projectId, rootConversationId: id },
+        annotations: { title: body.title ?? 'Created in Desktop', archived: false },
+        state: { summary: body.prompt?.[0]?.text ?? '', runState: 'RUN_STATE_RUNNING', updateTime: now },
+      };
+      state.conversations.set(id, conv);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ conversation: conv }));
+      return;
+    }
+
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ code: 'unimplemented' }));
+  }).listen(0, '127.0.0.1');
+
+  await once(server, 'listening');
+  const { port } = server.address() as AddressInfo;
+  return {
+    port,
+    csrfToken,
+    close: () => new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve()))),
+  };
+}
+
+async function withDesktopEnv(
+  run: (ctx: {
+    root: string;
+    workspace: string;
+    desktopHome: string;
+    projectsDir: string;
+    sdkHome: string;
+    serverState: FakeDesktopServerState;
+    serverPort: number;
+    csrfToken: string;
+  }) => Promise<void>,
+) {
+  const previous = { ...process.env };
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ag-desktop-sync-'));
+  const workspace = path.join(root, 'workspace');
+  const desktopHome = path.join(root, 'gemini', 'antigravity');
+  const projectsDir = path.join(root, 'gemini', 'config', 'projects');
+  const sdkHome = path.join(root, 'codey-antigravity');
+
+  await mkdir(workspace, { recursive: true });
+  await mkdir(path.join(desktopHome, 'daemon'), { recursive: true, mode: 0o700 });
+  await mkdir(path.join(desktopHome, 'conversations'), { recursive: true });
+  await mkdir(path.join(desktopHome, 'annotations'), { recursive: true });
+  await mkdir(path.join(desktopHome, 'brain'), { recursive: true });
+  await mkdir(projectsDir, { recursive: true });
+  await mkdir(sdkHome, { recursive: true });
+
+  const serverState: FakeDesktopServerState = { conversations: new Map(), calls: [] };
+  const server = await startFakeDesktopServer(serverState);
+
+  const discoveryFile = path.join(desktopHome, 'daemon', 'ls_test1234.json');
+  await writeFile(discoveryFile, JSON.stringify({
+    pid: process.pid,
+    httpPort: server.port,
+    httpsPort: 0,
+    lsVersion: '2.37.0',
+    csrfToken: server.csrfToken,
+  }), { mode: 0o600 });
+  await chmod(discoveryFile, 0o600);
+
+  await writeFile(path.join(projectsDir, 'proj-1.json'), JSON.stringify({
+    id: 'proj-1',
+    name: 'workspace',
+    projectResources: {
+      resources: [{ gitFolder: { folderUri: pathToFileURL(workspace).href, defaultBranch: 'main' } }],
+    },
+  }));
+
+  process.env.DATABASE_PATH = path.join(root, 'auth.db');
+  await writeFile(process.env.DATABASE_PATH, '');
+  process.env.CODEY_ANTIGRAVITY_HOME = sdkHome;
+  process.env.CODEY_ANTIGRAVITY_DESKTOP_HOME = desktopHome;
+  process.env.CODEY_ANTIGRAVITY_DESKTOP_PROJECTS_DIR = projectsDir;
+  delete process.env.CODEY_MANAGED;
+
+  closeConnection();
+  await initializeDatabase();
+
+  try {
+    await run({
+      root,
+      workspace,
+      desktopHome,
+      projectsDir,
+      sdkHome,
+      serverState,
+      serverPort: server.port,
+      csrfToken: server.csrfToken,
+    });
+  } finally {
+    await server.close();
+    closeConnection();
+    for (const key of Object.keys(process.env)) {
+      if (!(key in previous)) delete process.env[key];
+    }
+    Object.assign(process.env, previous);
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+function createSummariesDb(desktopHome: string, rows: Array<{
+  conversation_id: string;
+  title: string;
+  workspace_uris: string;
+  status?: string;
+  project_id?: string;
+  parent_conversation_id?: string;
+  last_modified_time?: string;
+  not_fully_idle?: number;
+}>) {
+  const dbPath = path.join(desktopHome, 'conversation_summaries.db');
+  const db = new Database(dbPath);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS conversation_summaries (
+      conversation_id TEXT PRIMARY KEY,
+      title TEXT NOT NULL DEFAULT "",
+      preview TEXT NOT NULL DEFAULT "",
+      step_count INTEGER NOT NULL DEFAULT 0,
+      last_modified_time DATETIME NOT NULL,
+      workspace_uris TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT "",
+      source TEXT NOT NULL DEFAULT "",
+      project_id TEXT NOT NULL DEFAULT "",
+      parent_conversation_id TEXT NOT NULL DEFAULT "",
+      not_fully_idle NUMERIC NOT NULL DEFAULT 0
+    );
+  `);
+  const insert = db.prepare(`
+    INSERT OR REPLACE INTO conversation_summaries
+      (conversation_id, title, last_modified_time, workspace_uris, status, project_id, parent_conversation_id, not_fully_idle)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const row of rows) {
+    insert.run(
+      row.conversation_id,
+      row.title,
+      row.last_modified_time ?? '2026-12-02 10:00:00.000000000+00:00',
+      row.workspace_uris,
+      row.status ?? 'CASCADE_RUN_STATUS_IDLE',
+      row.project_id ?? 'proj-1',
+      row.parent_conversation_id ?? '',
+      row.not_fully_idle ?? 0,
+    );
+  }
+  db.close();
+}
+
+async function writeDesktopConversationFiles(
+  desktopHome: string,
+  conversationId: string,
+  transcriptRows: AnyRecord[],
+  options: { withWalFrame?: boolean; annotationPbtxt?: string } = {},
+) {
+  const transcriptFile = desktopTranscriptPath(conversationId, desktopHome);
+  await mkdir(path.dirname(transcriptFile), { recursive: true });
+  await writeFile(transcriptFile, `${transcriptRows.map((row) => JSON.stringify(row)).join('\n')}\n`);
+
+  const dbPath = desktopConversationDbPath(conversationId, desktopHome);
+  const db = new Database(dbPath);
+  if (options.withWalFrame) {
+    db.pragma('journal_mode = WAL');
+    db.pragma('wal_autocheckpoint = 0');
+  }
+  db.exec('CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, data TEXT)');
+  db.prepare('INSERT OR REPLACE INTO steps (idx, step_type, data) VALUES (?, ?, ?)').run(0, 14, 'main-row');
+  if (options.withWalFrame) {
+    db.prepare('INSERT OR REPLACE INTO steps (idx, step_type, data) VALUES (?, ?, ?)').run(1, 15, 'wal-row');
+  }
+  if (!options.withWalFrame) {
+    db.close();
+  }
+
+  if (options.annotationPbtxt !== undefined) {
+    await writeFile(path.join(desktopHome, 'annotations', `${conversationId}.pbtxt`), options.annotationPbtxt);
+  }
+
+  return {
+    transcriptFile,
+    dbPath,
+    closeOpenDb: () => { if (options.withWalFrame) db.close(); },
+  };
+}
+
+test('Desktop prompt extraction, pbtxt annotation parser, and transcript row normalization', () => {
+  assert.equal(
+    extractDesktopUserPromptText('<USER_REQUEST>\nHello Antigravity\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nTime\n</ADDITIONAL_METADATA>'),
+    'Hello Antigravity',
+  );
+  assert.deepEqual(
+    parseAnnotationPbtxt('title:"Sync Test"  archived:true  last_user_view_time:{seconds:1796211235}'),
+    { title: 'Sync Test', archived: true },
+  );
+
+  const normalized = normalizeDesktopTranscriptRows([
+    {
+      step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE',
+      created_at: '2026-12-02T10:00:00Z',
+      content: '<USER_REQUEST>\nInspect repo\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nnow\n</ADDITIONAL_METADATA>',
+    },
+    {
+      step_index: 1, source: 'SYSTEM_SDK', type: 'SYSTEM_MESSAGE', status: 'DONE',
+      created_at: '2026-12-02T10:00:00Z', content: 'hidden hook context',
+    },
+    {
+      step_index: 2, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE',
+      created_at: '2026-12-02T10:00:01Z', model: 'gemini-4-neon-xhigh',
+      input_tokens: 1000, cache_read_tokens: 200, output_tokens: 50,
+      tool_calls: [{ name: 'read_file', args: { Path: '/tmp/a.ts' } }],
+    },
+    {
+      step_index: 3, source: 'MODEL', type: 'GENERIC', status: 'DONE',
+      created_at: '2026-12-02T10:00:02Z',
+      content: 'Created At: 2026-12-02T10:00:01Z\nCompleted At: 2026-12-02T10:00:02Z\nconst x = 1;',
+    },
+    {
+      step_index: 4, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE',
+      created_at: '2026-12-02T10:00:03Z', model: 'gemini-4-neon-xhigh',
+      input_tokens: 1100, cache_read_tokens: 300, output_tokens: 80,
+      content: 'Found `x = 1`.',
+    },
+  ], 'sess-1');
+
+  assert.equal(normalized.latestModel, 'gemini-4-neon');
+  assert.equal(normalized.latestEffort, 'extra_high');
+  assert.equal(normalized.messages.length, 4);
+  assert.equal(normalized.messages[0].kind, 'text');
+  assert.equal(normalized.messages[0].role, 'user');
+  assert.equal(normalized.messages[0].content, 'Inspect repo');
+  assert.equal(normalized.messages[1].kind, 'tool_use');
+  assert.equal(normalized.messages[1].toolName, 'read_file');
+  assert.equal(normalized.messages[2].kind, 'tool_result');
+  assert.equal(normalized.messages[2].toolId, normalized.messages[1].toolId);
+  assert.equal(normalized.messages[2].content, 'const x = 1;');
+  assert.equal(normalized.messages[3].kind, 'text');
+  assert.equal(normalized.messages[3].role, 'assistant');
+  assert.equal(normalized.messages[3].content, 'Found `x = 1`.');
+});
+
+test('Antigravity Desktop discovery, sync, history, usage, subagent filtering, and archive/rename/delete roundtrip', async () => {
+  await withDesktopEnv(async ({ workspace, desktopHome, projectsDir, serverState, serverPort }) => {
+    const endpoint = await discoverAntigravityDesktopEndpoint(desktopHome);
+    assert.equal(endpoint?.httpPort, serverPort);
+    assert.equal(await findDesktopProjectIdForPath(workspace, projectsDir), 'proj-1');
+
+    const mainId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const subagentId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const archivedId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+
+    createSummariesDb(desktopHome, [
+      {
+        conversation_id: mainId,
+        title: 'Desktop Main Thread',
+        workspace_uris: JSON.stringify([pathToFileURL(workspace).href]),
+        status: 'CASCADE_RUN_STATUS_IDLE',
+      },
+      {
+        conversation_id: subagentId,
+        title: 'Hidden Subagent',
+        workspace_uris: JSON.stringify([pathToFileURL(workspace).href]),
+        parent_conversation_id: mainId,
+      },
+      {
+        conversation_id: archivedId,
+        title: 'Already Archived In Desktop',
+        workspace_uris: JSON.stringify([pathToFileURL(workspace).href]),
+      },
+    ]);
+
+    serverState.conversations.set(mainId, {
+      id: mainId,
+      metadata: { createTime: '2026-12-02T09:00:00Z', projectId: 'proj-1', rootConversationId: mainId },
+      annotations: { title: 'Desktop Main Thread', archived: false },
+      state: { summary: 'Initial prompt', runState: 'RUN_STATE_IDLE', updateTime: '2026-12-02T10:00:00Z' },
+    });
+    serverState.conversations.set(archivedId, {
+      id: archivedId,
+      metadata: { createTime: '2026-12-02T08:00:00Z', projectId: 'proj-1', rootConversationId: archivedId },
+      annotations: { title: 'Already Archived In Desktop', archived: true },
+      state: { summary: 'Old prompt', runState: 'RUN_STATE_IDLE', updateTime: '2026-12-02T08:30:00Z' },
+    });
+
+    await writeDesktopConversationFiles(desktopHome, mainId, [
+      {
+        step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE',
+        created_at: '2026-12-02T09:00:00Z', content: '<USER_REQUEST>\nSync from Desktop\n</USER_REQUEST>',
+      },
+      {
+        step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE',
+        created_at: '2026-12-02T09:00:05Z', model: 'gemini-4-neon-xhigh',
+        input_tokens: 400, cache_read_tokens: 600, output_tokens: 120,
+        content: 'Synced answer from Desktop.',
+      },
+    ]);
+    await writeDesktopConversationFiles(desktopHome, subagentId, [
+      { step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content: 'subtask' },
+    ]);
+    await writeDesktopConversationFiles(desktopHome, archivedId, [
+      { step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content: 'old task' },
+    ], { annotationPbtxt: 'title:"Already Archived In Desktop" archived:true' });
+
+    const sync = new AntigravitySessionSynchronizer();
+    await sync.synchronize();
+
+    // Subagent must not be indexed; main is active; archivedId reflects Desktop's archived flag.
+    assert.equal(sessionsDb.getSessionById(subagentId), null);
+    const mainRow = sessionsDb.getSessionById(mainId);
+    assert.ok(mainRow);
+    assert.equal(mainRow.provider, 'antigravity');
+    assert.equal(mainRow.custom_name, 'Desktop Main Thread');
+    assert.equal(Boolean(mainRow.isArchived), false);
+    const archivedRow = sessionsDb.getSessionById(archivedId);
+    assert.ok(archivedRow);
+    assert.equal(Boolean(archivedRow.isArchived), true);
+
+    // History + token usage read straight from Desktop's transcript_full.jsonl.
+    const provider = new AntigravitySessionsProvider();
+    const history = await provider.fetchHistory(mainId);
+    assert.equal(history.total, 2);
+    assert.equal(history.messages[0].content, 'Sync from Desktop');
+    assert.equal(history.messages[1].content, 'Synced answer from Desktop.');
+    const tokenUsage = history.tokenUsage as AnyRecord | undefined;
+    assert.equal(tokenUsage?.used, 1120);
+    assert.equal(tokenUsage?.sessionTokens, 1120);
+    assert.equal(tokenUsage?.cacheReadTokens, 600);
+    assert.equal(tokenUsage?.contextUsageAvailable, true);
+
+    const directUsage = await readAntigravityTokenUsage(mainId, mainRow.jsonl_path!);
+    assert.equal(directUsage.used, 1120);
+    assert.equal(directUsage.sessionTokens, 1120);
+
+    // Codey rename -> mirrored to Desktop ConversationService/UpdateConversation.
+    sessionsService.renameSessionById(mainId, 'Renamed In Codey');
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(serverState.conversations.get(mainId)?.annotations?.title, 'Renamed In Codey');
+
+    // Codey archive -> mirrored to Desktop; restore -> mirrored to Desktop.
+    await sessionsService.deleteOrArchiveSessionById(mainId, { force: false });
+    assert.equal(serverState.conversations.get(mainId)?.annotations?.archived, true);
+    sessionsService.restoreSessionById(mainId);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(serverState.conversations.get(mainId)?.annotations?.archived, false);
+
+    // Desktop archive -> reflected back into Codey on next poll.
+    serverState.conversations.get(mainId)!.annotations.archived = true;
+    const pollResult = await synchronizeAntigravityDesktopSessions();
+    assert.deepEqual(pollResult.archived, [mainId]);
+    assert.equal(Boolean(sessionsDb.getSessionById(mainId)?.isArchived), true);
+
+    // Permanent deletion from Codey delegates to DeleteConversation and marks superseded.
+    const deleted = await sessionsService.deleteOrArchiveSessionById(mainId, { force: true, deletedFromDisk: true });
+    assert.equal(deleted.action, 'deleted');
+    assert.equal(deleted.deletedFromDisk, true);
+    assert.equal(serverState.conversations.has(mainId), false);
+    assert.equal(sessionsDb.isProviderSessionSuperseded(mainId, 'antigravity'), true);
+  });
+});
+
+test('Forking a Desktop session clones live WAL SQLite DB into an independent Codey SDK session, while direct follow-up fails closed', async () => {
+  await withDesktopEnv(async ({ workspace, desktopHome, serverState }) => {
+    const desktopId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    createSummariesDb(desktopHome, [{
+      conversation_id: desktopId,
+      title: 'Live Desktop Thread',
+      workspace_uris: JSON.stringify([pathToFileURL(workspace).href]),
+      status: 'CASCADE_RUN_STATUS_IDLE',
+    }]);
+    serverState.conversations.set(desktopId, {
+      id: desktopId,
+      metadata: { createTime: '2026-12-02T10:00:00Z', projectId: 'proj-1' },
+      annotations: { title: 'Live Desktop Thread', archived: false },
+      state: { runState: 'RUN_STATE_IDLE', updateTime: '2026-12-02T10:05:00Z' },
+    });
+
+    const files = await writeDesktopConversationFiles(desktopHome, desktopId, [
+      { step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content: '<USER_REQUEST>\nHello\n</USER_REQUEST>' },
+      { step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', model: 'gemini-4-neon-xhigh', content: 'Hi from Desktop' },
+    ], { withWalFrame: true });
+
+    try {
+      await new AntigravitySessionSynchronizer().synchronize();
+
+      // Direct follow-up on Desktop-owned session must fail closed with 409 guidance.
+      const runtime = createAntigravityRuntime({ desktopHome, desktopPollMs: 25 });
+      const events: NormalizedMessage[] = [];
+      const context: ProviderRuntimeContext = {
+        resolveProviderSessionId: () => desktopId,
+        resolveResumeModel: async () => 'gemini-4-neon',
+        getProviderModels: async () => ({ DEFAULT: 'gemini-4-neon', OPTIONS: [] }),
+        isProviderInstalled: async () => true,
+        normalizeMessage: () => [],
+      };
+      await assert.rejects(
+        () => runtime.run('Follow up', { sessionId: desktopId, cwd: workspace }, { send: (m) => events.push(m as NormalizedMessage) }, context),
+        /Antigravity Desktop.*Fork/i,
+      );
+
+      // Fork clones the live WAL SQLite DB into an isolated Codey SDK session.
+      const forkProvider = new AntigravityForkProvider();
+      const forked = await forkProvider.forkSession({
+        providerSessionId: desktopId,
+        jsonlPath: files.transcriptFile,
+        projectPath: workspace,
+        title: 'Forked From Desktop',
+      });
+      const forkMeta = await antigravitySessionStore.read(forked.providerSessionId);
+      assert.equal(forkMeta?.sdkConversationId, desktopId);
+      assert.equal(forkMeta?.forkedFromNativeId, desktopId);
+      assert.equal(forkMeta?.model, 'gemini-4-neon');
+
+      const forkedDbPath = path.join(antigravitySessionStore.directory(forked.providerSessionId), 'sdk', 'trajectories', `${desktopId}.db`);
+      const verifyDb = new Database(forkedDbPath, { readonly: true });
+      const rows = verifyDb.prepare('SELECT idx, data FROM steps ORDER BY idx').all();
+      verifyDb.close();
+      assert.deepEqual(rows, [
+        { idx: 0, data: 'main-row' },
+        { idx: 1, data: 'wal-row' },
+      ]);
+
+      const forkedJournal = await antigravitySessionStore.messages(forked.providerSessionId);
+      assert.equal(forkedJournal.length, 2);
+      assert.equal(forkedJournal[0].content, 'Hello');
+      assert.equal(forkedJournal[1].content, 'Hi from Desktop');
+    } finally {
+      files.closeOpenDb();
+    }
+  });
+});
+
+test('prepareObservation streams active Desktop updates and completes when Desktop goes idle', async () => {
+  await withDesktopEnv(async ({ workspace, desktopHome, projectsDir, serverState }) => {
+    const desktopId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    createSummariesDb(desktopHome, [{
+      conversation_id: desktopId,
+      title: 'Running Desktop Thread',
+      workspace_uris: JSON.stringify([pathToFileURL(workspace).href]),
+      status: 'CASCADE_RUN_STATUS_RUNNING',
+      not_fully_idle: 1,
+    }]);
+    serverState.conversations.set(desktopId, {
+      id: desktopId,
+      metadata: { createTime: '2026-12-02T11:00:00Z', projectId: 'proj-1' },
+      annotations: { title: 'Running Desktop Thread', archived: false },
+      state: { runState: 'RUN_STATE_RUNNING', updateTime: '2026-12-02T11:00:05Z' },
+    });
+
+    const files = await writeDesktopConversationFiles(desktopHome, desktopId, [
+      { step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content: '<USER_REQUEST>\nWatch me\n</USER_REQUEST>' },
+    ]);
+
+    await new AntigravitySessionSynchronizer().synchronize();
+
+    // Active Desktop conversation also shows up in listRunningSessions.
+    const running = await sessionsService.listRunningSessions();
+    assert.ok(running.some((entry) => entry.sessionId === desktopId && entry.statusText === 'Running in Antigravity Desktop'));
+
+    const runtime = createAntigravityRuntime({
+      desktopClient: new AntigravityDesktopClient({ desktopHome }),
+      desktopHome,
+      desktopProjectsDir: projectsDir,
+      desktopPollMs: 25,
+    });
+    const context: ProviderRuntimeContext = {
+      resolveProviderSessionId: () => desktopId,
+      resolveResumeModel: async () => undefined,
+      getProviderModels: async () => ({ DEFAULT: 'gemini-4-neon', OPTIONS: [] }),
+      isProviderInstalled: async () => true,
+      normalizeMessage: () => [],
+    };
+    const observation = await runtime.prepareObservation!(desktopId, context);
+    assert.ok(observation);
+
+    const emitted: NormalizedMessage[] = [];
+    const runPromise = observation.start({
+      send: (msg) => { emitted.push(msg as NormalizedMessage); },
+    });
+
+    // Simulate Desktop appending an assistant reply and transitioning to IDLE.
+    setTimeout(async () => {
+      await writeFile(files.transcriptFile, [
+        JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content: '<USER_REQUEST>\nWatch me\n</USER_REQUEST>' }),
+        JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', model: 'gemini-4-neon-xhigh', input_tokens: 100, output_tokens: 40, content: 'Live reply from Desktop' }),
+      ].join('\n') + '\n');
+      serverState.conversations.get(desktopId)!.state.runState = 'RUN_STATE_IDLE';
+    }, 60);
+
+    await runPromise;
+
+    assert.ok(emitted.some((m) => m.kind === 'status' && m.text === 'Antigravity Desktop is running this turn'));
+    assert.ok(emitted.some((m) => m.kind === 'text' && m.role === 'assistant' && m.content === 'Live reply from Desktop'));
+    assert.ok(emitted.some((m) => m.kind === 'complete' && m.exitCode === 0));
+  });
+});
+
+test('target=desktop creates a new conversation via ConversationService/CreateConversation and observes it', async () => {
+  await withDesktopEnv(async ({ workspace, desktopHome, projectsDir, serverState }) => {
+    const appSessionId = 'app-create-desktop';
+    sessionsDb.createAppSession(appSessionId, 'antigravity', workspace, 'New Desktop Chat');
+
+    const runtime = createAntigravityRuntime({
+      desktopClient: new AntigravityDesktopClient({ desktopHome }),
+      desktopHome,
+      desktopProjectsDir: projectsDir,
+      desktopPollMs: 25,
+    });
+    const events: NormalizedMessage[] = [];
+    let assignedNativeId: string | null = null;
+    const context: ProviderRuntimeContext = {
+      resolveProviderSessionId: () => assignedNativeId,
+      resolveResumeModel: async () => 'gemini-4-neon',
+      getProviderModels: async () => ({ DEFAULT: 'gemini-4-neon', OPTIONS: [] }),
+      isProviderInstalled: async () => true,
+      normalizeMessage: () => [],
+    };
+
+    const createdId = '99999999-9999-4999-8999-999999999999';
+    setTimeout(async () => {
+      const conv = serverState.conversations.get(createdId);
+      if (!conv) return;
+      await writeDesktopConversationFiles(desktopHome, createdId, [
+        { step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content: '<USER_REQUEST>\nStart on Desktop\n</USER_REQUEST>' },
+        { step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', model: 'gemini-4-neon-xhigh', content: 'Started in Desktop!' },
+      ]);
+      conv.state.runState = 'RUN_STATE_IDLE';
+    }, 60);
+
+    await runtime.run('Start on Desktop', {
+      sessionId: appSessionId,
+      cwd: workspace,
+      model: 'gemini-4-neon',
+      effort: 'extra_high',
+      target: 'desktop',
+    }, {
+      send: (msg) => { events.push(msg as NormalizedMessage); },
+      setSessionId: (id) => {
+        assignedNativeId = id;
+        sessionsDb.assignProviderSessionId(appSessionId, id);
+      },
+    }, context);
+
+    assert.equal(assignedNativeId, createdId);
+    const createCall = serverState.calls.find((call) => call.method === 'CreateConversation');
+    assert.ok(createCall);
+    assert.equal(createCall.body.projectId, 'proj-1');
+    assert.equal(createCall.body.model, 'gemini-4-neon-xhigh');
+    assert.ok(events.some((e) => e.kind === 'session_created' && e.newSessionId === createdId));
+    assert.ok(events.some((e) => e.kind === 'text' && e.role === 'assistant' && e.content === 'Started in Desktop!'));
+    assert.ok(events.some((e) => e.kind === 'complete' && e.exitCode === 0));
+  });
+});
+
+test('target=desktop returns 503 when Antigravity Desktop server is not running', async () => {
+  await withDesktopEnv(async ({ workspace, desktopHome, projectsDir }) => {
+    const emptyDesktopHome = path.join(desktopHome, 'nonexistent');
+    const runtime = createAntigravityRuntime({
+      desktopClient: new AntigravityDesktopClient({ desktopHome: emptyDesktopHome }),
+      desktopHome: emptyDesktopHome,
+      desktopProjectsDir: projectsDir,
+    });
+    const context: ProviderRuntimeContext = {
+      resolveProviderSessionId: () => null,
+      resolveResumeModel: async () => 'gemini-4-neon',
+      getProviderModels: async () => ({ DEFAULT: 'gemini-4-neon', OPTIONS: [] }),
+      isProviderInstalled: async () => true,
+      normalizeMessage: () => [],
+    };
+    await assert.rejects(
+      () => runtime.run('Hello', { sessionId: 'app-offline', cwd: workspace, target: 'desktop' }, { send: () => {} }, context),
+      (error: unknown) => error instanceof AppError && error.code === 'ANTIGRAVITY_DESKTOP_UNAVAILABLE' && error.statusCode === 503,
+    );
+  });
+});

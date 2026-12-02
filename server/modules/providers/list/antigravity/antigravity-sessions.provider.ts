@@ -1,11 +1,30 @@
+import type { Dirent } from 'node:fs';
 import { appendFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { sessionsDb } from '@/modules/database/index.js';
-import { antigravityHome } from '@/modules/providers/list/antigravity/antigravity-settings.service.js';
+import { memoryArchiveDb, sessionsDb } from '@/modules/database/index.js';
+import {
+  antigravityDesktopClient,
+  type AntigravityDesktopClient,
+} from '@/modules/providers/list/antigravity/antigravity-desktop.client.js';
+import {
+  desktopTranscriptPath,
+  extractConversationIdFromDesktopTranscript,
+  hasDesktopConversation,
+  isDesktopTranscriptPath,
+  listDesktopConversations,
+  readDesktopConversationSummary,
+  readDesktopTranscriptMessages,
+  type DesktopConversationSummary,
+} from '@/modules/providers/list/antigravity/antigravity-desktop-store.service.js';
+import {
+  antigravityDesktopHome,
+  antigravityDesktopProjectsDir,
+  antigravityHome,
+} from '@/modules/providers/list/antigravity/antigravity-settings.service.js';
 import { readAntigravityTokenUsage } from '@/modules/providers/list/antigravity/antigravity-usage.service.js';
 import { applyDiscoveredSessionParent } from '@/modules/providers/services/session-lineage.service.js';
-import { readObjectRecord, sliceTailPage } from '@/shared/index.js';
+import { normalizeSessionName, readObjectRecord, sliceTailPage } from '@/shared/index.js';
 import type {
   FetchHistoryOptions, FetchHistoryResult, IProviderSessions, IProviderSessionSynchronizer,
   NormalizedMessage,
@@ -82,17 +101,136 @@ export const antigravitySessionStore = {
   },
 };
 
+/**
+ * Synchronizes one Antigravity Desktop conversation summary into Codey's
+ * `sessions` table, preserving explicit Codey user renames and carrying
+ * Desktop's archive/unarchive transitions into Codey.
+ */
+function upsertDesktopConversation(
+  summary: DesktopConversationSummary,
+): { sessionId: string; changed: boolean; archivedChanged?: boolean } | null {
+  if (sessionsDb.isProviderSessionSuperseded(summary.id, 'antigravity')) {
+    return null;
+  }
+  const existing = sessionsDb.getSessionByProviderSessionId(summary.id)
+    ?? sessionsDb.getSessionById(summary.id);
+  if (existing?.is_ephemeral) {
+    return null;
+  }
+
+  // Never clobber a Codey-owned SDK session if one shares the same ID.
+  if (existing?.jsonl_path && !isDesktopTranscriptPath(existing.jsonl_path)) {
+    return null;
+  }
+
+  const desiredName = existing?.custom_name_source === 'user'
+    ? (existing.custom_name ?? normalizeSessionName(summary.title, 'Antigravity Session'))
+    : normalizeSessionName(summary.title, existing?.custom_name || 'Antigravity Session');
+
+  // Record native archive state in memoryArchiveDb when enabled, matching Claude Desktop sync.
+  if (process.env.CODEY_PORTAL_CLIENT_MODULE && memoryArchiveDb.started()) {
+    memoryArchiveDb.observeNative(
+      'antigravity', summary.id, summary.archived, !existing, undefined, summary.updatedAt, false,
+    );
+  }
+
+  // If the session is already indexed with identical metadata, only reconcile archive drift.
+  if (existing
+    && existing.updated_at === summary.updatedAt
+    && existing.custom_name === desiredName
+    && existing.jsonl_path === summary.transcriptPath
+    && existing.project_path === summary.projectPath) {
+    const existingArchived = Boolean(existing.isArchived);
+    if (existingArchived !== summary.archived) {
+      sessionsDb.updateSessionIsArchived(existing.session_id, summary.archived);
+      return { sessionId: existing.session_id, changed: !summary.archived, archivedChanged: summary.archived };
+    }
+    return { sessionId: existing.session_id, changed: false };
+  }
+
+  const appSessionId = sessionsDb.createSession(
+    summary.id,
+    'antigravity',
+    summary.projectPath,
+    desiredName,
+    summary.createdAt,
+    summary.updatedAt,
+    summary.transcriptPath,
+  );
+
+  // `createSession` inserts active (isArchived=0) or reactivates on newer updated_at;
+  // synchronize Desktop's authoritative archived flag immediately afterwards.
+  const afterRow = sessionsDb.getSessionById(appSessionId);
+  const currentArchived = Boolean(afterRow?.isArchived);
+  let archivedChanged: boolean | undefined;
+  if (currentArchived !== summary.archived) {
+    sessionsDb.updateSessionIsArchived(appSessionId, summary.archived);
+    archivedChanged = summary.archived;
+  }
+
+  return { sessionId: appSessionId, changed: true, archivedChanged };
+}
+
+let desktopSyncInFlight: Promise<{ known: Set<string>; changed: string[]; archived: string[] }> | null = null;
+
+/**
+ * Polls Antigravity Desktop conversations (both `conversation_summaries.db` and
+ * the running `ConversationService`) and reconciles metadata, titles, and
+ * archive status into Codey's database.
+ */
+export async function synchronizeAntigravityDesktopSessions(options: {
+  desktopHome?: string;
+  projectsDir?: string;
+  client?: AntigravityDesktopClient;
+} = {}): Promise<{ known: Set<string>; changed: string[]; archived: string[] }> {
+  const isDefault = !options.desktopHome && !options.projectsDir && !options.client;
+  if (isDefault && desktopSyncInFlight) return desktopSyncInFlight;
+
+  const run = async () => {
+    const known = new Set<string>();
+    const changed: string[] = [];
+    const archived: string[] = [];
+    const summaries = await listDesktopConversations(options);
+    for (const summary of summaries) {
+      known.add(summary.id);
+      const result = upsertDesktopConversation(summary);
+      if (!result) continue;
+      if (result.archivedChanged === true) {
+        archived.push(result.sessionId);
+      } else if (result.changed || result.archivedChanged === false) {
+        changed.push(result.sessionId);
+      }
+    }
+    return { known, changed, archived };
+  };
+
+  if (!isDefault) return run();
+  desktopSyncInFlight = run().finally(() => { desktopSyncInFlight = null; });
+  return desktopSyncInFlight;
+}
+
 /** Registry history facet; IDs remain stable across live updates and page reloads. */
 export class AntigravitySessionsProvider implements IProviderSessions {
+  constructor(private readonly desktopClient: AntigravityDesktopClient = antigravityDesktopClient) {}
+
   async deletePersistedSession(providerSessionId: string): Promise<boolean> {
     const root = directory(providerSessionId);
-    try { await stat(root); }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    const hasSdkDir = await stat(root).then(() => true, (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return false;
       throw error;
+    });
+    if (hasSdkDir) {
+      await rm(root, { recursive: true, force: true });
+      return true;
     }
-    await rm(root, { recursive: true, force: true });
-    return true;
+
+    // For a Desktop-owned conversation, delegate permanent deletion to the
+    // documented ConversationService/DeleteConversation RPC rather than
+    // removing SQLite files out from under language_server.
+    if (await hasDesktopConversation(providerSessionId)) {
+      return this.desktopClient.deleteConversation(providerSessionId);
+    }
+    return false;
   }
 
   normalizeMessage(raw: unknown, sessionId: string | null): NormalizedMessage[] {
@@ -104,6 +242,23 @@ export class AntigravitySessionsProvider implements IProviderSessions {
   async fetchHistory(sessionId: string, options: FetchHistoryOptions = {}): Promise<FetchHistoryResult> {
     const row = sessionsDb.getSessionById(sessionId);
     const nativeId = row?.provider_session_id ?? options.providerSessionId ?? sessionId;
+    const isDesktop = isDesktopTranscriptPath(row?.jsonl_path)
+      || (!(await antigravitySessionStore.read(nativeId)) && await hasDesktopConversation(nativeId));
+
+    if (isDesktop) {
+      const transcript = row?.jsonl_path && isDesktopTranscriptPath(row.jsonl_path)
+        ? row.jsonl_path
+        : desktopTranscriptPath(nativeId);
+      const parsed = await readDesktopTranscriptMessages(transcript, sessionId);
+      const tokenUsage = await readAntigravityTokenUsage(nativeId, transcript, {
+        model: row?.model ?? parsed.latestModel,
+      }).catch(() => undefined);
+      const limit = options.limit === undefined ? 50 : options.limit;
+      const offset = options.offset ?? 0;
+      const { page, hasMore } = sliceTailPage(parsed.messages, limit, offset);
+      return { messages: page, total: parsed.messages.length, hasMore, offset, limit, tokenUsage };
+    }
+
     const journal = await antigravitySessionStore.messages(nativeId);
     const metadata = await antigravitySessionStore.read(nativeId);
     const tokenUsage = await readAntigravityTokenUsage(nativeId, antigravitySessionStore.transcript(nativeId),
@@ -118,16 +273,29 @@ export class AntigravitySessionsProvider implements IProviderSessions {
   }
 }
 
-/** Registry/watcher index Codey-owned SDK journals without touching native Google sessions. */
+/**
+ * Registry/watcher index both Codey-owned SDK journals and Antigravity Desktop
+ * conversations (read-only on Desktop's `~/.gemini/antigravity` storage).
+ */
 export class AntigravitySessionSynchronizer implements IProviderSessionSynchronizer {
+  constructor(
+    private readonly desktopOptions: {
+      desktopHome?: string;
+      projectsDir?: string;
+      client?: AntigravityDesktopClient;
+    } = {},
+  ) {}
+
   async synchronize(since?: Date): Promise<number> {
-    let entries;
+    let count = 0;
+
+    // 1. Codey-owned SDK sessions under `~/.local/share/codey-antigravity/sessions`.
+    let entries: Dirent[];
     try { entries = await readdir(path.join(antigravityHome(), 'sessions'), { withFileTypes: true }); }
     catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0;
-      throw error;
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      entries = [];
     }
-    let count = 0;
     for (const entry of entries) {
       if (!entry.isDirectory() || !SESSION_ID.test(entry.name)) continue;
       const file = antigravitySessionStore.transcript(entry.name);
@@ -138,10 +306,34 @@ export class AntigravitySessionSynchronizer implements IProviderSessionSynchroni
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       }
     }
+
+    // 2. Antigravity Desktop conversations under `~/.gemini/antigravity`.
+    try {
+      const desktop = await synchronizeAntigravityDesktopSessions(this.desktopOptions);
+      count += desktop.changed.length;
+    } catch (error) {
+      console.warn('[Antigravity] Desktop session synchronization failed:', error instanceof Error ? error.message : String(error));
+    }
+
     return count;
   }
 
   async synchronizeFile(file: string): Promise<string | null> {
+    // Desktop `transcript_full.jsonl` update
+    const desktopHome = this.desktopOptions.desktopHome ?? antigravityDesktopHome();
+    const desktopId = extractConversationIdFromDesktopTranscript(file, desktopHome);
+    if (desktopId) {
+      const summary = await readDesktopConversationSummary(desktopId, {
+        desktopHome,
+        projectsDir: this.desktopOptions.projectsDir ?? antigravityDesktopProjectsDir(),
+        client: this.desktopOptions.client ?? antigravityDesktopClient,
+      });
+      if (!summary) return null;
+      const result = upsertDesktopConversation(summary);
+      return result?.sessionId ?? null;
+    }
+
+    // Codey-owned SDK `messages.jsonl` update
     if (path.basename(file) !== 'messages.jsonl') return null;
     const id = path.basename(path.dirname(file));
     if (!SESSION_ID.test(id) || path.resolve(file) !== antigravitySessionStore.transcript(id)) return null;

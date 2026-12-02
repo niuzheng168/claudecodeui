@@ -7,6 +7,11 @@ import { broadcastSessionUpserted, broadcastSessionsArchived, chatRunRegistry } 
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
 import { readCodexHistoryMode } from '@/modules/providers/list/codex/codex-thread-storage.repository.js';
+import { antigravityDesktopClient } from '@/modules/providers/list/antigravity/antigravity-desktop.client.js';
+import {
+  isDesktopTranscriptPath,
+  listBusyAntigravityDesktopSessions,
+} from '@/modules/providers/list/antigravity/antigravity-desktop-store.service.js';
 import { listBusyClaudeCliSessions } from '@/modules/providers/services/claude-cli-liveness.service.js';
 import { codexThreadStatus } from '@/modules/providers/list/codex/codex-thread-status.service.js';
 import { sessionHistoryCache } from '@/modules/providers/services/session-history-cache.service.js';
@@ -301,6 +306,23 @@ export const sessionsService = {
         canInterrupt: false,
         statusText: thread.waitingKind ? 'Waiting for input in the Codex app' : 'Running in the Codex app',
         ...(thread.waitingKind ? { waitingForUser: true as const, waitingKind: thread.waitingKind } : {}),
+      });
+      runningById.set(session.session_id, entries[entries.length - 1]);
+    }
+
+    // Likewise an Antigravity Desktop conversation running in the local language server.
+    for (const desktop of await listBusyAntigravityDesktopSessions()) {
+      const session = sessionsDb.getSessionByProviderSessionId(desktop.providerSessionId);
+      if (!session || session.provider !== 'antigravity' || runningById.has(session.session_id)) {
+        continue;
+      }
+      entries.push({
+        sessionId: session.session_id,
+        provider: 'antigravity',
+        startedAt: desktop.startedAt,
+        lastSeq: chatRunRegistry.getRun(session.session_id)?.lastSeq ?? 0,
+        canInterrupt: false,
+        statusText: 'Running in Antigravity Desktop',
       });
       runningById.set(session.session_id, entries[entries.length - 1]);
     }
@@ -1135,6 +1157,15 @@ export const sessionsService = {
         }
       })();
       broadcastSessionsArchived(archivedSessionIds);
+      // Mirror archive transitions back to Antigravity Desktop for Desktop-owned sessions.
+      for (const targetId of archivedSessionIds) {
+        const target = sessionsDb.getSessionById(targetId);
+        if (target?.provider === 'antigravity'
+          && target.provider_session_id
+          && isDesktopTranscriptPath(target.jsonl_path)) {
+          await antigravityDesktopClient.updateConversation(target.provider_session_id, { archived: true }).catch(() => undefined);
+        }
+      }
       return {
         sessionId: session.session_id,
         action: 'archived',
@@ -1160,6 +1191,10 @@ export const sessionsService = {
       });
     }
 
+    const isAntigravityDesktopSession = session.provider === 'antigravity'
+      && Boolean(session.provider_session_id)
+      && isDesktopTranscriptPath(session.jsonl_path);
+
     let removedFromDisk = false;
     if (options.deletedFromDisk) {
       const adapter = providerRegistry.listProviders().find(provider => provider.id === session.provider)?.sessions;
@@ -1171,21 +1206,25 @@ export const sessionsService = {
         }
         removedFromDisk = await adapter.deletePersistedSession(session.provider_session_id);
       }
-      // Every file the conversation has lived in, not just the one the row
-      // points at now: editing a message on a provider that rewinds by
-      // branching moves the session onto a copy and leaves the earlier
-      // transcript behind. Deleting only the current one would leave the
-      // replaced turns on disk, and unreachable through the app.
-      const transcripts = [
-        ...(session.jsonl_path ? [session.jsonl_path] : []),
-        ...sessionsDb.getSupersededTranscriptPaths(sessionId),
-      ];
-      for (const transcript of transcripts) {
-        removedFromDisk = (await removeFileIfExists(transcript)) || removedFromDisk;
+      // Never unlink a live Antigravity Desktop transcript_full.jsonl directly;
+      // permanent deletion for Desktop sessions is performed via DeleteConversation above.
+      if (!isAntigravityDesktopSession) {
+        // Every file the conversation has lived in, not just the one the row
+        // points at now: editing a message on a provider that rewinds by
+        // branching moves the session onto a copy and leaves the earlier
+        // transcript behind. Deleting only the current one would leave the
+        // replaced turns on disk, and unreachable through the app.
+        const transcripts = [
+          ...(session.jsonl_path ? [session.jsonl_path] : []),
+          ...sessionsDb.getSupersededTranscriptPaths(sessionId),
+        ];
+        for (const transcript of transcripts) {
+          removedFromDisk = (await removeFileIfExists(transcript)) || removedFromDisk;
+        }
       }
     }
 
-    if (session.provider !== 'codex' || options.deletedFromDisk) {
+    if ((session.provider !== 'codex' && !isAntigravityDesktopSession) || options.deletedFromDisk) {
       sessionsDb.clearSupersededProviderSessions(sessionId);
     }
     const deleted = sessionsDb.deleteSessionById(sessionId);
@@ -1195,13 +1234,13 @@ export const sessionsService = {
         statusCode: 404,
       });
     }
-    if (session.provider === 'codex' && session.provider_session_id) {
+    if ((session.provider === 'codex' || isAntigravityDesktopSession) && session.provider_session_id) {
       // Native discovery polls the authoritative index. Keep a local exclusion
       // after a user deletes this Codey row, or it would reappear on the next
-      // poll. This does not delete or modify the original Codex conversation.
+      // poll (or if Desktop wasn't running during permanent delete).
       sessionsDb.markProviderSessionSuperseded({
         providerSessionId: session.provider_session_id,
-        provider: 'codex', sessionId, jsonlPath: null,
+        provider: session.provider, sessionId, jsonlPath: null,
       });
     }
 
@@ -1225,6 +1264,11 @@ export const sessionsService = {
     }
 
     sessionsDb.updateSessionIsArchived(sessionId, false);
+    if (session.provider === 'antigravity'
+      && session.provider_session_id
+      && isDesktopTranscriptPath(session.jsonl_path)) {
+      void antigravityDesktopClient.updateConversation(session.provider_session_id, { archived: false }).catch(() => undefined);
+    }
     return { sessionId, isArchived: false };
   },
 
@@ -1241,6 +1285,11 @@ export const sessionsService = {
     }
 
     sessionsDb.updateSessionCustomName(sessionId, summary);
+    if (session.provider === 'antigravity'
+      && session.provider_session_id
+      && isDesktopTranscriptPath(session.jsonl_path)) {
+      void antigravityDesktopClient.updateConversation(session.provider_session_id, { title: summary }).catch(() => undefined);
+    }
     return { sessionId, summary };
   },
 };
