@@ -13,6 +13,7 @@ import { api } from '@/shared/api';
 import type {
   ChatMessage,
   MarkSessionProcessing,
+  PermissionMode,
   Project,
   ProjectSession,
   SessionEstablishedContext,
@@ -53,6 +54,27 @@ type ChatInterfaceProps = {
   newSessionTrigger?: number;
   onTaskClick?: (...args: unknown[]) => void;
   onShowAllTasks?: (() => void) | null;
+  /** 'main' for the primary workspace chat, 'side' for the ephemeral docked Side Chat drawer. */
+  variant?: 'main' | 'side';
+  /** Main chat ignores websocket frames belonging to an open side chat session. */
+  excludedSessionId?: string | null;
+  /** Side chat inherits this initial permission mode from the parent main session. */
+  initialPermissionMode?: PermissionMode;
+  /** Main chat notifies WorkspaceMain whenever its active permission mode or side-chat eligibility changes. */
+  onPermissionModeChange?: (mode: PermissionMode) => void;
+  onSupportsSideChatChange?: (supported: boolean) => void;
+  /** Main chat callback when the user selects text in the transcript to ask in Side Chat. */
+  onAskSelectionInSideChat?: (selectedText: string) => void;
+  /** Side chat quoted passage attached from a main-chat selection. */
+  quotedSnippet?: string | null;
+  onClearQuotedSnippet?: () => void;
+  /** Monotonic trigger to focus the composer (e.g. when a new selection quote is added to an open Side Chat). */
+  externalFocusRequest?: number;
+  /** Inherited pre-fork boundary for collapsing earlier history inside Side Chat. */
+  inheritedCutoff?: {
+    lastInheritedMessageId: string | null;
+    inheritedMessageCount: number;
+  } | null;
 };
 
 /**
@@ -76,7 +98,19 @@ function ChatInterface({
   externalMessageUpdate,
   newSessionTrigger,
   onShowAllTasks,
+  variant = 'main',
+  excludedSessionId = null,
+  initialPermissionMode,
+  onPermissionModeChange,
+  onSupportsSideChatChange,
+  onAskSelectionInSideChat,
+  quotedSnippet = null,
+  onClearQuotedSnippet,
+  externalFocusRequest = 0,
+  inheritedCutoff = null,
 }: ChatInterfaceProps) {
+  const isSideVariant = variant === 'side';
+  const rootContainerRef = useRef<HTMLDivElement | null>(null);
   const { tasksEnabled, isTaskMasterInstalled } = useTasksSettings();
   const { subscribe, isConnected } = useWebSocket();
   const { t } = useTranslation('chat');
@@ -89,7 +123,10 @@ function ChatInterface({
   } = useSessionProtectionActions();
 
   const { user } = useAuth();
-  const sessionStore = useSessionStore(user ? JSON.stringify([user.id ?? null, user.username]) : null);
+  const sessionStore = useSessionStore(
+    user ? JSON.stringify([user.id ?? null, user.username]) : null,
+    { disableCache: isSideVariant },
+  );
   const streamTimerRef = useRef<number | null>(null);
   const accumulatedStreamRef = useRef('');
   // When each session's `chat.subscribe` was last sent; idle acks older than
@@ -142,7 +179,21 @@ function ChatInterface({
   } = useChatProviderState({
     selectedSession,
     selectedProject,
+    ephemeral: isSideVariant,
+    initialPermissionMode,
   });
+
+  useEffect(() => {
+    if (!isSideVariant) {
+      onPermissionModeChange?.(permissionMode);
+    }
+  }, [isSideVariant, onPermissionModeChange, permissionMode]);
+
+  useEffect(() => {
+    if (!isSideVariant) {
+      onSupportsSideChatChange?.(supportsSessionForking);
+    }
+  }, [isSideVariant, onSupportsSideChatChange, supportsSessionForking]);
 
   const {
     chatMessages,
@@ -192,6 +243,7 @@ function ChatInterface({
     lastSeqRef,
     watchedRunSessionsRef,
     sessionStore,
+    provider,
   });
 
   // Brand-new conversation: the composer allocated a stable session id via
@@ -208,19 +260,21 @@ function ChatInterface({
 
   const handleSessionEstablished = useCallback<NonNullable<ChatInterfaceProps['onSessionEstablished']>>((sessionId, context) => {
     setCurrentSessionId(sessionId);
-    onSessionEstablished?.(sessionId, context);
-    onNavigateToSession?.(sessionId);
-  }, [setCurrentSessionId, onSessionEstablished, onNavigateToSession]);
+    if (!isSideVariant) {
+      onSessionEstablished?.(sessionId, context);
+      onNavigateToSession?.(sessionId);
+    }
+  }, [isSideVariant, setCurrentSessionId, onSessionEstablished, onNavigateToSession]);
 
   const steering = useChatSteering(selectedSession?.id || currentSessionId || null);
   // Whether the new session page starts the session in a new worktree; the first send makes it.
-  const newSessionWorktree = useNewSessionWorktree(selectedProject, !selectedSession && !currentSessionId);
+  const newSessionWorktree = useNewSessionWorktree(selectedProject, !isSideVariant && !selectedSession && !currentSessionId);
   // Selection is authoritative: local provider/session state can lag a render
   // when opening a new draft or switching to another provider's conversation.
-  const goalSessionId = selectedProject && selectedSession
+  const goalSessionId = !isSideVariant && selectedProject && selectedSession
     && (selectedSession.__provider ?? selectedSession.provider ?? provider) === 'codex'
     ? selectedSession.id : null;
-  const sessionGoal = useSessionGoal(goalSessionId, isActive);
+  const sessionGoal = useSessionGoal(goalSessionId, isActive && !isSideVariant);
 
   const {
     input,
@@ -321,7 +375,10 @@ function ChatInterface({
     setIsUserScrolledUp,
     setPendingPermissionRequests,
     resolvePermissionModeForProvider,
-    supportsSideQuestions,
+    supportsSideQuestions: isSideVariant ? false : supportsSideQuestions,
+    disableDraftPersistence: isSideVariant,
+    quotedSnippet: isSideVariant ? quotedSnippet : null,
+    onClearQuotedSnippet: isSideVariant ? onClearQuotedSnippet : undefined,
   });
 
   useChatRealtimeHandlers({
@@ -346,6 +403,8 @@ function ChatInterface({
     sessionStore,
     onSessionOpenElsewhere: askToTakeOverSession,
     onSteerOutcome: handleSteerOutcome,
+    scopedToViewedSession: isSideVariant,
+    excludedSessionId: isSideVariant ? null : excludedSessionId,
   });
 
   // Lets other modules (the quick settings Commands tab) hand text to the
@@ -367,7 +426,7 @@ function ChatInterface({
     });
   }, [setInput, textareaRef]);
 
-  usePaletteOpsRegister({ insertComposerText });
+  usePaletteOpsRegister(isSideVariant ? {} : { insertComposerText });
 
   useEffect(() => {
     if (!canAbortSession) {
@@ -376,6 +435,13 @@ function ChatInterface({
 
     const handleGlobalEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.repeat || event.defaultPrevented) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      const insideSideChat = Boolean(target?.closest('[data-side-chat-panel]'));
+      if (isSideVariant) {
+        if (!insideSideChat) return;
+      } else if (insideSideChat) {
         return;
       }
 
@@ -387,7 +453,7 @@ function ChatInterface({
     return () => {
       document.removeEventListener('keydown', handleGlobalEscape, { capture: true });
     };
-  }, [canAbortSession, handleAbortSession]);
+  }, [canAbortSession, handleAbortSession, isSideVariant]);
 
   useEffect(() => {
     return () => {
@@ -419,7 +485,7 @@ function ChatInterface({
   }, [onNavigateToSession, selectedSession?.id]);
 
   const { scheduledMessages, schedule: scheduleMessage, cancel: cancelScheduledMessage } =
-    useScheduledMessages(currentSessionId || selectedSession?.id || null, subscribe);
+    useScheduledMessages(isSideVariant ? null : (currentSessionId || selectedSession?.id || null), subscribe);
 
   /**
    * Hands the composer's current text to the server to send later, and clears
@@ -501,14 +567,16 @@ function ChatInterface({
   return (
     <PermissionContext.Provider value={permissionContextValue}>
       <TranscriptFollowupContext.Provider value={editingAnchorId ? null : insertFollowupPrompt}>
-      <div className="flex h-full min-h-0 flex-col">
-        <SessionGoalBanner
-          key={goalSessionId}
-          goal={sessionGoal.goal}
-          loading={sessionGoal.loading}
-          error={sessionGoal.error}
-          onRefresh={sessionGoal.refresh}
-        />
+      <div ref={rootContainerRef} className="flex h-full min-h-0 flex-col">
+        {!isSideVariant && (
+          <SessionGoalBanner
+            key={goalSessionId}
+            goal={sessionGoal.goal}
+            loading={sessionGoal.loading}
+            error={sessionGoal.error}
+            onRefresh={sessionGoal.refresh}
+          />
+        )}
         <TranscriptSessionContext.Provider value={transcriptSessionValue}>
           <ChatMessagesPane
             scrollContainerRef={scrollContainerRef}
@@ -566,8 +634,13 @@ function ChatInterface({
             // offered when the session is idle — a half-truncated transcript with
             // a live stream writing into it is not recoverable.
             onEditMessage={supportsMessageEditing && !isProcessing ? beginEditMessage : undefined}
-            onForkFromMessage={supportsSessionForking ? handleForkFromMessage : undefined}
-            onLoadFullTranscript={loadFullTranscript}
+            onForkFromMessage={!isSideVariant && supportsSessionForking ? handleForkFromMessage : undefined}
+            onLoadFullTranscript={isSideVariant ? undefined : loadFullTranscript}
+            variant={variant}
+            inheritedCutoff={isSideVariant ? inheritedCutoff : null}
+            onAskSelectionInSideChat={
+              !isSideVariant && supportsSessionForking ? onAskSelectionInSideChat : undefined
+            }
           />
         </TranscriptSessionContext.Provider>
 
@@ -661,19 +734,19 @@ function ChatInterface({
           inputHighlightRef={inputHighlightRef}
           renderInputWithMentions={renderInputWithMentions}
           textareaRef={textareaRef}
-          focusRequest={composerFocusRequest}
+          focusRequest={composerFocusRequest + externalFocusRequest}
           input={input}
-          onVoiceTranscript={handleVoiceTranscript}
-          onReplaceVoiceDraft={replaceVoiceDraft}
+          onVoiceTranscript={isSideVariant ? undefined : handleVoiceTranscript}
+          onReplaceVoiceDraft={isSideVariant ? undefined : replaceVoiceDraft}
           onReplaceComposerDraft={replaceComposerDraft}
           completionHistory={chatMessages}
           completionContextKey={JSON.stringify([
             selectedProject.projectId, selectedProject.fullPath, provider,
-            currentSessionId || selectedSession?.id || 'new', isActive, editingAnchorId,
+            currentSessionId || selectedSession?.id || 'new', isActive, editingAnchorId, variant,
           ])}
           voiceHistory={chatMessages}
-          voiceContextKey={JSON.stringify([selectedProject.name, selectedProject.fullPath, currentSessionId || selectedSession?.id || 'new', isActive])}
-          voiceRecordingAllowed={isActive}
+          voiceContextKey={JSON.stringify([selectedProject.name, selectedProject.fullPath, currentSessionId || selectedSession?.id || 'new', isActive, variant])}
+          voiceRecordingAllowed={!isSideVariant && isActive}
           onInputChange={handleInputChange}
           onTextareaClick={handleTextareaClick}
           onTextareaKeyDown={handleKeyDown}
@@ -682,10 +755,20 @@ function ChatInterface({
           onTextareaInput={handleTextareaInput}
           isInputFocused={isInputFocused}
           onInputFocusChange={handleInputFocusChange}
-          placeholder={t('input.placeholder', { provider: selectedProviderLabel })}
+          placeholder={
+            isSideVariant
+              ? t('sideChat.inputPlaceholder', {
+                  provider: selectedProviderLabel,
+                  defaultValue: 'Ask a side question without affecting the main chat…',
+                })
+              : t('input.placeholder', { provider: selectedProviderLabel })
+          }
           isTextareaExpanded={isTextareaExpanded}
           sendByCtrlEnter={sendByCtrlEnter}
-          supportsSideQuestions={supportsSideQuestions}
+          supportsSideQuestions={isSideVariant ? false : supportsSideQuestions}
+          compact={isSideVariant}
+          quotedSnippet={isSideVariant ? quotedSnippet : null}
+          onClearQuotedSnippet={isSideVariant ? onClearQuotedSnippet : undefined}
         />
         </div>
       </div>

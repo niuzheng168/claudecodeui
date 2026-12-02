@@ -95,6 +95,7 @@ export async function deleteOrArchiveProject(projectId: string, force: boolean):
     return;
   }
 
+  await sessionsService.cleanupOrphanedEphemeralSessions(row.project_path);
   await deleteSessionJsonlFilesForProjectPath(row.project_path);
   sessionsDb.deleteSessionsByProjectPath(row.project_path);
   projectsDb.deleteProjectById(projectId);

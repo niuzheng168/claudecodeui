@@ -52,7 +52,7 @@ async function refreshIndexedNames(nameMap: Map<string, string>, nativeIds = new
   for (const [providerId, indexedName] of nameMap) {
     if (nativeIds.has(providerId) || !indexedName.trim()) continue;
     const existing = sessionsDb.getSessionByProviderSessionId(providerId);
-    if (!existing || existing.provider !== 'codex' || existing.isArchived
+    if (!existing || existing.provider !== 'codex' || existing.isArchived || existing.is_ephemeral
       || existing.custom_name_source === 'user') continue;
     const name = normalizeSessionName(
       await readCodexThreadName(providerId) || indexedName, 'Untitled Codex Session',
@@ -107,8 +107,8 @@ async function synchronizeDaemonIndex(): Promise<{ known: Set<string>; changed: 
         if (sessionsDb.isProviderSessionSuperseded(thread.id, 'codex')) continue;
         known.add(thread.id);
         const existing = sessionsDb.getSessionByProviderSessionId(thread.id);
-        // Polling is not an instruction to undo the user's local archive.
-        if (existing?.isArchived) continue;
+        // Polling is not an instruction to undo the user's local archive or expose an ephemeral side chat.
+        if (existing?.isArchived || existing?.is_ephemeral) continue;
         const nativeName = typeof thread.name === 'string' && thread.name.trim()
           ? thread.name : nameMap.get(thread.id);
         const name = existing?.custom_name_source === 'user'

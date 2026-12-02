@@ -10,7 +10,7 @@ import type {
   RefObject,
   TouchEvent,
 } from 'react';
-import { Loader2, ArrowUpIcon, ChevronDownIcon, ChevronUpIcon, PencilIcon } from 'lucide-react';
+import { Loader2, ArrowUpIcon, ChevronDownIcon, ChevronUpIcon, PencilIcon, Quote, XIcon } from 'lucide-react';
 
 import { useVoiceInput } from '@/modules/chat/hooks/useVoiceInput';
 import { useVoiceRewrite } from '@/modules/chat/hooks/useVoiceRewrite';
@@ -166,6 +166,11 @@ type ChatComposerProps = {
   placeholder: string;
   isTextareaExpanded: boolean;
   sendByCtrlEnter?: boolean;
+  /** Compact spacing for the Side Chat drawer. */
+  compact?: boolean;
+  /** Optional selected text quoted from the main chat; shown as a removable card above the input. */
+  quotedSnippet?: string | null;
+  onClearQuotedSnippet?: () => void;
 };
 
 /**
@@ -266,6 +271,9 @@ export default function ChatComposer({
   placeholder,
   isTextareaExpanded,
   sendByCtrlEnter,
+  compact = false,
+  quotedSnippet = null,
+  onClearQuotedSnippet,
 }: ChatComposerProps) {
   const { t } = useTranslation('chat');
   const { isMobile } = useDeviceSettings({ trackPWA: false });
@@ -444,10 +452,10 @@ export default function ChatComposer({
       : isLoading
         ? t('input.stop')
         : isRecording && rewriteConfigured ? t('voice.rewrite.stopPreview') : t('input.send');
-  const hasAnyInput = Boolean(input.trim() || attachedFiles.length > 0);
+  const hasAnyInput = Boolean(input.trim() || attachedFiles.length > 0 || quotedSnippet?.trim());
 
   return (
-    <div className="chat-composer-shell relative flex-shrink-0 px-2 pb-2 pt-0 sm:px-4 sm:pb-4 md:px-4 md:pb-6">
+    <div className={`chat-composer-shell relative flex-shrink-0 ${compact ? 'px-2.5 pb-2.5 pt-0' : 'px-2 pb-2 pt-0 sm:px-4 sm:pb-4 md:px-4 md:pb-6'}`}>
       {!hasPendingPermissions && (
         <div className="pointer-events-none absolute bottom-full left-1/2 z-10 w-[calc(100%-1rem)] max-w-[54.25rem] -translate-x-1/2 translate-y-px bg-transparent sm:w-[calc(100%-2rem)]">
           <ActivityIndicator activity={activity} onAbort={onAbortSession} isInputFocused={isInputFocused} />
@@ -626,20 +634,49 @@ export default function ChatComposer({
             </div>
           )}
 
-          {attachedFiles.length > 0 && (
+          {(quotedSnippet?.trim() || attachedFiles.length > 0) && (
             <PromptInputHeader>
-              <div className="rounded-xl bg-muted/40 p-2">
-                <div className="flex flex-wrap gap-2">
-                  {attachedFiles.map((file, index) => (
-                    <ComposerAttachment
-                      key={`${file.name}-${file.lastModified}-${index}`}
-                      file={file}
-                      onRemove={() => onRemoveAttachment(index)}
-                      error={fileErrors.get(file.name)}
-                    />
-                  ))}
+              {quotedSnippet?.trim() && (
+                <div
+                  data-slot="side-chat-quote"
+                  className="mb-1.5 flex items-start gap-2 rounded-xl border border-primary/25 bg-primary/5 px-2.5 py-2 text-xs text-foreground"
+                >
+                  <Quote className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
+                  <div className="min-w-0 flex-1">
+                    <div className="mb-0.5 text-[10px] font-medium uppercase tracking-wide text-primary/80">
+                      {t('sideChat.quotedLabel', { defaultValue: 'Quoted selection' })}
+                    </div>
+                    <p className="line-clamp-3 whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
+                      {quotedSnippet}
+                    </p>
+                  </div>
+                  {onClearQuotedSnippet && (
+                    <button
+                      type="button"
+                      onClick={onClearQuotedSnippet}
+                      aria-label={t('sideChat.clearQuote', { defaultValue: 'Remove quote' })}
+                      title={t('sideChat.clearQuote', { defaultValue: 'Remove quote' })}
+                      className="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    >
+                      <XIcon className="h-3.5 w-3.5" aria-hidden />
+                    </button>
+                  )}
                 </div>
-              </div>
+              )}
+              {attachedFiles.length > 0 && (
+                <div className="rounded-xl bg-muted/40 p-2">
+                  <div className="flex flex-wrap gap-2">
+                    {attachedFiles.map((file, index) => (
+                      <ComposerAttachment
+                        key={`${file.name}-${file.lastModified}-${index}`}
+                        file={file}
+                        onRemove={() => onRemoveAttachment(index)}
+                        error={fileErrors.get(file.name)}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
             </PromptInputHeader>
           )}
 
@@ -798,7 +835,7 @@ export default function ChatComposer({
                     ? false
                     : isTranscribing
                       ? true
-                      : !input.trim() && attachedFiles.length === 0
+                      : !input.trim() && attachedFiles.length === 0 && !quotedSnippet?.trim()
               }
               aria-label={submitAriaLabel}
               title={submitAriaLabel}

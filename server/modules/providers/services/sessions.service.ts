@@ -2,9 +2,10 @@ import { randomUUID } from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 
-import { getConnection, getDatabasePath, projectsDb, sessionsDb, memoryArchiveDb } from '@/modules/database/index.js';
+import { getConnection, getDatabasePath, projectsDb, sessionDraftsDb, sessionsDb, memoryArchiveDb } from '@/modules/database/index.js';
 import { broadcastSessionUpserted, broadcastSessionsArchived, chatRunRegistry } from '@/modules/websocket/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
+import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
 import { readCodexHistoryMode } from '@/modules/providers/list/codex/codex-thread-storage.repository.js';
 import { listBusyClaudeCliSessions } from '@/modules/providers/services/claude-cli-liveness.service.js';
 import { codexThreadStatus } from '@/modules/providers/list/codex/codex-thread-status.service.js';
@@ -62,6 +63,18 @@ type CreateAppSessionResult = {
   projectPath: string;
   sessionName: string;
   parentSessionId: string | null;
+};
+
+type CreateSideChatResult = CreateAppSessionResult & {
+  ephemeral: true;
+  inheritedMessageCount: number;
+  lastInheritedMessageId: string | null;
+};
+
+type DestroySideChatResult = {
+  sessionId: string;
+  destroyed: boolean;
+  deletedFromDisk: boolean;
 };
 
 type ArchivedSessionListItem = {
@@ -485,6 +498,226 @@ export const sessionsService = {
   },
 
   /**
+   * Opens a throwaway, multi-turn side chat forked from `sessionId`.
+   *
+   * Unlike a normal fork:
+   * - Marked `is_ephemeral = 1`, so it never appears in sidebars, recent lists,
+   *   archives, search, Workbench, project memory, or Portal activity reports.
+   * - Never broadcasts `session_upserted`.
+   * - Always forks the whole source conversation (no `upToAnchorId`), which
+   *   works uniformly across Claude, Codex, and Antigravity and preserves
+   *   prompt-cache prefix hits.
+   * - Captures the inherited message boundary so the UI can collapse pre-fork
+   *   messages cleanly and show only new side-chat turns by default.
+   */
+  async createSideChatSession(
+    sourceSessionId: string,
+    options: { title?: string } = {},
+  ): Promise<CreateSideChatResult> {
+    const source = sessionsDb.getSessionById(sourceSessionId);
+    if (!source) {
+      throw new AppError(`Session "${sourceSessionId}" was not found.`, {
+        code: 'SESSION_NOT_FOUND',
+        statusCode: 404,
+      });
+    }
+    if (source.is_ephemeral) {
+      throw new AppError('Cannot open a side chat from another side chat.', {
+        code: 'SIDE_CHAT_NESTING_UNSUPPORTED',
+        statusCode: 409,
+      });
+    }
+
+    const provider = source.provider as LLMProvider;
+    const fork = providerRegistry.resolveProvider(provider).fork;
+    if (!fork) {
+      throw new AppError(`Side chat is not supported for provider "${provider}".`, {
+        code: 'SIDE_CHAT_NOT_SUPPORTED',
+        statusCode: 409,
+      });
+    }
+
+    const nativeCodex = provider === 'codex' && source.provider_session_id
+      ? await readCodexHistoryMode(source.provider_session_id) : null;
+    if (!source.provider_session_id || (!source.jsonl_path && (!nativeCodex || nativeCodex === 'legacy'))) {
+      throw new AppError('Send at least one message before starting a side chat.', {
+        code: 'FORK_SOURCE_NOT_READY',
+        statusCode: 409,
+      });
+    }
+
+    const sessionName = options.title?.trim()
+      || `${source.custom_name?.trim() || 'Session'} (side chat)`;
+
+    const forked = await fork.forkSession({
+      providerSessionId: source.provider_session_id,
+      jsonlPath: source.jsonl_path ?? '',
+      projectPath: source.project_path ?? '',
+      title: sessionName,
+    });
+
+    const sideChatSessionId = randomUUID();
+    sessionsDb.createForkedSession({
+      sessionId: sideChatSessionId,
+      provider,
+      projectPath: source.project_path ?? '',
+      customName: sessionName,
+      customNameSource: 'auto',
+      providerSessionId: forked.providerSessionId,
+      jsonlPath: forked.jsonlPath,
+      forkedFromSessionId: sourceSessionId,
+      model: source.model,
+      effort: source.effort,
+      isEphemeral: true,
+    });
+
+    // Capture the inherited transcript tip so the side-chat UI can collapse
+    // pre-fork history immediately on first render.
+    let inheritedMessageCount = 0;
+    let lastInheritedMessageId: string | null = null;
+    try {
+      const history = await this.fetchHistory(sideChatSessionId, { limit: 10, offset: 0 });
+      inheritedMessageCount = history.total;
+      const lastMsg = history.messages[history.messages.length - 1];
+      lastInheritedMessageId = typeof lastMsg?.id === 'string' ? lastMsg.id : null;
+    } catch {
+      // Non-fatal: the frontend falls back to snapshotting the initial history boundary.
+    }
+
+    return {
+      sessionId: sideChatSessionId,
+      provider,
+      projectPath: source.project_path ?? '',
+      sessionName,
+      parentSessionId: sourceSessionId,
+      ephemeral: true,
+      inheritedMessageCount,
+      lastInheritedMessageId,
+    };
+  },
+
+  /**
+   * Destroys one throwaway side-chat session ("burn after reading"):
+   * aborts any active run or idle resident runtime process, deletes disk
+   * artifacts (or marks native Codex threads superseded + best-effort archive),
+   * cleans up drafts, and removes the database row.
+   *
+   * Refuses non-ephemeral sessions so this endpoint can never delete a regular
+   * conversation. Idempotent when the side chat was already destroyed.
+   */
+  async destroySideChatSession(sideChatSessionId: string): Promise<DestroySideChatResult> {
+    const session = sessionsDb.getSessionById(sideChatSessionId);
+    if (!session) {
+      return {
+        sessionId: sideChatSessionId,
+        destroyed: false,
+        deletedFromDisk: false,
+      };
+    }
+
+    if (!session.is_ephemeral) {
+      throw new AppError(`Session "${sideChatSessionId}" is not an ephemeral side chat.`, {
+        code: 'NOT_AN_EPHEMERAL_SESSION',
+        statusCode: 400,
+      });
+    }
+
+    const provider = session.provider as LLMProvider;
+    const runtime = providerRegistry.listProviders().find((entry) => entry.id === provider)?.runtime;
+    const activeRun = chatRunRegistry.getRun(sideChatSessionId);
+    const runtimeTargetId = activeRun?.providerSessionId ?? session.provider_session_id ?? sideChatSessionId;
+
+    // Abort any running turn and retire any resident idle process (e.g. Claude SDK).
+    try {
+      await runtime?.abort(runtimeTargetId);
+      if (runtimeTargetId !== sideChatSessionId) {
+        await runtime?.abort(sideChatSessionId);
+      }
+    } catch {
+      // Best-effort abort before cleanup.
+    }
+    if (chatRunRegistry.isProcessing(sideChatSessionId)) {
+      chatRunRegistry.completeRun(sideChatSessionId, { exitCode: 1, aborted: true });
+    }
+
+    let deletedFromDisk = false;
+    const isNativeCodex = await hasNativeCodexThread(session);
+
+    if (isNativeCodex) {
+      // Never unlink a native Codex rollout directly; mark superseded so
+      // synchronizers and memory-archive ignore it, and ask Codex to archive
+      // the throwaway thread on a best-effort basis.
+      if (session.provider_session_id) {
+        await codexAppServer.archiveThreadBestEffort(session.provider_session_id);
+      }
+    } else {
+      const adapter = providerRegistry.listProviders().find((entry) => entry.id === provider)?.sessions;
+      if (adapter?.deletePersistedSession && session.provider_session_id) {
+        try {
+          deletedFromDisk = (await adapter.deletePersistedSession(session.provider_session_id)) || deletedFromDisk;
+        } catch {
+          // Continue removing remaining transcripts and DB row.
+        }
+      }
+      const transcripts = [
+        ...(session.jsonl_path ? [session.jsonl_path] : []),
+        ...sessionsDb.getSupersededTranscriptPaths(sideChatSessionId),
+      ];
+      for (const transcript of transcripts) {
+        try {
+          deletedFromDisk = (await removeFileIfExists(transcript)) || deletedFromDisk;
+        } catch {
+          // Best-effort disk removal.
+        }
+      }
+    }
+
+    if (provider !== 'codex' || !isNativeCodex) {
+      sessionsDb.clearSupersededProviderSessions(sideChatSessionId);
+    }
+    sessionDraftsDb.deleteDraftsForScope(sideChatSessionId);
+    sessionsDb.deleteSessionById(sideChatSessionId);
+
+    if (provider === 'codex' && session.provider_session_id) {
+      sessionsDb.markProviderSessionSuperseded({
+        providerSessionId: session.provider_session_id,
+        provider: 'codex',
+        sessionId: sideChatSessionId,
+        jsonlPath: null,
+      });
+    }
+
+    return {
+      sessionId: sideChatSessionId,
+      destroyed: true,
+      deletedFromDisk,
+    };
+  },
+
+  /**
+   * Purges orphaned ephemeral side-chat sessions (e.g. left behind after a
+   * browser tab crash or server restart). Active runs are left untouched.
+   */
+  async cleanupOrphanedEphemeralSessions(projectPath?: string): Promise<number> {
+    const ephemerals = sessionsDb.getEphemeralSessions(projectPath);
+    let cleaned = 0;
+    for (const row of ephemerals) {
+      if (chatRunRegistry.isProcessing(row.session_id)) {
+        continue;
+      }
+      try {
+        const result = await this.destroySideChatSession(row.session_id);
+        if (result.destroyed) {
+          cleaned += 1;
+        }
+      } catch {
+        // Never block startup or project deletion on a single orphan cleanup failure.
+      }
+    }
+    return cleaned;
+  },
+
+  /**
    * Resolves the provider-native id only for an explicit user copy action.
    * Normal session payloads continue to expose only the stable app id.
    */
@@ -877,6 +1110,14 @@ export const sessionsService = {
     }
 
     if (!options.force) {
+      if (session.is_ephemeral) {
+        const destroyed = await this.destroySideChatSession(session.session_id);
+        return {
+          sessionId: session.session_id,
+          action: 'deleted',
+          deletedFromDisk: destroyed.deletedFromDisk,
+        };
+      }
       const descendants = sessionsDb.getDescendantSessionIds(session.session_id, { activeOnly: true });
       const runningDescendant = descendants.find((targetId) => chatRunRegistry.isProcessing(targetId));
       if (runningDescendant) {
@@ -900,6 +1141,15 @@ export const sessionsService = {
         deletedFromDisk: false,
         archivedSessionIds,
         ...(options.skipMemory ? { memorySkipped: true as const } : {}),
+      };
+    }
+
+    if (options.force && session.is_ephemeral) {
+      const destroyed = await this.destroySideChatSession(session.session_id);
+      return {
+        sessionId: session.session_id,
+        action: 'deleted',
+        deletedFromDisk: destroyed.deletedFromDisk,
       };
     }
 

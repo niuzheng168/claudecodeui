@@ -652,6 +652,34 @@ export const codexAppServer = {
   },
 
   /**
+   * Archives one native Codex thread on a best-effort basis so an ephemeral
+   * side-chat thread forked through the native daemon does not clutter the
+   * user's Codex Desktop sidebar after the side chat is closed.
+   */
+  async archiveThreadBestEffort(threadId: string): Promise<boolean> {
+    if (!threadId) {
+      return false;
+    }
+    let client: Awaited<ReturnType<typeof connectCodexNativeClient>> = null;
+    try {
+      client = await connectCodexNativeClient();
+      if (!client) {
+        return false;
+      }
+      await client.request('thread/archive', { threadId });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      try {
+        await client?.close();
+      } catch {
+        // Ignore cleanup close error.
+      }
+    }
+  },
+
+  /**
    * Copies a thread into a new one that ends at `lastTurnId`, or copies the
    * whole thread when it is omitted.
    *

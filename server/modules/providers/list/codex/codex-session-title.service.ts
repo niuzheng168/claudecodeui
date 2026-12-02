@@ -6,7 +6,7 @@ import type { ICodexRpcClient, NewSessionTitleRequest } from '@/shared/index.js'
 
 type TitleSession = Pick<NonNullable<ReturnType<typeof sessionsDb.getSessionById>>,
   'session_id' | 'provider' | 'provider_session_id' | 'project_path' | 'custom_name_source'
-  | 'forked_from_session_id' | 'isArchived' | 'model'>;
+  | 'forked_from_session_id' | 'isArchived' | 'is_ephemeral' | 'model'>;
 
 type TitleDependencies = {
   connect: () => Promise<ICodexRpcClient | null>;
@@ -53,7 +53,7 @@ export function createCodexSessionTitleService(overrides: Partial<TitleDependenc
     const row = dependencies.getSession(input.sessionId);
     return row?.provider === 'codex' && row.session_id !== input.providerSessionId
       && row.provider_session_id === input.providerSessionId && row.project_path
-      && !row.isArchived && !row.forked_from_session_id && row.custom_name_source === 'auto'
+      && !row.isArchived && !row.is_ephemeral && !row.forked_from_session_id && row.custom_name_source === 'auto'
       ? row : null;
   }
 

@@ -27,8 +27,12 @@ export async function synchronizeMemoryArchives(options: {
       do {
         const page=await client.request('thread/list',{limit:100,archived,useStateDbOnly:true,...(cursor?{cursor}:{})});
         for (const thread of Array.isArray(page.data)?page.data:[]) {
+          const existingRow = typeof thread?.id === 'string'
+            ? sessionsDb.getSessionByProviderSessionId(thread.id)
+            : null;
+          if (existingRow?.is_ephemeral) continue;
           if (typeof thread?.id==='string' && typeof thread.cwd==='string' && thread.cwd
-            && !sessionsDb.getSessionByProviderSessionId(thread.id) && !sessionsDb.isProviderSessionSuperseded(thread.id,'codex')) {
+            && !existingRow && !sessionsDb.isProviderSessionSuperseded(thread.id,'codex')) {
             // A conversation can be created and archived while this node is
             // offline. The ordinary active-thread discovery never sees it.
             getConnection().transaction(()=>{

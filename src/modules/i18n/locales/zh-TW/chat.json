@@ -489,5 +489,29 @@
     "customModelsOnlyHint": "在所有模型選擇器中隱藏 {{provider}} 的內建模型，並將您的第一個模型設為預設模型。在您新增模型之前，內建模型仍會顯示。",
     "builtInModelsHidden": "開啟「僅使用我的模型」時，這些模型不會出現在模型選擇器中。",
     "customModelsOnlyFailed": "無法變更此設定。"
+  },
+  "sideChat": {
+    "title": "側邊聊",
+    "headerButton": "側邊聊",
+    "openTooltip": "開啟側邊聊（獨立多輪旁路對話）",
+    "closeTooltip": "關閉並銷毀側邊聊",
+    "ephemeralBadge": "閱後即焚",
+    "ephemeralTooltip": "不污染主工作階段上下文 · 關閉即自動銷毀",
+    "ephemeralHint": "關閉後自動銷毀 · 不歸檔、不進歷史",
+    "emptyTitle": "在側邊自由追問",
+    "emptyDescription": "已繼承目前對話上下文，可在這裡進行多輪探索與追問，不會污染主工作階段。",
+    "inputPlaceholder": "在側邊提問，不會影響主工作階段上下文…",
+    "opening": "正在分岔目前上下文…",
+    "openingHint": "主工作階段內容不會被修改。",
+    "openFailed": "無法開啟側邊聊",
+    "retry": "重試",
+    "dismiss": "關閉",
+    "showInherited": "已繼承上下文 · 查看較早的 {{count}} 則訊息",
+    "hideInherited": "收起繼承的上下文",
+    "selectionButton": "側邊聊",
+    "selectionAction": "在側邊聊中提問",
+    "quotedLabel": "引用選取內容",
+    "clearQuote": "移除引用",
+    "dragToResize": "拖曳調整側邊聊寬度"
   }
 }

@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, type Dispatch, type SetStateAction, useState } from 'react';
+import React, { useCallback, useEffect, useRef, type Dispatch, type SetStateAction, useState } from 'react';
 
-import { ChatInterface } from '@/modules/chat';
+import { ChatInterface, SideChatPanel, useSideChat } from '@/modules/chat';
 import { ProjectFileTree } from '@/modules/file-tree';
 import { StandaloneShell } from '@/modules/standalone-shell';
 import { GitPanel } from '@/modules/git-panel';
@@ -8,7 +8,7 @@ import { PluginTabContent } from '@/modules/plugins';
 import { BrowserUsePanel, useBrowserUseEnabled } from '@/modules/browser-use';
 import { usePaletteOpsRegister } from '@/modules/command-palette';
 import { TaskMasterPanel, useTaskMasterProjectSync, useTasksSettings } from '@/modules/task-master';
-import type { AppTab, DirectoryRevealRequest, Project, ProjectSession, SessionEstablishedContext, SessionNavigationOptions, SettingsMainTab } from '@/shared/types';
+import type { AppTab, DirectoryRevealRequest, PermissionMode, Project, ProjectSession, SessionEstablishedContext, SessionNavigationOptions, SettingsMainTab } from '@/shared/types';
 import { useUiPreferences } from '@/shared/context/UiPreferencesContext';
 import { useSessionActivityState } from '@/shared/context/SessionProtectionContext';
 import { useFileOpenResolver } from '@/modules/project-workspace/hooks/useFileOpenResolver';
@@ -82,6 +82,44 @@ function WorkspaceMain({
   const shouldShowTasksTab = Boolean(tasksEnabled && isTaskMasterInstalled);
   const shouldShowBrowserTab = browserUseEnabled;
 
+  // Main chat's active permission mode and forking capability, tracked so Side Chat
+  // inherits the exact current permission mode and header trigger stays accurate.
+  const mainPermissionModeRef = useRef<PermissionMode>('default');
+  const [supportsSideChat, setSupportsSideChat] = useState(false);
+
+  const handleMainPermissionModeChange = useCallback((mode: PermissionMode) => {
+    mainPermissionModeRef.current = mode;
+  }, []);
+
+  const {
+    activeSideChat,
+    isSideChatVisible,
+    isOpening: isSideChatOpening,
+    openError: sideChatOpenError,
+    quotedSnippet: sideChatQuotedSnippet,
+    focusRequest: sideChatFocusRequest,
+    panelWidth: sideChatPanelWidth,
+    resizeHandleRef: sideChatResizeHandleRef,
+    openSideChat,
+    closeSideChat,
+    toggleSideChat,
+    clearQuotedSnippet: clearSideChatQuotedSnippet,
+    handleResizeStart: handleSideChatResizeStart,
+  } = useSideChat({
+    selectedSession,
+    mainPermissionModeRef,
+    isMobile,
+    sendMessage,
+  });
+
+  const handleAskSelectionInSideChat = useCallback((selectedText: string) => {
+    void openSideChat(selectedText);
+  }, [openSideChat]);
+
+  const handleRetryOpenSideChat = useCallback(() => {
+    void openSideChat(sideChatQuotedSnippet ?? undefined);
+  }, [openSideChat, sideChatQuotedSnippet]);
+
   const {
     editingFile,
     editorWidth,
@@ -97,6 +135,16 @@ function WorkspaceMain({
     selectedProject,
     isMobile,
   });
+
+  // Avoid docking EditorSidebar and SideChatPanel side-by-side simultaneously on desktop:
+  // opening a file in the editor closes the editor-competing side chat only when needed,
+  // and opening Side Chat closes an expanded editor so the drawer is always visible.
+  const handleToggleSideChat = useCallback(() => {
+    if (!isSideChatVisible && editorExpanded) {
+      handleToggleEditorExpand();
+    }
+    toggleSideChat();
+  }, [editorExpanded, handleToggleEditorExpand, isSideChatVisible, toggleSideChat]);
 
   // Resolves bare/partial file references (e.g. links inside chat messages) to
   // real project files before opening them in the in-app editor.
@@ -172,6 +220,9 @@ function WorkspaceMain({
         isMobile={isMobile}
         onMenuClick={onMenuClick}
         onRenameSession={onRenameSession}
+        canOpenSideChat={Boolean(selectedSession && supportsSideChat && activeTab === 'chat')}
+        isSideChatOpen={isSideChatVisible}
+        onToggleSideChat={handleToggleSideChat}
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -194,6 +245,10 @@ function WorkspaceMain({
                 externalMessageUpdate={externalMessageUpdate}
                 newSessionTrigger={newSessionTrigger}
                 onShowAllTasks={tasksEnabled ? showAllTasks : null}
+                excludedSessionId={activeSideChat?.session.id ?? null}
+                onPermissionModeChange={handleMainPermissionModeChange}
+                onSupportsSideChatChange={setSupportsSideChat}
+                onAskSelectionInSideChat={handleAskSelectionInSideChat}
               />
             </WorkspaceErrorBoundary>
           </div>
@@ -265,6 +320,32 @@ function WorkspaceMain({
           projectPath={selectedProject.path}
           fillSpace={activeTab === 'files'}
         />
+
+        {activeTab === 'chat' && !editorExpanded && (
+          <SideChatPanel
+            activeSideChat={activeSideChat}
+            isVisible={isSideChatVisible}
+            isOpening={isSideChatOpening}
+            openError={sideChatOpenError}
+            selectedProject={selectedProject}
+            ws={ws}
+            sendMessage={sendMessage}
+            isMobile={isMobile}
+            panelWidth={sideChatPanelWidth}
+            resizeHandleRef={sideChatResizeHandleRef}
+            onResizeStart={handleSideChatResizeStart}
+            onClose={closeSideChat}
+            onRetry={handleRetryOpenSideChat}
+            onFileOpen={handleFileOpen}
+            onShowSettings={onShowSettings}
+            showRawParameters={showRawParameters}
+            showThinking={showThinking}
+            sendByCtrlEnter={sendByCtrlEnter}
+            quotedSnippet={sideChatQuotedSnippet}
+            onClearQuotedSnippet={clearSideChatQuotedSnippet}
+            focusRequest={sideChatFocusRequest}
+          />
+        )}
       </div>
     </div>
   );

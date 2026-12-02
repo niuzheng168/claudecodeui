@@ -152,6 +152,9 @@ CREATE TABLE IF NOT EXISTS sessions (
     parent_session_id TEXT,
     -- 1 once explicitly detached so future native lineage scans never re-attach.
     parent_detached INTEGER NOT NULL DEFAULT 0,
+    -- 1 for throwaway side-chat sessions: hidden from sidebars, search, archives,
+    -- memory, and Portal reporting, and destroyed on close rather than archived.
+    is_ephemeral INTEGER NOT NULL DEFAULT 0,
     isArchived BOOLEAN DEFAULT 0,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,

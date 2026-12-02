@@ -59,6 +59,18 @@ type UseChatRealtimeHandlersArgs = {
    * for every live user message, steered or not — `delivered` with its id.
    */
   onSteerOutcome?: (sessionId: string, messageId: string, outcome: SteerOutcome) => void;
+  /**
+   * When true (side-chat panel), ignore every frame whose `sessionId` does not
+   * match this view's active session, and suppress global side effects
+   * (completion sounds, document title indicators, and side-question store updates).
+   */
+  scopedToViewedSession?: boolean;
+  /**
+   * Session id owned by a sibling ChatInterface (e.g. an open side chat) so
+   * the main chat handler ignores its websocket frames and never double-handles
+   * streams, completion sounds, or permission prompts.
+   */
+  excludedSessionId?: string | null;
 };
 
 /* ------------------------------------------------------------------ */
@@ -96,6 +108,8 @@ export function useChatRealtimeHandlers({
   sessionStore,
   onSessionOpenElsewhere,
   onSteerOutcome,
+  scopedToViewedSession = false,
+  excludedSessionId = null,
 }: UseChatRealtimeHandlersArgs) {
   // ChatInterface shares one set between this hook and its sibling; a caller
   // that passes none (a test mounting the hook alone) gets a private one.
@@ -107,6 +121,8 @@ export function useChatRealtimeHandlers({
   // the previous render's closed-over selection.
   const activeViewSessionIdRef = useRef<string | null>(selectedSession?.id || currentSessionId || null);
   activeViewSessionIdRef.current = selectedSession?.id || currentSessionId || null;
+  const excludedSessionIdRef = useRef<string | null>(excludedSessionId);
+  excludedSessionIdRef.current = excludedSessionId;
   const isActiveRef = useRef(isActive);
   isActiveRef.current = isActive;
 
@@ -136,7 +152,18 @@ export function useChatRealtimeHandlers({
       }
 
       const activeViewSessionId = activeViewSessionIdRef.current;
-      const sid = (typeof msg.sessionId === 'string' && msg.sessionId) || activeViewSessionId;
+      const explicitSid = typeof msg.sessionId === 'string' && msg.sessionId ? msg.sessionId : null;
+      const sid = explicitSid || activeViewSessionId;
+
+      if (msg.kind !== 'websocket_reconnected') {
+        if (scopedToViewedSession) {
+          if (!activeViewSessionId || explicitSid !== activeViewSessionId) {
+            return;
+          }
+        } else if (excludedSessionIdRef.current && explicitSid === excludedSessionIdRef.current) {
+          return;
+        }
+      }
 
       // Record replay progress for every sequenced live event.
       if (sid && typeof msg.seq === 'number') {
@@ -303,6 +330,9 @@ export function useChatRealtimeHandlers({
         }
 
         case 'side_question': {
+          if (scopedToViewedSession) {
+            return;
+          }
           // A side question never touches the session's transcript: it goes
           // to the side-question store, for whichever session it names, and
           // never falls through to the message-kind handling below.
@@ -330,34 +360,37 @@ export function useChatRealtimeHandlers({
       if (msg.kind === 'stream_delta') {
         const text = (msg.content as string) || '';
         if (!text) return;
-        accumulatedStreamRef.current += text;
-        if (!streamTimerRef.current) {
-          streamTimerRef.current = window.setTimeout(() => {
-            streamTimerRef.current = null;
-            if (sid) {
-              sessionStore.updateStreaming(sid, accumulatedStreamRef.current, provider);
-            }
-          }, 100);
-        }
-        // Also route to store for non-active sessions
-        if (sid && sid !== activeViewSessionId) {
+        if (sid && sid === activeViewSessionId) {
+          accumulatedStreamRef.current += text;
+          if (!streamTimerRef.current) {
+            streamTimerRef.current = window.setTimeout(() => {
+              streamTimerRef.current = null;
+              if (sid) {
+                sessionStore.updateStreaming(sid, accumulatedStreamRef.current, provider);
+              }
+            }, 100);
+          }
+        } else if (sid) {
+          // Route to store for non-active sessions without corrupting the viewed stream buffer.
           sessionStore.appendRealtime(sid, msg as unknown as NormalizedMessage);
         }
         return;
       }
 
       if (msg.kind === 'stream_end') {
-        if (streamTimerRef.current) {
-          clearTimeout(streamTimerRef.current);
-          streamTimerRef.current = null;
-        }
-        if (sid) {
+        if (sid && sid === activeViewSessionId) {
+          if (streamTimerRef.current) {
+            clearTimeout(streamTimerRef.current);
+            streamTimerRef.current = null;
+          }
           if (accumulatedStreamRef.current) {
             sessionStore.updateStreaming(sid, accumulatedStreamRef.current, provider);
           }
           sessionStore.finalizeStreaming(sid);
+          accumulatedStreamRef.current = '';
+        } else if (sid) {
+          sessionStore.finalizeStreaming(sid);
         }
-        accumulatedStreamRef.current = '';
         return;
       }
 
@@ -383,16 +416,18 @@ export function useChatRealtimeHandlers({
       // --- UI side effects for specific kinds ---
       switch (msg.kind) {
         case 'complete': {
-          // Flush any remaining streaming state
-          if (streamTimerRef.current) {
-            clearTimeout(streamTimerRef.current);
-            streamTimerRef.current = null;
+          // Flush any remaining streaming state belonging to the viewed session.
+          if (sid && sid === activeViewSessionId) {
+            if (streamTimerRef.current) {
+              clearTimeout(streamTimerRef.current);
+              streamTimerRef.current = null;
+            }
+            if (accumulatedStreamRef.current) {
+              sessionStore.updateStreaming(sid, accumulatedStreamRef.current, provider);
+              sessionStore.finalizeStreaming(sid);
+            }
+            accumulatedStreamRef.current = '';
           }
-          if (sid && accumulatedStreamRef.current) {
-            sessionStore.updateStreaming(sid, accumulatedStreamRef.current, provider);
-            sessionStore.finalizeStreaming(sid);
-          }
-          accumulatedStreamRef.current = '';
 
           // `complete` is the unified terminal event — every provider run ends
           // with exactly one, regardless of success, failure, or abort. The
@@ -425,7 +460,7 @@ export function useChatRealtimeHandlers({
           }
 
           // Celebrate only successful runs (failed runs end with success: false).
-          if (msg.success !== false) {
+          if (!scopedToViewedSession && msg.success !== false) {
             showCompletionTitleIndicator();
             void playChatCompletionSound();
           }
@@ -567,5 +602,6 @@ export function useChatRealtimeHandlers({
     sessionStore,
     onSessionOpenElsewhere,
     onSteerOutcome,
+    scopedToViewedSession,
   ]);
 }

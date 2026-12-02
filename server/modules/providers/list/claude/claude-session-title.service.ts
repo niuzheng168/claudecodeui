@@ -5,7 +5,7 @@ import type { NewSessionTitleRequest } from '@/shared/index.js';
 
 type TitleSession = Pick<NonNullable<ReturnType<typeof sessionsDb.getSessionById>>,
   'session_id' | 'provider' | 'provider_session_id' | 'custom_name' | 'custom_name_source'
-  | 'forked_from_session_id' | 'isArchived' | 'model'>;
+  | 'forked_from_session_id' | 'isArchived' | 'is_ephemeral' | 'model'>;
 
 type TitleDependencies = {
   generate: typeof generateClaudeSessionTitle;
@@ -41,7 +41,7 @@ export function createClaudeSessionTitleService(overrides: Partial<TitleDependen
     const row = dependencies.getSession(input.sessionId);
     return row?.provider === 'claude' && row.session_id !== input.providerSessionId
       && row.provider_session_id === input.providerSessionId && row.model
-      && !row.isArchived && !row.forked_from_session_id && row.custom_name_source === 'auto'
+      && !row.isArchived && !row.is_ephemeral && !row.forked_from_session_id && row.custom_name_source === 'auto'
       ? row : null;
   }
 

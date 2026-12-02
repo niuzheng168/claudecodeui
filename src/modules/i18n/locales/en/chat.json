@@ -455,6 +455,30 @@
     "unsupported": "This provider cannot answer side questions.",
     "noSession": "Side questions need an existing chat; this one has not started yet."
   },
+  "sideChat": {
+    "title": "Side Chat",
+    "headerButton": "Side Chat",
+    "openTooltip": "Open Side Chat (isolated multi-turn thread)",
+    "closeTooltip": "Close and delete side chat",
+    "ephemeralBadge": "Burn on close",
+    "ephemeralTooltip": "Isolated from main context · deleted automatically when closed",
+    "ephemeralHint": "Deleted automatically on close · never archived",
+    "emptyTitle": "Ask anything on the side",
+    "emptyDescription": "This thread sees the current conversation without polluting its context. You can have multi-turn follow-ups here.",
+    "inputPlaceholder": "Ask a side question without affecting the main chat…",
+    "opening": "Forking context for Side Chat…",
+    "openingHint": "Your main conversation stays untouched.",
+    "openFailed": "Could not open Side Chat",
+    "retry": "Retry",
+    "dismiss": "Close",
+    "showInherited": "Inherited context · Show {{count}} earlier messages",
+    "hideInherited": "Hide inherited context",
+    "selectionButton": "Side Chat",
+    "selectionAction": "Ask in Side Chat",
+    "quotedLabel": "Quoted selection",
+    "clearQuote": "Remove quote",
+    "dragToResize": "Drag to resize Side Chat"
+  },
   "sendMenu": {
     "trigger": "Send options",
     "queue": {

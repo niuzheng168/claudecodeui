@@ -326,4 +326,9 @@ export const sessionDraftsDb = {
     db.prepare('DELETE FROM session_drafts WHERE user_id = ? AND draft_scope = ?')
       .run(userId, scope);
   },
+
+  deleteDraftsForScope(scope: string): void {
+    const db = getConnection();
+    db.prepare('DELETE FROM session_drafts WHERE draft_scope = ?').run(scope);
+  },
 };

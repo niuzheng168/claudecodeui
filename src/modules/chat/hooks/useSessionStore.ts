@@ -754,16 +754,23 @@ function rememberRealtimeOrder(slot: SessionSlot, message: NormalizedMessage): v
 
 // ─── Hook ────────────────────────────────────────────────────────────────────
 
-export function useSessionStore(cacheOwner: string | null = null) {
-  const persistence = useMemo(() => createSessionHistoryCache(cacheOwner), [cacheOwner]);
+export function useSessionStore(
+  cacheOwner: string | null = null,
+  options: { disableCache?: boolean } = {},
+) {
+  const { disableCache = false } = options;
+  const persistence = useMemo(
+    () => (disableCache ? null : createSessionHistoryCache(cacheOwner)),
+    [cacheOwner, disableCache],
+  );
   // Old async callbacks retain the old account's map, never the newly signed-in account's.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- The account identity intentionally invalidates this external store.
-  const slots = useMemo(() => new Map<string, SessionSlot>(), [cacheOwner]);
+  const slots = useMemo(() => new Map<string, SessionSlot>(), [cacheOwner, disableCache]);
   // An account transition invalidates both its in-memory slots and late disk writes.
   const previousPersistenceRef = useRef(persistence);
   useEffect(() => {
     if (previousPersistenceRef.current !== persistence) {
-      previousPersistenceRef.current.dispose();
+      previousPersistenceRef.current?.dispose();
       previousPersistenceRef.current = persistence;
     }
   }, [persistence]);
@@ -773,13 +780,16 @@ export function useSessionStore(cacheOwner: string | null = null) {
   // allocates them before the first send), so slots are keyed directly with
   // no alias/redirect indirection.
   const [, setTick] = useState(0);
-  useEffect(() => persistence.onReset(() => {
-    slots.clear();
-    setTick(value => value + 1);
-  }), [persistence, slots]);
+  useEffect(() => {
+    if (!persistence) return undefined;
+    return persistence.onReset(() => {
+      slots.clear();
+      setTick(value => value + 1);
+    });
+  }, [persistence, slots]);
 
   const persist = useCallback((sessionId: string, slot: SessionSlot) => {
-    if (!slot.fetchedAt) return Promise.resolve();
+    if (!persistence || !slot.fetchedAt) return Promise.resolve();
     return persistence.write({
       sessionId, messages: slot.serverMessages, total: slot.total, hasMore: slot.hasMore,
       hasNewer: slot.hasNewer,
@@ -795,6 +805,7 @@ export function useSessionStore(cacheOwner: string | null = null) {
   // not guaranteed when the browser discards a background page).
   const viewSaveTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   useEffect(() => {
+    if (!persistence) return undefined;
     const flush = () => {
       for (const timer of viewSaveTimersRef.current.values()) clearTimeout(timer);
       viewSaveTimersRef.current.clear();
@@ -808,7 +819,7 @@ export function useSessionStore(cacheOwner: string | null = null) {
       window.removeEventListener('pagehide', flush);
       flush();
     };
-  }, [persist, slots]);
+  }, [persist, persistence, slots]);
   const notify = useCallback((sessionId: string) => {
     if (sessionId === activeSessionIdRef.current) {
       setTick(n => n + 1);
@@ -825,6 +836,7 @@ export function useSessionStore(cacheOwner: string | null = null) {
   }, [slots]);
 
   const restoreFromCache = useCallback(async (sessionId: string) => {
+    if (!persistence) return null;
     const slot = getSlot(sessionId);
     if (slot.fetchedAt) return slot;
     return enqueueHistoryMutation(slot, async () => {

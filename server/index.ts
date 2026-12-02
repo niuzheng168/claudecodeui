@@ -17,6 +17,7 @@ import {
     initializeSessionsWatcher,
     providerRuntimeService,
     reapOrphanedOpenCodeServers,
+    sessionsService,
 } from '@/modules/providers/index.js';
 import { chatRunRegistry, createWebSocketServer } from '@/modules/websocket/index.js';
 
@@ -405,6 +406,18 @@ async function startServer() {
                 })
                 .catch((error) => {
                     console.warn('[WARN] Could not check for leftover OpenCode servers:', getErrorMessage(error));
+                });
+
+            // Ephemeral side-chat sessions survive only while their UI drawer
+            // is open; any row still on disk after a crash or restart is purged.
+            void sessionsService.cleanupOrphanedEphemeralSessions()
+                .then((count) => {
+                    if (count > 0) {
+                        console.log(`${terminalTextStyles.info('[INFO]')} Cleaned up ${count} orphaned ephemeral side-chat session(s)`);
+                    }
+                })
+                .catch((error) => {
+                    console.warn('[WARN] Could not clean up orphaned ephemeral side chats:', getErrorMessage(error));
                 });
 
             // Start watching the projects folder for changes

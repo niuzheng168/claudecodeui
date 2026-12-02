@@ -111,6 +111,8 @@ type UseChatSessionStateArgs = {
   /** Sessions whose current run already streams to this socket, or has a subscribe in flight. */
   watchedRunSessionsRef?: MutableRefObject<Set<string>>;
   sessionStore: SessionStore;
+  /** Provider override for this view (used by side chat so optimistic echoes match its provider). */
+  provider?: LLMProvider;
 };
 
 type ScrollRestoreState = {
@@ -225,6 +227,7 @@ export function useChatSessionState({
   lastSeqRef,
   watchedRunSessionsRef: providedWatchedRunSessionsRef,
   sessionStore,
+  provider: providedProvider,
 }: UseChatSessionStateArgs) {
   // ChatInterface shares one set between this hook and its sibling; a caller
   // that passes none (a test mounting the hook alone) gets a private one.
@@ -478,7 +481,7 @@ export function useChatSessionState({
       return;
     }
 
-    const prov = readSelectedProvider();
+    const prov = providedProvider ?? selectedSession?.__provider ?? selectedSession?.provider ?? readSelectedProvider();
     const normalized = chatMessageToNormalized(pendingUserMessage, activeSessionId, prov);
     if (normalized) {
       sessionStore.appendRealtime(activeSessionId, normalized);
@@ -486,7 +489,7 @@ export function useChatSessionState({
 
     flushedPendingUserMessageRef.current = pendingUserMessage;
     setPendingUserMessage(null);
-  }, [activeSessionId, pendingUserMessage, sessionStore]);
+  }, [activeSessionId, pendingUserMessage, providedProvider, selectedSession?.__provider, selectedSession?.provider, sessionStore]);
 
   const storeMessages = activeSessionId ? sessionStore.getMessages(activeSessionId) : NO_MESSAGES;
   const sideQuestions = useSideQuestions(activeSessionId);
@@ -516,12 +519,12 @@ export function useChatSessionState({
       setPendingUserMessage(msg);
       return;
     }
-    const prov = readSelectedProvider();
+    const prov = providedProvider ?? selectedSession?.__provider ?? selectedSession?.provider ?? readSelectedProvider();
     const normalized = chatMessageToNormalized(msg, activeSessionId, prov);
     if (normalized) {
       sessionStore.appendRealtime(activeSessionId, normalized);
     }
-  }, [activeSessionId, sessionStore]);
+  }, [activeSessionId, providedProvider, selectedSession?.__provider, selectedSession?.provider, sessionStore]);
 
   // Mirrors the state into a ref so the two deferred scroll-to-bottom timers
   // can re-read it at fire time. An effect rather than assignments next to each

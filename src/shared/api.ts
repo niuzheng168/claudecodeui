@@ -390,6 +390,13 @@ export const api = {
   // `upToAnchorId` (all of it when omitted). The source is left untouched.
   forkSession: (sessionId: string, body: { upToAnchorId?: string; title?: string } = {}) =>
     post(`/api/providers/sessions/${encodeURIComponent(sessionId)}/fork`, body),
+  // Opens a throwaway, multi-turn side chat forked from `sessionId` (hidden
+  // from sidebars, search, archives, memory and Portal reporting).
+  createSideChat: (sessionId: string, body: { title?: string } = {}) =>
+    post(`/api/providers/sessions/${encodeURIComponent(sessionId)}/side-chat`, body),
+  // Destroys a throwaway side chat immediately ("burn after reading").
+  destroySideChat: (sessionId: string, options: ApiRequestOptions = {}) =>
+    del(`/api/providers/side-chats/${encodeURIComponent(sessionId)}`, options),
   detachSession: (sessionId: string) =>
     post(`/api/providers/sessions/${encodeURIComponent(sessionId)}/detach`),
   renameSession: (sessionId: string, summary: string) =>

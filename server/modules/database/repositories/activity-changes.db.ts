@@ -32,20 +32,21 @@ export const activityChangesDb = {
       );
       DROP TRIGGER IF EXISTS activity_session_archive;
       CREATE TRIGGER activity_session_archive AFTER UPDATE OF isArchived ON sessions
-      WHEN OLD.isArchived <> NEW.isArchived AND NEW.provider IN ('claude', 'codex') BEGIN
+      WHEN OLD.isArchived <> NEW.isArchived AND NEW.is_ephemeral = 0 AND NEW.provider IN ('claude', 'codex') BEGIN
         INSERT INTO activity_session_changes (session_id, provider, change, revision)
           VALUES (NEW.session_id, NEW.provider, CASE WHEN NEW.isArchived THEN 'archived' ELSE 'restored' END, 1)
           ON CONFLICT (session_id) DO UPDATE SET provider = excluded.provider, change = excluded.change, revision = revision + 1;
       END;
       DROP TRIGGER IF EXISTS activity_session_delete;
       CREATE TRIGGER activity_session_delete AFTER DELETE ON sessions
-      WHEN OLD.provider IN ('claude', 'codex') BEGIN
+      WHEN OLD.is_ephemeral = 0 AND OLD.provider IN ('claude', 'codex') BEGIN
         INSERT INTO activity_session_changes (session_id, provider, change, revision)
           VALUES (OLD.session_id, OLD.provider, 'deleted', 1)
           ON CONFLICT (session_id) DO UPDATE SET provider = excluded.provider, change = 'deleted', revision = revision + 1;
       END;
       DROP TRIGGER IF EXISTS activity_session_return;
-      CREATE TRIGGER activity_session_return AFTER INSERT ON sessions BEGIN
+      CREATE TRIGGER activity_session_return AFTER INSERT ON sessions
+      WHEN NEW.is_ephemeral = 0 BEGIN
         UPDATE activity_session_changes
           SET change = CASE WHEN NEW.isArchived THEN 'archived' ELSE 'restored' END, revision = revision + 1
           WHERE session_id = NEW.session_id AND change = 'deleted';

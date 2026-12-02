@@ -626,5 +626,29 @@
       "failed": "没有送达",
       "dismiss": "关闭"
     }
+  },
+  "sideChat": {
+    "title": "侧边聊",
+    "headerButton": "侧边聊",
+    "openTooltip": "打开侧边聊（独立多轮旁路对话）",
+    "closeTooltip": "关闭并销毁侧边聊",
+    "ephemeralBadge": "阅后即焚",
+    "ephemeralTooltip": "不污染主会话上下文 · 关闭即自动销毁",
+    "ephemeralHint": "关闭后自动销毁 · 不归档、不进历史",
+    "emptyTitle": "在侧边自由追问",
+    "emptyDescription": "已继承当前对话上下文，可在这里进行多轮探索与追问，不会污染主会话。",
+    "inputPlaceholder": "在侧边提问，不会影响主会话上下文…",
+    "opening": "正在分叉当前上下文…",
+    "openingHint": "主会话内容不会被修改。",
+    "openFailed": "无法打开侧边聊",
+    "retry": "重试",
+    "dismiss": "关闭",
+    "showInherited": "已继承上下文 · 查看更早的 {{count}} 条消息",
+    "hideInherited": "收起继承的上下文",
+    "selectionButton": "侧边聊",
+    "selectionAction": "在侧边聊中提问",
+    "quotedLabel": "引用选中内容",
+    "clearQuote": "移除引用",
+    "dragToResize": "拖动调整侧边聊宽度"
   }
 }

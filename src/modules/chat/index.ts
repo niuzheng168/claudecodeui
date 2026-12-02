@@ -1,4 +1,6 @@
 export { default as ChatInterface } from '@/modules/chat/ChatInterface';
+export { default as SideChatPanel } from '@/modules/chat/SideChatPanel';
+export { useSideChat } from '@/modules/chat/hooks/useSideChat';
 export { getClaudeSettings } from '@/modules/chat/utils/chatStorage';
 
 // The shared-session page shows a session another user shared with the reader

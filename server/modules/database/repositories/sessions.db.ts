@@ -23,6 +23,8 @@ type SessionRow = {
   parent_session_id: string | null;
   /** 1 once the user explicitly detached this session so native scans never re-attach it. */
   parent_detached: number;
+  /** 1 for throwaway side-chat sessions excluded from all listings, search, archives, and reporting. */
+  is_ephemeral?: number;
   isArchived: number;
   created_at: string;
   updated_at: string;
@@ -34,7 +36,7 @@ type RecentSessionsPage = {
 };
 
 const SESSION_ROW_COLUMNS =
-  'session_id, provider, provider_session_id, project_path, jsonl_path, custom_name, custom_name_source, legacy_custom_name, model, effort, forked_from_session_id, parent_session_id, parent_detached, isArchived, created_at, updated_at';
+  'session_id, provider, provider_session_id, project_path, jsonl_path, custom_name, custom_name_source, legacy_custom_name, model, effort, forked_from_session_id, parent_session_id, parent_detached, is_ephemeral, isArchived, created_at, updated_at';
 
 const SQLITE_UTC_TIMESTAMP_REGEX = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
 const MAX_PARENT_TRAVERSAL_DEPTH = 64;
@@ -408,6 +410,7 @@ export const sessionsDb = {
     model: string | null;
     effort: string | null;
     customNameSource?: 'auto' | 'user';
+    isEphemeral?: boolean;
   }): string {
     const db = getConnection();
     const normalizedProjectPath = normalizeProjectPathForProvider(input.provider, input.projectPath);
@@ -431,8 +434,8 @@ export const sessionsDb = {
         ? resolvedParentId
         : null;
       db.prepare(
-        `INSERT INTO sessions (session_id, provider, provider_session_id, custom_name, project_path, jsonl_path, model, effort, forked_from_session_id, parent_session_id, parent_detached, custom_name_source, isArchived, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
+        `INSERT INTO sessions (session_id, provider, provider_session_id, custom_name, project_path, jsonl_path, model, effort, forked_from_session_id, parent_session_id, parent_detached, custom_name_source, is_ephemeral, isArchived, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
       ).run(
         input.sessionId,
         input.provider,
@@ -445,6 +448,7 @@ export const sessionsDb = {
         input.forkedFromSessionId,
         safeParentId,
         input.customNameSource ?? 'auto',
+        input.isEphemeral ? 1 : 0,
       );
     })();
 
@@ -629,8 +633,8 @@ export const sessionsDb = {
     const db = getConnection();
     const stmt = db.prepare(
       options.activeOnly
-        ? 'SELECT session_id FROM sessions WHERE parent_session_id = ? AND isArchived = 0'
-        : 'SELECT session_id FROM sessions WHERE parent_session_id = ?',
+        ? 'SELECT session_id FROM sessions WHERE parent_session_id = ? AND isArchived = 0 AND is_ephemeral = 0'
+        : 'SELECT session_id FROM sessions WHERE parent_session_id = ? AND is_ephemeral = 0',
     );
     const visited = new Set<string>([sessionId]);
     const queue: string[] = [sessionId];
@@ -807,7 +811,7 @@ export const sessionsDb = {
   updateSessionSyncedName(sessionId: string, name: string, expectedProviderSessionId?: string): boolean {
     return getConnection().prepare(`
       UPDATE sessions SET custom_name = ?
-      WHERE session_id = ? AND custom_name_source = 'auto' AND isArchived = 0
+      WHERE session_id = ? AND custom_name_source = 'auto' AND isArchived = 0 AND is_ephemeral = 0
         AND (provider IN ('codex', 'claude') OR session_id = provider_session_id)
         AND (? IS NULL OR provider_session_id = ?)
         AND custom_name IS NOT ?
@@ -880,6 +884,7 @@ export const sessionsDb = {
            AND project_path = ?
            AND provider_session_id IS NULL
            AND isArchived = 0
+           AND is_ephemeral = 0
          ORDER BY datetime(COALESCE(updated_at, created_at)) DESC, session_id DESC
          LIMIT 1`
       )
@@ -894,7 +899,8 @@ export const sessionsDb = {
       .prepare(
         `SELECT ${SESSION_ROW_COLUMNS}
          FROM sessions
-         WHERE isArchived = 0`
+         WHERE isArchived = 0
+           AND is_ephemeral = 0`
       )
       .all() as SessionRow[];
 
@@ -913,6 +919,7 @@ export const sessionsDb = {
     const db = getConnection();
     const visibilityClause = `
       sessions.isArchived = 0
+      AND sessions.is_ephemeral = 0
       AND (projects.isArchived IS NULL OR projects.isArchived = 0)
     `;
     const rows = db
@@ -952,6 +959,7 @@ export const sessionsDb = {
         `SELECT ${SESSION_ROW_COLUMNS}
          FROM sessions
          WHERE isArchived = 1
+           AND is_ephemeral = 0
          ORDER BY datetime(COALESCE(updated_at, created_at)) DESC, session_id DESC`
       )
       .all() as SessionRow[];
@@ -967,7 +975,8 @@ export const sessionsDb = {
         `SELECT ${SESSION_ROW_COLUMNS}
          FROM sessions
          WHERE project_path = ?
-           AND isArchived = 0`
+           AND isArchived = 0
+           AND is_ephemeral = 0`
       )
       .all(normalizedProjectPath) as SessionRow[];
 
@@ -985,10 +994,41 @@ export const sessionsDb = {
       .prepare(
         `SELECT ${SESSION_ROW_COLUMNS}
          FROM sessions
-         WHERE project_path = ?`
+         WHERE project_path = ?
+           AND is_ephemeral = 0`
       )
       .all(normalizedProjectPath) as SessionRow[];
 
+    return normalizeSessionRows(rows);
+  },
+
+  /**
+   * Lists ephemeral (side-chat) rows — optionally filtered by project path —
+   * so startup orphan cleanup and permanent project deletion can purge them
+   * without leaking them into any user-facing session list.
+   */
+  getEphemeralSessions(projectPath?: string): SessionRow[] {
+    const db = getConnection();
+    if (projectPath) {
+      const normalizedProjectPath = normalizeProjectPath(projectPath);
+      const rows = db
+        .prepare(
+          `SELECT ${SESSION_ROW_COLUMNS}
+           FROM sessions
+           WHERE project_path = ?
+             AND is_ephemeral = 1`
+        )
+        .all(normalizedProjectPath) as SessionRow[];
+      return normalizeSessionRows(rows);
+    }
+
+    const rows = db
+      .prepare(
+        `SELECT ${SESSION_ROW_COLUMNS}
+         FROM sessions
+         WHERE is_ephemeral = 1`
+      )
+      .all() as SessionRow[];
     return normalizeSessionRows(rows);
   },
 
@@ -1004,6 +1044,7 @@ export const sessionsDb = {
          FROM sessions
          WHERE project_path = ?
            AND isArchived = 0
+           AND is_ephemeral = 0
          ORDER BY datetime(COALESCE(updated_at, created_at)) DESC, session_id DESC`
       )
       .all(normalizedProjectPath) as SessionRow[];
@@ -1029,7 +1070,8 @@ export const sessionsDb = {
         `SELECT COUNT(*) AS count
          FROM sessions
          WHERE project_path = ?
-           AND isArchived = 0`
+           AND isArchived = 0
+           AND is_ephemeral = 0`
       )
       .get(normalizedProjectPath) as { count: number } | undefined;
 

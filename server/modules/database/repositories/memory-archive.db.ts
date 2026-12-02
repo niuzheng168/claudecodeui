@@ -43,14 +43,14 @@ export const memoryArchiveDb = {
       );
       CREATE TABLE IF NOT EXISTS memory_archive_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       INSERT OR IGNORE INTO memory_archive_state (session_id,revision,archived)
-        SELECT session_id,1,isArchived FROM sessions;`);
+        SELECT session_id,1,isArchived FROM sessions WHERE is_ephemeral = 0;`);
       const stateColumns=db.prepare('PRAGMA table_info(memory_archive_state)').all() as {name:string}[];
       if (!stateColumns.some(column=>column.name==='skip_memory')) {
         db.exec('ALTER TABLE memory_archive_state ADD COLUMN skip_memory INTEGER NOT NULL DEFAULT 0');
       }
       db.exec(`DROP TRIGGER IF EXISTS memory_archive_transition;
       CREATE TRIGGER memory_archive_transition AFTER UPDATE OF isArchived ON sessions
-      WHEN OLD.isArchived <> NEW.isArchived BEGIN
+      WHEN OLD.isArchived <> NEW.isArchived AND NEW.is_ephemeral = 0 BEGIN
         INSERT INTO memory_archive_state(session_id,revision,archived,pending)
           VALUES(NEW.session_id,1,NEW.isArchived,1)
           ON CONFLICT(session_id) DO UPDATE SET revision=revision+1,archived=NEW.isArchived,content_revision='',pending=1,skip_memory=0;
@@ -103,7 +103,7 @@ export const memoryArchiveDb = {
     return getConnection().prepare(`SELECT n.provider,n.native_id,n.activity,s.session_id FROM memory_native_archives n
       JOIN sessions s ON s.provider=n.provider AND coalesce(s.provider_session_id,s.session_id)=n.native_id
       LEFT JOIN memory_archive_state m ON m.session_id=s.session_id
-      WHERE n.recheck=1 AND n.archived=1 AND coalesce(m.skip_memory,0)=0 LIMIT 10`).all() as Array<{provider:string;native_id:string;activity:string;session_id:string}>;
+      WHERE n.recheck=1 AND n.archived=1 AND s.is_ephemeral=0 AND coalesce(m.skip_memory,0)=0 LIMIT 10`).all() as Array<{provider:string;native_id:string;activity:string;session_id:string}>;
   },
   /** Detect a full active→archive cycle missed while offline without treating a rename as new conversation content. */
   finishNativeCheck(provider:string,nativeId:string,activity:string,digest?:string): void {

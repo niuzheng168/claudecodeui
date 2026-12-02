@@ -509,6 +509,8 @@ async function observeSessions(): Promise<ObservedSession[]> {
   const observed: ObservedSession[] = [];
   for (const entry of await sessionsService.listRunningSessions()) {
     if (entry.provider !== 'claude' && entry.provider !== 'codex') continue;
+    // Throwaway side-chat sessions are private to the active UI and never reported to Portal.
+    if (sessionsDb.getSessionById(entry.sessionId)?.is_ephemeral) continue;
     const state = entry.waitingForUser ? 'waiting' : entry.background ? 'background' : 'running';
     observed.push({
       sessionId: entry.sessionId, provider: entry.provider, state,

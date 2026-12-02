@@ -88,6 +88,16 @@ type ProviderCapabilitiesApiResponse = {
 type UseChatProviderStateArgs = {
   selectedSession: ProjectSession | null;
   selectedProject: Project | null;
+  /**
+   * When true (side-chat panel), never mutate global localStorage provider/model/
+   * permission defaults — keep permission & model state scoped to this panel.
+   */
+  ephemeral?: boolean;
+  /**
+   * Initial permission mode inherited from the parent main session when opening
+   * a side chat.
+   */
+  initialPermissionMode?: PermissionMode;
 };
 
 type ProviderModelsApiResponse = {
@@ -135,13 +145,20 @@ const getSessionSelectionKey = (provider: LLMProvider, sessionId: string): strin
   `${provider}:${sessionId}`
 );
 
-export function useChatProviderState({ selectedSession, selectedProject: _selectedProject }: UseChatProviderStateArgs) {
-  const [permissionMode, setPermissionMode] = useState<PermissionMode>('default');
+export function useChatProviderState({
+  selectedSession,
+  selectedProject: _selectedProject,
+  ephemeral = false,
+  initialPermissionMode,
+}: UseChatProviderStateArgs) {
+  const [permissionMode, setPermissionMode] = useState<PermissionMode>(initialPermissionMode ?? 'default');
   const [pendingPermissionRequests, setPendingPermissionRequests] = useState<PendingPermissionRequest[]>([]);
   // The provider the composer sends under. Held here rather than read from
   // storage per render because switching it has to reset the model menu, the
   // permission mode and the session in one commit.
-  const [provider, setProvider] = useState<LLMProvider>(readSelectedProvider);
+  const [provider, setProvider] = useState<LLMProvider>(
+    () => selectedSession?.__provider ?? selectedSession?.provider ?? readSelectedProvider(),
+  );
   // Every provider's chosen model, not just the active one: switching provider
   // must restore the model that provider was last used with, and the catalogue
   // that validates them arrives asynchronously per provider.
@@ -186,8 +203,10 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
         ? previous
         : { ...previous, [targetProvider]: model }
     ));
-    localStorage.setItem(providerModelStorageKey(targetProvider), model);
-  }, []);
+    if (!ephemeral) {
+      localStorage.setItem(providerModelStorageKey(targetProvider), model);
+    }
+  }, [ephemeral]);
 
   const setStoredProviderEffort = useCallback((targetProvider: LLMProvider, effort: string) => {
     setProviderEfforts((previous) => (
@@ -195,8 +214,10 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
         ? previous
         : { ...previous, [targetProvider]: effort }
     ));
-    localStorage.setItem(`${targetProvider}-effort`, effort);
-  }, []);
+    if (!ephemeral) {
+      localStorage.setItem(`${targetProvider}-effort`, effort);
+    }
+  }, [ephemeral]);
 
   const loadProviderModels = useCallback(async () => {
     const requestId = providerModelsRequestIdRef.current + 1;
@@ -419,7 +440,7 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
       if (nextModel !== currentModel) {
         reconciledModels[targetProvider] = nextModel;
       }
-      if (localStorage.getItem(storageKey) !== nextModel) {
+      if (!ephemeral && localStorage.getItem(storageKey) !== nextModel) {
         localStorage.setItem(storageKey, nextModel);
       }
     }
@@ -427,7 +448,7 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
     if (Object.keys(reconciledModels).length > 0) {
       setProviderModels((previous) => ({ ...previous, ...reconciledModels }));
     }
-  }, [providerModelCatalog, providerModels]);
+  }, [ephemeral, providerModelCatalog, providerModels]);
 
   useEffect(() => {
     const nextEfforts: Partial<Record<LLMProvider, string>> = {};
@@ -441,17 +462,29 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
       }
 
       nextEfforts[targetProvider] = nextEffort;
-      localStorage.setItem(`${targetProvider}-effort`, nextEffort);
+      if (!ephemeral) {
+        localStorage.setItem(`${targetProvider}-effort`, nextEffort);
+      }
       hasUpdates = true;
     }
 
     if (hasUpdates) {
       setProviderEfforts((previous) => ({ ...previous, ...nextEfforts }));
     }
-  }, [providerEfforts, providerModels, reconcileStoredEffort]);
+  }, [ephemeral, providerEfforts, providerModels, reconcileStoredEffort]);
 
   useEffect(() => {
     const validModes = getPermissionModesForProvider(provider);
+    if (ephemeral) {
+      if (initialPermissionMode && validModes.includes(initialPermissionMode)) {
+        setPermissionMode(initialPermissionMode);
+      } else {
+        setPermissionMode((current) =>
+          validModes.includes(current) ? current : getDefaultPermissionModeForProvider(provider),
+        );
+      }
+      return;
+    }
     const sessionSavedMode = selectedSession?.id
       ? (localStorage.getItem(`permissionMode-${selectedSession.id}`) as PermissionMode | null)
       : null;
@@ -464,16 +497,19 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
       (mode): mode is PermissionMode => Boolean(mode && validModes.includes(mode)),
     );
     setPermissionMode(savedMode ?? getDefaultPermissionModeForProvider(provider));
-  }, [selectedSession?.id, provider, getDefaultPermissionModeForProvider, getPermissionModesForProvider]);
+  }, [selectedSession?.id, provider, ephemeral, initialPermissionMode, getDefaultPermissionModeForProvider, getPermissionModesForProvider]);
 
   useEffect(() => {
-    if (!selectedSession?.__provider || selectedSession.__provider === provider) {
+    const sessionProvider = selectedSession?.__provider ?? selectedSession?.provider;
+    if (!sessionProvider || sessionProvider === provider) {
       return;
     }
 
-    setProvider(selectedSession.__provider);
-    writeSelectedProvider(selectedSession.__provider);
-  }, [provider, selectedSession]);
+    setProvider(sessionProvider);
+    if (!ephemeral) {
+      writeSelectedProvider(sessionProvider);
+    }
+  }, [ephemeral, provider, selectedSession]);
 
   // Permission prompts belong to a session, not to the transient provider
   // selection that is synchronized after navigation.
@@ -486,6 +522,10 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
   const selectPermissionMode = useCallback((nextMode: PermissionMode) => {
     setPermissionMode(nextMode);
 
+    if (ephemeral) {
+      return;
+    }
+
     // Persist per provider as well as per session: a brand-new chat has no
     // session id yet, and the per-provider key keeps the choice sticky when
     // the real id arrives (and for future sessions of this provider).
@@ -493,7 +533,7 @@ export function useChatProviderState({ selectedSession, selectedProject: _select
     if (selectedSession?.id) {
       localStorage.setItem(`permissionMode-${selectedSession.id}`, nextMode);
     }
-  }, [provider, selectedSession?.id]);
+  }, [ephemeral, provider, selectedSession?.id]);
 
   const cyclePermissionMode = useCallback(() => {
     const modes = getPermissionModesForProvider(provider);

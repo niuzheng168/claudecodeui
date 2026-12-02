@@ -89,6 +89,17 @@ type UseChatComposerStateArgs = {
   setPendingPermissionRequests: Dispatch<SetStateAction<PendingPermissionRequest[]>>;
   /** From the capability matrix, exactly like `supportsSessionForking`; false until it has loaded. Gates the `/btw` branch. */
   supportsSideQuestions?: boolean;
+  /**
+   * When true (side-chat panel), never read or write persisted server/localStorage
+   * drafts so burn-after-reading leaves zero client or server draft residue.
+   */
+  disableDraftPersistence?: boolean;
+  /**
+   * Optional quoted text attached from a main-chat text selection. Prepended
+   * cleanly as a blockquote when the user submits, then cleared via callback.
+   */
+  quotedSnippet?: string | null;
+  onClearQuotedSnippet?: () => void;
 };
 
 type MentionableFile = {
@@ -304,6 +315,9 @@ export function useChatComposerState({
   addMessage,
   setIsUserScrolledUp,
   setPendingPermissionRequests,
+  disableDraftPersistence = false,
+  quotedSnippet = null,
+  onClearQuotedSnippet,
 }: UseChatComposerStateArgs) {
   const { t } = useTranslation('chat');
   // The composer text together with the chat scope it belongs to. They are one
@@ -333,7 +347,7 @@ export function useChatComposerState({
       || (selectedProject ? `project:${selectedProject.projectId}` : null);
     return {
       scope: initialScope,
-      value: initialScope ? readDraftText(initialScope) : '',
+      value: initialScope && !disableDraftPersistence ? readDraftText(initialScope) : '',
     };
   });
   const input = inputState.value;
@@ -886,10 +900,10 @@ export function useChatComposerState({
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
     }
-    if (draftScopeRef.current) {
+    if (draftScopeRef.current && !disableDraftPersistence) {
       writeDraftText(draftScopeRef.current, '');
     }
-  }, [resetCommandMenuState, setInput]);
+  }, [disableDraftPersistence, resetCommandMenuState, setInput]);
 
   // Shared by the `/btw` command, Option/Alt+Enter, the background-send
   // dialog's side question choice and the send menu's side question row: all
@@ -1049,16 +1063,16 @@ export function useChatComposerState({
         if (textareaRef.current) {
           textareaRef.current.style.height = 'auto';
         }
-        if (draftScopeRef.current) {
+        if (draftScopeRef.current && !disableDraftPersistence) {
           writeDraftText(draftScopeRef.current, '');
         }
-      } else if (readDraftText(steerSessionKey) === message.content) {
+      } else if (!disableDraftPersistence && readDraftText(steerSessionKey) === message.content) {
         // The user changed sessions during the upload; the composer they left
         // must not still hold the message as its draft.
         writeDraftText(steerSessionKey, '');
       }
     },
-    [recordSentMessage, resetCommandMenuState, sendMessage, setInput, updatePendingSteers],
+    [disableDraftPersistence, recordSentMessage, resetCommandMenuState, sendMessage, setInput, updatePendingSteers],
   );
 
   /**
@@ -1123,8 +1137,10 @@ export function useChatComposerState({
     setInput(restored);
     inputValueRef.current = restored;
     setAttachedFiles((current) => [...unread.flatMap((steer) => steer.attachments), ...current]);
-    writeDraftText(sessionKey, restored);
-  }, [isLoading, sessionKey, setInput, updatePendingSteers]);
+    if (!disableDraftPersistence) {
+      writeDraftText(sessionKey, restored);
+    }
+  }, [disableDraftPersistence, isLoading, sessionKey, setInput, updatePendingSteers]);
 
   // Cards belong to the session they were sent into; switching away drops
   // them (the messages themselves are already the run's, on the server).
@@ -1153,7 +1169,17 @@ export function useChatComposerState({
       if (steeringInFlightRef.current === sessionKey && sessionKey) return;
       if (sessionKey && queueUploadsRef.current.has(sessionKey)) return;
       setSteeringState((current) => current?.scope === sessionKey ? null : current);
-      const currentInput = queuedSubmission?.content ?? inputValueRef.current;
+      const rawInput = queuedSubmission?.content ?? inputValueRef.current;
+      const trimmedQuote = !queuedSubmission && quotedSnippet ? quotedSnippet.trim() : '';
+      const formattedQuote = trimmedQuote
+        ? trimmedQuote
+            .split('\n')
+            .map((line) => (line ? `> ${line}` : '>'))
+            .join('\n')
+        : '';
+      const currentInput = formattedQuote
+        ? (rawInput.trim() ? `${formattedQuote}\n\n${rawInput}` : formattedQuote)
+        : rawInput;
       const currentAttachments = queuedSubmission?.attachments ?? attachedFiles;
       const previouslyUploadedAttachments = queuedSubmission?.uploadedAttachments ?? [];
       if (
@@ -1331,6 +1357,9 @@ export function useChatComposerState({
             attachments: currentAttachments,
             uploadedAttachments,
           }, queuedSessionKey);
+          if (trimmedQuote) {
+            onClearQuotedSnippet?.();
+          }
           return;
         }
 
@@ -1342,6 +1371,9 @@ export function useChatComposerState({
           uploadedAttachments,
           options: queuedOptions,
         }, queuedSessionKey);
+        if (trimmedQuote) {
+          onClearQuotedSnippet?.();
+        }
         // Like Claude Desktop, a Claude turn takes what is sent while it runs.
         // A card left behind by a session switch during the upload just waits.
         if (provider === 'claude' && isLoading && steerMessage && !submitOptions?.queueUntilTurnEnds
@@ -1598,6 +1630,9 @@ export function useChatComposerState({
       recordSentMessage(currentInput, targetSessionId);
       setInput('');
       inputValueRef.current = '';
+      if (trimmedQuote) {
+        onClearQuotedSnippet?.();
+      }
       resetCommandMenuState();
       setAttachedFiles([]);
       setFileErrors(new Map());
@@ -1607,7 +1642,7 @@ export function useChatComposerState({
         textareaRef.current.style.height = 'auto';
       }
 
-      if (draftScopeRef.current) {
+      if (draftScopeRef.current && !disableDraftPersistence) {
         writeDraftText(draftScopeRef.current, '');
       }
       } finally {
@@ -1622,14 +1657,17 @@ export function useChatComposerState({
       attachedFiles,
       buildSendOptions,
       currentSessionId,
+      disableDraftPersistence,
       editingAnchorId,
       executeCommand,
       isLoading,
+      onClearQuotedSnippet,
       onSessionProcessing,
       onSessionEstablished,
       prepareNewSessionProject,
       provider,
       permissionMode,
+      quotedSnippet,
       selectPermissionMode,
       resolvePermissionModeForProvider,
       queueMessage,
@@ -1859,7 +1897,7 @@ export function useChatComposerState({
   // Swap in the open scope's draft, and pick up one that arrives from another
   // device with the hydrated drafts.
   useEffect(() => {
-    if (!draftScope) {
+    if (!draftScope || disableDraftPersistence) {
       return;
     }
 
@@ -1881,16 +1919,16 @@ export function useChatComposerState({
 
     restoreDraft();
     return subscribeToChatDrafts(restoreDraft);
-  }, [draftScope]);
+  }, [disableDraftPersistence, draftScope]);
 
   // Only persist text that was typed for the scope it is about to be written
   // to; see the inputState declaration for why the scope travels with the text.
   useEffect(() => {
-    if (!draftScope || inputState.scope !== draftScope) {
+    if (!draftScope || disableDraftPersistence || inputState.scope !== draftScope) {
       return;
     }
     writeDraftText(draftScope, inputState.value);
-  }, [inputState, draftScope]);
+  }, [disableDraftPersistence, inputState, draftScope]);
 
   // Restoring, hydrating and accepting are read-only queue operations. Persisting
   // from an effect would resurrect a consumed queue or erase another device's edit.

@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next';
-import { memo } from 'react';
+import { memo, useMemo, useState } from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
+import { ChevronDown, ChevronRight, Flame, MessageSquareText } from 'lucide-react';
 
 import type { BackgroundTaskSummary,
   ChatMessage,
@@ -16,6 +17,7 @@ import TranscriptRows from '@/modules/chat/transcript/TranscriptRows';
 import LoadAllMessagesOverlay from '@/modules/chat/transcript/LoadAllMessagesOverlay';
 import ChatExportMenu from '@/modules/chat/transcript/ChatExportMenu';
 import { BackgroundTasksStrip } from '@/modules/chat/transcript/BackgroundTasksStrip';
+import { TextSelectionSideChatPopover } from '@/modules/chat/transcript/TextSelectionSideChatPopover';
 
 type ChatMessagesPaneProps = {
   scrollContainerRef: RefObject<HTMLDivElement>;
@@ -74,6 +76,15 @@ type ChatMessagesPaneProps = {
   onForkFromMessage?: (message: ChatMessage) => void;
   /** Fetches the whole transcript for an export, which otherwise only sees the loaded page. */
   onLoadFullTranscript?: () => Promise<ChatMessage[]>;
+  /** Layout variant: 'side' renders compact chrome, collapses inherited pre-fork history, and hides main-only controls. */
+  variant?: 'main' | 'side';
+  /** Inherited message boundary for a forked side chat (messages up to this id/count stay collapsed behind a toggle). */
+  inheritedCutoff?: {
+    lastInheritedMessageId: string | null;
+    inheritedMessageCount: number;
+  } | null;
+  /** Main chat callback triggered when the user selects text and clicks the floating Side Chat action. */
+  onAskSelectionInSideChat?: (selectedText: string) => void;
 };
 
 /**
@@ -131,19 +142,74 @@ function ChatMessagesPane({
   showRawParameters,
   showThinking,
   selectedProject,
+  variant = 'main',
+  inheritedCutoff = null,
+  onAskSelectionInSideChat,
 }: ChatMessagesPaneProps) {
   const { t } = useTranslation('chat');
   const lazyRows = useLazyRowObserver(scrollContainerRef);
+  const isSideVariant = variant === 'side';
+  const sessionIdKey = selectedSession?.id || currentSessionId || null;
+  const [expandedInheritedForSession, setExpandedInheritedForSession] = useState<string | null>(null);
+  const showInheritedHistory = Boolean(sessionIdKey && expandedInheritedForSession === sessionIdKey);
+
+  const { displayedMessages, collapsedInheritedCount } = useMemo(() => {
+    if (!isSideVariant || showInheritedHistory || !inheritedCutoff) {
+      return { displayedMessages: visibleMessages, collapsedInheritedCount: 0 };
+    }
+
+    const { lastInheritedMessageId, inheritedMessageCount } = inheritedCutoff;
+    if (lastInheritedMessageId) {
+      const boundaryIndex = visibleMessages.findIndex(
+        (message) => message.sourceId === lastInheritedMessageId || message.id === lastInheritedMessageId,
+      );
+      if (boundaryIndex >= 0) {
+        const afterBoundary = visibleMessages.slice(boundaryIndex + 1);
+        const hiddenCount = Math.max(inheritedMessageCount, boundaryIndex + 1);
+        return { displayedMessages: afterBoundary, collapsedInheritedCount: hiddenCount };
+      }
+    }
+
+    // If the side chat has not yet produced any new turn beyond the inherited count,
+    // keep the inherited transcript collapsed behind the toggle.
+    if (inheritedMessageCount > 0) {
+      if (totalMessages <= inheritedMessageCount && visibleMessages.length <= inheritedMessageCount) {
+        const localOnly = visibleMessages.filter((message) => !message.sourceId);
+        return {
+          displayedMessages: localOnly,
+          collapsedInheritedCount: Math.max(inheritedMessageCount, visibleMessages.length - localOnly.length),
+        };
+      }
+      if (!hasMoreMessages && visibleMessages.length > inheritedMessageCount) {
+        return {
+          displayedMessages: visibleMessages.slice(inheritedMessageCount),
+          collapsedInheritedCount: inheritedMessageCount,
+        };
+      }
+    }
+
+    return { displayedMessages: visibleMessages, collapsedInheritedCount: 0 };
+  }, [hasMoreMessages, inheritedCutoff, isSideVariant, showInheritedHistory, totalMessages, visibleMessages]);
+
   return (
     <div
       ref={scrollContainerRef}
       onWheel={onWheel}
       onTouchMove={onTouchMove}
-      className={`chat-messages-pane relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden pt-3 sm:pt-4 ${
-        hasActivityIndicator ? 'pb-12 sm:pb-14' : 'pb-3 sm:pb-4'
+      className={`chat-messages-pane relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden ${
+        isSideVariant ? 'pt-2.5' : 'pt-3 sm:pt-4'
+      } ${
+        hasActivityIndicator ? 'pb-12 sm:pb-14' : isSideVariant ? 'pb-2.5' : 'pb-3 sm:pb-4'
       }`}
     >
-      {chatMessages.length > 0 && (
+      {!isSideVariant && onAskSelectionInSideChat && (
+        <TextSelectionSideChatPopover
+          containerRef={scrollContainerRef}
+          enabled={Boolean(selectedSession?.id && chatMessages.length > 0)}
+          onAskInSideChat={onAskSelectionInSideChat}
+        />
+      )}
+      {!isSideVariant && chatMessages.length > 0 && (
         <div className="pointer-events-none sticky right-4 top-3 z-10 mb-2 flex items-start justify-between gap-2 sm:px-4">
           {/* Running background work stays in view while the transcript scrolls under it. */}
           <div className="pointer-events-auto min-w-0 pl-4 sm:pl-0">
@@ -168,13 +234,39 @@ function ChatMessagesPane({
           </div>
         </div>
       )}
-      <div className="mx-auto w-full max-w-[54.25rem] space-y-3 px-4 sm:space-y-4">
+      <div className={`mx-auto w-full ${isSideVariant ? 'max-w-full space-y-2.5 px-3' : 'max-w-[54.25rem] space-y-3 px-4 sm:space-y-4'}`}>
       {historyError && (
         <div role="alert" className="rounded-md border border-amber-300 px-3 py-2 text-sm text-amber-800 dark:text-amber-200">
           <p>{t('session.messages.loadFailed', { defaultValue: 'History could not be loaded. Retry, or reload the full conversation.' })}</p>
           <p className="mt-1 break-words text-xs">{historyError}</p>
           <button type="button" className="mt-2 underline" disabled={isLoadingAllMessages || isLoadingMoreMessages} onClick={loadAllMessages}>
             {t('session.messages.loadAll')}
+          </button>
+        </div>
+      )}
+      {isSideVariant && (collapsedInheritedCount > 0 || (showInheritedHistory && (inheritedCutoff?.inheritedMessageCount ?? 0) > 0)) && (
+        <div className="flex justify-center">
+          <button
+            type="button"
+            onClick={() => setExpandedInheritedForSession((prev) => (prev === sessionIdKey ? null : sessionIdKey))}
+            className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-muted/40 px-3 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            {showInheritedHistory ? (
+              <>
+                <ChevronDown className="h-3 w-3" aria-hidden />
+                <span>{t('sideChat.hideInherited', { defaultValue: 'Hide inherited context' })}</span>
+              </>
+            ) : (
+              <>
+                <ChevronRight className="h-3 w-3" aria-hidden />
+                <span>
+                  {t('sideChat.showInherited', {
+                    count: collapsedInheritedCount,
+                    defaultValue: 'Inherited context · Show {{count}} earlier messages',
+                  })}
+                </span>
+              </>
+            )}
           </button>
         </div>
       )}
@@ -185,7 +277,7 @@ function ChatMessagesPane({
             <p>{t('session.loading.sessionMessages')}</p>
           </div>
         </div>
-      ) : chatMessages.length === 0 ? (
+      ) : !isSideVariant && chatMessages.length === 0 ? (
         <ProviderSelectionEmptyState
           selectedSession={selectedSession}
           currentSessionId={currentSessionId}
@@ -203,10 +295,28 @@ function ChatMessagesPane({
           setInput={setInput}
           newSessionWorktree={newSessionWorktree}
         />
+      ) : isSideVariant && displayedMessages.length === 0 && !isProcessing ? (
+        <div className="flex flex-col items-center justify-center px-4 py-10 text-center">
+          <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl border border-border/60 bg-muted/50 text-primary">
+            <MessageSquareText className="h-5 w-5" aria-hidden />
+          </div>
+          <p className="text-sm font-medium text-foreground">
+            {t('sideChat.emptyTitle', { defaultValue: 'Ask anything on the side' })}
+          </p>
+          <p className="mt-1 max-w-[26rem] text-xs leading-relaxed text-muted-foreground">
+            {t('sideChat.emptyDescription', {
+              defaultValue: 'This thread sees the current conversation without polluting its context. You can have multi-turn follow-ups here.',
+            })}
+          </p>
+          <p className="mt-3 inline-flex items-center gap-1 rounded-full border border-border/50 bg-muted/30 px-2.5 py-0.5 text-[11px] text-muted-foreground">
+            <Flame className="h-3 w-3 text-amber-500" aria-hidden />
+            <span>{t('sideChat.ephemeralHint', { defaultValue: 'Deleted automatically on close · never archived' })}</span>
+          </p>
+        </div>
       ) : (
         <>
           {/* Loading indicator for older messages (hide when load-all is active) */}
-          {isLoadingMoreMessages && !isLoadingAllMessages && !allMessagesLoaded && (
+          {(!isSideVariant || showInheritedHistory) && isLoadingMoreMessages && !isLoadingAllMessages && !allMessagesLoaded && (
             <div className="py-3 text-center text-gray-500 dark:text-gray-400">
               <div className="flex items-center justify-center space-x-2">
                 <div className="h-4 w-4 animate-spin rounded-full border-b-2 border-gray-400" />
@@ -216,7 +326,7 @@ function ChatMessagesPane({
           )}
 
           {/* Persistent controls still work when tool grouping adds no scroll height. */}
-          {(hasMoreMessages || chatMessages.length > visibleMessageCount) && (
+          {(!isSideVariant || showInheritedHistory) && (hasMoreMessages || chatMessages.length > visibleMessageCount) && (
             <div className="border-b border-gray-200 py-2 text-center text-sm text-gray-500 dark:border-gray-700 dark:text-gray-400">
               {totalMessages > 0 && totalIsExact && (
                 <span>
@@ -237,16 +347,18 @@ function ChatMessagesPane({
             </div>
           )}
 
-          <LoadAllMessagesOverlay
-            showLoadAllOverlay={showLoadAllOverlay}
-            isLoadingAllMessages={isLoadingAllMessages}
-            loadAllJustFinished={loadAllJustFinished}
-            totalMessages={totalMessages}
-            onLoadAllMessages={loadAllMessages}
-          />
+          {(!isSideVariant || showInheritedHistory) && (
+            <LoadAllMessagesOverlay
+              showLoadAllOverlay={showLoadAllOverlay}
+              isLoadingAllMessages={isLoadingAllMessages}
+              loadAllJustFinished={loadAllJustFinished}
+              totalMessages={totalMessages}
+              onLoadAllMessages={loadAllMessages}
+            />
+          )}
 
           <TranscriptRows
-            messages={visibleMessages}
+            messages={displayedMessages}
             lazyRows={lazyRows}
             createDiff={createDiff}
             onFileOpen={onFileOpen}

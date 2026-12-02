@@ -548,6 +548,15 @@ const addSessionNameSourceColumns = (db: Database): void => {
   })();
 };
 
+/**
+ * Adds the `is_ephemeral` flag for throwaway side-chat sessions.
+ * Existing rows default to 0 (regular persisted sessions).
+ */
+const addSessionEphemeralColumn = (db: Database): void => {
+  const columnNames = getTableInfo(db, 'sessions').map((column) => column.name);
+  addColumnToTableIfNotExists(db, 'sessions', columnNames, 'is_ephemeral', 'INTEGER NOT NULL DEFAULT 0');
+};
+
 const ensureProjectsForSessionPaths = (db: Database): void => {
   if (!tableExists(db, 'sessions')) {
     return;
@@ -617,6 +626,7 @@ export const runMigrations = (db: Database) => {
     addForkedFromSessionIdColumn(db);
     addSessionParentColumns(db);
     addSessionNameSourceColumns(db);
+    addSessionEphemeralColumn(db);
     ensureProjectsForSessionPaths(db);
     db.exec(SCHEDULED_MESSAGES_TABLE_SCHEMA_SQL);
 
@@ -625,6 +635,7 @@ export const runMigrations = (db: Database) => {
     db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_project_path ON sessions(project_path)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_forked_from ON sessions(forked_from_session_id)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_parent_session_id ON sessions(parent_session_id)');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_is_ephemeral ON sessions(is_ephemeral)');
     // The due-message poll runs on a timer; without this it table-scans.
     db.exec('CREATE INDEX IF NOT EXISTS idx_scheduled_messages_due ON scheduled_messages(status, scheduled_for)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_scheduled_messages_session ON scheduled_messages(session_id)');

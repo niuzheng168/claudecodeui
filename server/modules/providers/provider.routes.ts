@@ -1050,6 +1050,27 @@ router.post(
 );
 
 router.post(
+  '/sessions/:sessionId/side-chat',
+  asyncHandler(async (req: Request, res: Response) => {
+    const sessionId = parseSessionId(req.params.sessionId);
+    const payload = parseSessionForkPayload(req.body);
+    const result = await sessionsService.createSideChatSession(sessionId, {
+      title: payload.title,
+    });
+    res.status(201).json(createApiSuccessResponse(result));
+  }),
+);
+
+router.delete(
+  '/side-chats/:sessionId',
+  asyncHandler(async (req: Request, res: Response) => {
+    const sessionId = parseSessionId(req.params.sessionId);
+    const result = await sessionsService.destroySideChatSession(sessionId);
+    res.json(createApiSuccessResponse(result));
+  }),
+);
+
+router.post(
   '/sessions/:sessionId/detach',
   asyncHandler(async (req: Request, res: Response) => {
     const sessionId = parseSessionId(req.params.sessionId);

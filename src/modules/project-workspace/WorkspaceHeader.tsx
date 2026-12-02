@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, MessageSquareText } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -23,6 +23,12 @@ type WorkspaceHeaderProps = {
   onMenuClick: () => void;
   /** Persists a new title for a session; resolves false when the backend refuses it. */
   onRenameSession: (sessionId: string, summary: string) => Promise<boolean>;
+  /** Whether Side Chat is available for the active session. */
+  canOpenSideChat?: boolean;
+  /** Whether the Side Chat drawer is currently open. */
+  isSideChatOpen?: boolean;
+  /** Toggles the Side Chat drawer open/closed. */
+  onToggleSideChat?: () => void;
 };
 
 /** Rendered by WorkspaceMain to show the workspace title and chat connection status alongside the scrollable tab bar. */
@@ -37,8 +43,12 @@ export default function WorkspaceHeader({
   isMobile,
   onMenuClick,
   onRenameSession,
+  canOpenSideChat = false,
+  isSideChatOpen = false,
+  onToggleSideChat,
 }: WorkspaceHeaderProps) {
   const { t } = useTranslation();
+  const { t: tChat } = useTranslation('chat');
   const scrollRef = useRef<HTMLDivElement>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
@@ -162,7 +172,30 @@ export default function WorkspaceHeader({
             )}
           </div>
           {selectedSession && (
-            <div className="shrink-0 pr-3 sm:pr-0">
+            <div className="flex shrink-0 items-center gap-1.5 pr-3 sm:pr-0">
+              {canOpenSideChat && onToggleSideChat && (
+                <button
+                  type="button"
+                  onClick={onToggleSideChat}
+                  aria-pressed={isSideChatOpen}
+                  title={
+                    isSideChatOpen
+                      ? tChat('sideChat.closeTooltip', { defaultValue: 'Close and delete side chat' })
+                      : tChat('sideChat.openTooltip', { defaultValue: 'Open Side Chat (isolated multi-turn thread)' })
+                  }
+                  className={cn(
+                    'inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50',
+                    isSideChatOpen
+                      ? 'border-primary/40 bg-primary/10 text-primary hover:bg-primary/15'
+                      : 'border-border/70 bg-background/80 text-muted-foreground hover:bg-accent hover:text-foreground',
+                  )}
+                >
+                  <MessageSquareText className="h-3.5 w-3.5" aria-hidden />
+                  <span className="hidden md:inline">
+                    {tChat('sideChat.headerButton', { defaultValue: 'Side Chat' })}
+                  </span>
+                </button>
+              )}
               <SessionPullRequestsMenu sessionId={selectedSession.id} />
             </div>
           )}
