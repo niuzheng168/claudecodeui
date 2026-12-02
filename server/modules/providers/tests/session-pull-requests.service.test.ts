@@ -450,3 +450,123 @@ test('captures PRs announced as created by assistant fallback when not mentioned
     },
   ]);
 });
+
+test('extracts ADO PR from --query "{id:pullRequestId,url:url}" projection with GUID repo and cd remote lookup', async () => {
+  const seenCwds: Array<string | undefined> = [];
+  const messages = [
+    makeMessage({
+      id: 'm1',
+      timestamp: '2026-12-02T03:21:37.054Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: {
+        command: 'cd /workspace/repos/orchestrator-worktree && timeout 180 az repos pr create --org https://dev.azure.com/contoso --project Platform --repository d6992413-0c36-4a74-b711-2be5d8e97bce --source-branch feat/sideband-attach --target-branch main --title "Live sideband attach" --query "{id:pullRequestId,status:status,isDraft:isDraft,url:url}" -o json 2>&1 | tail -8',
+      },
+      toolResult: {
+        content: [
+          '{',
+          '  "id": 48468,',
+          '  "isDraft": false,',
+          '  "status": "active",',
+          '  "url": "https://dev.azure.com/contoso/572154e8-ff1c-44fb-8c60-84df4ad5399c/_apis/git/repositories/d6992413-0c36-4a74-b711-2be5d8e97bce/pullRequests/48468"',
+          '}',
+          'Shell cwd was reset to /workspace/repos/other-worktree',
+        ].join('\n'),
+        isError: false,
+      },
+    }),
+  ];
+
+  const prs = await extractSessionPullRequestsFromMessages(messages, {
+    getGitRemoteUrl: (cwd) => {
+      seenCwds.push(cwd);
+      if (cwd === '/workspace/repos/orchestrator-worktree') {
+        return 'https://contoso.visualstudio.com/Platform/_git/orchestrator';
+      }
+      return 'https://otherorg@dev.azure.com/otherorg/OtherProj/_git/other-repo';
+    },
+  });
+
+  assert.deepEqual(seenCwds, ['/workspace/repos/orchestrator-worktree']);
+  assert.deepEqual(prs, [
+    {
+      url: 'https://dev.azure.com/contoso/Platform/_git/orchestrator/pullrequest/48468',
+      platform: 'ado',
+      number: 48468,
+      title: 'Live sideband attach',
+      repository: 'Platform/orchestrator',
+      isDraft: false,
+      createdAt: '2026-12-02T03:21:37.054Z',
+    },
+  ]);
+});
+
+test('upgrades GUID-based ADO PR from Pass 1 when assistant cites the web URL without duplicating', async () => {
+  const messages = [
+    makeMessage({
+      id: 'm1',
+      timestamp: '2026-12-02T03:21:37.054Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: {
+        command: 'az repos pr create --org https://dev.azure.com/contoso --project Platform --repository d6992413-0c36-4a74-b711-2be5d8e97bce --title "Sideband attach" --query "{id:pullRequestId,isDraft:isDraft,url:url}" -o json',
+      },
+      toolResult: {
+        content: JSON.stringify({
+          id: 48468,
+          isDraft: false,
+          url: 'https://dev.azure.com/contoso/572154e8-ff1c-44fb-8c60-84df4ad5399c/_apis/git/repositories/d6992413-0c36-4a74-b711-2be5d8e97bce/pullRequests/48468',
+        }),
+        isError: false,
+      },
+    }),
+    makeMessage({
+      id: 'a1',
+      timestamp: '2026-12-02T03:22:32.948Z',
+      kind: 'text',
+      role: 'assistant',
+      content: 'PR 48468 已经开好了，跨 pod 的部署改动和 attach 功能在同一个 PR 里，测试集群复用现有的 Redis 实例。真正的跨 pod 转发和访问要等部署到测试环境之后才能验证，本地验证不到。\n\n- PR：https://dev.azure.com/contoso/Platform/_git/orchestrator/pullrequest/48468',
+    }),
+  ];
+
+  // Even when the session git remote points to a different org/repo, it must not corrupt the target PR,
+  // and the assistant's web URL upgrades the GUID repo cleanly without producing duplicate entries.
+  const prs = await extractSessionPullRequestsFromMessages(messages, {
+    getGitRemoteUrl: () => 'https://otherorg@dev.azure.com/otherorg/OtherProj/_git/other-repo',
+  });
+
+  assert.deepEqual(prs, [
+    {
+      url: 'https://dev.azure.com/contoso/Platform/_git/orchestrator/pullrequest/48468',
+      platform: 'ado',
+      number: 48468,
+      title: 'Sideband attach',
+      repository: 'Platform/orchestrator',
+      isDraft: false,
+      createdAt: '2026-12-02T03:21:37.054Z',
+    },
+  ]);
+});
+
+test('captures Chinese "开好了" PR announcement even after a long lead-in sentence', async () => {
+  const messages = [
+    makeMessage({
+      id: 'a1',
+      timestamp: '2026-12-02T03:22:32.948Z',
+      kind: 'text',
+      role: 'assistant',
+      content: 'PR 48468 已经开好了，跨 pod 的部署改动和 attach 功能在同一个 PR 里，测试集群复用现有的 Redis 实例。真正的跨 pod 转发和访问要等部署到测试环境之后才能验证，本地验证不到，这里补充一些背景说明以确保超过一百六十个字符窗口。\n\n- PR：https://dev.azure.com/contoso/Platform/_git/orchestrator/pullrequest/48468\n- Work item：新建了 #40603',
+    }),
+  ];
+
+  const prs = await extractSessionPullRequestsFromMessages(messages);
+  assert.deepEqual(prs, [
+    {
+      url: 'https://dev.azure.com/contoso/Platform/_git/orchestrator/pullrequest/48468',
+      platform: 'ado',
+      number: 48468,
+      repository: 'Platform/orchestrator',
+      createdAt: '2026-12-02T03:22:32.948Z',
+    },
+  ]);
+});

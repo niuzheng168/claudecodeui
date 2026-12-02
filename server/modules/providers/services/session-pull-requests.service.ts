@@ -1,4 +1,6 @@
 import { execFile } from 'node:child_process';
+import os from 'node:os';
+import path from 'node:path';
 import { promisify } from 'node:util';
 
 import { sessionsDb } from '@/modules/database/index.js';
@@ -49,8 +51,8 @@ const ASSISTANT_CREATION_SIGNAL = new RegExp(
   [
     '\\b(?:creat(?:ed|ing)|open(?:ed|ing)|submitt(?:ed|ing)|rais(?:ed|ing)|filed|published)\\b[\\s\\S]{0,80}\\b(?:pull\\s*request|pr)\\b',
     '\\b(?:pull\\s*request|pr)\\b[\\s\\S]{0,60}\\b(?:created|opened|submitted|is\\s+up|is\\s+live|has\\s+been\\s+created)\\b',
-    '(?:已|已经|成功)?(?:创建|提交|新建|发起|开了)(?:了)?[\\s\\S]{0,40}(?:PR|Pull\\s*Request|合并请求|拉取请求)',
-    '(?:PR|Pull\\s*Request|合并请求|拉取请求)[\\s\\S]{0,30}(?:已创建|创建成功|已提交|已新建|已开启)',
+    '(?:已|已经|成功)?(?:创建|提交|新建|发起|开了|开好)(?:了)?[\\s\\S]{0,40}(?:PR|Pull\\s*Request|合并请求|拉取请求)',
+    '(?:PR|Pull\\s*Request|合并请求|拉取请求)[\\s\\S]{0,30}(?:已创建|创建成功|已提交|已新建|已开启|已开好|已经开好|开好了|已开|已经开了|已提|已经提了)',
   ].join('|'),
   'i',
 );
@@ -61,6 +63,8 @@ const GITHUB_API_PR_URL_RE = /\b(https?):\/\/([A-Za-z0-9.-]+(?::\d+)?)(?:\/api\/
 const ADO_DEV_URL_RE = /\b(https?):\/\/(dev\.azure\.com)\/([^/\s?#"'<>]+)(?:\/([^/\s?#"'<>]+))?\/_git\/([^/\s?#"'<>]+)\/pullrequest\/([1-9]\d*)(?:[/?#][^\s)"'<>]*)?(?=$|[\s)"'<>.,;:\]])/gi;
 const ADO_VSTS_URL_RE = /\b(https?):\/\/([A-Za-z0-9-]+)\.visualstudio\.com(?:\/DefaultCollection)?(?:\/([^/\s?#"'<>]+))?\/_git\/([^/\s?#"'<>]+)\/pullrequest\/([1-9]\d*)(?:[/?#][^\s)"'<>]*)?(?=$|[\s)"'<>.,;:\]])/gi;
 const ADO_GENERIC_URL_RE = /\b(https?):\/\/([A-Za-z0-9.-]+(?::\d+)?)\/([^/\s?#"'<>]+)\/([^/\s?#"'<>]+)\/_git\/([^/\s?#"'<>]+)\/pullrequest\/([1-9]\d*)(?:[/?#][^\s)"'<>]*)?(?=$|[\s)"'<>.,;:\]])/gi;
+const ADO_API_PR_URL_RE = /\b(https?:\/\/(?:dev\.azure\.com\/[^/\s?#"'<>]+|[A-Za-z0-9-]+\.visualstudio\.com))(?:\/([^/\s?#"'<>]+))?\/_apis\/git\/repositories\/([^/\s?#"'<>]+)\/pullrequests\/([1-9]\d*)(?:[/?#][^\s)"'<>]*)?(?=$|[\s)"'<>.,;:\]])/gi;
+const ADO_API_PR_SINGLE_RE = /^(https?:\/\/(?:dev\.azure\.com\/[^/\s]+|[a-z0-9-]+\.visualstudio\.com))(?:\/([^/\s]+))?\/_apis\/git\/repositories\/([^/\s]+)\/pullrequests\/([1-9]\d*)(?:[/?#].*)?$/i;
 
 const MARKDOWN_LINK_RE = /\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]+)\)/g;
 
@@ -68,6 +72,9 @@ type ToolCreationKind = 'github' | 'ado' | 'generic' | null;
 
 type ParsedPullRequest = SessionPullRequest & {
   dedupeKey: string;
+  adoOrg?: string;
+  adoProject?: string;
+  adoRepo?: string;
 };
 
 type ToolHint = {
@@ -76,6 +83,7 @@ type ToolHint = {
   adoOrg?: string;
   adoProject?: string;
   adoRepo?: string;
+  commandCwd?: string;
 };
 
 type AdoBaseInfo = {
@@ -96,8 +104,8 @@ type ToolInvocation = {
 };
 
 type ExtractionOptions = {
-  /** Lazily resolves the session project's `origin` remote URL when an `az repos pr create` call returns only a numeric ID. */
-  getGitRemoteUrl?: () => Promise<string | null> | string | null;
+  /** Lazily resolves a git `origin` remote URL (defaulting to the session project directory, or an explicit `cd` target). */
+  getGitRemoteUrl?: (cwd?: string) => Promise<string | null> | string | null;
 };
 
 function decodeSegment(segment: string): string {
@@ -159,6 +167,9 @@ function normalizeAdoPr(
     platform: 'ado',
     number,
     repository,
+    adoOrg: decodedOrg,
+    adoProject: decodedProject,
+    adoRepo: decodedRepo,
     ...(extra.title ? { title: extra.title } : {}),
     ...(extra.isDraft !== undefined ? { isDraft: extra.isDraft } : {}),
     ...(extra.createdAt ? { createdAt: extra.createdAt } : {}),
@@ -290,9 +301,59 @@ function buildAdoBaseFromFlags(orgInput?: string, projectInput?: string, repoInp
   return null;
 }
 
+function parseAdoApiPrUrl(
+  rawUrl: string,
+  hint?: ToolHint,
+  options: { createdAt?: string; remoteBase?: AdoBaseInfo | null } = {},
+): ParsedPullRequest | null {
+  const match = rawUrl.trim().match(ADO_API_PR_SINGLE_RE);
+  if (!match) {
+    return null;
+  }
+  const [, orgUrl, pathProject, pathRepoId, idStr] = match;
+  const prId = Number(idStr);
+  if (!Number.isInteger(prId) || prId <= 0) {
+    return null;
+  }
+
+  const orgCandidate = buildAdoBaseFromFlags(orgUrl, 'p', 'r')?.org;
+  const matchedRemote = options.remoteBase
+    && orgCandidate
+    && options.remoteBase.org.toLowerCase() === orgCandidate.toLowerCase()
+    && (!hint?.adoProject || options.remoteBase.project.toLowerCase() === hint.adoProject.toLowerCase())
+    ? options.remoteBase
+    : null;
+
+  const projectName = hint?.adoProject
+    ?? (pathProject && !isGuid(pathProject) ? decodeSegment(pathProject) : undefined)
+    ?? matchedRemote?.project;
+  const rawRepoName = (hint?.adoRepo && !isGuid(hint.adoRepo) ? hint.adoRepo : undefined)
+    ?? (!isGuid(pathRepoId) ? decodeSegment(pathRepoId) : undefined)
+    ?? matchedRemote?.repo
+    ?? hint?.adoRepo
+    ?? decodeSegment(pathRepoId);
+  const adoBase = buildAdoBaseFromFlags(orgUrl, projectName, rawRepoName);
+  if (!adoBase) {
+    return null;
+  }
+
+  return normalizeAdoPr(
+    `${adoBase.baseWebUrl}/pullrequest/${prId}`,
+    adoBase.org,
+    adoBase.project,
+    adoBase.repo,
+    prId,
+    {
+      title: hint?.title,
+      isDraft: hint?.isDraft,
+      createdAt: options.createdAt,
+    },
+  );
+}
+
 function parseSinglePrUrl(
   rawUrl: string,
-  options: { allowAnyGitHubHost?: boolean; createdAt?: string } = {},
+  options: { allowAnyGitHubHost?: boolean; createdAt?: string; hint?: ToolHint; remoteBase?: AdoBaseInfo | null } = {},
 ): ParsedPullRequest | null {
   const trimmed = rawUrl.trim();
   if (!trimmed) {
@@ -329,6 +390,14 @@ function parseSinglePrUrl(
     return normalizeAdoPr(cleanUrl, `${host}/${collection}`, project, repo, number, { createdAt: options.createdAt });
   }
 
+  const adoApiPr = parseAdoApiPrUrl(trimmed, options.hint, {
+    createdAt: options.createdAt,
+    remoteBase: options.remoteBase,
+  });
+  if (adoApiPr) {
+    return adoApiPr;
+  }
+
   for (const match of trimmed.matchAll(GITHUB_PR_URL_RE)) {
     const [, protocol, host, owner, repo, numStr] = match;
     if (!options.allowAnyGitHubHost && !isKnownGitHubHost(host)) {
@@ -352,7 +421,7 @@ function parseSinglePrUrl(
 
 function extractPrUrlsFromText(
   text: string,
-  options: { allowAnyGitHubHost?: boolean; createdAt?: string } = {},
+  options: { allowAnyGitHubHost?: boolean; createdAt?: string; hint?: ToolHint; remoteBase?: AdoBaseInfo | null } = {},
 ): ParsedPullRequest[] {
   if (!text) {
     return [];
@@ -376,6 +445,9 @@ function extractPrUrlsFromText(
     if (host === 'dev.azure.com' || host.endsWith('.visualstudio.com')) {
       continue;
     }
+    pushMatch(parseSinglePrUrl(match[0], options));
+  }
+  for (const match of text.matchAll(ADO_API_PR_URL_RE)) {
     pushMatch(parseSinglePrUrl(match[0], options));
   }
   for (const match of text.matchAll(GITHUB_PR_URL_RE)) {
@@ -402,7 +474,7 @@ function readCleanTitle(value: unknown): string | undefined {
 function extractPrsFromStructuredObject(
   value: unknown,
   hint: ToolHint,
-  options: { allowAnyGitHubHost?: boolean; createdAt?: string; remoteBase?: AdoBaseInfo | null },
+  options: { allowAnyGitHubHost?: boolean; createdAt?: string; remoteBase?: AdoBaseInfo | null; creationKind?: ToolCreationKind },
   depth = 0,
 ): ParsedPullRequest[] {
   if (depth > 6 || !value || typeof value !== 'object') {
@@ -416,8 +488,10 @@ function extractPrsFromStructuredObject(
   const record = value as Record<string, unknown>;
   const results: ParsedPullRequest[] = [];
 
-  // Azure DevOps PR payload (`az repos pr create`, ADO REST API, ADO MCP)
-  const rawPrId = record.pullRequestId ?? record.pull_request_id;
+  // Azure DevOps PR payload (`az repos pr create`, ADO REST API, ADO MCP), including `--query "{id:pullRequestId,...}"` projections.
+  const rawPrId = record.pullRequestId
+    ?? record.pull_request_id
+    ?? (options.creationKind === 'ado' ? record.id : undefined);
   const prId = typeof rawPrId === 'number'
     ? rawPrId
     : typeof rawPrId === 'string' && /^[1-9]\d*$/.test(rawPrId.trim())
@@ -452,23 +526,46 @@ function extractPrsFromStructuredObject(
     }
 
     if (!adoBase && typeof record.url === 'string') {
-      const apiMatch = record.url.match(/^(https?:\/\/(?:dev\.azure\.com\/[^/\s]+|[a-z0-9-]+\.visualstudio\.com))(?:\/([^/\s]+))?\/_apis\/git\/repositories\/([^/\s]+)\/pullrequests\/(\d+)/i);
+      const apiMatch = record.url.match(ADO_API_PR_SINGLE_RE);
       if (apiMatch) {
         const [, orgUrl, pathProject, pathRepoId] = apiMatch;
-        const repoName = readCleanTitle(repoObj?.name) ?? hint.adoRepo ?? pathRepoId;
+        const orgCandidate = buildAdoBaseFromFlags(orgUrl, 'p', 'r')?.org;
+        const matchedRemote = options.remoteBase
+          && orgCandidate
+          && options.remoteBase.org.toLowerCase() === orgCandidate.toLowerCase()
+          && (!hint.adoProject || options.remoteBase.project.toLowerCase() === hint.adoProject.toLowerCase())
+          ? options.remoteBase
+          : null;
+        const repoName = readCleanTitle(repoObj?.name)
+          ?? (hint.adoRepo && !isGuid(hint.adoRepo) ? hint.adoRepo : undefined)
+          ?? (!isGuid(pathRepoId) ? decodeSegment(pathRepoId) : undefined)
+          ?? matchedRemote?.repo
+          ?? hint.adoRepo
+          ?? decodeSegment(pathRepoId);
         const projectName = readCleanTitle(projectObj?.name)
           ?? hint.adoProject
-          ?? (pathProject && !isGuid(pathProject) ? decodeSegment(pathProject) : undefined);
+          ?? (pathProject && !isGuid(pathProject) ? decodeSegment(pathProject) : undefined)
+          ?? matchedRemote?.project;
         adoBase = buildAdoBaseFromFlags(orgUrl, projectName, repoName);
       }
     }
 
     if (!adoBase) {
+      const orgCandidate = hint.adoOrg ? buildAdoBaseFromFlags(hint.adoOrg, 'p', 'r')?.org : undefined;
+      const matchedRemote = options.remoteBase
+        && (!orgCandidate || options.remoteBase.org.toLowerCase() === orgCandidate.toLowerCase())
+        && (!hint.adoProject || options.remoteBase.project.toLowerCase() === hint.adoProject.toLowerCase())
+        ? options.remoteBase
+        : null;
+      const repoName = readCleanTitle(repoObj?.name)
+        ?? (hint.adoRepo && !isGuid(hint.adoRepo) ? hint.adoRepo : undefined)
+        ?? matchedRemote?.repo
+        ?? hint.adoRepo;
       adoBase = buildAdoBaseFromFlags(
         hint.adoOrg,
-        readCleanTitle(projectObj?.name) ?? hint.adoProject,
-        readCleanTitle(repoObj?.name) ?? hint.adoRepo,
-      ) ?? options.remoteBase ?? null;
+        readCleanTitle(projectObj?.name) ?? hint.adoProject ?? matchedRemote?.project,
+        repoName,
+      ) ?? matchedRemote ?? null;
     }
 
     if (adoBase) {
@@ -485,12 +582,12 @@ function extractPrsFromStructuredObject(
     }
   }
 
-  // GitHub PR payload (`gh api`, GitHub REST API, GitHub MCP)
+  // GitHub or ADO URL payload (`gh api`, GitHub REST API, GitHub MCP, projected `az repos pr create` JSON)
   const htmlUrl = typeof record.html_url === 'string'
     ? record.html_url
     : typeof record.htmlUrl === 'string'
       ? record.htmlUrl
-      : typeof record.url === 'string' && /\/(?:pulls?|pullrequest)\/[1-9]\d*/i.test(record.url)
+      : typeof record.url === 'string' && /\/(?:pulls?|pullrequests?)\/[1-9]\d*/i.test(record.url)
         ? record.url
         : null;
 
@@ -498,6 +595,8 @@ function extractPrsFromStructuredObject(
     const parsed = parseSinglePrUrl(htmlUrl, {
       allowAnyGitHubHost: options.allowAnyGitHubHost,
       createdAt: options.createdAt,
+      hint,
+      remoteBase: options.remoteBase,
     });
     if (parsed) {
       const title = readCleanTitle(record.title) ?? hint.title;
@@ -566,7 +665,7 @@ function extractTruncatedAdoJsonPr(
   hint: ToolHint,
   options: { createdAt?: string; remoteBase?: AdoBaseInfo | null },
 ): ParsedPullRequest | null {
-  const idMatch = text.match(/"pullRequestId"\s*:\s*([1-9]\d*)/);
+  const idMatch = text.match(/"(?:pullRequestId|pull_request_id|id)"\s*:\s*([1-9]\d*)/);
   if (!idMatch) {
     return null;
   }
@@ -586,7 +685,12 @@ function extractTruncatedAdoJsonPr(
   const webUrlMatch = text.match(/"(?:webUrl|remoteUrl)"\s*:\s*"(https?:\/\/[^"]+)"/);
   let adoBase = webUrlMatch ? parseAdoBaseUrl(webUrlMatch[1]) : null;
   if (!adoBase) {
-    adoBase = buildAdoBaseFromFlags(hint.adoOrg, hint.adoProject, hint.adoRepo) ?? options.remoteBase ?? null;
+    const repoName = hint.adoRepo && !isGuid(hint.adoRepo)
+      ? hint.adoRepo
+      : options.remoteBase?.repo ?? hint.adoRepo;
+    adoBase = buildAdoBaseFromFlags(hint.adoOrg, hint.adoProject ?? options.remoteBase?.project, repoName)
+      ?? options.remoteBase
+      ?? null;
   }
   if (!adoBase) {
     return null;
@@ -654,6 +758,15 @@ function readCliDraftFlag(command: string): boolean | undefined {
   return undefined;
 }
 
+function readShellCdDirectory(command: string): string | undefined {
+  const match = command.match(/(?:^|[;&|]\s*)cd\s+(?:"([^"\n]+)"|'([^'\n]+)'|([^\s;&|]+))/);
+  const raw = (match?.[1] ?? match?.[2] ?? match?.[3] ?? '').trim();
+  if (!raw || raw === '-' || raw.includes('$')) {
+    return undefined;
+  }
+  return raw;
+}
+
 function extractToolHint(toolName: string, toolInput: unknown): ToolHint {
   if (SHELL_TOOL_NAMES.has(toolName.toLowerCase())) {
     const command = readShellCommand(toolInput);
@@ -663,6 +776,7 @@ function extractToolHint(toolName: string, toolInput: unknown): ToolHint {
       adoOrg: readCliFlagValue(command, ['--organization', '--org']),
       adoProject: readCliFlagValue(command, ['--project', '-p']),
       adoRepo: readCliFlagValue(command, ['--repository', '-r']),
+      commandCwd: readShellCdDirectory(command),
     };
   }
 
@@ -824,28 +938,79 @@ function collectToolInvocations(messages: NormalizedMessage[]): {
   return { invocations, userTexts, assistantTexts };
 }
 
+function isSameAdoPrWithGuidRepo(a: ParsedPullRequest, b: ParsedPullRequest): boolean {
+  if (a.platform !== 'ado' || b.platform !== 'ado' || a.number !== b.number) {
+    return false;
+  }
+  if (!a.adoOrg || !b.adoOrg || a.adoOrg.toLowerCase() !== b.adoOrg.toLowerCase()) {
+    return false;
+  }
+  if (
+    a.adoProject
+    && b.adoProject
+    && !isGuid(a.adoProject)
+    && !isGuid(b.adoProject)
+    && a.adoProject.toLowerCase() !== b.adoProject.toLowerCase()
+  ) {
+    return false;
+  }
+  return Boolean((a.adoRepo && isGuid(a.adoRepo)) || (b.adoRepo && isGuid(b.adoRepo)));
+}
+
+function findMatchingAdoKey(
+  byKey: Map<string, ParsedPullRequest>,
+  pr: ParsedPullRequest,
+): string | undefined {
+  if (byKey.has(pr.dedupeKey)) {
+    return pr.dedupeKey;
+  }
+  if (pr.platform !== 'ado') {
+    return undefined;
+  }
+  for (const [existingKey, existingPr] of byKey.entries()) {
+    if (isSameAdoPrWithGuidRepo(existingPr, pr)) {
+      return existingKey;
+    }
+  }
+  return undefined;
+}
+
 function mergePullRequest(existing: ParsedPullRequest | undefined, incoming: ParsedPullRequest): ParsedPullRequest {
   if (!existing) {
     return incoming;
   }
 
-  // Prefer canonical dev.azure.com URL over legacy *.visualstudio.com when both refer to the same ADO PR.
-  const preferIncomingUrl = existing.platform === 'ado'
-    && existing.url.includes('.visualstudio.com')
-    && incoming.url.includes('dev.azure.com');
+  // Prefer human-readable repo names over repo GUIDs, and canonical dev.azure.com URLs over legacy *.visualstudio.com.
+  const existingHasGuidRepo = Boolean(existing.adoRepo && isGuid(existing.adoRepo));
+  const incomingHasNamedRepo = Boolean(incoming.adoRepo && !isGuid(incoming.adoRepo));
+  const preferIncomingBase = existing.platform === 'ado'
+    && (
+      (existingHasGuidRepo && incomingHasNamedRepo)
+      || (existing.url.includes('.visualstudio.com') && incoming.url.includes('dev.azure.com'))
+    );
 
   const title = existing.title ?? incoming.title;
-  const repository = existing.repository ?? incoming.repository;
+  const repository = preferIncomingBase
+    ? (incoming.repository ?? existing.repository)
+    : (existing.repository ?? incoming.repository);
+  const adoOrg = preferIncomingBase ? (incoming.adoOrg ?? existing.adoOrg) : (existing.adoOrg ?? incoming.adoOrg);
+  const adoProject = preferIncomingBase
+    ? (incoming.adoProject ?? existing.adoProject)
+    : (existing.adoProject ?? incoming.adoProject);
+  const adoRepo = preferIncomingBase ? (incoming.adoRepo ?? existing.adoRepo) : (existing.adoRepo ?? incoming.adoRepo);
   const isDraft = existing.isDraft ?? incoming.isDraft;
   const createdAt = existing.createdAt ?? incoming.createdAt;
 
   return {
-    dedupeKey: existing.dedupeKey,
-    url: preferIncomingUrl ? incoming.url : existing.url,
+    dedupeKey: preferIncomingBase ? incoming.dedupeKey : existing.dedupeKey,
+    url: preferIncomingBase ? incoming.url : existing.url,
     platform: existing.platform,
     number: existing.number,
     ...(title ? { title } : {}),
     ...(repository ? { repository } : {}),
+    ...(adoOrg ? { adoOrg } : {}),
+    ...(adoProject ? { adoProject } : {}),
+    ...(adoRepo ? { adoRepo } : {}),
     ...(isDraft !== undefined ? { isDraft } : {}),
     ...(createdAt ? { createdAt } : {}),
   };
@@ -895,7 +1060,7 @@ function extractAssistantCreatedPrs(
         continue;
       }
 
-      const windowStart = Math.max(0, index - 160);
+      const windowStart = Math.max(0, index - 320);
       const windowEnd = Math.min(text.length, index + rawUrl.length + 80);
       const surrounding = text.slice(windowStart, windowEnd);
       if (!ASSISTANT_CREATION_SIGNAL.test(surrounding)) {
@@ -911,6 +1076,23 @@ function extractAssistantCreatedPrs(
   }
 
   return results;
+}
+
+function resolveShellDirectory(basePath: string, commandCwd?: string): string {
+  const candidate = commandCwd?.trim() ?? '';
+  if (!candidate) {
+    return basePath.trim();
+  }
+  if (candidate === '~') {
+    return os.homedir();
+  }
+  if (candidate.startsWith('~/')) {
+    return path.join(os.homedir(), candidate.slice(2));
+  }
+  if (path.isAbsolute(candidate)) {
+    return candidate;
+  }
+  return basePath.trim() ? path.resolve(basePath.trim(), candidate) : candidate;
 }
 
 async function resolveGitOriginRemote(projectPath: string): Promise<string | null> {
@@ -946,23 +1128,37 @@ export async function extractSessionPullRequestsFromMessages(
     }
   }
 
-  let cachedRemoteBase: AdoBaseInfo | null | undefined;
-  const getRemoteBase = async (): Promise<AdoBaseInfo | null> => {
-    if (cachedRemoteBase !== undefined) {
-      return cachedRemoteBase;
+  const remoteBaseCache = new Map<string, AdoBaseInfo | null>();
+  const getRemoteBase = async (cwd?: string): Promise<AdoBaseInfo | null> => {
+    const cacheKey = cwd?.trim() ?? '';
+    if (remoteBaseCache.has(cacheKey)) {
+      return remoteBaseCache.get(cacheKey) ?? null;
     }
-    const remoteUrl = options.getGitRemoteUrl ? await options.getGitRemoteUrl() : null;
-    cachedRemoteBase = remoteUrl ? parseAdoBaseUrl(remoteUrl) : null;
-    return cachedRemoteBase;
+    const remoteUrl = options.getGitRemoteUrl ? await options.getGitRemoteUrl(cwd) : null;
+    const parsed = remoteUrl ? parseAdoBaseUrl(remoteUrl) : null;
+    remoteBaseCache.set(cacheKey, parsed);
+    return parsed;
   };
 
   const discoveredOrder: string[] = [];
   const byKey = new Map<string, ParsedPullRequest>();
   const recordPr = (pr: ParsedPullRequest) => {
-    if (!byKey.has(pr.dedupeKey)) {
-      discoveredOrder.push(pr.dedupeKey);
+    const targetKey = findMatchingAdoKey(byKey, pr) ?? pr.dedupeKey;
+    const merged = mergePullRequest(byKey.get(targetKey), pr);
+    if (!byKey.has(targetKey)) {
+      discoveredOrder.push(merged.dedupeKey);
+      byKey.set(merged.dedupeKey, merged);
+      return;
     }
-    byKey.set(pr.dedupeKey, mergePullRequest(byKey.get(pr.dedupeKey), pr));
+
+    if (merged.dedupeKey !== targetKey) {
+      byKey.delete(targetKey);
+      const orderIndex = discoveredOrder.indexOf(targetKey);
+      if (orderIndex >= 0) {
+        discoveredOrder[orderIndex] = merged.dedupeKey;
+      }
+    }
+    byKey.set(merged.dedupeKey, merged);
   };
 
   // Pass 1: Direct PR creation tool calls and read-only PR tool exclusions.
@@ -993,6 +1189,18 @@ export async function extractSessionPullRequestsFromMessages(
     const allowAnyGitHubHost = creationKind === 'github';
     let extractedCount = 0;
 
+    const needsAdoRemoteLookup = creationKind === 'ado'
+      && (
+        !buildAdoBaseFromFlags(hint.adoOrg, hint.adoProject, hint.adoRepo)
+        || (hint.adoRepo ? isGuid(hint.adoRepo) : false)
+      );
+    const remoteBase = needsAdoRemoteLookup
+      ? (
+        (hint.commandCwd ? await getRemoteBase(hint.commandCwd) : null)
+        ?? await getRemoteBase()
+      )
+      : null;
+
     const structuredObjects: unknown[] = [
       ...(invocation.resultPayload && typeof invocation.resultPayload === 'object' ? [invocation.resultPayload] : []),
       ...tryParseEmbeddedJson(invocation.resultContent),
@@ -1002,6 +1210,8 @@ export async function extractSessionPullRequestsFromMessages(
       const prs = extractPrsFromStructuredObject(obj, hint, {
         allowAnyGitHubHost,
         createdAt: invocation.timestamp,
+        remoteBase,
+        creationKind,
       });
       for (const pr of prs) {
         recordPr(pr);
@@ -1009,7 +1219,12 @@ export async function extractSessionPullRequestsFromMessages(
       }
     }
 
-    for (const pr of extractPrUrlsFromText(combinedText, { allowAnyGitHubHost, createdAt: invocation.timestamp })) {
+    for (const pr of extractPrUrlsFromText(combinedText, {
+      allowAnyGitHubHost,
+      createdAt: invocation.timestamp,
+      hint,
+      remoteBase,
+    })) {
       recordPr({
         ...pr,
         ...(hint.title ? { title: hint.title } : {}),
@@ -1019,33 +1234,16 @@ export async function extractSessionPullRequestsFromMessages(
     }
 
     if (extractedCount === 0 && (creationKind === 'ado' || creationKind === 'generic')) {
-      const remoteBase = creationKind === 'ado' && !buildAdoBaseFromFlags(hint.adoOrg, hint.adoProject, hint.adoRepo)
-        ? await getRemoteBase()
-        : null;
+      const fallbackRemoteBase = remoteBase
+        ?? (creationKind === 'ado' ? await getRemoteBase(hint.commandCwd) ?? await getRemoteBase() : null);
 
-      if (remoteBase) {
-        for (const obj of structuredObjects) {
-          const prs = extractPrsFromStructuredObject(obj, hint, {
-            allowAnyGitHubHost,
-            createdAt: invocation.timestamp,
-            remoteBase,
-          });
-          for (const pr of prs) {
-            recordPr(pr);
-            extractedCount += 1;
-          }
-        }
-      }
-
-      if (extractedCount === 0) {
-        const truncatedAdo = extractTruncatedAdoJsonPr(combinedText, hint, {
-          createdAt: invocation.timestamp,
-          remoteBase,
-        });
-        if (truncatedAdo) {
-          recordPr(truncatedAdo);
-          extractedCount += 1;
-        }
+      const truncatedAdo = extractTruncatedAdoJsonPr(combinedText, hint, {
+        createdAt: invocation.timestamp,
+        remoteBase: fallbackRemoteBase,
+      });
+      if (truncatedAdo) {
+        recordPr(truncatedAdo);
+        extractedCount += 1;
       }
 
       // Fallback for `az repos pr create --query pullRequestId -o tsv` printing only the numeric PR ID.
@@ -1053,7 +1251,14 @@ export async function extractSessionPullRequestsFromMessages(
         const trimmedOutput = invocation.resultContent.trim();
         const bareIdMatch = trimmedOutput.match(/^([1-9]\d*)$/);
         if (bareIdMatch) {
-          const adoBase = buildAdoBaseFromFlags(hint.adoOrg, hint.adoProject, hint.adoRepo) ?? remoteBase;
+          const repoName = hint.adoRepo && !isGuid(hint.adoRepo)
+            ? hint.adoRepo
+            : fallbackRemoteBase?.repo ?? hint.adoRepo;
+          const adoBase = buildAdoBaseFromFlags(
+            hint.adoOrg,
+            hint.adoProject ?? fallbackRemoteBase?.project,
+            repoName,
+          ) ?? fallbackRemoteBase;
           if (adoBase) {
             const prId = Number(bareIdMatch[1]);
             recordPr(
@@ -1072,8 +1277,18 @@ export async function extractSessionPullRequestsFromMessages(
     }
   }
 
-  // Pass 2: Assistant/subagent fallback for custom scripts or unexpanded subagents, plus title enrichment.
+  // Pass 2: Assistant/subagent fallback for custom scripts or unexpanded subagents, plus title/URL enrichment.
   for (const { text, timestamp } of assistantTexts) {
+    // Upgrade GUID-based ADO PRs discovered in Pass 1 whenever the assistant cites the human-readable web URL.
+    for (const mentioned of extractPrUrlsFromText(text, { createdAt: timestamp })) {
+      if (mentioned.platform === 'ado' && mentioned.adoRepo && !isGuid(mentioned.adoRepo)) {
+        const matchedKey = findMatchingAdoKey(byKey, mentioned);
+        if (matchedKey) {
+          recordPr(mentioned);
+        }
+      }
+    }
+
     const markdownTitles = extractMarkdownTitles(text);
     for (const [key, title] of markdownTitles) {
       const existing = byKey.get(key);
@@ -1092,7 +1307,13 @@ export async function extractSessionPullRequestsFromMessages(
     .reverse()
     .map((key) => {
       const entry = byKey.get(key)!;
-      const { dedupeKey: _dedupeKey, ...pullRequest } = entry;
+      const {
+        dedupeKey: _dedupeKey,
+        adoOrg: _adoOrg,
+        adoProject: _adoProject,
+        adoRepo: _adoRepo,
+        ...pullRequest
+      } = entry;
       return pullRequest;
     });
 }
@@ -1107,7 +1328,10 @@ export const sessionPullRequestsService = {
     const projectPath = session?.project_path?.trim() ?? '';
 
     const pullRequests = await extractSessionPullRequestsFromMessages(history.messages, {
-      getGitRemoteUrl: projectPath ? () => resolveGitOriginRemote(projectPath) : undefined,
+      getGitRemoteUrl: (commandCwd) => {
+        const targetDir = resolveShellDirectory(projectPath, commandCwd);
+        return targetDir ? resolveGitOriginRemote(targetDir) : null;
+      },
     });
 
     return { pullRequests };
