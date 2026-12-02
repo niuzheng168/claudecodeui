@@ -54,6 +54,20 @@ export async function readCodexThreadName(threadId: string): Promise<string | nu
 }
 
 /**
+ * Reads native fork parent id from Codex's thread state DB when present.
+ * Optional and read-only: older schemas or absent columns return null.
+ */
+export async function readCodexThreadForkedFromId(threadId: string): Promise<string | null> {
+  try {
+    const row = await readThreadMetadata(threadId);
+    const candidate = row?.forked_from_id ?? row?.forkedFromId ?? row?.parent_thread_id;
+    return typeof candidate === 'string' && candidate.trim() ? candidate.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Used by the desktop queue runtime on every platform before enqueueing. Native queued
  * inputs inherit the owner's settings: reject incompatible explicit selections
  * instead of silently changing models, widening permissions, or modifying the

@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckSquare, Plus, Trash2 } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
@@ -6,6 +7,8 @@ import { cn } from '@/shared/utils';
 import type { LLMProvider, Project, ProjectSession, SessionWithProvider, SidebarSessionSelection } from '@/shared/types';
 import SidebarSessionItem from '@/modules/sidebar/SidebarSessionItem';
 import { useCompactSidebar } from '@/modules/sidebar/hooks/useCompactSidebar';
+import { buildSessionTree, countDescendants, findAncestorIds } from '@/modules/sidebar/utils/sessionTree';
+import type { SessionTreeNode } from '@/modules/sidebar/utils/sessionTree';
 
 type SidebarProjectSessionsProps = {
   project: Project;
@@ -31,6 +34,7 @@ type SidebarProjectSessionsProps = {
   onArchiveSession: (sessionId: string) => void;
   onDeleteSession: (sessionId: string, sessionTitle: string) => void;
   onForkSession?: (session: SessionWithProvider) => void;
+  onDetachSession?: (sessionId: string) => void;
   onLoadMoreSessions: (projectId: string) => void;
   onNewSession: (project: Project) => void;
   /** The sessions ticked here, or null when this project's list is not in selection mode. */
@@ -41,6 +45,10 @@ type SidebarProjectSessionsProps = {
   onDeleteSelectedSessions: (sessionIds: string[]) => void;
   t: TFunction;
 };
+
+const getSessionId = (session: SessionWithProvider) => session.id;
+const getSessionParentId = (session: SessionWithProvider) => session.parentSessionId;
+const MAX_INDENT_DEPTH = 3;
 
 function SessionListSkeleton() {
   return (
@@ -84,6 +92,7 @@ export default function SidebarProjectSessions({
   onArchiveSession,
   onDeleteSession,
   onForkSession,
+  onDetachSession,
   onLoadMoreSessions,
   onNewSession,
   selectedSessionIds,
@@ -94,6 +103,48 @@ export default function SidebarProjectSessions({
   t,
 }: SidebarProjectSessionsProps) {
   const isCompact = useCompactSidebar();
+  const [collapsedAtSelection, setCollapsedAtSelection] = useState<ReadonlyMap<string, string | null>>(() => new Map());
+
+  const sessionTree = useMemo(
+    () => buildSessionTree(sessions, { getId: getSessionId, getParentId: getSessionParentId }),
+    [sessions],
+  );
+
+  // Auto-expand collapsed ancestors whenever a nested child session becomes selected,
+  // without calling setState in an effect; users can still re-collapse while selected.
+  const selectedSessionId = selectedSession?.id ?? null;
+  const selectedAncestorIds = useMemo(
+    () => new Set(findAncestorIds(sessions, { getId: getSessionId, getParentId: getSessionParentId }, selectedSessionId)),
+    [selectedSessionId, sessions],
+  );
+  const selectionRef = useRef({ selectedSessionId, selectedAncestorIds });
+  useEffect(() => {
+    selectionRef.current = { selectedSessionId, selectedAncestorIds };
+  }, [selectedSessionId, selectedAncestorIds]);
+
+  const isNodeCollapsed = (nodeId: string): boolean => {
+    if (!collapsedAtSelection.has(nodeId)) {
+      return false;
+    }
+    return !(selectedAncestorIds.has(nodeId) && collapsedAtSelection.get(nodeId) !== selectedSessionId);
+  };
+
+  // Stable callback so memoized SidebarSessionItem rows never lose referential equality.
+  const toggleChildren = useCallback((sessionId: string) => {
+    const { selectedSessionId: currentSelectedId, selectedAncestorIds: currentAncestors } = selectionRef.current;
+    setCollapsedAtSelection((previous) => {
+      const next = new Map(previous);
+      const currentlyCollapsed =
+        previous.has(sessionId)
+        && !(currentAncestors.has(sessionId) && previous.get(sessionId) !== currentSelectedId);
+      if (currentlyCollapsed) {
+        next.delete(sessionId);
+      } else {
+        next.set(sessionId, currentSelectedId);
+      }
+      return next;
+    });
+  }, []);
 
   if (!isExpanded) {
     return null;
@@ -147,6 +198,65 @@ export default function SidebarProjectSessions({
       <CheckSquare className="h-4 w-4" />
     </Button>
   ) : null;
+
+  const renderSessionNode = (node: SessionTreeNode<SessionWithProvider>) => {
+    const session = node.item;
+    const hasChildren = node.children.length > 0;
+    const isChildrenExpanded = !isNodeCollapsed(node.id);
+    const row = (
+      <SidebarSessionItem
+        key={session.id}
+        project={project}
+        session={session}
+        selectedSession={selectedSession}
+        isProcessing={isSessionRunning(session)}
+        hasBackgroundWork={backgroundSessionIds.has(session.id)}
+        needsAttention={attentionSessionIds.has(session.id)}
+        currentTime={currentTime}
+        onRenameDraftChange={onRenameDraftChange}
+        isEditing={session.id === sessionRenameId}
+        renameDraft={session.id === sessionRenameId ? sessionRenameDraft : ''}
+        onStartEditingSession={onStartEditingSession}
+        onCancelEditingSession={onCancelEditingSession}
+        onSaveEditingSession={onSaveEditingSession}
+        onProjectSelect={onProjectSelect}
+        onSessionSelect={onSessionSelect}
+        onArchiveSession={onArchiveSession}
+        onDeleteSession={onDeleteSession}
+        onForkSession={onForkSession}
+        onDetachSession={onDetachSession}
+        hasChildren={hasChildren}
+        childCount={hasChildren ? countDescendants(node) : 0}
+        isChildrenExpanded={isChildrenExpanded}
+        onToggleChildren={toggleChildren}
+        isSelecting={isSelecting}
+        isChecked={checkedSessionIds.has(session.id)}
+        onToggleSessionSelected={onToggleSessionSelected}
+        t={t}
+      />
+    );
+
+    if (!hasChildren) {
+      return row;
+    }
+
+    return (
+      <div key={session.id} className="space-y-1" data-testid={`session-tree-node-${session.id}`}>
+        {row}
+        {isChildrenExpanded && (
+          <div
+            className={cn(
+              'space-y-1',
+              node.depth < MAX_INDENT_DEPTH && 'ml-3 border-l border-border/60 pl-2',
+            )}
+            data-testid={`session-children-${session.id}`}
+          >
+            {node.children.map((childNode) => renderSessionNode(childNode))}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="ml-3 space-y-1 border-l border-border pl-3">
@@ -230,33 +340,7 @@ export default function SidebarProjectSessions({
         </div>
       ) : (
         <>
-          {sessions.map((session) => (
-            <SidebarSessionItem
-              key={session.id}
-              project={project}
-              session={session}
-              selectedSession={selectedSession}
-              isProcessing={isSessionRunning(session)}
-              hasBackgroundWork={backgroundSessionIds.has(session.id)}
-              needsAttention={attentionSessionIds.has(session.id)}
-              currentTime={currentTime}
-              onRenameDraftChange={onRenameDraftChange}
-              isEditing={session.id === sessionRenameId}
-              renameDraft={session.id === sessionRenameId ? sessionRenameDraft : ''}
-              onStartEditingSession={onStartEditingSession}
-              onCancelEditingSession={onCancelEditingSession}
-              onSaveEditingSession={onSaveEditingSession}
-              onProjectSelect={onProjectSelect}
-              onSessionSelect={onSessionSelect}
-              onArchiveSession={onArchiveSession}
-              onDeleteSession={onDeleteSession}
-              onForkSession={onForkSession}
-              isSelecting={isSelecting}
-              isChecked={checkedSessionIds.has(session.id)}
-              onToggleSessionSelected={onToggleSessionSelected}
-              t={t}
-            />
-          ))}
+          {sessionTree.map((node) => renderSessionNode(node))}
 
           {hasMoreSessions && (
             <Button

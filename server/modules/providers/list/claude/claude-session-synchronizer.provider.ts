@@ -5,6 +5,7 @@ import { open, readFile } from 'node:fs/promises';
 import readline from 'node:readline';
 
 import { appConfigDb, sessionsDb } from '@/modules/database/index.js';
+import { applyDiscoveredSessionParent } from '@/modules/providers/services/session-lineage.service.js';
 import {
   buildLookupMap,
   findFilesRecursivelyCreatedAfter,
@@ -17,6 +18,7 @@ type ParsedSession = {
   sessionId: string;
   projectPath: string;
   sessionName?: string;
+  parentSessionId?: string;
 };
 
 type TranscriptIdentity = {
@@ -34,6 +36,9 @@ const REDATED_BY_LAST_MESSAGE_KEY = 'claude_sessions_redated_by_last_message';
 // `app_config` key set once the forks indexed under their source session have
 // been indexed as themselves (see reindexForkedTranscripts).
 const FORKS_REINDEXED_KEY = 'claude_forked_transcripts_reindexed';
+// `app_config` key set once existing indexed Claude transcripts have had their
+// native fork / hook parent lineage backfilled onto `parent_session_id`.
+const PARENTS_INDEXED_KEY = 'claude_sessions_parents_indexed_v1';
 // Claude Code names each top-level transcript `<session id>.jsonl`.
 const SESSION_TRANSCRIPT_NAME = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
 
@@ -217,7 +222,7 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       }
 
       const timestamps = await this.readSessionTimestamps(filePath);
-      sessionsDb.createSession(
+      const appSessionId = sessionsDb.createSession(
         parsed.sessionId,
         this.provider,
         parsed.projectPath,
@@ -226,6 +231,7 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
         timestamps.updatedAt,
         filePath
       );
+      await applyDiscoveredSessionParent(appSessionId, this.provider, parsed.sessionId, parsed.parentSessionId);
       processed += 1;
     }
 
@@ -237,6 +243,11 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
     if (!appConfigDb.get(FORKS_REINDEXED_KEY)) {
       await this.reindexForkedTranscripts();
       appConfigDb.set(FORKS_REINDEXED_KEY, new Date().toISOString());
+    }
+
+    if (!appConfigDb.get(PARENTS_INDEXED_KEY)) {
+      await this.backfillSessionParents();
+      appConfigDb.set(PARENTS_INDEXED_KEY, new Date().toISOString());
     }
 
     return processed;
@@ -260,7 +271,7 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
     }
 
     const timestamps = await this.readSessionTimestamps(filePath);
-    return sessionsDb.createSession(
+    const appSessionId = sessionsDb.createSession(
       parsed.sessionId,
       this.provider,
       parsed.projectPath,
@@ -269,6 +280,8 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
       timestamps.updatedAt,
       filePath
     );
+    await applyDiscoveredSessionParent(appSessionId, this.provider, parsed.sessionId, parsed.parentSessionId);
+    return appSessionId;
   }
 
   /**
@@ -336,6 +349,35 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
   }
 
   /**
+   * One-time backfill of `parent_session_id` for existing native Claude CLI /
+   * Desktop forks already in the database so they nest under their parent
+   * without touching archive flags or timestamps.
+   */
+  private async backfillSessionParents(): Promise<void> {
+    for (const session of sessionsDb.getSessionsWithTranscriptPath()) {
+      if (session.provider !== this.provider) {
+        continue;
+      }
+      const row = sessionsDb.getSessionById(session.session_id);
+      if (!row || row.parent_session_id || row.parent_detached === 1) {
+        continue;
+      }
+      try {
+        const identity = await readTranscriptIdentity(session.jsonl_path);
+        const providerSessionId = session.provider_session_id ?? identity?.sessionId ?? session.session_id;
+        await applyDiscoveredSessionParent(
+          session.session_id,
+          this.provider,
+          providerSessionId,
+          identity?.copiedFrom,
+        );
+      } catch {
+        // Skip unreadable/deleted transcripts during backfill.
+      }
+    }
+  }
+
+  /**
    * Extracts session metadata from one Claude JSONL session file.
    */
   private async processSessionFile(
@@ -346,7 +388,11 @@ export class ClaudeSessionSynchronizer implements IProviderSessionSynchronizer {
     if (!identity) {
       return null;
     }
-    const parsed: ParsedSession = { sessionId: identity.sessionId, projectPath: identity.projectPath };
+    const parsed: ParsedSession = {
+      sessionId: identity.sessionId,
+      projectPath: identity.projectPath,
+      ...(identity.copiedFrom ? { parentSessionId: identity.copiedFrom } : {}),
+    };
 
     // App-created sessions are keyed by an app id, so disk-discovered provider
     // ids must be resolved through the provider-id mapping first.

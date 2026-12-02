@@ -75,6 +75,8 @@ export type SessionStartInput = {
   model?: string | null;
   effort?: string | null;
   permissionMode?: string | null;
+  /** Optional parent session id when spawned as an independent child session. */
+  parentSessionId?: string | null;
 };
 
 /** `model` and `effort` are what the first turn runs with, the machine's defaults included; null when the turn names none. */
@@ -160,7 +162,9 @@ export async function startSession(
     branch = worktree.branch;
   } else await dependencies.register(root);
 
-  const { sessionId } = sessionsService.createAppSession(input.provider, path, input.text);
+  const { sessionId } = sessionsService.createAppSession(input.provider, path, input.text, {
+    parentSessionId: input.parentSessionId,
+  });
   const options = {
     ...await turnOptions(input.provider, sessionId),
     ...chosen,

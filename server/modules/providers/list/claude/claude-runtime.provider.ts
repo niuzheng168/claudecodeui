@@ -25,6 +25,7 @@ import {
   claudeCodeRefusesBypassPermissions,
   codeyClaudeGateway
 } from '@/modules/providers/services/codey-claude-gateway.service.js';
+import { stripHostSessionLineageEnv } from '@/modules/providers/services/session-lineage.service.js';
 import {
   AppError,
   appendFilesInputTag,
@@ -467,18 +468,19 @@ export function buildClaudeSdkEnv(hostEnv: NodeJS.ProcessEnv = process.env): Nod
   return {
     CLAUDE_CODE_ARTIFACT: '1',
     CLAUDE_CODE_ENTRYPOINT: 'claudecodeui',
-    ...hostEnv,
+    ...stripHostSessionLineageEnv(hostEnv),
     CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: String(BG_WAIT_CEILING_MS),
   };
 }
 
 function mapCliOptionsToSDK(options: AnyRecord = {}) {
-  const { providerSessionId, cwd, toolsSettings, permissionMode, effort, resumeAnchorId, resumeFromScratch } = options;
+  const { sessionId, providerSessionId, cwd, toolsSettings, permissionMode, effort, resumeAnchorId, resumeFromScratch } = options;
 
   const sdkOptions: AnyRecord = {};
 
   // Forward all host env vars (e.g. ANTHROPIC_BASE_URL) to the subprocess.
   // Since SDK 0.2.113, options.env replaces process.env instead of overlaying it.
+  const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
   sdkOptions.env = {
     ...buildClaudeSdkEnv(codeyClaudeGateway.buildEnvironment()),
     CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: String(BG_WAIT_CEILING_MS),
@@ -487,6 +489,7 @@ function mapCliOptionsToSDK(options: AnyRecord = {}) {
     CLAUDE_CODE_ENTRYPOINT: CODEY_CLAUDE_ENTRYPOINT,
     // Per-process startup ticket; do not mutate the node's shared environment.
     CODEY_MEMORY_LAUNCH_ID: options.memoryLaunchId || '',
+    ...(trimmedSessionId ? { CODEY_SESSION_ID: trimmedSessionId } : {}),
   };
 
   const claudeExecutablePath = resolveClaudeExecutableOption();

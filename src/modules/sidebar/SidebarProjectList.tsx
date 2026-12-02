@@ -41,6 +41,7 @@ export default function SidebarProjectList({
   onArchiveSession,
   onDeleteSession,
   onForkSession,
+  onDetachSession,
   onNewSession,
   onStartEditingSession,
   onCancelEditingSession,
@@ -124,6 +125,7 @@ export default function SidebarProjectList({
                 onArchiveSession={onArchiveSession}
                 onDeleteSession={onDeleteSession}
                 onForkSession={onForkSession}
+                onDetachSession={onDetachSession}
                 onLoadMoreSessions={onLoadMoreSessions}
                 activeSessions={activeSessions}
                 backgroundSessionIds={backgroundSessionIds}

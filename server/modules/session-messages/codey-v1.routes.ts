@@ -97,7 +97,7 @@ export function createCodeyV1Routes({ runtime, environment = process.env }: {
       }
       const body = (req.body ?? {}) as Record<string, unknown>;
       const invalidStart = (message: string) => new AppError(message, { code: 'SESSION_START_INVALID', statusCode: 400 });
-      if (Object.keys(body).some((key) => !['startId', 'path', 'provider', 'text', 'branch', 'workbenchProjectId', 'model', 'effort', 'permissionMode'].includes(key))) {
+      if (Object.keys(body).some((key) => !['startId', 'path', 'provider', 'text', 'branch', 'workbenchProjectId', 'model', 'effort', 'permissionMode', 'parentSessionId'].includes(key))) {
         throw invalidStart('The request has unsupported fields.');
       }
       for (const name of ['model', 'effort', 'permissionMode'] as const) {
@@ -118,6 +118,10 @@ export function createCodeyV1Routes({ runtime, environment = process.env }: {
       if (body.workbenchProjectId !== undefined && body.workbenchProjectId !== null
         && (typeof body.workbenchProjectId !== 'string' || !/^p-[a-f0-9]{16}$/.test(body.workbenchProjectId))) {
         throw invalidStart('workbenchProjectId is invalid.');
+      }
+      if (body.parentSessionId !== undefined && body.parentSessionId !== null
+        && (typeof body.parentSessionId !== 'string' || !SESSION_ID.test(body.parentSessionId))) {
+        throw invalidStart('parentSessionId is invalid.');
       }
       const key = `start:${body.startId}`;
       const claim = codeyInboundMessagesDb.claim(key, 'session-start');
@@ -140,6 +144,7 @@ export function createCodeyV1Routes({ runtime, environment = process.env }: {
           model: typeof body.model === 'string' ? body.model : null,
           effort: typeof body.effort === 'string' ? body.effort : null,
           permissionMode: typeof body.permissionMode === 'string' ? body.permissionMode : null,
+          parentSessionId: typeof body.parentSessionId === 'string' ? body.parentSessionId : null,
         }, { userId, runtime });
       } catch (error) {
         codeyInboundMessagesDb.release(key);

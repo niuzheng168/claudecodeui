@@ -1,6 +1,6 @@
 import { memo, useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import { Archive, Check, CheckSquare, Edit2, GitBranch, Loader2, MoreHorizontal, Square, Trash2, X } from 'lucide-react';
+import { Archive, Check, CheckSquare, ChevronDown, ChevronRight, Edit2, GitBranch, Loader2, MoreHorizontal, Square, Trash2, Unlink, X } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 import { Badge, Dialog, DialogContent, DialogTitle, LLMProviderLogo, Tooltip, buttonVariants } from '@/shared/ui';
@@ -34,6 +34,16 @@ type SidebarSessionItemProps = {
   onDeleteSession: (sessionId: string, sessionTitle: string) => void;
   /** Branches this session into an independent one; absent when its provider cannot. */
   onForkSession?: (session: SessionWithProvider) => void;
+  /** Detaches this child session from its parent so it becomes an independent session. */
+  onDetachSession?: (sessionId: string) => void;
+  /** Whether this session has nested child sessions rendered beneath it. */
+  hasChildren?: boolean;
+  /** Total number of descendant child sessions, shown when collapsed. */
+  childCount?: number;
+  /** Whether this session's nested child sessions are currently expanded. */
+  isChildrenExpanded?: boolean;
+  /** Stable toggle callback accepting sessionId so memoized rows stay referentially equal. */
+  onToggleChildren?: (sessionId: string) => void;
   /** This project's list is in bulk-selection mode: the row acts as a checkbox and hides its options. */
   isSelecting: boolean;
   /** Ticked for the pending bulk delete. Resolved by the list, which never ticks a running row. */
@@ -43,7 +53,7 @@ type SidebarSessionItemProps = {
   t: TFunction;
 };
 
-/** Rendered by SidebarProjectSessions for one session row, including its rename, copy, fork, archive and delete controls. */
+/** Rendered by SidebarProjectSessions for one session row, including its rename, copy, fork, detach, archive and delete controls. */
 function SidebarSessionItem({
   project,
   session,
@@ -63,6 +73,11 @@ function SidebarSessionItem({
   onArchiveSession,
   onDeleteSession,
   onForkSession,
+  onDetachSession,
+  hasChildren = false,
+  childCount = 0,
+  isChildrenExpanded = true,
+  onToggleChildren,
   isSelecting,
   isChecked,
   onToggleSessionSelected,
@@ -88,6 +103,7 @@ function SidebarSessionItem({
   // capability matrix SessionOptions uses for the desktop menu.
   const forkableProviders = useSessionForkingProviders();
   const canForkThisSession = forkableProviders.has(session.__provider);
+  const canDetachThisSession = Boolean(session.parentSessionId && onDetachSession);
 
   // The desktop controls live in SessionOptions, which owns the rename panel and
   // its outside-click dismissal. The mobile rename sits inside the bottom sheet,
@@ -197,6 +213,24 @@ function SidebarSessionItem({
         >
           <div className="flex items-center gap-2">
             {selectionIcon}
+            {hasChildren && onToggleChildren && (
+              <button
+                type="button"
+                aria-label={`${isChildrenExpanded ? 'Collapse' : 'Expand'} child sessions for ${sessionView.sessionName}`}
+                aria-expanded={isChildrenExpanded}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onToggleChildren(session.id);
+                }}
+                className="flex h-6 w-5 flex-shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              >
+                {isChildrenExpanded ? (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5" />
+                )}
+              </button>
+            )}
             <div
               className={cn(
                 'w-5 h-5 rounded-md flex items-center justify-center flex-shrink-0',
@@ -226,10 +260,15 @@ function SidebarSessionItem({
                   <span className="ml-auto flex-shrink-0 text-[11px] text-muted-foreground">{compactSessionAge}</span>
                 )}
               </div>
-              <div className="mt-0.5 flex items-center">
+              <div className="mt-0.5 flex items-center gap-1">
                 {sessionView.messageCount > 0 && (
                   <Badge variant="secondary" className="px-1 py-0 text-xs">
                     {sessionView.messageCount}
+                  </Badge>
+                )}
+                {hasChildren && !isChildrenExpanded && childCount > 0 && (
+                  <Badge variant="outline" className="px-1 py-0 text-[10px] text-muted-foreground">
+                    +{childCount}
                   </Badge>
                 )}
               </div>
@@ -374,6 +413,26 @@ function SidebarSessionItem({
                   </button>
                 )}
 
+                {canDetachThisSession && onDetachSession && (
+                  <button
+                    type="button"
+                    aria-label="Detach from parent"
+                    onClick={() => {
+                      setMobileOptionsOpen(false);
+                      onDetachSession(session.id);
+                    }}
+                    className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-border bg-muted/35 px-4 py-3 text-left text-foreground transition-colors active:bg-muted"
+                  >
+                    <Unlink className="h-5 w-5 flex-shrink-0" />
+                    <span>
+                      <span className="block text-sm font-medium">Detach from parent</span>
+                      <span className="mt-0.5 block text-xs text-muted-foreground">
+                        Make this an independent session.
+                      </span>
+                    </span>
+                  </button>
+                )}
+
                 {!isProcessing && (
                   <>
                     <button
@@ -419,7 +478,23 @@ function SidebarSessionItem({
       )}
 
       {!isCompact && (
-      <div>
+      <div className="flex items-center gap-0.5">
+        {hasChildren && onToggleChildren && (
+          <button
+            type="button"
+            aria-label={`${isChildrenExpanded ? 'Collapse' : 'Expand'} child sessions for ${sessionView.sessionName}`}
+            aria-expanded={isChildrenExpanded}
+            onClick={() => onToggleChildren(session.id)}
+            className="flex h-6 w-5 flex-shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          >
+            {isChildrenExpanded ? (
+              <ChevronDown className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronRight className="h-3.5 w-3.5" />
+            )}
+          </button>
+        )}
+
         <a
           href={`/session/${session.id}`}
           role={isSelecting ? 'checkbox' : undefined}
@@ -427,7 +502,7 @@ function SidebarSessionItem({
           aria-disabled={isSelecting && !isSelectable ? true : undefined}
           className={cn(
             buttonVariants({ variant: 'ghost' }),
-            'h-auto w-full justify-start rounded-md border bg-card p-2 text-left font-normal transition-all duration-150',
+            'h-auto min-w-0 flex-1 justify-start rounded-md border bg-card p-2 text-left font-normal transition-all duration-150',
             isSelecting ? 'pr-2' : 'pr-11',
             isSelected ? 'border-primary/20 bg-primary/5' : 'border-border/30',
             !isSelected && isProcessing
@@ -503,8 +578,13 @@ function SidebarSessionItem({
                   </span>
                 )}
               </div>
-              <div className="mt-0.5 flex items-center">
+              <div className="mt-0.5 flex items-center gap-1">
                 {sessionView.messageCount > 0 && <Badge variant="secondary" className="px-1 py-0 text-xs">{sessionView.messageCount}</Badge>}
+                {hasChildren && !isChildrenExpanded && childCount > 0 && (
+                  <Badge variant="outline" className="px-1 py-0 text-[10px] text-muted-foreground">
+                    +{childCount}
+                  </Badge>
+                )}
               </div>
             </div>
           </div>
@@ -517,6 +597,7 @@ function SidebarSessionItem({
             sessionName={sessionView.sessionName}
             provider={session.__provider}
             projectId={project.projectId}
+            parentSessionId={session.parentSessionId}
             isProcessing={isProcessing}
             isEditing={isEditing}
             renameDraft={renameDraft}
@@ -527,6 +608,7 @@ function SidebarSessionItem({
             onArchiveSession={onArchiveSession}
             onDeleteSession={onDeleteSession}
             onFork={onForkSession ? () => onForkSession(session) : undefined}
+            onDetachSession={onDetachSession}
             t={t}
           />
         )}

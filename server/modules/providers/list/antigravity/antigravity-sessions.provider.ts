@@ -4,18 +4,21 @@ import path from 'node:path';
 import { sessionsDb } from '@/modules/database/index.js';
 import { antigravityHome } from '@/modules/providers/list/antigravity/antigravity-settings.service.js';
 import { readAntigravityTokenUsage } from '@/modules/providers/list/antigravity/antigravity-usage.service.js';
+import { applyDiscoveredSessionParent } from '@/modules/providers/services/session-lineage.service.js';
 import { readObjectRecord, sliceTailPage } from '@/shared/index.js';
 import type {
   FetchHistoryOptions, FetchHistoryResult, IProviderSessions, IProviderSessionSynchronizer,
   NormalizedMessage,
 } from '@/shared/index.js';
 
-type SessionMetadata = {
+export type SessionMetadata = {
   id: string;
   projectPath: string;
   title: string;
   createdAt: string;
   model: string;
+  sdkConversationId?: string;
+  forkedFromNativeId?: string;
 };
 
 const SESSION_ID = /^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i;
@@ -33,6 +36,12 @@ export const antigravitySessionStore = {
     try {
       const value = JSON.parse(await readFile(path.join(directory(id), 'metadata.json'), 'utf8')) as SessionMetadata;
       if (value.id !== id || !path.isAbsolute(value.projectPath)) throw new Error('Invalid Antigravity session metadata.');
+      if (value.sdkConversationId !== undefined && (typeof value.sdkConversationId !== 'string' || !SESSION_ID.test(value.sdkConversationId))) {
+        throw new Error('Invalid Antigravity session metadata.');
+      }
+      if (value.forkedFromNativeId !== undefined && (typeof value.forkedFromNativeId !== 'string' || !SESSION_ID.test(value.forkedFromNativeId))) {
+        throw new Error('Invalid Antigravity session metadata.');
+      }
       return value;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
@@ -98,7 +107,7 @@ export class AntigravitySessionsProvider implements IProviderSessions {
     const journal = await antigravitySessionStore.messages(nativeId);
     const metadata = await antigravitySessionStore.read(nativeId);
     const tokenUsage = await readAntigravityTokenUsage(nativeId, antigravitySessionStore.transcript(nativeId),
-      { messages: journal, model: row?.model ?? metadata?.model }).catch(() => undefined);
+      { messages: journal, model: row?.model ?? metadata?.model, sdkConversationId: metadata?.sdkConversationId }).catch(() => undefined);
     const messages = journal
       .filter(message => message.kind !== 'status')
       .map(message => ({ ...message, sessionId }));
@@ -139,7 +148,9 @@ export class AntigravitySessionSynchronizer implements IProviderSessionSynchroni
     const metadata = await antigravitySessionStore.read(id);
     const info = await stat(file);
     if (!metadata || info.size === 0) return null;
-    return sessionsDb.createSession(id, 'antigravity', metadata.projectPath, metadata.title,
+    const appSessionId = sessionsDb.createSession(id, 'antigravity', metadata.projectPath, metadata.title,
       metadata.createdAt, info.mtime.toISOString(), file);
+    await applyDiscoveredSessionParent(appSessionId, 'antigravity', id, metadata.forkedFromNativeId);
+    return appSessionId;
   }
 }

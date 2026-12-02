@@ -17,6 +17,8 @@ type SessionSummary = {
   lastActivity: string;
   /** When the session started; the Codey Workbench files new sessions into projects by it. */
   createdAt?: string;
+  /** Canonical app session id of this session's parent, when forked or spawned as a child. */
+  parentSessionId: string | null;
 };
 
 type SessionRepositoryRow = {
@@ -25,6 +27,7 @@ type SessionRepositoryRow = {
   custom_name?: string | null;
   updated_at?: string | null;
   created_at?: string | null;
+  parent_session_id?: string | null;
 };
 
 export type ProjectListItem = {
@@ -131,6 +134,7 @@ function mapSessionRowToSummary(row: SessionRepositoryRow): SessionSummary {
     messageCount: 0,
     lastActivity: row.updated_at ?? row.created_at ?? new Date().toISOString(),
     ...(row.created_at ? { createdAt: row.created_at } : {}),
+    parentSessionId: row.parent_session_id ?? null,
   };
 }
 

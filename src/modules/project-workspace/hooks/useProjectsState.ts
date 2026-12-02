@@ -68,6 +68,7 @@ type SessionDetailsApiPayload = {
     summary?: string;
     createdAt?: string | null;
     lastActivity?: string | null;
+    parentSessionId?: string | null;
     project?: {
       projectId?: string;
       path?: string;
@@ -358,6 +359,18 @@ const renameSessionInProject = (project: Project, sessionIdToRename: string, sum
 
   const nextSessions = [...sessions];
   nextSessions[existingIndex] = { ...sessions[existingIndex], summary };
+  return { ...project, sessions: nextSessions };
+};
+
+const detachSessionInProject = (project: Project, sessionIdToDetach: string): Project => {
+  const sessions = project.sessions ?? [];
+  const existingIndex = sessions.findIndex((session) => session.id === sessionIdToDetach);
+  if (existingIndex < 0 || !sessions[existingIndex].parentSessionId) {
+    return project;
+  }
+
+  const nextSessions = [...sessions];
+  nextSessions[existingIndex] = { ...sessions[existingIndex], parentSessionId: null };
   return { ...project, sessions: nextSessions };
 };
 
@@ -1027,6 +1040,7 @@ export function useProjectsState({
         summary: details.summary ?? '',
         createdAt: details.createdAt ?? undefined,
         lastActivity: details.lastActivity ?? undefined,
+        parentSessionId: details.parentSessionId ?? null,
         __provider:
           typeof details.provider === 'string' && details.provider.trim()
             ? (details.provider as LLMProvider)
@@ -1317,6 +1331,27 @@ export function useProjectsState({
     [navigate, selectedProject?.projectId],
   );
 
+  const handleSessionDetach = useCallback((sessionIdToDetach: string) => {
+    setProjects((previousProjects) => {
+      let changed = false;
+      const nextProjects = previousProjects.map((project) => {
+        const detachedProject = detachSessionInProject(project, sessionIdToDetach);
+        if (detachedProject !== project) {
+          changed = true;
+        }
+        return detachedProject;
+      });
+      return changed ? nextProjects : previousProjects;
+    });
+
+    setSelectedSession((previousSession) => {
+      if (previousSession?.id !== sessionIdToDetach || !previousSession.parentSessionId) {
+        return previousSession;
+      }
+      return { ...previousSession, parentSessionId: null };
+    });
+  }, []);
+
   const sidebarSharedProps = useMemo(
     () => ({
       projects,
@@ -1327,6 +1362,7 @@ export function useProjectsState({
       onSessionSelect: handleSessionSelect,
       onNewSession: handleNewSession,
       onSessionDelete: handleSessionDelete,
+      onSessionDetach: handleSessionDetach,
       onLoadMoreSessions: loadMoreProjectSessions,
       onProjectDelete: handleProjectDelete,
       isLoading: isLoadingProjects,
@@ -1344,6 +1380,7 @@ export function useProjectsState({
       handleProjectDelete,
       handleProjectSelect,
       handleSessionDelete,
+      handleSessionDetach,
       loadMoreProjectSessions,
       handleSessionSelect,
       handleSidebarRefresh,

@@ -147,6 +147,11 @@ CREATE TABLE IF NOT EXISTS sessions (
     -- normally. Informational only: a fork is a fully independent provider
     -- session, and deleting the source does not affect it.
     forked_from_session_id TEXT,
+    -- Canonical app session id of the parent session (forks and standalone
+    -- child sessions spawned by a main session). Cleared when detached.
+    parent_session_id TEXT,
+    -- 1 once explicitly detached so future native lineage scans never re-attach.
+    parent_detached INTEGER NOT NULL DEFAULT 0,
     isArchived BOOLEAN DEFAULT 0,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,

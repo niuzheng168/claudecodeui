@@ -119,9 +119,17 @@ export class CodexStdioClient implements ICodexRpcClient {
         code: 'CODEX_STDIO_UNAVAILABLE', statusCode: 503,
       });
     }
+    const stripped = new Set([
+      'CODEX_THREAD_ID',
+      'CODEX_PARENT_THREAD_ID',
+      'CODEX_INTERNAL_ORIGINATOR_OVERRIDE',
+      'CLAUDE_CODE_SESSION_ID',
+      'CODEY_ANTIGRAVITY_SESSION_ID',
+      'CODEY_SESSION_ID',
+      'CODEY_PARENT_SESSION_ID',
+    ]);
     const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
-      !['CODEX_THREAD_ID', 'CODEX_PARENT_THREAD_ID', 'CODEX_INTERNAL_ORIGINATOR_OVERRIDE']
-        .includes(name.toUpperCase())));
+      !stripped.has(name.toUpperCase())));
     const child = spawn(executable, [...(options.launcherArgs ?? []), 'app-server', '--stdio'], {
       cwd: home, env: { ...env, CODEX_HOME: home }, windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],

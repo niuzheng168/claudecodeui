@@ -493,6 +493,7 @@ export type SessionUpsertedEvent = {
     summary: string;
     messageCount: number;
     lastActivity: string;
+    parentSessionId: string | null;
   };
   project: SessionUpsertedProject | null;
   timestamp: string;

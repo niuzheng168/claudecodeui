@@ -1,9 +1,14 @@
 import path from 'node:path';
 import { access, readFile } from 'node:fs/promises';
 
-import { sessionsDb } from '@/modules/database/index.js';
+import { appConfigDb, sessionsDb } from '@/modules/database/index.js';
 import { connectCodexNativeClient } from '@/modules/providers/list/codex/codex-native-client.service.js';
-import { readCodexHistoryMode, readCodexThreadName } from '@/modules/providers/list/codex/codex-thread-storage.repository.js';
+import {
+  readCodexHistoryMode,
+  readCodexThreadForkedFromId,
+  readCodexThreadName,
+} from '@/modules/providers/list/codex/codex-thread-storage.repository.js';
+import { applyDiscoveredSessionParent } from '@/modules/providers/services/session-lineage.service.js';
 import {
   buildLookupMap,
   extractFirstValidJsonlData,
@@ -18,9 +23,23 @@ type ParsedSession = {
   sessionId: string;
   projectPath: string;
   sessionName?: string;
+  parentSessionId?: string;
 };
 
+const CODEX_PARENTS_INDEXED_KEY = 'codex_sessions_parents_indexed_v1';
+
 let daemonSyncInFlight: Promise<{ known: Set<string>; changed: string[] }> | null = null;
+
+function extractCodexParentFromMetaPayload(payload: Record<string, unknown> | undefined): string | undefined {
+  if (!payload) return undefined;
+  const forkedFromId = typeof payload.forked_from_id === 'string' ? payload.forked_from_id.trim() : '';
+  if (forkedFromId) return forkedFromId;
+  const historyBase = payload.history_base && typeof payload.history_base === 'object'
+    ? payload.history_base as Record<string, unknown>
+    : undefined;
+  const baseThreadId = typeof historyBase?.thread_id === 'string' ? historyBase.thread_id.trim() : '';
+  return baseThreadId || undefined;
+}
 
 function readCodexNameIndex(): Promise<Map<string, string>> {
   return buildLookupMap(
@@ -104,13 +123,26 @@ async function synchronizeDaemonIndex(): Promise<{ known: Set<string>; changed: 
         // A removed legacy rollout can leave a stale state-db row behind.
         // Native paginated threads, unlike legacy ones, need no export.
         if (!transcriptPath && await readCodexHistoryMode(thread.id) === 'legacy') continue;
+        const threadParentCandidate =
+          (typeof thread.forkedFromId === 'string' && thread.forkedFromId.trim() ? thread.forkedFromId.trim() : null)
+          ?? (typeof thread.forked_from_id === 'string' && thread.forked_from_id.trim() ? thread.forked_from_id.trim() : null);
+
         if (existing && existing.updated_at === updatedAt && existing.custom_name === name
           && existing.jsonl_path === transcriptPath && existing.project_path === thread.cwd && !existing.isArchived) {
+          if (!existing.parent_session_id && existing.parent_detached !== 1) {
+            const parentId = threadParentCandidate ?? await readCodexThreadForkedFromId(thread.id);
+            if (await applyDiscoveredSessionParent(existing.session_id, 'codex', thread.id, parentId)) {
+              changed.push(existing.session_id);
+            }
+          }
           continue;
         }
-        changed.push(sessionsDb.createSession(
+        const appSessionId = sessionsDb.createSession(
           thread.id, 'codex', thread.cwd, name, createdAt, updatedAt, transcriptPath,
-        ));
+        );
+        const parentId = threadParentCandidate ?? await readCodexThreadForkedFromId(thread.id);
+        await applyDiscoveredSessionParent(appSessionId, 'codex', thread.id, parentId);
+        changed.push(appSessionId);
       }
       cursor = typeof result.nextCursor === 'string' ? result.nextCursor : undefined;
       if (cursor && seenCursors.has(cursor)) throw new Error('Codex repeated a thread-list cursor.');
@@ -165,7 +197,7 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
       }
 
       const timestamps = await readFileTimestamps(filePath);
-      sessionsDb.createSession(
+      const appSessionId = sessionsDb.createSession(
         parsed.sessionId,
         this.provider,
         parsed.projectPath,
@@ -174,7 +206,13 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
         timestamps.updatedAt,
         filePath
       );
+      await applyDiscoveredSessionParent(appSessionId, this.provider, parsed.sessionId, parsed.parentSessionId);
       processed += 1;
+    }
+
+    if (!appConfigDb.get(CODEX_PARENTS_INDEXED_KEY)) {
+      await this.backfillSessionParents();
+      appConfigDb.set(CODEX_PARENTS_INDEXED_KEY, new Date().toISOString());
     }
 
     return processed;
@@ -195,7 +233,7 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
     }
 
     const timestamps = await readFileTimestamps(filePath);
-    return sessionsDb.createSession(
+    const appSessionId = sessionsDb.createSession(
       parsed.sessionId,
       this.provider,
       parsed.projectPath,
@@ -204,6 +242,37 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
       timestamps.updatedAt,
       filePath
     );
+    await applyDiscoveredSessionParent(appSessionId, this.provider, parsed.sessionId, parsed.parentSessionId);
+    return appSessionId;
+  }
+
+  /**
+   * One-time backfill of `parent_session_id` for already-indexed Codex forks.
+   */
+  private async backfillSessionParents(): Promise<void> {
+    for (const session of sessionsDb.getAllSessions()) {
+      if (session.provider !== this.provider || session.parent_session_id || session.parent_detached === 1) {
+        continue;
+      }
+      const nativeId = session.provider_session_id ?? session.session_id;
+      let parentId: string | undefined;
+      if (session.jsonl_path) {
+        try {
+          parentId = (await extractFirstValidJsonlData(session.jsonl_path, (rawData) => {
+            const data = rawData as Record<string, unknown>;
+            const payload = data.payload as Record<string, unknown> | undefined;
+            if (typeof payload?.id !== 'string') return null;
+            return { parentSessionId: extractCodexParentFromMetaPayload(payload) };
+          }))?.parentSessionId;
+        } catch {
+          // Ignore missing/unreadable rollouts during backfill.
+        }
+      }
+      if (!parentId) {
+        parentId = await readCodexThreadForkedFromId(nativeId) ?? undefined;
+      }
+      await applyDiscoveredSessionParent(session.session_id, this.provider, nativeId, parentId);
+    }
   }
 
   /**
@@ -223,9 +292,12 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
         return null;
       }
 
+      const parentSessionId = extractCodexParentFromMetaPayload(payload);
+
       return {
         sessionId,
         projectPath,
+        ...(parentSessionId ? { parentSessionId } : {}),
         isSubagent: payload ? this.isSubagentSessionMeta(payload) : false,
       };
     });

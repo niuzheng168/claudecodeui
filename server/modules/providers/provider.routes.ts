@@ -912,7 +912,10 @@ router.post(
     const provider = parseProvider(body.provider);
     const projectPath = typeof body.projectPath === 'string' ? body.projectPath : '';
     const initialMessage = typeof body.initialMessage === 'string' ? body.initialMessage : '';
-    const result = sessionsService.createAppSession(provider, projectPath, initialMessage);
+    const parentSessionId = readOptionalQueryString(body.parentSessionId);
+    const result = sessionsService.createAppSession(provider, projectPath, initialMessage, {
+      parentSessionId,
+    });
     res.status(201).json(createApiSuccessResponse(result));
   }),
 );
@@ -1043,6 +1046,15 @@ router.post(
     const sessionId = parseSessionId(req.params.sessionId);
     const result = await sessionsService.forkSessionById(sessionId, parseSessionForkPayload(req.body));
     res.status(201).json(createApiSuccessResponse(result));
+  }),
+);
+
+router.post(
+  '/sessions/:sessionId/detach',
+  asyncHandler(async (req: Request, res: Response) => {
+    const sessionId = parseSessionId(req.params.sessionId);
+    const result = await sessionsService.detachSessionById(sessionId);
+    res.json(createApiSuccessResponse(result));
   }),
 );
 

@@ -19,6 +19,7 @@ import {
 import {
   antigravitySessionStore, AntigravitySessionSynchronizer,
 } from '@/modules/providers/list/antigravity/antigravity-sessions.provider.js';
+import { stripHostSessionLineageEnv } from '@/modules/providers/services/session-lineage.service.js';
 import {
   createCompleteMessage, createNormalizedMessage, readObjectRecord, readOptionalString,
   normalizeAttachmentDescriptors, resolveImageAbsolutePath, isAllowedImageSourcePath,
@@ -129,10 +130,11 @@ export function createAntigravityRuntime(dependencies: {
     let model = '';
     let contextWindow: number | undefined;
     let lastBudget = '';
+    let sdkConversationId = nativeId;
     const publishUsage = async (sdkUsage: unknown) => {
       if (!ready) return;
       const tokenBudget = await readAntigravityTokenUsage(nativeId, antigravitySessionStore.transcript(nativeId),
-        { sdkUsage, contextWindow, model }).catch(() => null);
+        { sdkUsage, contextWindow, model, sdkConversationId }).catch(() => null);
       // Missing/unreadable optional telemetry must not cancel an agent turn.
       if (!tokenBudget || (tokenBudget.sessionTokens === undefined && !tokenBudget.contextUsageAvailable)) return;
       const serialized = JSON.stringify(tokenBudget);
@@ -153,6 +155,7 @@ export function createAntigravityRuntime(dependencies: {
       if (existing && await realpath(existing.projectPath) !== cwd) {
         throw new Error('Antigravity session belongs to another workspace.');
       }
+      sdkConversationId = existing?.sdkConversationId ?? nativeId;
       const models = await context.getProviderModels();
       model = await context.resolveResumeModel(appId, readOptionalString(options.model)) ?? models.DEFAULT;
       contextWindow = models.OPTIONS.find(option => option.value === model)?.contextWindow;
@@ -190,21 +193,25 @@ export function createAntigravityRuntime(dependencies: {
         }
         return canonical;
       }));
-      const childEnvironment: NodeJS.ProcessEnv = {
-        ...process.env, PYTHONUTF8: '1', PYTHONUNBUFFERED: '1',
+      const baseEnvironment: NodeJS.ProcessEnv = {
+        ...stripHostSessionLineageEnv(process.env), PYTHONUTF8: '1', PYTHONUNBUFFERED: '1',
         CODEY_ANTIGRAVITY_SESSION_ID: nativeId,
       };
       if (managed) {
         for (const name of ['CODEY_MODEL_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY',
           'GOOGLE_APPLICATION_CREDENTIALS', 'GOOGLE_GENAI_USE_VERTEXAI',
-          'GOOGLE_CLOUD_PROJECT', 'GOOGLE_CLOUD_LOCATION']) delete childEnvironment[name];
+          'GOOGLE_CLOUD_PROJECT', 'GOOGLE_CLOUD_LOCATION']) delete baseEnvironment[name];
       }
-      hookEnv = childEnvironment;
-      hooksConfig = await loadAntigravityHooks(cwd, { env: childEnvironment });
+      const childEnvironment: NodeJS.ProcessEnv = {
+        ...baseEnvironment,
+        CODEY_SESSION_ID: key,
+      };
+      hookEnv = baseEnvironment;
+      hooksConfig = await loadAntigravityHooks(cwd, { env: baseEnvironment });
       const contextBlocks: string[] = [];
       if (hooksConfig.SessionStart?.length) {
         const launchId = !existing ? readOptionalString(options.memoryLaunchId) : undefined;
-        const startEnv = launchId ? { ...childEnvironment, CODEY_MEMORY_LAUNCH_ID: launchId } : childEnvironment;
+        const startEnv = launchId ? { ...baseEnvironment, CODEY_MEMORY_LAUNCH_ID: launchId } : baseEnvironment;
         const startHook = await runAntigravityHooks(hooksConfig, 'SessionStart', {
           session_id: nativeId, cwd, source: existing ? 'resume' : 'startup',
         }, { cwd, env: startEnv });
@@ -246,7 +253,7 @@ export function createAntigravityRuntime(dependencies: {
         ...(contextBlocks.length ? { context: contextBlocks.join('\n\n') } : {}),
         ...(hookEvents.length ? { hookEvents } : {}),
         cwd, model, effort, credentials, managed,
-        conversationId: nativeId, resume: Boolean(existing),
+        conversationId: sdkConversationId, resume: Boolean(existing),
         stateDir: path.join(antigravitySessionStore.directory(nativeId), 'sdk'),
         permissionMode: readOptionalString(options.permissionMode) ?? 'default',
         attachments: attachmentPaths, mcpServers,
@@ -258,7 +265,7 @@ export function createAntigravityRuntime(dependencies: {
         const event = readObjectRecord(JSON.parse(line));
         if (!event) throw new Error('Invalid Antigravity SDK event.');
         if (event.event === 'ready') {
-          if (event.conversationId !== nativeId) throw new Error('Antigravity returned a different conversation ID.');
+          if (event.conversationId !== sdkConversationId) throw new Error('Antigravity returned a different conversation ID.');
           clearTimeout(startupTimer);
           ready = true;
           if (!existing) await antigravitySessionStore.create({

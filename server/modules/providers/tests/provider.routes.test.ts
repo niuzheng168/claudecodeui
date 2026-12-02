@@ -123,8 +123,8 @@ test('archive-without-memory retains history, rejects deletion options, and is r
     }
     const response=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:'{}'});
     assert.equal(response.status,200);
-    const result=await response.json() as {data:{action:string;memorySkipped:boolean;deletedFromDisk:boolean}};
-    assert.deepEqual(result.data,{sessionId:'archive-note-opt-out',action:'archived',memorySkipped:true,deletedFromDisk:false});
+    const result=await response.json() as {data:{action:string;memorySkipped:boolean;deletedFromDisk:boolean;archivedSessionIds:string[]}};
+    assert.deepEqual(result.data,{sessionId:'archive-note-opt-out',action:'archived',memorySkipped:true,deletedFromDisk:false,archivedSessionIds:['archive-note-opt-out']});
     assert.equal(memoryArchiveDb.get('archive-note-opt-out')!.skip_memory,1);
     assert.equal((await fetch(`${baseUrl}/api/providers/sessions/archive-note-opt-out/restore`,{method:'POST'})).status,200);
     assert.equal(memoryArchiveDb.get('archive-note-opt-out')!.skip_memory,0);

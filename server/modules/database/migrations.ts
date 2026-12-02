@@ -451,6 +451,40 @@ const addForkedFromSessionIdColumn = (db: Database): void => {
 };
 
 /**
+ * Adds parent-child session lineage columns (`parent_session_id`, `parent_detached`)
+ * and backfills existing forks from `forked_from_session_id` once.
+ */
+const addSessionParentColumns = (db: Database): void => {
+  const columnNames = getTableInfo(db, 'sessions').map((column) => column.name);
+  db.transaction(() => {
+    const addedParent = !columnNames.includes('parent_session_id');
+    addColumnToTableIfNotExists(db, 'sessions', columnNames, 'parent_session_id', 'TEXT');
+    addColumnToTableIfNotExists(db, 'sessions', columnNames, 'parent_detached', 'INTEGER NOT NULL DEFAULT 0');
+    if (addedParent) {
+      db.exec(`
+        UPDATE sessions
+        SET parent_session_id = COALESCE(
+          (
+            SELECT parent.session_id
+            FROM sessions AS parent
+            WHERE (parent.session_id = sessions.forked_from_session_id
+                OR parent.provider_session_id = sessions.forked_from_session_id)
+              AND parent.session_id <> sessions.session_id
+            LIMIT 1
+          ),
+          forked_from_session_id
+        )
+        WHERE parent_session_id IS NULL
+          AND forked_from_session_id IS NOT NULL
+          AND forked_from_session_id <> session_id
+          AND (provider_session_id IS NULL OR forked_from_session_id <> provider_session_id)
+          AND parent_detached = 0
+      `);
+    }
+  })();
+};
+
+/**
  * Adds the `model` column that records which model each session runs with.
  *
  * Left NULL for pre-existing rows on purpose: the model resolver falls back to
@@ -581,6 +615,7 @@ export const runMigrations = (db: Database) => {
     addSessionModelColumn(db);
     addSessionEffortColumn(db);
     addForkedFromSessionIdColumn(db);
+    addSessionParentColumns(db);
     addSessionNameSourceColumns(db);
     ensureProjectsForSessionPaths(db);
     db.exec(SCHEDULED_MESSAGES_TABLE_SCHEMA_SQL);
@@ -589,6 +624,7 @@ export const runMigrations = (db: Database) => {
     db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_provider_session_id ON sessions(provider_session_id)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_project_path ON sessions(project_path)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_forked_from ON sessions(forked_from_session_id)');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_parent_session_id ON sessions(parent_session_id)');
     // The due-message poll runs on a timer; without this it table-scans.
     db.exec('CREATE INDEX IF NOT EXISTS idx_scheduled_messages_due ON scheduled_messages(status, scheduled_for)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_scheduled_messages_session ON scheduled_messages(session_id)');

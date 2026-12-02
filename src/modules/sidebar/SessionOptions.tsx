@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Archive, Check, Edit2, GitBranch, Link, MoreHorizontal, Trash2, X } from 'lucide-react';
+import { Archive, Check, Edit2, GitBranch, Link, MoreHorizontal, Trash2, Unlink, X } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 import { ActionMenu } from '@/shared/ui';
@@ -18,6 +18,8 @@ type SessionOptionsProps = {
    * which case rename is withheld rather than guessed — it is keyed by project.
    */
   projectId: string | null;
+  /** Non-empty when this session is currently nested as a child of another session. */
+  parentSessionId?: string | null;
   /** A running session cannot be archived, deleted or forked, matching the Projects row. */
   isProcessing: boolean;
   isEditing: boolean;
@@ -30,6 +32,8 @@ type SessionOptionsProps = {
   onDeleteSession: (sessionId: string, sessionTitle: string) => void;
   /** Bound by the caller, which owns the session object the fork needs. */
   onFork?: () => void;
+  /** Detaches this child session from its parent so it becomes an independent session. */
+  onDetachSession?: (sessionId: string) => void;
   /** Withheld where the row has nowhere to send an archive or delete. */
   canDelete?: boolean;
   className?: string;
@@ -51,6 +55,7 @@ export default function SessionOptions({
   sessionName,
   provider,
   projectId,
+  parentSessionId,
   isProcessing,
   isEditing,
   renameDraft,
@@ -61,6 +66,7 @@ export default function SessionOptions({
   onArchiveSession,
   onDeleteSession,
   onFork,
+  onDetachSession,
   canDelete = true,
   className,
   t,
@@ -83,6 +89,7 @@ export default function SessionOptions({
   const forkableProviders = useSessionForkingProviders();
   // Unlike delete, fork stays available while the session is running.
   const canFork = Boolean(onFork) && forkableProviders.has(provider);
+  const canDetach = Boolean(parentSessionId && onDetachSession);
 
   // While editing, dismiss only when the click lands outside the rename panel,
   // matching Escape and the cancel button.
@@ -203,6 +210,13 @@ export default function SessionOptions({
               description: 'Continue from a copy, leaving this one untouched.',
               icon: GitBranch,
               onSelect: onFork,
+            }] : []),
+            ...(canDetach && onDetachSession ? [{
+              key: 'detach',
+              label: 'Detach from parent',
+              description: 'Make this an independent session.',
+              icon: Unlink,
+              onSelect: () => onDetachSession(sessionId),
             }] : []),
             ...(canDelete && !isProcessing ? [{
               key: 'archive',

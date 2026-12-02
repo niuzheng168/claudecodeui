@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 
-import { getDatabasePath, projectsDb, sessionsDb, memoryArchiveDb } from '@/modules/database/index.js';
-import { broadcastSessionUpserted, chatRunRegistry } from '@/modules/websocket/index.js';
+import { getConnection, getDatabasePath, projectsDb, sessionsDb, memoryArchiveDb } from '@/modules/database/index.js';
+import { broadcastSessionUpserted, broadcastSessionsArchived, chatRunRegistry } from '@/modules/websocket/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { readCodexHistoryMode } from '@/modules/providers/list/codex/codex-thread-storage.repository.js';
 import { listBusyClaudeCliSessions } from '@/modules/providers/services/claude-cli-liveness.service.js';
@@ -61,6 +61,7 @@ type CreateAppSessionResult = {
   provider: LLMProvider;
   projectPath: string;
   sessionName: string;
+  parentSessionId: string | null;
 };
 
 type ArchivedSessionListItem = {
@@ -74,11 +75,12 @@ type ArchivedSessionListItem = {
   updatedAt: string | null;
   lastActivity: string | null;
   isProjectArchived: boolean;
+  parentSessionId: string | null;
 };
 
 type RecentSessionListItem = Pick<
   ArchivedSessionListItem,
-  'sessionId' | 'provider' | 'projectId' | 'projectDisplayName' | 'sessionTitle' | 'lastActivity'
+  'sessionId' | 'provider' | 'projectId' | 'projectDisplayName' | 'sessionTitle' | 'lastActivity' | 'parentSessionId'
 >;
 
 type RecentSessionsPage = {
@@ -96,6 +98,7 @@ type SessionDetails = {
   updatedAt: string | null;
   lastActivity: string | null;
   isArchived: boolean;
+  parentSessionId: string | null;
   project: {
     projectId: string;
     path: string;
@@ -326,6 +329,7 @@ export const sessionsService = {
         projectDisplayName: resolveProjectDisplayName(projectPath, project?.custom_project_name),
         sessionTitle: session.custom_name?.trim() || session.session_id,
         lastActivity: session.updated_at ?? session.created_at ?? null,
+        parentSessionId: session.parent_session_id ?? null,
       };
     });
 
@@ -379,6 +383,7 @@ export const sessionsService = {
     provider: LLMProvider,
     projectPath: string,
     initialMessage: string,
+    options: { parentSessionId?: string | null } = {},
   ): CreateAppSessionResult {
     const normalizedProjectPath = projectPath.trim();
     if (!normalizedProjectPath) {
@@ -390,13 +395,15 @@ export const sessionsService = {
 
     const sessionId = randomUUID();
     const sessionName = buildCloudCliSessionName(initialMessage);
-    sessionsDb.createAppSession(sessionId, provider, normalizedProjectPath, sessionName);
+    sessionsDb.createAppSession(sessionId, provider, normalizedProjectPath, sessionName, options.parentSessionId);
+    const created = sessionsDb.getSessionById(sessionId);
 
     return {
       sessionId,
       provider,
       projectPath: normalizedProjectPath,
       sessionName,
+      parentSessionId: created?.parent_session_id ?? null,
     };
   },
 
@@ -473,6 +480,7 @@ export const sessionsService = {
       provider,
       projectPath: source.project_path ?? '',
       sessionName,
+      parentSessionId: sessionId,
     };
   },
 
@@ -746,6 +754,7 @@ export const sessionsService = {
       updatedAt: session.updated_at ?? null,
       lastActivity: session.updated_at ?? session.created_at ?? null,
       isArchived: Boolean(session.isArchived),
+      parentSessionId: session.parent_session_id ?? null,
       project: project && projectPath
         ? {
             projectId: project.project_id,
@@ -756,6 +765,29 @@ export const sessionsService = {
             isArchived: Boolean(project.isArchived),
           }
         : null,
+    };
+  },
+
+  /**
+   * Detaches a child session from its parent so it becomes an independent
+   * top-level session and is not re-attached by future native scans.
+   */
+  async detachSessionById(sessionId: string): Promise<{ sessionId: string; parentSessionId: null }> {
+    const session =
+      sessionsDb.getSessionById(sessionId) ?? sessionsDb.getSessionByProviderSessionId(sessionId);
+    if (!session) {
+      throw new AppError(`Session "${sessionId}" was not found.`, {
+        code: 'SESSION_NOT_FOUND',
+        statusCode: 404,
+      });
+    }
+
+    sessionsDb.detachSession(session.session_id);
+    await broadcastSessionUpserted(session.session_id);
+
+    return {
+      sessionId: session.session_id,
+      parentSessionId: null,
     };
   },
 
@@ -789,6 +821,7 @@ export const sessionsService = {
         updatedAt: session.updated_at ?? null,
         lastActivity: session.updated_at ?? session.created_at ?? null,
         isProjectArchived: Boolean(project?.isArchived),
+        parentSessionId: session.parent_session_id ?? null,
       };
     });
   },
@@ -797,8 +830,10 @@ export const sessionsService = {
    * Archives or permanently deletes one persisted session row by id.
    *
    * Soft-delete mirrors the project behavior by toggling `isArchived` so the
-   * row disappears from active lists but remains restorable. Force-delete
-   * optionally removes the transcript file before deleting the database row.
+   * row disappears from active lists but remains restorable. Archiving a parent
+   * session archives its active descendant child sessions together atomically.
+   * Force-delete optionally removes the transcript file before deleting the
+   * database row.
    */
   /**
    * How many of these sessions hold native Codex history, which only the Codex
@@ -826,7 +861,13 @@ export const sessionsService = {
       deletedFromDisk?: boolean;
       skipMemory?: boolean;
     } = {},
-  ): Promise<{ sessionId: string; action: 'archived' | 'deleted'; deletedFromDisk: boolean; memorySkipped?: true }> {
+  ): Promise<{
+    sessionId: string;
+    action: 'archived' | 'deleted';
+    deletedFromDisk: boolean;
+    archivedSessionIds?: string[];
+    memorySkipped?: true;
+  }> {
     const session = sessionsDb.getSessionById(sessionId);
     if (!session) {
       throw new AppError(`Session "${sessionId}" was not found.`, {
@@ -836,12 +877,28 @@ export const sessionsService = {
     }
 
     if (!options.force) {
-      if (options.skipMemory) memoryArchiveDb.archiveWithoutMemory(sessionId);
-      else sessionsDb.updateSessionIsArchived(sessionId, true);
+      const descendants = sessionsDb.getDescendantSessionIds(session.session_id, { activeOnly: true });
+      const runningDescendant = descendants.find((targetId) => chatRunRegistry.isProcessing(targetId));
+      if (runningDescendant) {
+        throw new AppError('Stop running child sessions before archiving this session.', {
+          code: 'SESSION_BUSY',
+          statusCode: 409,
+        });
+      }
+      const archivedSessionIds = [session.session_id, ...descendants];
+      const db = getConnection();
+      db.transaction(() => {
+        for (const targetId of archivedSessionIds) {
+          if (options.skipMemory) memoryArchiveDb.archiveWithoutMemory(targetId);
+          else sessionsDb.updateSessionIsArchived(targetId, true);
+        }
+      })();
+      broadcastSessionsArchived(archivedSessionIds);
       return {
-        sessionId,
+        sessionId: session.session_id,
         action: 'archived',
         deletedFromDisk: false,
+        archivedSessionIds,
         ...(options.skipMemory ? { memorySkipped: true as const } : {}),
       };
     }

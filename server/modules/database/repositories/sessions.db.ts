@@ -19,6 +19,10 @@ type SessionRow = {
   effort: string | null;
   /** The app session this one was branched from; NULL unless it is a fork. */
   forked_from_session_id: string | null;
+  /** Canonical parent session id for nested display & cascading archive; NULL when top-level or detached. */
+  parent_session_id: string | null;
+  /** 1 once the user explicitly detached this session so native scans never re-attach it. */
+  parent_detached: number;
   isArchived: number;
   created_at: string;
   updated_at: string;
@@ -30,9 +34,10 @@ type RecentSessionsPage = {
 };
 
 const SESSION_ROW_COLUMNS =
-  'session_id, provider, provider_session_id, project_path, jsonl_path, custom_name, custom_name_source, legacy_custom_name, model, effort, forked_from_session_id, isArchived, created_at, updated_at';
+  'session_id, provider, provider_session_id, project_path, jsonl_path, custom_name, custom_name_source, legacy_custom_name, model, effort, forked_from_session_id, parent_session_id, parent_detached, isArchived, created_at, updated_at';
 
 const SQLITE_UTC_TIMESTAMP_REGEX = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
+const MAX_PARENT_TRAVERSAL_DEPTH = 64;
 
 function normalizeTimestamp(value?: string): string | null {
   if (!value) return null;
@@ -71,6 +76,177 @@ function normalizeSessionRows(rows: SessionRow[]): SessionRow[] {
 function normalizeProjectPathForProvider(provider: string, projectPath: string): string {
   void provider;
   return normalizeProjectPath(projectPath);
+}
+
+/**
+ * Resolves a parent candidate (app session id, provider-native id, or superseded
+ * provider id) to the canonical app `session_id` when known, guarding against
+ * attaching a session to itself.
+ */
+function resolveCanonicalParentSessionId(
+  db: ReturnType<typeof getConnection>,
+  candidate: string | null | undefined,
+  selfSessionId: string,
+  selfProviderSessionId?: string | null,
+): string | null {
+  const trimmed = typeof candidate === 'string' ? candidate.trim() : '';
+  if (!trimmed || trimmed === selfSessionId || (selfProviderSessionId && trimmed === selfProviderSessionId)) {
+    return null;
+  }
+
+  const bySessionId = db
+    .prepare('SELECT session_id FROM sessions WHERE session_id = ? LIMIT 1')
+    .get(trimmed) as { session_id: string } | undefined;
+  if (bySessionId) {
+    return bySessionId.session_id === selfSessionId ? null : bySessionId.session_id;
+  }
+
+  const byProviderId = db
+    .prepare(
+      `SELECT session_id FROM sessions
+       WHERE provider_session_id = ?
+       ORDER BY updated_at DESC
+       LIMIT 1`
+    )
+    .get(trimmed) as { session_id: string } | undefined;
+  if (byProviderId) {
+    return byProviderId.session_id === selfSessionId ? null : byProviderId.session_id;
+  }
+
+  const bySuperseded = db
+    .prepare(
+      `SELECT session_id FROM superseded_provider_sessions
+       WHERE provider_session_id = ?
+       LIMIT 1`
+    )
+    .get(trimmed) as { session_id: string } | undefined;
+  if (bySuperseded) {
+    return bySuperseded.session_id === selfSessionId ? null : bySuperseded.session_id;
+  }
+
+  return trimmed;
+}
+
+function wouldCreateParentCycle(
+  db: ReturnType<typeof getConnection>,
+  sessionId: string,
+  parentSessionId: string,
+): boolean {
+  if (sessionId === parentSessionId) {
+    return true;
+  }
+
+  const visited = new Set<string>([sessionId]);
+  let current: string | null = parentSessionId;
+  let depth = 0;
+
+  while (current && depth < MAX_PARENT_TRAVERSAL_DEPTH) {
+    if (visited.has(current)) {
+      return true;
+    }
+    visited.add(current);
+    const row = db
+      .prepare('SELECT parent_session_id FROM sessions WHERE session_id = ? LIMIT 1')
+      .get(current) as { parent_session_id: string | null } | undefined;
+    current = row?.parent_session_id ?? null;
+    depth += 1;
+  }
+
+  return depth >= MAX_PARENT_TRAVERSAL_DEPTH;
+}
+
+/**
+ * Rewrites child pointers from a merged/watcher provider id onto the canonical
+ * app session id while refusing self-links and cycles.
+ */
+function repointChildSessions(
+  db: ReturnType<typeof getConnection>,
+  fromParentId: string | null | undefined,
+  toParentId: string,
+): void {
+  if (!fromParentId || fromParentId === toParentId) {
+    return;
+  }
+
+  const children = db
+    .prepare('SELECT session_id FROM sessions WHERE parent_session_id = ?')
+    .all(fromParentId) as Array<{ session_id: string }>;
+
+  for (const child of children) {
+    if (child.session_id === toParentId || wouldCreateParentCycle(db, child.session_id, toParentId)) {
+      db.prepare('UPDATE sessions SET parent_session_id = NULL WHERE session_id = ?').run(child.session_id);
+    } else {
+      db.prepare('UPDATE sessions SET parent_session_id = ? WHERE session_id = ?').run(toParentId, child.session_id);
+    }
+  }
+}
+
+/**
+ * Orders a project's active sessions in parent-first tree order (roots ordered by
+ * their own recency, followed immediately by their active descendants in DFS
+ * pre-order) and records each root subtree's exclusive end index so paginated
+ * reads return complete subtrees without skipping rows on subsequent offsets.
+ */
+function orderSessionsInParentTree(rows: SessionRow[]): { ordered: SessionRow[]; subtreeEnd: number[] } {
+  const byId = new Map<string, SessionRow>();
+  for (const row of rows) {
+    byId.set(row.session_id, row);
+  }
+
+  const childrenByParent = new Map<string, SessionRow[]>();
+  const roots: SessionRow[] = [];
+
+  for (const row of rows) {
+    const parentId = row.parent_session_id;
+    if (parentId && parentId !== row.session_id && byId.has(parentId)) {
+      const siblings = childrenByParent.get(parentId);
+      if (siblings) {
+        siblings.push(row);
+      } else {
+        childrenByParent.set(parentId, [row]);
+      }
+    } else {
+      roots.push(row);
+    }
+  }
+
+  const ordered: SessionRow[] = [];
+  const subtreeEnd: number[] = [];
+  const visited = new Set<string>();
+
+  const emitSubtree = (root: SessionRow) => {
+    const startIndex = ordered.length;
+    const visit = (node: SessionRow) => {
+      if (visited.has(node.session_id)) {
+        return;
+      }
+      visited.add(node.session_id);
+      ordered.push(node);
+      const children = childrenByParent.get(node.session_id);
+      if (children) {
+        for (const child of children) {
+          visit(child);
+        }
+      }
+    };
+    visit(root);
+    const endIndex = ordered.length;
+    for (let index = startIndex; index < endIndex; index += 1) {
+      subtreeEnd[index] = endIndex;
+    }
+  };
+
+  for (const root of roots) {
+    emitSubtree(root);
+  }
+  // Emit any rows trapped in a corrupted cycle so pagination never drops rows.
+  for (const row of rows) {
+    if (!visited.has(row.session_id)) {
+      emitSubtree(row);
+    }
+  }
+
+  return { ordered, subtreeEnd };
 }
 
 /** Providers, Projects and WebSocket persist sessions; File Tree verifies native image ownership. */
@@ -138,6 +314,10 @@ export const sessionsDb = {
         existing.session_id
       );
 
+      if (existing.session_id !== providerSessionId) {
+        repointChildSessions(db, providerSessionId, existing.session_id);
+      }
+
       return existing.session_id;
     }
 
@@ -189,16 +369,22 @@ export const sessionsDb = {
     provider: string,
     projectPath: string,
     customName?: string,
+    parentSessionId?: string | null,
   ): string {
     const db = getConnection();
     const normalizedProjectPath = normalizeProjectPathForProvider(provider, projectPath);
 
     projectsDb.createProjectPath(normalizedProjectPath);
 
+    const resolvedParentId = resolveCanonicalParentSessionId(db, parentSessionId, sessionId);
+    const safeParentId = resolvedParentId && !wouldCreateParentCycle(db, sessionId, resolvedParentId)
+      ? resolvedParentId
+      : null;
+
     db.prepare(
-      `INSERT INTO sessions (session_id, provider, provider_session_id, custom_name, project_path, jsonl_path, isArchived, created_at, updated_at)
-       VALUES (?, ?, NULL, ?, ?, NULL, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
-    ).run(sessionId, provider, customName ?? null, normalizedProjectPath);
+      `INSERT INTO sessions (session_id, provider, provider_session_id, custom_name, project_path, jsonl_path, parent_session_id, parent_detached, isArchived, created_at, updated_at)
+       VALUES (?, ?, NULL, ?, ?, NULL, ?, 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
+    ).run(sessionId, provider, customName ?? null, normalizedProjectPath, safeParentId);
 
     return sessionId;
   },
@@ -232,11 +418,21 @@ export const sessionsDb = {
     // id is the provider-native one, which is what this row claims, so replace
     // it rather than leaving two sidebar entries for one conversation.
     db.transaction(() => {
+      repointChildSessions(db, input.providerSessionId, input.sessionId);
       db.prepare('DELETE FROM sessions WHERE session_id = ? AND session_id <> ?')
         .run(input.providerSessionId, input.sessionId);
+      const resolvedParentId = resolveCanonicalParentSessionId(
+        db,
+        input.forkedFromSessionId,
+        input.sessionId,
+        input.providerSessionId,
+      );
+      const safeParentId = resolvedParentId && !wouldCreateParentCycle(db, input.sessionId, resolvedParentId)
+        ? resolvedParentId
+        : null;
       db.prepare(
-        `INSERT INTO sessions (session_id, provider, provider_session_id, custom_name, project_path, jsonl_path, model, effort, forked_from_session_id, custom_name_source, isArchived, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
+        `INSERT INTO sessions (session_id, provider, provider_session_id, custom_name, project_path, jsonl_path, model, effort, forked_from_session_id, parent_session_id, parent_detached, custom_name_source, isArchived, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
       ).run(
         input.sessionId,
         input.provider,
@@ -247,6 +443,7 @@ export const sessionsDb = {
         input.model,
         input.effort,
         input.forkedFromSessionId,
+        safeParentId,
         input.customNameSource ?? 'auto',
       );
     })();
@@ -267,6 +464,10 @@ export const sessionsDb = {
     const db = getConnection();
 
     const merge = db.transaction(() => {
+      const target = db
+        .prepare(`SELECT ${SESSION_ROW_COLUMNS} FROM sessions WHERE session_id = ? LIMIT 1`)
+        .get(sessionId) as SessionRow | undefined;
+
       const duplicate = db
         .prepare(
           `SELECT ${SESSION_ROW_COLUMNS} FROM sessions
@@ -276,12 +477,27 @@ export const sessionsDb = {
         )
         .get(providerSessionId, providerSessionId, sessionId) as SessionRow | undefined;
 
+      repointChildSessions(db, providerSessionId, sessionId);
       if (duplicate) {
+        repointChildSessions(db, duplicate.session_id, sessionId);
         db.prepare('DELETE FROM sessions WHERE session_id = ?').run(duplicate.session_id);
+
+        const mergedDetached = (target?.parent_detached === 1 || duplicate.parent_detached === 1) ? 1 : 0;
+        let mergedParentId: string | null = null;
+        if (!mergedDetached) {
+          const candidateParent = target?.parent_session_id ?? duplicate.parent_session_id;
+          const resolvedParent = resolveCanonicalParentSessionId(db, candidateParent, sessionId, providerSessionId);
+          if (resolvedParent && !wouldCreateParentCycle(db, sessionId, resolvedParent)) {
+            mergedParentId = resolvedParent;
+          }
+        }
+
         db.prepare(
           `UPDATE sessions SET
              provider_session_id = ?,
              jsonl_path = COALESCE(jsonl_path, ?),
+             parent_session_id = ?,
+             parent_detached = ?,
              custom_name = CASE
                WHEN custom_name_source = 'user' THEN custom_name
                WHEN ? = 'user' THEN ?
@@ -295,19 +511,23 @@ export const sessionsDb = {
              updated_at = CURRENT_TIMESTAMP
            WHERE session_id = ?`
         ).run(
-          providerSessionId, duplicate.jsonl_path,
+          providerSessionId, duplicate.jsonl_path, mergedParentId, mergedDetached,
           duplicate.custom_name_source, duplicate.custom_name, duplicate.custom_name,
           duplicate.custom_name_source, duplicate.legacy_custom_name, sessionId,
         );
         return;
       }
 
+      const clearedSelfParent =
+        target?.parent_session_id === sessionId || target?.parent_session_id === providerSessionId;
+
       db.prepare(
         `UPDATE sessions SET
            provider_session_id = ?,
+           parent_session_id = CASE WHEN ? = 1 THEN NULL ELSE parent_session_id END,
            updated_at = CURRENT_TIMESTAMP
          WHERE session_id = ?`
-      ).run(providerSessionId, sessionId);
+      ).run(providerSessionId, clearedSelfParent ? 1 : 0, sessionId);
     });
 
     merge();
@@ -333,6 +553,7 @@ export const sessionsDb = {
     const db = getConnection();
 
     db.transaction(() => {
+      repointChildSessions(db, input.providerSessionId, sessionId);
       db.prepare('DELETE FROM sessions WHERE session_id = ? AND session_id <> ?')
         .run(input.providerSessionId, sessionId);
       db.prepare(
@@ -343,6 +564,92 @@ export const sessionsDb = {
          WHERE session_id = ?`
       ).run(input.providerSessionId, input.jsonlPath, sessionId);
     })();
+  },
+
+  /**
+   * Records parent lineage discovered from native fork metadata or a session-start
+   * hook, without overwriting an existing parent or re-attaching a session the
+   * user explicitly detached.
+   */
+  setSessionParentIfUnset(sessionId: string, parentSessionIdOrProviderId: string): boolean {
+    const db = getConnection();
+    return db.transaction(() => {
+      const child = db
+        .prepare('SELECT session_id, provider_session_id, parent_session_id, parent_detached FROM sessions WHERE session_id = ? LIMIT 1')
+        .get(sessionId) as {
+          session_id: string;
+          provider_session_id: string | null;
+          parent_session_id: string | null;
+          parent_detached: number;
+        } | undefined;
+      if (!child || child.parent_detached === 1 || child.parent_session_id) {
+        return false;
+      }
+
+      const resolvedParent = resolveCanonicalParentSessionId(
+        db,
+        parentSessionIdOrProviderId,
+        child.session_id,
+        child.provider_session_id,
+      );
+      if (!resolvedParent || wouldCreateParentCycle(db, child.session_id, resolvedParent)) {
+        return false;
+      }
+
+      return db
+        .prepare(
+          `UPDATE sessions
+           SET parent_session_id = ?
+           WHERE session_id = ? AND parent_session_id IS NULL AND parent_detached = 0`
+        )
+        .run(resolvedParent, child.session_id).changes > 0;
+    })();
+  },
+
+  /**
+   * Explicitly detaches a child session from its parent so it becomes a top-level
+   * session permanently (future synchronizer scans see `parent_detached = 1`).
+   */
+  detachSession(sessionId: string): boolean {
+    const db = getConnection();
+    return db
+      .prepare(
+        `UPDATE sessions
+         SET parent_session_id = NULL, parent_detached = 1
+         WHERE session_id = ?`
+      )
+      .run(sessionId).changes > 0;
+  },
+
+  /**
+   * Returns all descendant session ids beneath `sessionId` in breadth-first order,
+   * cycle-safe. Used to archive child sessions together with their parent.
+   */
+  getDescendantSessionIds(sessionId: string, options: { activeOnly?: boolean } = {}): string[] {
+    const db = getConnection();
+    const stmt = db.prepare(
+      options.activeOnly
+        ? 'SELECT session_id FROM sessions WHERE parent_session_id = ? AND isArchived = 0'
+        : 'SELECT session_id FROM sessions WHERE parent_session_id = ?',
+    );
+    const visited = new Set<string>([sessionId]);
+    const queue: string[] = [sessionId];
+    const descendants: string[] = [];
+
+    while (queue.length > 0 && descendants.length < 10_000) {
+      const current = queue.shift()!;
+      const rows = stmt.all(current) as Array<{ session_id: string }>;
+      for (const row of rows) {
+        if (visited.has(row.session_id)) {
+          continue;
+        }
+        visited.add(row.session_id);
+        descendants.push(row.session_id);
+        queue.push(row.session_id);
+      }
+    }
+
+    return descendants;
   },
 
   /**
@@ -686,6 +993,9 @@ export const sessionsDb = {
   },
 
   getSessionsByProjectPathPage(projectPath: string, limit: number, offset: number): SessionRow[] {
+    if (limit <= 0) {
+      return [];
+    }
     const db = getConnection();
     const normalizedProjectPath = normalizeProjectPath(projectPath);
     const rows = db
@@ -694,12 +1004,21 @@ export const sessionsDb = {
          FROM sessions
          WHERE project_path = ?
            AND isArchived = 0
-         ORDER BY datetime(COALESCE(updated_at, created_at)) DESC, session_id DESC
-         LIMIT ? OFFSET ?`
+         ORDER BY datetime(COALESCE(updated_at, created_at)) DESC, session_id DESC`
       )
-      .all(normalizedProjectPath, limit, offset) as SessionRow[];
+      .all(normalizedProjectPath) as SessionRow[];
 
-    return normalizeSessionRows(rows);
+    const { ordered, subtreeEnd } = orderSessionsInParentTree(rows);
+    const start = Math.max(0, offset);
+    if (start >= ordered.length) {
+      return [];
+    }
+    let end = Math.min(ordered.length, start + limit);
+    if (end > start) {
+      end = Math.max(end, subtreeEnd[end - 1]);
+    }
+
+    return normalizeSessionRows(ordered.slice(start, end));
   },
 
   countSessionsByProjectPath(projectPath: string): number {

@@ -54,6 +54,43 @@ type RecentConversationsApiPayload = {
   };
 };
 
+async function readArchivedSessionIds(
+  response: Response,
+  fallbackSessionId: string,
+  hardDelete: boolean,
+): Promise<string[]> {
+  if (hardDelete || typeof response.json !== 'function') {
+    return [fallbackSessionId];
+  }
+  try {
+    const payload = (await response.json()) as { data?: { archivedSessionIds?: unknown } };
+    const archivedIds = Array.isArray(payload?.data?.archivedSessionIds)
+      ? payload.data.archivedSessionIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+      : [];
+    return archivedIds.length > 0 ? [...new Set(archivedIds)] : [fallbackSessionId];
+  } catch {
+    return [fallbackSessionId];
+  }
+}
+
+function readErrorMessageFromText(errorText: string): string | null {
+  try {
+    const parsed = JSON.parse(errorText) as { error?: string | { message?: string }; message?: string };
+    if (typeof parsed.error === 'string' && parsed.error.trim()) {
+      return parsed.error.trim();
+    }
+    if (parsed.error && typeof parsed.error === 'object' && typeof parsed.error.message === 'string' && parsed.error.message.trim()) {
+      return parsed.error.message.trim();
+    }
+    if (typeof parsed.message === 'string' && parsed.message.trim()) {
+      return parsed.message.trim();
+    }
+  } catch {
+    // Plain text error body — fall back to translated message.
+  }
+  return null;
+}
+
 type UseSidebarControllerArgs = {
   projects: Project[];
   selectedProject: Project | null;
@@ -68,6 +105,7 @@ type UseSidebarControllerArgs = {
   onProjectSelect: (project: Project) => void;
   onSessionSelect: (session: ProjectSession) => void;
   onSessionDelete?: (sessionId: string) => void;
+  onSessionDetach?: (sessionId: string) => void;
   onLoadMoreSessions?: (projectId: string) => Promise<void> | void;
   // `projectId` is the DB-assigned identifier; callbacks use that post-migration.
   onProjectDelete?: (projectId: string) => void;
@@ -91,6 +129,7 @@ export function useSidebarController({
   onProjectSelect,
   onSessionSelect,
   onSessionDelete,
+  onSessionDetach,
   onLoadMoreSessions,
   onProjectDelete,
   setCurrentProject,
@@ -408,11 +447,15 @@ export function useSidebarController({
 
     // Trimmed, because that is how the server derives a row's `sessionTitle`.
     const summaryBySessionId = new Map<string, string>();
+    const parentBySessionId = new Map<string, string | null>();
     for (const project of projects) {
       for (const session of project.sessions ?? []) {
         const summary = typeof session.summary === 'string' ? session.summary.trim() : '';
         if (summary) {
           summaryBySessionId.set(session.id, summary);
+        }
+        if (session.parentSessionId !== undefined) {
+          parentBySessionId.set(session.id, session.parentSessionId ?? null);
         }
       }
     }
@@ -420,11 +463,16 @@ export function useSidebarController({
     let changed = false;
     const next = recentConversations.map((conversation) => {
       const summary = summaryBySessionId.get(conversation.sessionId);
-      if (summary === undefined || summary === conversation.sessionTitle) {
+      const nextTitle = summary !== undefined ? summary : conversation.sessionTitle;
+      const hasParentUpdate = parentBySessionId.has(conversation.sessionId);
+      const nextParentId = hasParentUpdate
+        ? parentBySessionId.get(conversation.sessionId) ?? null
+        : conversation.parentSessionId;
+      if (nextTitle === conversation.sessionTitle && nextParentId === conversation.parentSessionId) {
         return conversation;
       }
       changed = true;
-      return { ...conversation, sessionTitle: summary };
+      return { ...conversation, sessionTitle: nextTitle, parentSessionId: nextParentId };
     });
     return changed ? next : recentConversations;
   }, [projects, recentConversations]);
@@ -918,14 +966,17 @@ export function useSidebarController({
       const response = await api.deleteSession(sessionId, hardDelete);
 
       if (response.ok) {
-        onSessionDelete?.(sessionId);
+        const removedSessionIds = await readArchivedSessionIds(response, sessionId, hardDelete);
+        const removedIdSet = new Set(removedSessionIds);
+        removedSessionIds.forEach((id) => onSessionDelete?.(id));
         // Same gap as rename: nothing refetched the recents feed, so the row the
         // user just archived stayed in the list. Archiving keeps the session, so
         // only the non-archived total moves.
         setRecentConversations((previous) => {
-          const remaining = previous.filter((conversation) => conversation.sessionId !== sessionId);
-          if (remaining.length !== previous.length) {
-            setRecentConversationsTotal((total) => Math.max(0, total - 1));
+          const remaining = previous.filter((conversation) => !removedIdSet.has(conversation.sessionId));
+          const removedCount = previous.length - remaining.length;
+          if (removedCount > 0) {
+            setRecentConversationsTotal((total) => Math.max(0, total - removedCount));
           }
           return remaining;
         });
@@ -936,9 +987,10 @@ export function useSidebarController({
           status: response.status,
           error: errorText,
         });
-        alert(hardDelete
+        const serverMessage = readErrorMessageFromText(errorText);
+        alert(serverMessage ?? (hardDelete
           ? t('messages.deleteSessionFailed')
-          : t('messages.archiveSessionFailed', 'Failed to archive session. Please try again.'));
+          : t('messages.archiveSessionFailed', 'Failed to archive session. Please try again.')));
       }
     } catch (error) {
       console.error(`[Sidebar] Error ${hardDelete ? 'deleting' : 'archiving'} session:`, error);
@@ -1034,16 +1086,18 @@ export function useSidebarController({
           const errorText = await response.text();
           throw new Error(`status ${response.status}: ${errorText}`);
         }
-        return sessionId;
+        return readArchivedSessionIds(response, sessionId, hardDelete);
       }),
     );
     sessionIds.forEach((sessionId) => deletingIds.delete(sessionId));
 
-    const deletedSessionIds: string[] = [];
+    const deletedSessionIdSet = new Set<string>();
     const failedSessionIds: string[] = [];
     outcomes.forEach((outcome, index) => {
       if (outcome.status === 'fulfilled') {
-        deletedSessionIds.push(outcome.value);
+        for (const removedId of outcome.value) {
+          deletedSessionIdSet.add(removedId);
+        }
       } else {
         failedSessionIds.push(sessionIds[index]);
         console.error('[Sidebar] Failed to delete session:', {
@@ -1053,16 +1107,15 @@ export function useSidebarController({
       }
     });
 
-    if (deletedSessionIds.length > 0) {
-      const deletedIdSet = new Set(deletedSessionIds);
-      deletedSessionIds.forEach((sessionId) => onSessionDelete?.(sessionId));
+    if (deletedSessionIdSet.size > 0) {
+      deletedSessionIdSet.forEach((sessionId) => onSessionDelete?.(sessionId));
       // Same bookkeeping as the single delete, batched: the recents feed is not
       // refetched here, so the rows that just went are pruned from it by hand.
       // Counted outside the updater so both updaters stay pure: React may run an
       // updater twice, which would take the rows off the total twice.
-      const removed = recentConversations.filter((conversation) => deletedIdSet.has(conversation.sessionId)).length;
+      const removed = recentConversations.filter((conversation) => deletedSessionIdSet.has(conversation.sessionId)).length;
       setRecentConversations((previous) =>
-        previous.filter((conversation) => !deletedIdSet.has(conversation.sessionId)),
+        previous.filter((conversation) => !deletedSessionIdSet.has(conversation.sessionId)),
       );
       if (removed > 0) {
         setRecentConversationsTotal((total) => Math.max(0, total - removed));
@@ -1283,6 +1336,7 @@ export function useSidebarController({
         onSessionSelect({
           id: forkedSessionId,
           summary: payload.data.sessionName,
+          parentSessionId: session.id,
           __provider: session.__provider,
           __projectId: session.__projectId,
         } as ProjectSession);
@@ -1292,6 +1346,37 @@ export function useSidebarController({
       }
     },
     [onSessionSelect, t],
+  );
+
+  const detachSession = useCallback(
+    async (sessionId: string) => {
+      try {
+        const response = await api.detachSession(sessionId);
+        if (!response.ok) {
+          const errorText = await response.text();
+          console.error('[Sidebar] Failed to detach session:', {
+            status: response.status,
+            error: errorText,
+          });
+          const serverMessage = readErrorMessageFromText(errorText);
+          alert(serverMessage ?? t('messages.detachSessionFailed', 'Failed to detach session from parent. Please try again.'));
+          return;
+        }
+
+        onSessionDetach?.(sessionId);
+        setRecentConversations((previous) =>
+          previous.map((conversation) =>
+            conversation.sessionId === sessionId
+              ? { ...conversation, parentSessionId: null }
+              : conversation,
+          ),
+        );
+      } catch (error) {
+        console.error('[Sidebar] Error detaching session:', error);
+        alert(t('messages.detachSessionError', 'Error detaching session from parent. Please try again.'));
+      }
+    },
+    [onSessionDetach, t],
   );
 
   const collapseSidebar = useCallback(() => {
@@ -1339,6 +1424,7 @@ export function useSidebarController({
     toggleProject,
     handleSessionClick,
     forkSession,
+    detachSession,
     toggleStarProject,
     isProjectStarred,
     getProjectSessions,

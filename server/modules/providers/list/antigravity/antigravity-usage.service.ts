@@ -38,9 +38,22 @@ export async function readAntigravityTokenUsage(
     sdkUsage?: unknown;
     contextWindow?: number;
     model?: string;
+    sdkConversationId?: string;
   } = {},
 ): Promise<ProviderTokenUsage> {
   const messages = options.messages ?? await journal(transcript);
+  let targetAgentId = options.sdkConversationId;
+  if (!targetAgentId) {
+    try {
+      const metadata = readObjectRecord(JSON.parse(await readFile(path.join(path.dirname(transcript), 'metadata.json'), 'utf8')));
+      if (typeof metadata?.sdkConversationId === 'string' && /^[a-f\d-]{1,64}$/i.test(metadata.sdkConversationId)) {
+        targetAgentId = metadata.sdkConversationId;
+      }
+    } catch {
+      // Optional metadata file; fall back to nativeId.
+    }
+  }
+  targetAgentId ??= nativeId;
   let saved: AnyRecord | undefined;
   let lastSdkUsage: AnyRecord | undefined;
   let sessionTokens: number | undefined;
@@ -96,7 +109,7 @@ export async function readAntigravityTokenUsage(
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
     for (const usage of steps.values()) nativeTotal = (nativeTotal ?? 0) + usage.input + usage.output;
-    if (agent.name === nativeId && steps.size) {
+    if (agent.name === targetAgentId && steps.size) {
       let newest = -1;
       for (const [index, usage] of steps) if (index > newest) { newest = index; latest = usage; }
     }
