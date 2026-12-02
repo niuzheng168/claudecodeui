@@ -96,6 +96,13 @@ export type { IProviderModels } from './interfaces.js';
 export type { McpScope, ProviderMcpServer, UpsertProviderMcpServerInput, ProviderSkillSource } from './types.js';
 export { readJsonConfig, writeJsonConfig, readStringArray, readStringRecord } from './utils.js';
 export { readCodeyModelApiConfiguration } from './utils.js';
-// Providers extract and expose pull requests created during a session.
-export type { PullRequestPlatform, SessionPullRequest } from './types.js';
+// Providers extract and expose pull requests created during a session, and manage PR auto-drive loops.
+export type {
+  PrAutoDriveConfig,
+  PrAutoDriveState,
+  PrAutoDriveStatus,
+  PrAutoDriveSummary,
+  PullRequestPlatform,
+  SessionPullRequest,
+} from './types.js';
 

@@ -295,6 +295,29 @@
     "draft": "草稿",
     "github": "GitHub",
     "ado": "ADO",
-    "fallbackTitle": "Pull Request #{{number}}"
+    "fallbackTitle": "Pull Request #{{number}}",
+    "autoDrive": {
+      "start": "自動驅動至合併",
+      "resume": "繼續自動驅動",
+      "stop": "停止自動驅動",
+      "checkNow": "立即檢查",
+      "activeIndicator": "自動驅動執行中",
+      "ciFailed": "{{count}} 項 CI 失敗",
+      "ciPending": "{{count}} 項 CI 執行中",
+      "ciPassed": "{{count}} 項 CI 通過",
+      "comments": "{{count}} 則未解決評論",
+      "conflicts": "存在衝突",
+      "autoMergeOn": "已開啟自動合併",
+      "rounds": "第 {{current}}/{{max}} 輪",
+      "status": {
+        "watching": "監控中",
+        "driving": "自動修復中…",
+        "waitingApproval": "等待核准",
+        "merged": "已合併",
+        "closed": "已關閉",
+        "stopped": "已停止",
+        "error": "需要人工處理"
+      }
+    }
   }
 }

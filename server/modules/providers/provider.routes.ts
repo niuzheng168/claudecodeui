@@ -10,6 +10,7 @@ import { providerTokenUsageService } from '@/modules/providers/services/provider
 import { providerSkillsService } from '@/modules/providers/services/skills.service.js';
 import { sessionConversationsSearchService } from '@/modules/providers/services/session-conversations-search.service.js';
 import { sessionPullRequestsService } from '@/modules/providers/services/session-pull-requests.service.js';
+import { prAutoDriveService } from '@/modules/providers/services/pr-auto-drive.service.js';
 import { sideQuestionsService } from '@/modules/providers/services/side-questions.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import type {
@@ -969,7 +970,75 @@ router.get(
   asyncHandler(async (req: Request, res: Response) => {
     const sessionId = parseSessionId(req.params.sessionId);
     const result = await sessionPullRequestsService.listSessionPullRequests(sessionId);
-    res.json(createApiSuccessResponse(result));
+    const drives = prAutoDriveService.listForSession(sessionId);
+    res.json(createApiSuccessResponse({ ...result, drives }));
+  }),
+);
+
+router.post(
+  '/sessions/:sessionId/pull-requests/auto-drive',
+  asyncHandler(async (req: Request, res: Response) => {
+    const sessionId = parseSessionId(req.params.sessionId);
+    const userId = Number((req as Request & { user?: { id?: number | string } }).user?.id);
+    if (!Number.isInteger(userId)) {
+      throw new AppError('Authenticated user is required.', {
+        code: 'USER_REQUIRED',
+        statusCode: 401,
+      });
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const prUrl = typeof body.prUrl === 'string' ? body.prUrl.trim() : '';
+    if (!prUrl) {
+      throw new AppError('prUrl is required.', {
+        code: 'INVALID_REQUEST_BODY',
+        statusCode: 400,
+      });
+    }
+    const rawConfig = body.config && typeof body.config === 'object' && !Array.isArray(body.config)
+      ? body.config as Record<string, unknown>
+      : undefined;
+    const drive = await prAutoDriveService.startDrive({
+      userId,
+      sessionId,
+      prUrl,
+      title: typeof body.title === 'string' ? body.title : undefined,
+      repository: typeof body.repository === 'string' ? body.repository : undefined,
+      config: rawConfig
+        ? {
+          ...(typeof rawConfig.fixCi === 'boolean' ? { fixCi: rawConfig.fixCi } : {}),
+          ...(typeof rawConfig.addressComments === 'boolean' ? { addressComments: rawConfig.addressComments } : {}),
+          ...(typeof rawConfig.resolveConflicts === 'boolean' ? { resolveConflicts: rawConfig.resolveConflicts } : {}),
+          ...(typeof rawConfig.autoMerge === 'boolean' ? { autoMerge: rawConfig.autoMerge } : {}),
+        }
+        : undefined,
+      maxWakeups: typeof body.maxWakeups === 'number' ? body.maxWakeups : undefined,
+    });
+    res.status(201).json(createApiSuccessResponse({ drive }));
+  }),
+);
+
+router.post(
+  '/sessions/:sessionId/pull-requests/auto-drive/check',
+  asyncHandler(async (req: Request, res: Response) => {
+    const sessionId = parseSessionId(req.params.sessionId);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const prUrl = typeof body.prUrl === 'string' && body.prUrl.trim() ? body.prUrl.trim() : undefined;
+    const drives = await prAutoDriveService.pollNow(sessionId, prUrl);
+    res.json(createApiSuccessResponse({ drives }));
+  }),
+);
+
+router.delete(
+  '/sessions/:sessionId/pull-requests/auto-drive',
+  asyncHandler(async (req: Request, res: Response) => {
+    const sessionId = parseSessionId(req.params.sessionId);
+    const prUrl = typeof req.query.prUrl === 'string' && req.query.prUrl.trim()
+      ? req.query.prUrl.trim()
+      : typeof (req.body as Record<string, unknown> | undefined)?.prUrl === 'string'
+        ? String((req.body as Record<string, unknown>).prUrl).trim()
+        : undefined;
+    const drives = prAutoDriveService.stopDrive(sessionId, prUrl);
+    res.json(createApiSuccessResponse({ drives }));
   }),
 );
 

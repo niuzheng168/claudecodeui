@@ -10,6 +10,9 @@ type WsListener = (event: ServerEvent) => void;
 
 const wsListeners = new Set<WsListener>();
 const sessionPullRequestsMock = vi.fn();
+const startPrAutoDriveMock = vi.fn();
+const stopPrAutoDriveMock = vi.fn();
+const checkPrAutoDriveMock = vi.fn();
 const wsContextValue = {
   ws: null,
   isConnected: true,
@@ -36,6 +39,9 @@ vi.mock('@/shared/api', () => ({
   api: {
     providers: {
       sessionPullRequests: (...args: unknown[]) => sessionPullRequestsMock(...args),
+      startPrAutoDrive: (...args: unknown[]) => startPrAutoDriveMock(...args),
+      stopPrAutoDrive: (...args: unknown[]) => stopPrAutoDriveMock(...args),
+      checkPrAutoDrive: (...args: unknown[]) => checkPrAutoDriveMock(...args),
     },
   },
 }));
@@ -85,6 +91,9 @@ function renderHeader(selectedSession: ProjectSession | null) {
 beforeEach(() => {
   wsListeners.clear();
   sessionPullRequestsMock.mockReset();
+  startPrAutoDriveMock.mockReset();
+  stopPrAutoDriveMock.mockReset();
+  checkPrAutoDriveMock.mockReset();
   vi.stubGlobal('ResizeObserver', class {
     observe() {}
     unobserve() {}
@@ -209,4 +218,107 @@ test('treats older-node 404 responses as an empty state without showing an error
   fireEvent.click(trigger);
 
   await screen.findByText(/No pull requests created in this session/i);
+});
+
+test('starts and stops PR Auto-Drive from the PR popover and refreshes on pr_auto_drive_changed', async () => {
+  const prUrl = 'https://dev.azure.com/contoso/Platform/_git/orchestrator/pullrequest/48468';
+  sessionPullRequestsMock.mockImplementation(async () =>
+    jsonResponse({
+      success: true,
+      data: {
+        pullRequests: [
+          {
+            url: prUrl,
+            platform: 'ado',
+            number: 48468,
+            title: 'Sideband attach',
+            repository: 'Platform/orchestrator',
+          },
+        ],
+        drives: [],
+      },
+    }),
+  );
+
+  startPrAutoDriveMock.mockResolvedValueOnce(
+    jsonResponse({
+      success: true,
+      data: {
+        drive: {
+          id: 'drive-1',
+          sessionId: SESSION.id,
+          prUrl,
+          platform: 'ado',
+          prNumber: 48468,
+          status: 'watching',
+          config: { fixCi: true, addressComments: true, resolveConflicts: true, autoMerge: true },
+          wakeups: 1,
+          maxWakeups: 10,
+          lastCheckedAt: '2026-12-02T10:00:00.000Z',
+          lastWakeupAt: '2026-12-02T10:00:00.000Z',
+          lastSummary: {
+            prState: 'open',
+            isDraft: false,
+            hasConflicts: false,
+            ciPending: 1,
+            ciFailed: 0,
+            ciPassed: 2,
+            unresolvedComments: 3,
+            approvalSatisfied: false,
+            autoMergeEnabled: false,
+            failingChecks: [],
+            pendingChecks: ['Build'],
+            detail: 'Waiting on 1 CI check(s)…',
+          },
+          lastError: null,
+          createdAt: '2026-12-02T10:00:00.000Z',
+          updatedAt: '2026-12-02T10:00:00.000Z',
+        },
+      },
+    }),
+  );
+
+  stopPrAutoDriveMock.mockResolvedValueOnce(
+    jsonResponse({
+      success: true,
+      data: {
+        drives: [
+          {
+            id: 'drive-1',
+            sessionId: SESSION.id,
+            prUrl,
+            platform: 'ado',
+            prNumber: 48468,
+            status: 'stopped',
+            config: { fixCi: true, addressComments: true, resolveConflicts: true, autoMerge: true },
+            wakeups: 1,
+            maxWakeups: 10,
+            lastCheckedAt: '2026-12-02T10:00:00.000Z',
+            lastWakeupAt: '2026-12-02T10:00:00.000Z',
+            lastSummary: null,
+            lastError: null,
+            createdAt: '2026-12-02T10:00:00.000Z',
+            updatedAt: '2026-12-02T10:01:00.000Z',
+          },
+        ],
+      },
+    }),
+  );
+
+  renderHeader(SESSION);
+  const trigger = await screen.findByRole('button', { name: /Pull requests created in this session \(1\)/i });
+  fireEvent.click(trigger);
+
+  const driveButton = await screen.findByRole('button', { name: /Drive to Merge/i });
+  fireEvent.click(driveButton);
+
+  await screen.findByText(/Watching/i);
+  await screen.findByText(/3 comments/i);
+  assert.equal(startPrAutoDriveMock.mock.calls.length, 1);
+
+  const stopButton = await screen.findByRole('button', { name: /Stop Auto-Drive/i });
+  fireEvent.click(stopButton);
+
+  await screen.findByText(/Stopped/i);
+  assert.equal(stopPrAutoDriveMock.mock.calls.length, 1);
 });

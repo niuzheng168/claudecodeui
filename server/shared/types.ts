@@ -328,7 +328,8 @@ export type GatewayEventKind =
   | 'loading_progress'
   | 'protocol_error'
   | 'side_question'
-  | 'scheduled_messages_changed';
+  | 'scheduled_messages_changed'
+  | 'pr_auto_drive_changed';
 
 /**
  * Complete set of `kind` values emitted to websocket clients.
@@ -2193,5 +2194,60 @@ export type SessionPullRequest = {
   repository?: string;
   isDraft?: boolean;
   createdAt?: string;
+};
+
+/** Lifecycle state of a backend-monitored PR auto-drive loop attached to a session. */
+export type PrAutoDriveStatus =
+  | 'watching'
+  | 'driving'
+  | 'waiting_approval'
+  | 'merged'
+  | 'closed'
+  | 'stopped'
+  | 'error';
+
+/** Configuration flags for a PR auto-drive loop. */
+export type PrAutoDriveConfig = {
+  fixCi: boolean;
+  addressComments: boolean;
+  resolveConflicts: boolean;
+  autoMerge: boolean;
+};
+
+/** Compact snapshot of a monitored pull request's latest check, comment, conflict, and approval signals. */
+export type PrAutoDriveSummary = {
+  prState: 'open' | 'merged' | 'closed' | 'unknown';
+  isDraft: boolean;
+  hasConflicts: boolean;
+  ciPending: number;
+  ciFailed: number;
+  ciPassed: number;
+  unresolvedComments: number;
+  approvalSatisfied: boolean;
+  autoMergeEnabled: boolean;
+  failingChecks: string[];
+  pendingChecks: string[];
+  detail?: string;
+};
+
+/** Persisted PR auto-drive state returned by provider PR routes and refreshed over WebSocket. */
+export type PrAutoDriveState = {
+  id: string;
+  sessionId: string;
+  prUrl: string;
+  platform: PullRequestPlatform;
+  prNumber: number;
+  repository?: string;
+  title?: string;
+  status: PrAutoDriveStatus;
+  config: PrAutoDriveConfig;
+  wakeups: number;
+  maxWakeups: number;
+  lastCheckedAt: string | null;
+  lastWakeupAt: string | null;
+  lastSummary: PrAutoDriveSummary | null;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
 };
 

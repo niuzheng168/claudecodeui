@@ -12,8 +12,10 @@ import cors from 'cors';
 
 import { AppError, findApplicationRoot, getModuleDirectory, IS_PLATFORM, terminalTextStyles } from '@/shared/utils.js';
 import {
+    closePrAutoDriveMonitor,
     closeSessionsWatcher,
     codexThreadStatus,
+    initializePrAutoDriveMonitor,
     initializeSessionsWatcher,
     providerRuntimeService,
     reapOrphanedOpenCodeServers,
@@ -427,6 +429,8 @@ async function startServer() {
             // Sends anything that came due while the server was not running,
             // then keeps polling.
             initializeScheduledMessageDispatcher(providerRuntimeService);
+            // Monitors user-enabled PR auto-drive loops and wakes sessions on actionable blockers.
+            initializePrAutoDriveMonitor(providerRuntimeService);
             // On a Codey node, tells the Portal how the sessions here are doing.
             await initializeActivityReporter();
             await initializeProjectMemory();
@@ -439,8 +443,10 @@ async function startServer() {
 
         await closeSessionsWatcher();
         closeScheduledMessageDispatcher();
+        closePrAutoDriveMonitor();
         // Clean up plugin processes on shutdown
         const shutdownRuntimeServices = async () => {
+            closePrAutoDriveMonitor();
             closeActivityReporter();
             closeProjectMemory();
             codexThreadStatus.close();

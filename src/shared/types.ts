@@ -2489,3 +2489,58 @@ export type SessionPullRequest = {
   createdAt?: string;
 };
 
+/** Lifecycle state of a backend-monitored PR Auto-Drive loop attached to a session. */
+export type PrAutoDriveStatus =
+  | 'watching'
+  | 'driving'
+  | 'waiting_approval'
+  | 'merged'
+  | 'closed'
+  | 'stopped'
+  | 'error';
+
+/** Configuration flags for a PR Auto-Drive loop. */
+export type PrAutoDriveConfig = {
+  fixCi: boolean;
+  addressComments: boolean;
+  resolveConflicts: boolean;
+  autoMerge: boolean;
+};
+
+/** Latest CI, comment, conflict, and approval snapshot captured by PR Auto-Drive. */
+export type PrAutoDriveSummary = {
+  prState: 'open' | 'merged' | 'closed' | 'unknown';
+  isDraft: boolean;
+  hasConflicts: boolean;
+  ciPending: number;
+  ciFailed: number;
+  ciPassed: number;
+  unresolvedComments: number;
+  approvalSatisfied: boolean;
+  autoMergeEnabled: boolean;
+  failingChecks: string[];
+  pendingChecks: string[];
+  detail?: string;
+};
+
+/** Persisted PR Auto-Drive record for a pull request in the active session. */
+export type PrAutoDriveState = {
+  id: string;
+  sessionId: string;
+  prUrl: string;
+  platform: PullRequestPlatform;
+  prNumber: number;
+  repository?: string;
+  title?: string;
+  status: PrAutoDriveStatus;
+  config: PrAutoDriveConfig;
+  wakeups: number;
+  maxWakeups: number;
+  lastCheckedAt: string | null;
+  lastWakeupAt: string | null;
+  lastSummary: PrAutoDriveSummary | null;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+

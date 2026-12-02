@@ -50,3 +50,8 @@ export {
   MAX_SIDE_QUESTIONS_PER_SESSION,
   sideQuestionsService,
 } from './services/side-questions.service.js';
+// prAutoDrive monitor: periodically watches user-enabled session PRs and wakes the session on blockers.
+export {
+  closePrAutoDriveMonitor,
+  initializePrAutoDriveMonitor,
+} from './services/pr-auto-drive.service.js';

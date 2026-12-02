@@ -1,0 +1,372 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+import { closeConnection, initializeDatabase, sessionsDb, userDb } from '@/modules/database/index.js';
+import {
+  buildPrDriveWakeupPrompt,
+  computeBlockerFingerprint,
+  inspectAdoPr,
+  inspectGitHubPr,
+  parsePullRequestTargetUrl,
+} from '@/modules/providers/services/pr-inspector.service.js';
+import type { PrInspectionSnapshot } from '@/modules/providers/services/pr-inspector.service.js';
+import {
+  closePrAutoDriveMonitor,
+  pollSinglePrAutoDrive,
+  prAutoDriveService,
+} from '@/modules/providers/services/pr-auto-drive.service.js';
+import { chatRunRegistry, connectedClients } from '@/modules/websocket/index.js';
+
+const SESSION_ID = 'pr-auto-drive-session';
+
+async function withIsolatedDatabase(runTest: (userId: number) => void | Promise<void>): Promise<void> {
+  const previousDatabasePath = process.env.DATABASE_PATH;
+  const tempDirectory = await mkdtemp(path.join(tmpdir(), 'pr-auto-drive-'));
+
+  closeConnection();
+  closePrAutoDriveMonitor();
+  process.env.DATABASE_PATH = path.join(tempDirectory, 'auth.db');
+  await writeFile(process.env.DATABASE_PATH, '');
+  await initializeDatabase();
+
+  try {
+    const user = userDb.createUser('driver', 'hash');
+    sessionsDb.createAppSession(SESSION_ID, 'claude', tempDirectory, 'PR drive session');
+    await runTest(Number(user.id));
+  } finally {
+    chatRunRegistry.clearAll();
+    connectedClients.clear();
+    closePrAutoDriveMonitor();
+    closeConnection();
+    if (previousDatabasePath === undefined) {
+      delete process.env.DATABASE_PATH;
+    } else {
+      process.env.DATABASE_PATH = previousDatabasePath;
+    }
+    await rm(tempDirectory, { recursive: true, force: true });
+  }
+}
+
+function makeFakeRuntime(busy = false) {
+  return {
+    hasRuntime: () => true,
+    hasBackgroundWork: () => busy,
+    run: async () => undefined,
+    abort: async () => true,
+  } as never;
+}
+
+test('parsePullRequestTargetUrl normalizes GitHub, dev.azure.com, and visualstudio.com PR URLs', () => {
+  const gh = parsePullRequestTargetUrl('https://github.com/acme/codey/pull/42/files');
+  assert.deepEqual(gh, {
+    platform: 'github',
+    url: 'https://github.com/acme/codey/pull/42',
+    host: 'github.com',
+    owner: 'acme',
+    repo: 'codey',
+    number: 42,
+    repository: 'acme/codey',
+  });
+
+  const adoVsts = parsePullRequestTargetUrl('https://contoso.visualstudio.com/Platform/_git/orchestrator/pullrequest/901');
+  assert.deepEqual(adoVsts, {
+    platform: 'ado',
+    url: 'https://dev.azure.com/contoso/Platform/_git/orchestrator/pullrequest/901',
+    organization: 'contoso',
+    project: 'Platform',
+    repo: 'orchestrator',
+    number: 901,
+    repository: 'Platform/orchestrator',
+    apiBaseUrl: 'https://dev.azure.com/contoso/Platform',
+  });
+
+  assert.equal(parsePullRequestTargetUrl('https://example.com/not-a-pr'), null);
+});
+
+test('inspectGitHubPr parses checks, unresolved threads, conflicts, and review decision', async () => {
+  const target = parsePullRequestTargetUrl('https://github.com/acme/app/pull/77');
+  assert.ok(target && target.platform === 'github');
+
+  const snapshot = await inspectGitHubPr(target, {
+    deps: {
+      runCli: async () => ({
+        stdout: JSON.stringify({
+          data: {
+            repository: {
+              pullRequest: {
+                title: 'Add PR auto-drive',
+                state: 'OPEN',
+                isDraft: false,
+                headRefName: 'feat/pr-drive',
+                baseRefName: 'main',
+                headRefOid: 'abc1234',
+                mergeable: 'CONFLICTING',
+                mergeStateStatus: 'DIRTY',
+                reviewDecision: 'REVIEW_REQUIRED',
+                autoMergeRequest: null,
+                commits: {
+                  nodes: [
+                    {
+                      commit: {
+                        oid: 'abc1234',
+                        statusCheckRollup: {
+                          contexts: {
+                            nodes: [
+                              { __typename: 'CheckRun', name: 'unit-tests', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: 'https://github.com/acme/app/actions/runs/1' },
+                              { __typename: 'CheckRun', name: 'lint', status: 'COMPLETED', conclusion: 'SUCCESS' },
+                              { __typename: 'CheckRun', name: 'e2e', status: 'IN_PROGRESS', conclusion: null },
+                            ],
+                          },
+                        },
+                      },
+                    },
+                  ],
+                },
+                reviewThreads: {
+                  nodes: [
+                    {
+                      id: 'PRRT_1',
+                      isResolved: false,
+                      path: 'src/index.ts',
+                      line: 42,
+                      comments: {
+                        nodes: [
+                          { id: 'c1', body: 'Please guard against empty input.', updatedAt: '2026-12-02T01:00:00Z', author: { login: 'alice', __typename: 'User' } },
+                        ],
+                      },
+                    },
+                    {
+                      id: 'PRRT_2',
+                      isResolved: true,
+                      path: 'src/other.ts',
+                      line: 10,
+                      comments: {
+                        nodes: [
+                          { id: 'c2', body: 'Already resolved', updatedAt: '2026-12-02T01:00:00Z', author: { login: 'bob', __typename: 'User' } },
+                        ],
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        }),
+        stderr: '',
+      }),
+    },
+  });
+
+  assert.equal(snapshot.prState, 'open');
+  assert.equal(snapshot.hasConflicts, true);
+  assert.equal(snapshot.approvalSatisfied, false);
+  assert.equal(snapshot.checks.length, 3);
+  assert.equal(snapshot.unresolvedThreads.length, 1);
+  assert.equal(snapshot.unresolvedThreads[0]?.id, 'PRRT_1');
+
+  const prompt = buildPrDriveWakeupPrompt(
+    snapshot,
+    { fixCi: true, addressComments: true, resolveConflicts: true, autoMerge: true },
+    1,
+    10,
+  );
+  assert.match(prompt, /Merge Conflicts/);
+  assert.match(prompt, /unit-tests/);
+  assert.match(prompt, /Thread #PRRT_1/);
+});
+
+test('inspectAdoPr filters informational bot threads and interprets blocking policy evaluations', async () => {
+  const target = parsePullRequestTargetUrl('https://dev.azure.com/contoso/Platform/_git/orchestrator/pullrequest/48468');
+  assert.ok(target && target.platform === 'ado');
+
+  const snapshot = await inspectAdoPr(target, {
+    deps: {
+      runCli: async () => ({ stdout: 'fake-ado-token\n', stderr: '' }),
+      fetchJson: async (url: string) => {
+        if (url.includes('/threads?')) {
+          return {
+            value: [
+              {
+                id: 100,
+                status: 'active',
+                comments: [{ id: 1, commentType: 'text', author: { displayName: 'Azure Pipelines Test Service' }, content: 'Diff coverage check succeeded.' }],
+              },
+              {
+                id: 101,
+                status: 'fixed',
+                comments: [{ id: 1, commentType: 'text', author: { displayName: 'Reviewer' }, content: 'Already fixed.' }],
+              },
+              {
+                id: 102,
+                status: 'active',
+                threadContext: { filePath: '/src/handler.py', rightFileStart: { line: 88 } },
+                comments: [{ id: 1, commentType: 'text', author: { displayName: 'GitHub Copilot' }, content: '<b>Bug:</b> missing timeout check' }],
+              },
+            ],
+          };
+        }
+        if (url.includes('/policy/evaluations')) {
+          return {
+            value: [
+              { status: 'rejected', configuration: { isEnabled: true, isBlocking: true, type: { displayName: 'Build' }, settings: { displayName: 'Unit gate' } }, context: { buildId: 555 } },
+              { status: 'approved', configuration: { isEnabled: true, isBlocking: true, type: { displayName: 'Minimum number of reviewers' }, settings: {} } },
+              { status: 'rejected', configuration: { isEnabled: true, isBlocking: false, type: { displayName: 'Build' }, settings: { displayName: 'Optional gate' } } },
+            ],
+          };
+        }
+        return {
+          pullRequestId: 48468,
+          title: 'Sideband attach',
+          status: 'active',
+          isDraft: false,
+          mergeStatus: 'succeeded',
+          autoCompleteSetBy: null,
+          sourceRefName: 'refs/heads/feat/attach',
+          targetRefName: 'refs/heads/main',
+          lastMergeSourceCommit: { commitId: 'deadbeef' },
+          repository: { id: 'repo-1', project: { id: 'proj-1' } },
+          reviewers: [{ displayName: 'Reviewer', vote: 10 }],
+        };
+      },
+    },
+  });
+
+  assert.equal(snapshot.prState, 'open');
+  assert.equal(snapshot.hasConflicts, false);
+  assert.equal(snapshot.approvalSatisfied, true);
+  assert.equal(snapshot.unresolvedThreads.length, 1);
+  assert.equal(snapshot.unresolvedThreads[0]?.id, '102');
+  assert.equal(snapshot.unresolvedThreads[0]?.excerpt, 'Bug: missing timeout check');
+
+  const fp = computeBlockerFingerprint(snapshot, { fixCi: true, addressComments: true, resolveConflicts: true });
+  assert.ok(fp);
+  assert.match(fp, /Unit gate:555/);
+  assert.match(fp, /comments:102:1/);
+  assert.doesNotMatch(fp, /Optional gate/);
+});
+
+test('prAutoDriveService wakes session once per blocker fingerprint, enables auto-merge when clean, and stops on merge', async () => {
+  await withIsolatedDatabase(async (userId) => {
+    const target = parsePullRequestTargetUrl('https://github.com/acme/codey/pull/99')!;
+    const frames: Array<Record<string, unknown>> = [];
+    connectedClients.add({
+      readyState: 1,
+      send(data: string) {
+        frames.push(JSON.parse(data) as Record<string, unknown>);
+      },
+    });
+
+    const launchedTurns: Array<{ content: string; sessionId: string }> = [];
+    const mergeCalls: string[] = [];
+    let nowMs = Date.parse('2026-12-02T10:00:00.000Z');
+
+    let currentSnapshot: PrInspectionSnapshot = {
+      target,
+      title: 'Fix PR drive',
+      prState: 'open',
+      isDraft: false,
+      headSha: 'sha-1',
+      hasConflicts: false,
+      checks: [{ name: 'ci', state: 'failed', isBlocking: true }],
+      unresolvedThreads: [],
+      approvalSatisfied: false,
+      autoMergeEnabled: false,
+      canMergeNow: false,
+    };
+
+    const deps = {
+      runtime: makeFakeRuntime(false),
+      inspectPr: async () => currentSnapshot,
+      triggerAutoMerge: async (snap: PrInspectionSnapshot) => {
+        mergeCalls.push(snap.target.url);
+        return { enabled: true, merged: snap.canMergeNow, detail: 'Enabled GitHub auto-merge' };
+      },
+      runTurn: async (input: { sessionId: string; content: string }) => {
+        launchedTurns.push({ sessionId: input.sessionId, content: input.content });
+        return { started: true as const, error: null };
+      },
+      now: () => nowMs,
+    };
+
+    // 1. Start drive -> detects CI failure and wakes session (round 1).
+    const started = await prAutoDriveService.startDrive(
+      { userId, sessionId: SESSION_ID, prUrl: target.url, title: 'Fix PR drive' },
+      deps,
+    );
+    assert.equal(started.wakeups, 1);
+    assert.equal(launchedTurns.length, 1);
+    assert.match(launchedTurns[0]!.content, /Failing CI Checks/);
+
+    // Allow detached finally() microtask to move status from driving -> watching.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    // 2. Poll again with identical blocker state -> must NOT wake session again.
+    nowMs += 120_000;
+    const unchanged = await pollSinglePrAutoDrive(started.id, deps);
+    assert.equal(unchanged?.status, 'watching');
+    assert.equal(unchanged?.wakeups, 1);
+    assert.equal(launchedTurns.length, 1);
+
+    // 3. New commit pushed and all checks pass, approval still pending -> enables auto-merge and enters waiting_approval.
+    currentSnapshot = {
+      ...currentSnapshot,
+      headSha: 'sha-2',
+      checks: [{ name: 'ci', state: 'passed', isBlocking: true }],
+      unresolvedThreads: [],
+      approvalSatisfied: false,
+      autoMergeEnabled: false,
+      canMergeNow: false,
+    };
+    nowMs += 120_000;
+    const waiting = await pollSinglePrAutoDrive(started.id, deps);
+    assert.equal(waiting?.status, 'waiting_approval');
+    assert.equal(mergeCalls.length, 1);
+    assert.equal(waiting?.lastSummary?.autoMergeEnabled, true);
+
+    // 4. PR merges -> transitions to terminal `merged` status.
+    currentSnapshot = {
+      ...currentSnapshot,
+      prState: 'merged',
+      approvalSatisfied: true,
+      autoMergeEnabled: true,
+    };
+    nowMs += 60_000;
+    const merged = await pollSinglePrAutoDrive(started.id, deps);
+    assert.equal(merged?.status, 'merged');
+
+    assert.ok(frames.some((frame) => frame.kind === 'pr_auto_drive_changed' && frame.sessionId === SESSION_ID));
+  });
+});
+
+test('prAutoDriveService.stopDrive stops an active drive cleanly', async () => {
+  await withIsolatedDatabase(async (userId) => {
+    const target = parsePullRequestTargetUrl('https://github.com/acme/codey/pull/100')!;
+    const started = await prAutoDriveService.startDrive(
+      { userId, sessionId: SESSION_ID, prUrl: target.url },
+      {
+        runtime: makeFakeRuntime(false),
+        inspectPr: async () => ({
+          target,
+          prState: 'open',
+          isDraft: false,
+          headSha: 'sha-1',
+          hasConflicts: false,
+          checks: [{ name: 'ci', state: 'pending', isBlocking: true }],
+          unresolvedThreads: [],
+          approvalSatisfied: false,
+          autoMergeEnabled: false,
+          canMergeNow: false,
+        }),
+        triggerAutoMerge: async () => ({ enabled: false, merged: false, detail: 'noop' }),
+      },
+    );
+    assert.equal(started.status, 'watching');
+
+    const stopped = prAutoDriveService.stopDrive(SESSION_ID, target.url);
+    assert.equal(stopped.length, 1);
+    assert.equal(stopped[0]?.status, 'stopped');
+  });
+});

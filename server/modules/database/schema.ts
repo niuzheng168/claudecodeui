@@ -304,6 +304,44 @@ CREATE TABLE IF NOT EXISTS claude_desktop_archive (
 );
 `;
 
+/**
+ * Backend-monitored PR Auto-Drive loops attached to a session.
+ *
+ * One row per (session_id, pr_url). While active (`watching`, `driving`, or
+ * `waiting_approval`), the PR auto-drive poller periodically inspects the PR's
+ * CI checks, review threads, merge conflicts, and approval/auto-merge state,
+ * waking the owning session only when actionable blockers appear or change.
+ */
+export const PR_AUTO_DRIVES_TABLE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS pr_auto_drives (
+    id TEXT PRIMARY KEY NOT NULL,
+    user_id INTEGER NOT NULL,
+    session_id TEXT NOT NULL,
+    pr_url TEXT NOT NULL,
+    platform TEXT NOT NULL CHECK (platform IN ('github', 'ado')),
+    pr_number INTEGER NOT NULL,
+    repository TEXT,
+    title TEXT,
+    status TEXT NOT NULL DEFAULT 'watching' CHECK (
+      status IN ('watching', 'driving', 'waiting_approval', 'merged', 'closed', 'stopped', 'error')
+    ),
+    config_json TEXT NOT NULL DEFAULT '{}',
+    wakeups INTEGER NOT NULL DEFAULT 0,
+    max_wakeups INTEGER NOT NULL DEFAULT 10,
+    last_head_sha TEXT,
+    last_fingerprint TEXT,
+    last_checked_at DATETIME,
+    last_wakeup_at DATETIME,
+    last_summary_json TEXT,
+    last_error TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(session_id, pr_url),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (session_id) REFERENCES sessions(session_id) ON DELETE CASCADE
+);
+`;
+
 export const INIT_SCHEMA_SQL = `
 -- Initialize authentication database
 PRAGMA foreign_keys = ON;

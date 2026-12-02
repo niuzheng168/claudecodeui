@@ -1,0 +1,907 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+
+import type { PrAutoDriveSummary, PullRequestPlatform } from '@/shared/index.js';
+
+const execFileAsync = promisify(execFile);
+
+const ADO_RESOURCE = '499b84ac-1321-427f-aa17-267ca6975798';
+const CLI_TIMEOUT_MS = 25_000;
+const HTTP_TIMEOUT_MS = 20_000;
+const MAX_BUFFER_BYTES = 8 * 1024 * 1024;
+const MAX_THREADS_IN_PROMPT = 15;
+const MAX_CHECKS_IN_SUMMARY = 12;
+
+export type ParsedPrTarget =
+  | {
+    platform: 'github';
+    url: string;
+    host: string;
+    owner: string;
+    repo: string;
+    number: number;
+    repository: string;
+  }
+  | {
+    platform: 'ado';
+    url: string;
+    organization: string;
+    project: string;
+    repo: string;
+    number: number;
+    repository: string;
+    apiBaseUrl: string;
+  };
+
+export type PrCheckItem = {
+  name: string;
+  state: 'passed' | 'failed' | 'pending';
+  isBlocking: boolean;
+  detailsUrl?: string;
+  buildId?: number;
+};
+
+export type PrReviewThreadItem = {
+  id: string;
+  filePath?: string;
+  line?: number;
+  author?: string;
+  updatedAt?: string;
+  lastCommentId?: string;
+  excerpt: string;
+  isBot?: boolean;
+};
+
+export type PrInspectionSnapshot = {
+  target: ParsedPrTarget;
+  title?: string;
+  prState: 'open' | 'merged' | 'closed';
+  isDraft: boolean;
+  headSha: string | null;
+  sourceBranch?: string;
+  targetBranch?: string;
+  hasConflicts: boolean;
+  mergeStatusDetail?: string;
+  checks: PrCheckItem[];
+  unresolvedThreads: PrReviewThreadItem[];
+  approvalSatisfied: boolean;
+  approvalDetail?: string;
+  autoMergeEnabled: boolean;
+  canMergeNow: boolean;
+  /** ADO internal IDs needed for enabling auto-complete or direct completion if desired. */
+  adoMeta?: {
+    projectId?: string;
+    repoId?: string;
+    createdById?: string;
+    lastMergeSourceCommitId?: string;
+  };
+};
+
+export type PrInspectorDeps = {
+  runCli?: (file: string, args: string[], cwd?: string) => Promise<{ stdout: string; stderr: string }>;
+  fetchJson?: (url: string, init: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<unknown>;
+};
+
+const GITHUB_URL_RE = /^(https?):\/\/([A-Za-z0-9.-]+(?::\d+)?)\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/pull\/([1-9]\d*)(?:\/.*)?$/i;
+const ADO_DEV_URL_RE = /^(https?):\/\/dev\.azure\.com\/([^/\s?#]+)(?:\/([^/\s?#]+))?\/_git\/([^/\s?#]+)\/pullrequest\/([1-9]\d*)(?:[/?#].*)?$/i;
+const ADO_VSTS_URL_RE = /^(https?):\/\/([A-Za-z0-9-]+)\.visualstudio\.com(?:\/DefaultCollection)?(?:\/([^/\s?#]+))?\/_git\/([^/\s?#]+)\/pullrequest\/([1-9]\d*)(?:[/?#].*)?$/i;
+
+function decodePart(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+export function parsePullRequestTargetUrl(rawUrl: string): ParsedPrTarget | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  const adoDev = trimmed.match(ADO_DEV_URL_RE);
+  if (adoDev) {
+    const [, protocol, rawOrg, rawProject, rawRepo, numStr] = adoDev;
+    const org = decodePart(rawOrg);
+    const repo = decodePart(rawRepo);
+    const project = rawProject ? decodePart(rawProject) : repo;
+    const number = Number(numStr);
+    const cleanProtocol = protocol.toLowerCase() === 'http' ? 'http' : 'https';
+    const canonicalUrl = `${cleanProtocol}://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_git/${encodeURIComponent(repo)}/pullrequest/${number}`;
+    return {
+      platform: 'ado',
+      url: canonicalUrl,
+      organization: org,
+      project,
+      repo,
+      number,
+      repository: project.toLowerCase() === repo.toLowerCase() ? repo : `${project}/${repo}`,
+      apiBaseUrl: `${cleanProtocol}://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}`,
+    };
+  }
+
+  const adoVsts = trimmed.match(ADO_VSTS_URL_RE);
+  if (adoVsts) {
+    const [, protocol, org, rawProject, rawRepo, numStr] = adoVsts;
+    const repo = decodePart(rawRepo);
+    const project = rawProject ? decodePart(rawProject) : repo;
+    const number = Number(numStr);
+    const cleanProtocol = protocol.toLowerCase() === 'http' ? 'http' : 'https';
+    const canonicalUrl = `${cleanProtocol}://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_git/${encodeURIComponent(repo)}/pullrequest/${number}`;
+    return {
+      platform: 'ado',
+      url: canonicalUrl,
+      organization: org,
+      project,
+      repo,
+      number,
+      repository: project.toLowerCase() === repo.toLowerCase() ? repo : `${project}/${repo}`,
+      apiBaseUrl: `${cleanProtocol}://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}`,
+    };
+  }
+
+  const gh = trimmed.match(GITHUB_URL_RE);
+  if (gh) {
+    const [, protocol, host, owner, repo, numStr] = gh;
+    const cleanProtocol = protocol.toLowerCase() === 'http' ? 'http' : 'https';
+    const cleanHost = host.toLowerCase();
+    const number = Number(numStr);
+    return {
+      platform: 'github',
+      url: `${cleanProtocol}://${cleanHost}/${owner}/${repo}/pull/${number}`,
+      host: cleanHost,
+      owner,
+      repo,
+      number,
+      repository: `${owner}/${repo}`,
+    };
+  }
+
+  return null;
+}
+
+async function defaultRunCli(file: string, args: string[], cwd?: string): Promise<{ stdout: string; stderr: string }> {
+  const { stdout, stderr } = await execFileAsync(file, args, {
+    cwd: cwd || undefined,
+    timeout: CLI_TIMEOUT_MS,
+    maxBuffer: MAX_BUFFER_BYTES,
+    windowsHide: true,
+  });
+  return { stdout: String(stdout ?? ''), stderr: String(stderr ?? '') };
+}
+
+async function defaultFetchJson(
+  url: string,
+  init: { method?: string; headers?: Record<string, string>; body?: string },
+): Promise<unknown> {
+  const response = await fetch(url, {
+    method: init.method ?? 'GET',
+    headers: init.headers,
+    body: init.body,
+    redirect: 'error',
+    signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    const bodyText = await response.text().catch(() => '');
+    throw new Error(`HTTP ${response.status} from ${new URL(url).hostname}: ${bodyText.slice(0, 200)}`);
+  }
+  return response.json();
+}
+
+function stripHtmlAndWhitespace(raw: string, maxLen = 280): string {
+  const cleaned = raw
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1)}…` : cleaned;
+}
+
+function isInformationalAdoThread(content: string, authorName: string): boolean {
+  const lowerAuthor = authorName.toLowerCase();
+  if (lowerAuthor.includes('azure pipelines') || lowerAuthor.includes('build service')) {
+    return true;
+  }
+  const trimmed = content.trim();
+  if (/^<!--\s*voice-live-ci-build:/i.test(trimmed)) {
+    return true;
+  }
+  if (/diff coverage check succeeded/i.test(trimmed) || /^#\s*pr summary\b/i.test(trimmed)) {
+    return true;
+  }
+  return false;
+}
+
+function classifyGitHubCheck(item: Record<string, unknown>): PrCheckItem {
+  const name = String(item.name ?? item.context ?? 'Check').trim() || 'Check';
+  const detailsUrl = typeof item.detailsUrl === 'string'
+    ? item.detailsUrl
+    : typeof item.targetUrl === 'string'
+      ? item.targetUrl
+      : undefined;
+
+  const conclusion = typeof item.conclusion === 'string' ? item.conclusion.toUpperCase() : '';
+  const status = typeof item.status === 'string' ? item.status.toUpperCase() : '';
+  const legacyState = typeof item.state === 'string' ? item.state.toUpperCase() : '';
+
+  if (conclusion) {
+    if (['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(conclusion)) {
+      return { name, state: 'passed', isBlocking: true, detailsUrl };
+    }
+    if (['FAILURE', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'STALE'].includes(conclusion)) {
+      return { name, state: 'failed', isBlocking: true, detailsUrl };
+    }
+  }
+  if (status && ['QUEUED', 'IN_PROGRESS', 'PENDING', 'WAITING', 'REQUESTED'].includes(status)) {
+    return { name, state: 'pending', isBlocking: true, detailsUrl };
+  }
+  if (legacyState) {
+    if (legacyState === 'SUCCESS') return { name, state: 'passed', isBlocking: true, detailsUrl };
+    if (['FAILURE', 'ERROR'].includes(legacyState)) return { name, state: 'failed', isBlocking: true, detailsUrl };
+    return { name, state: 'pending', isBlocking: true, detailsUrl };
+  }
+  return { name, state: 'pending', isBlocking: true, detailsUrl };
+}
+
+const GITHUB_PR_GRAPHQL = `
+query($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      title
+      state
+      isDraft
+      headRefName
+      baseRefName
+      headRefOid
+      mergeable
+      mergeStateStatus
+      reviewDecision
+      autoMergeRequest {
+        enabledAt
+        mergeMethod
+      }
+      commits(last: 1) {
+        nodes {
+          commit {
+            oid
+            statusCheckRollup {
+              contexts(first: 100) {
+                nodes {
+                  __typename
+                  ... on CheckRun {
+                    name
+                    status
+                    conclusion
+                    detailsUrl
+                  }
+                  ... on StatusContext {
+                    context
+                    state
+                    targetUrl
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      reviewThreads(first: 100) {
+        nodes {
+          id
+          isResolved
+          isOutdated
+          path
+          line
+          comments(last: 5) {
+            nodes {
+              id
+              body
+              updatedAt
+              author {
+                login
+                __typename
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+`;
+
+export async function inspectGitHubPr(
+  target: Extract<ParsedPrTarget, { platform: 'github' }>,
+  options: { cwd?: string; deps?: PrInspectorDeps } = {},
+): Promise<PrInspectionSnapshot> {
+  const runCli = options.deps?.runCli ?? defaultRunCli;
+  const hostnameArgs = target.host !== 'github.com' ? ['--hostname', target.host] : [];
+  const { stdout } = await runCli(
+    'gh',
+    [
+      'api',
+      'graphql',
+      ...hostnameArgs,
+      '-f',
+      `query=${GITHUB_PR_GRAPHQL}`,
+      '-F',
+      `owner=${target.owner}`,
+      '-F',
+      `repo=${target.repo}`,
+      '-F',
+      `number=${target.number}`,
+    ],
+    options.cwd,
+  );
+
+  const payload = JSON.parse(stdout) as {
+    data?: { repository?: { pullRequest?: Record<string, unknown> } };
+    errors?: Array<{ message?: string }>;
+  };
+  const pr = payload.data?.repository?.pullRequest;
+  if (!pr) {
+    const errMsg = payload.errors?.map((e) => e.message).filter(Boolean).join('; ') || 'Pull request not found';
+    throw new Error(`GitHub PR inspection failed: ${errMsg}`);
+  }
+
+  const rawState = String(pr.state ?? 'OPEN').toUpperCase();
+  const prState: 'open' | 'merged' | 'closed' = rawState === 'MERGED'
+    ? 'merged'
+    : rawState === 'CLOSED'
+      ? 'closed'
+      : 'open';
+
+  const commitNode = ((pr.commits as { nodes?: Array<{ commit?: Record<string, unknown> }> })?.nodes ?? [])[0]?.commit;
+  const headSha = typeof pr.headRefOid === 'string'
+    ? pr.headRefOid
+    : typeof commitNode?.oid === 'string'
+      ? commitNode.oid
+      : null;
+
+  const rollupNodes = (
+    ((commitNode?.statusCheckRollup as { contexts?: { nodes?: Array<Record<string, unknown>> } })?.contexts?.nodes)
+    ?? []
+  );
+  const checks = rollupNodes.map(classifyGitHubCheck);
+
+  const rawThreads = ((pr.reviewThreads as { nodes?: Array<Record<string, unknown>> })?.nodes ?? []);
+  const unresolvedThreads: PrReviewThreadItem[] = [];
+  for (const thread of rawThreads) {
+    if (thread.isResolved === true) {
+      continue;
+    }
+    const comments = ((thread.comments as { nodes?: Array<Record<string, unknown>> })?.nodes ?? []);
+    const last = comments[comments.length - 1];
+    if (!last) {
+      continue;
+    }
+    const authorObj = (last.author && typeof last.author === 'object')
+      ? last.author as { login?: string; __typename?: string }
+      : null;
+    const excerpt = stripHtmlAndWhitespace(String(last.body ?? ''));
+    unresolvedThreads.push({
+      id: String(thread.id ?? ''),
+      filePath: typeof thread.path === 'string' ? thread.path : undefined,
+      line: typeof thread.line === 'number' ? thread.line : undefined,
+      author: authorObj?.login,
+      updatedAt: typeof last.updatedAt === 'string' ? last.updatedAt : undefined,
+      lastCommentId: typeof last.id === 'string' ? last.id : undefined,
+      excerpt,
+      isBot: authorObj?.__typename === 'Bot' || Boolean(authorObj?.login && /\[bot\]$|^copilot$/i.test(authorObj.login)),
+    });
+  }
+
+  const mergeable = String(pr.mergeable ?? 'UNKNOWN').toUpperCase();
+  const mergeStateStatus = String(pr.mergeStateStatus ?? 'UNKNOWN').toUpperCase();
+  const reviewDecision = typeof pr.reviewDecision === 'string' ? pr.reviewDecision.toUpperCase() : '';
+  const hasConflicts = mergeable === 'CONFLICTING' || mergeStateStatus === 'DIRTY';
+
+  // `REVIEW_REQUIRED` / `CHANGES_REQUESTED` explicitly block merge; empty/APPROVED satisfy review requirement.
+  const approvalSatisfied = reviewDecision === 'APPROVED'
+    || (reviewDecision === '' && mergeStateStatus !== 'BLOCKED');
+
+  const failingChecks = checks.filter((c) => c.state === 'failed');
+  const pendingChecks = checks.filter((c) => c.state === 'pending');
+  const autoMergeEnabled = Boolean(pr.autoMergeRequest);
+  const isDraft = Boolean(pr.isDraft);
+
+  const canMergeNow = prState === 'open'
+    && !isDraft
+    && !hasConflicts
+    && failingChecks.length === 0
+    && pendingChecks.length === 0
+    && unresolvedThreads.length === 0
+    && approvalSatisfied
+    && ['CLEAN', 'HAS_HOOKS', 'UNSTABLE'].includes(mergeStateStatus);
+
+  return {
+    target,
+    title: typeof pr.title === 'string' ? pr.title : undefined,
+    prState,
+    isDraft,
+    headSha,
+    sourceBranch: typeof pr.headRefName === 'string' ? pr.headRefName : undefined,
+    targetBranch: typeof pr.baseRefName === 'string' ? pr.baseRefName : undefined,
+    hasConflicts,
+    mergeStatusDetail: mergeStateStatus !== 'UNKNOWN' ? mergeStateStatus : undefined,
+    checks,
+    unresolvedThreads,
+    approvalSatisfied,
+    approvalDetail: reviewDecision || undefined,
+    autoMergeEnabled,
+    canMergeNow,
+  };
+}
+
+export async function inspectAdoPr(
+  target: Extract<ParsedPrTarget, { platform: 'ado' }>,
+  options: { cwd?: string; deps?: PrInspectorDeps } = {},
+): Promise<PrInspectionSnapshot> {
+  const runCli = options.deps?.runCli ?? defaultRunCli;
+  const fetchJson = options.deps?.fetchJson ?? defaultFetchJson;
+
+  const { stdout: tokenStdout } = await runCli(
+    'az',
+    [
+      'account',
+      'get-access-token',
+      '--resource',
+      ADO_RESOURCE,
+      '--query',
+      'accessToken',
+      '-o',
+      'tsv',
+      '--only-show-errors',
+    ],
+    options.cwd,
+  );
+  const token = tokenStdout.trim();
+  if (!token || /\s/.test(token)) {
+    throw new Error('Azure CLI login required to inspect ADO pull requests (`az login`).');
+  }
+
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    Accept: 'application/json',
+  };
+
+  const repoSeg = encodeURIComponent(target.repo);
+  const prUrl = `${target.apiBaseUrl}/_apis/git/repositories/${repoSeg}/pullrequests/${target.number}?api-version=7.1`;
+  const pr = (await fetchJson(prUrl, { headers })) as Record<string, unknown>;
+
+  const rawStatus = String(pr.status ?? 'active').toLowerCase();
+  const prState: 'open' | 'merged' | 'closed' = rawStatus === 'completed'
+    ? 'merged'
+    : rawStatus === 'abandoned'
+      ? 'closed'
+      : 'open';
+
+  const repoObj = (pr.repository && typeof pr.repository === 'object') ? pr.repository as Record<string, unknown> : null;
+  const projectObj = (repoObj?.project && typeof repoObj.project === 'object') ? repoObj.project as Record<string, unknown> : null;
+  const projectId = typeof projectObj?.id === 'string' ? projectObj.id : undefined;
+  const repoId = typeof repoObj?.id === 'string' ? repoObj.id : undefined;
+  const createdByObj = (pr.createdBy && typeof pr.createdBy === 'object') ? pr.createdBy as Record<string, unknown> : null;
+  const createdById = typeof createdByObj?.id === 'string' ? createdByObj.id : undefined;
+  const lastMergeSource = (pr.lastMergeSourceCommit && typeof pr.lastMergeSourceCommit === 'object')
+    ? pr.lastMergeSourceCommit as Record<string, unknown>
+    : null;
+  const headSha = typeof lastMergeSource?.commitId === 'string' ? lastMergeSource.commitId : null;
+
+  const mergeStatus = String(pr.mergeStatus ?? '').toLowerCase();
+  const hasConflicts = mergeStatus === 'conflicts' || mergeStatus === 'failure' || mergeStatus === 'rejectedbypolicy';
+  const isDraft = Boolean(pr.isDraft);
+  const autoMergeEnabled = Boolean(pr.autoCompleteSetBy);
+
+  const threadsUrl = `${target.apiBaseUrl}/_apis/git/repositories/${repoSeg}/pullrequests/${target.number}/threads?api-version=7.1`;
+  const threadsPromise = fetchJson(threadsUrl, { headers }).catch(() => ({ value: [] }));
+  const policiesPromise = projectId
+    ? fetchJson(
+      `${target.apiBaseUrl}/_apis/policy/evaluations?artifactId=${encodeURIComponent(`vstfs:///CodeReview/CodeReviewId/${projectId}/${target.number}`)}&api-version=7.1-preview.1`,
+      { headers },
+    ).catch(() => ({ value: [] }))
+    : Promise.resolve({ value: [] });
+
+  const [threadsPayload, policiesPayload] = await Promise.all([threadsPromise, policiesPromise]) as [
+    { value?: Array<Record<string, unknown>> },
+    { value?: Array<Record<string, unknown>> },
+  ];
+
+  const checks: PrCheckItem[] = [];
+  let blockingReviewerRejectedOrPending = false;
+  let hasBlockingPolicyRejected = false;
+  let hasBlockingPolicyPending = false;
+
+  for (const evalItem of policiesPayload.value ?? []) {
+    const cfg = (evalItem.configuration && typeof evalItem.configuration === 'object')
+      ? evalItem.configuration as Record<string, unknown>
+      : null;
+    if (!cfg || cfg.isEnabled === false || cfg.isDeleted === true) {
+      continue;
+    }
+    const isBlocking = cfg.isBlocking !== false;
+    const typeObj = (cfg.type && typeof cfg.type === 'object') ? cfg.type as Record<string, unknown> : null;
+    const typeName = String(typeObj?.displayName ?? '').trim();
+    const settingsObj = (cfg.settings && typeof cfg.settings === 'object') ? cfg.settings as Record<string, unknown> : null;
+    const displayName = String(settingsObj?.displayName ?? '').trim() || typeName || 'Policy';
+    const evalStatus = String(evalItem.status ?? '').toLowerCase();
+    const ctxObj = (evalItem.context && typeof evalItem.context === 'object') ? evalItem.context as Record<string, unknown> : null;
+    const buildId = typeof ctxObj?.buildId === 'number' ? ctxObj.buildId : undefined;
+
+    const lowerType = typeName.toLowerCase();
+    const isReviewerPolicy = lowerType.includes('reviewer') || lowerType.includes('presence');
+    const isCommentPolicy = lowerType.includes('comment');
+    const isMergeStrategyPolicy = lowerType.includes('merge strategy');
+    const isCiPolicy = lowerType === 'build' || lowerType === 'status' || lowerType.includes('check');
+
+    if (isBlocking && evalStatus !== 'approved' && evalStatus !== 'notapplicable') {
+      if (isReviewerPolicy) {
+        blockingReviewerRejectedOrPending = true;
+      } else if (!isCommentPolicy && !isMergeStrategyPolicy) {
+        if (evalStatus === 'rejected' || evalStatus === 'broken') {
+          hasBlockingPolicyRejected = true;
+        } else {
+          hasBlockingPolicyPending = true;
+        }
+      }
+    }
+
+    if (isCiPolicy) {
+      let state: 'passed' | 'failed' | 'pending' = 'pending';
+      if (evalStatus === 'approved' || evalStatus === 'notapplicable') {
+        state = 'passed';
+      } else if (evalStatus === 'rejected' || evalStatus === 'broken') {
+        state = 'failed';
+      }
+      checks.push({
+        name: displayName,
+        state,
+        isBlocking,
+        buildId,
+      });
+    }
+  }
+
+  const unresolvedThreads: PrReviewThreadItem[] = [];
+  for (const thread of threadsPayload.value ?? []) {
+    if (thread.isDeleted === true) {
+      continue;
+    }
+    const status = String(thread.status ?? '').toLowerCase();
+    // Only `active` and `pending` (or numeric 1 / 6) threads require attention; `fixed`, `closed`, `wontFix`, `byDesign` are resolved.
+    if (status && !['active', 'pending', '1', '6'].includes(status)) {
+      continue;
+    }
+    const comments = (Array.isArray(thread.comments) ? thread.comments : [])
+      .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object'))
+      .filter((c) => c.isDeleted !== true && String(c.commentType ?? 'text').toLowerCase() === 'text');
+    if (comments.length === 0) {
+      continue;
+    }
+    const firstComment = comments[0];
+    const lastComment = comments[comments.length - 1];
+    const firstAuthorObj = (firstComment.author && typeof firstComment.author === 'object')
+      ? firstComment.author as Record<string, unknown>
+      : null;
+    const lastAuthorObj = (lastComment.author && typeof lastComment.author === 'object')
+      ? lastComment.author as Record<string, unknown>
+      : null;
+    const firstAuthor = String(firstAuthorObj?.displayName ?? '').trim();
+    const lastAuthor = String(lastAuthorObj?.displayName ?? '').trim();
+    const firstContent = String(firstComment.content ?? '');
+    if (comments.length === 1 && isInformationalAdoThread(firstContent, firstAuthor)) {
+      continue;
+    }
+    // If the PR author already replied last on an active thread and did not resolve it yet,
+    // keep tracking it only if it's still active (agent may need to resolve or await human reply);
+    // to prevent infinite self-reply loops, we include lastCommentId in the fingerprint!
+    const ctx = (thread.threadContext && typeof thread.threadContext === 'object')
+      ? thread.threadContext as Record<string, unknown>
+      : null;
+    const rightStart = (ctx?.rightFileStart && typeof ctx.rightFileStart === 'object')
+      ? ctx.rightFileStart as Record<string, unknown>
+      : null;
+    const leftStart = (ctx?.leftFileStart && typeof ctx.leftFileStart === 'object')
+      ? ctx.leftFileStart as Record<string, unknown>
+      : null;
+    const line = typeof rightStart?.line === 'number'
+      ? rightStart.line
+      : typeof leftStart?.line === 'number'
+        ? leftStart.line
+        : undefined;
+
+    unresolvedThreads.push({
+      id: String(thread.id ?? ''),
+      filePath: typeof ctx?.filePath === 'string' ? ctx.filePath : undefined,
+      line,
+      author: lastAuthor || firstAuthor || undefined,
+      updatedAt: typeof lastComment.lastUpdatedDate === 'string' ? lastComment.lastUpdatedDate : undefined,
+      lastCommentId: lastComment.id !== undefined ? String(lastComment.id) : undefined,
+      excerpt: stripHtmlAndWhitespace(String(lastComment.content ?? '')),
+      isBot: /copilot|agency|bot/i.test(firstAuthor),
+    });
+  }
+
+  const reviewers = Array.isArray(pr.reviewers) ? pr.reviewers as Array<Record<string, unknown>> : [];
+  const hasRejectingReviewer = reviewers.some((r) => typeof r.vote === 'number' && r.vote <= -5);
+  const approvalSatisfied = !blockingReviewerRejectedOrPending && !hasRejectingReviewer;
+
+  const blockingFailedChecks = checks.filter((c) => c.isBlocking && c.state === 'failed');
+  const blockingPendingChecks = checks.filter((c) => c.isBlocking && c.state === 'pending');
+
+  const canMergeNow = prState === 'open'
+    && !isDraft
+    && !hasConflicts
+    && blockingFailedChecks.length === 0
+    && blockingPendingChecks.length === 0
+    && !hasBlockingPolicyRejected
+    && !hasBlockingPolicyPending
+    && unresolvedThreads.length === 0
+    && approvalSatisfied;
+
+  return {
+    target,
+    title: typeof pr.title === 'string' ? pr.title : undefined,
+    prState,
+    isDraft,
+    headSha,
+    sourceBranch: typeof pr.sourceRefName === 'string' ? pr.sourceRefName.replace(/^refs\/heads\//, '') : undefined,
+    targetBranch: typeof pr.targetRefName === 'string' ? pr.targetRefName.replace(/^refs\/heads\//, '') : undefined,
+    hasConflicts,
+    mergeStatusDetail: mergeStatus || undefined,
+    checks,
+    unresolvedThreads,
+    approvalSatisfied,
+    approvalDetail: hasRejectingReviewer
+      ? 'reviewer_rejected'
+      : blockingReviewerRejectedOrPending
+        ? 'reviewers_required'
+        : 'approved',
+    autoMergeEnabled,
+    canMergeNow,
+    adoMeta: {
+      projectId,
+      repoId,
+      createdById,
+      lastMergeSourceCommitId: headSha ?? undefined,
+    },
+  };
+}
+
+export async function inspectPullRequest(
+  prUrl: string,
+  options: { cwd?: string; deps?: PrInspectorDeps } = {},
+): Promise<PrInspectionSnapshot> {
+  const target = parsePullRequestTargetUrl(prUrl);
+  if (!target) {
+    throw new Error(`Unsupported pull request URL: ${prUrl}`);
+  }
+  if (target.platform === 'github') {
+    return inspectGitHubPr(target, options);
+  }
+  return inspectAdoPr(target, options);
+}
+
+/**
+ * Enables native auto-merge / auto-complete or merges directly when all requirements are satisfied.
+ */
+export async function triggerPrAutoMerge(
+  snapshot: PrInspectionSnapshot,
+  options: { cwd?: string; deps?: PrInspectorDeps } = {},
+): Promise<{ enabled: boolean; merged: boolean; detail: string }> {
+  const runCli = options.deps?.runCli ?? defaultRunCli;
+  if (snapshot.target.platform === 'github') {
+    const args = [
+      'pr',
+      'merge',
+      snapshot.target.url,
+      '--squash',
+      '--delete-branch',
+      ...(snapshot.canMergeNow ? [] : ['--auto']),
+    ];
+    try {
+      await runCli('gh', args, options.cwd);
+      return {
+        enabled: true,
+        merged: snapshot.canMergeNow,
+        detail: snapshot.canMergeNow ? 'Merged via gh pr merge --squash' : 'Enabled GitHub auto-merge (--auto --squash)',
+      };
+    } catch (error) {
+      // Fallback to default merge strategy if squash is disallowed by repo policy.
+      const fallbackArgs = [
+        'pr',
+        'merge',
+        snapshot.target.url,
+        ...(snapshot.canMergeNow ? [] : ['--auto']),
+      ];
+      await runCli('gh', fallbackArgs, options.cwd);
+      return {
+        enabled: true,
+        merged: snapshot.canMergeNow,
+        detail: snapshot.canMergeNow
+          ? 'Merged via gh pr merge'
+          : `Enabled GitHub auto-merge after fallback (${error instanceof Error ? error.message.slice(0, 80) : 'retry'})`,
+      };
+    }
+  }
+
+  // Azure DevOps: use `az repos pr update --auto-complete true --squash true --delete-source-branch true`
+  // which both enables auto-complete and immediately completes if all branch policies are already satisfied.
+  const adoTarget = snapshot.target;
+  const args = [
+    'repos',
+    'pr',
+    'update',
+    '--id',
+    String(adoTarget.number),
+    '--org',
+    `https://dev.azure.com/${adoTarget.organization}`,
+    '--auto-complete',
+    'true',
+    '--squash',
+    'true',
+    '--delete-source-branch',
+    'true',
+    '-o',
+    'json',
+    '--only-show-errors',
+  ];
+  try {
+    await runCli('az', args, options.cwd);
+    return {
+      enabled: true,
+      merged: false,
+      detail: 'Enabled Azure DevOps auto-complete (--squash --delete-source-branch)',
+    };
+  } catch {
+    // Some repositories disallow squash; retry auto-complete without forcing merge strategy.
+    await runCli(
+      'az',
+      [
+        'repos',
+        'pr',
+        'update',
+        '--id',
+        String(adoTarget.number),
+        '--org',
+        `https://dev.azure.com/${adoTarget.organization}`,
+        '--auto-complete',
+        'true',
+        '-o',
+        'json',
+        '--only-show-errors',
+      ],
+      options.cwd,
+    );
+    return {
+      enabled: true,
+      merged: false,
+      detail: 'Enabled Azure DevOps auto-complete',
+    };
+  }
+}
+
+export function buildSummaryFromSnapshot(snapshot: PrInspectionSnapshot, detail?: string): PrAutoDriveSummary {
+  const blockingChecks = snapshot.checks.filter((c) => c.isBlocking);
+  const effectiveChecks = blockingChecks.length > 0 ? blockingChecks : snapshot.checks;
+  const failed = effectiveChecks.filter((c) => c.state === 'failed');
+  const pending = effectiveChecks.filter((c) => c.state === 'pending');
+  const passed = effectiveChecks.filter((c) => c.state === 'passed');
+
+  return {
+    prState: snapshot.prState,
+    isDraft: snapshot.isDraft,
+    hasConflicts: snapshot.hasConflicts,
+    ciPending: pending.length,
+    ciFailed: failed.length,
+    ciPassed: passed.length,
+    unresolvedComments: snapshot.unresolvedThreads.length,
+    approvalSatisfied: snapshot.approvalSatisfied,
+    autoMergeEnabled: snapshot.autoMergeEnabled,
+    failingChecks: failed.slice(0, MAX_CHECKS_IN_SUMMARY).map((c) => c.name),
+    pendingChecks: pending.slice(0, MAX_CHECKS_IN_SUMMARY).map((c) => c.name),
+    ...(detail ? { detail } : {}),
+  };
+}
+
+/**
+ * Deterministic fingerprint of the current actionable blockers for a PR.
+ * Only changes when a new head commit lands, a new check fails, a new comment arrives,
+ * or conflict state changes — preventing redundant wakeups for the exact same state.
+ */
+export function computeBlockerFingerprint(
+  snapshot: PrInspectionSnapshot,
+  config: { fixCi: boolean; addressComments: boolean; resolveConflicts: boolean },
+): string | null {
+  const parts: string[] = [];
+
+  if (config.resolveConflicts && snapshot.hasConflicts) {
+    parts.push(`conflict:${snapshot.headSha ?? 'none'}`);
+  }
+  if (config.fixCi) {
+    const failed = snapshot.checks
+      .filter((c) => c.isBlocking && c.state === 'failed')
+      .map((c) => `${c.name}:${c.buildId ?? c.detailsUrl ?? 'failed'}`)
+      .sort();
+    if (failed.length > 0) {
+      parts.push(`ci:${snapshot.headSha ?? 'none'}:${failed.join(',')}`);
+    }
+  }
+  if (config.addressComments && snapshot.unresolvedThreads.length > 0) {
+    const threads = snapshot.unresolvedThreads
+      .map((t) => `${t.id}:${t.lastCommentId ?? t.updatedAt ?? ''}`)
+      .sort();
+    parts.push(`comments:${threads.join(',')}`);
+  }
+
+  return parts.length > 0 ? parts.join('|') : null;
+}
+
+export function buildPrDriveWakeupPrompt(
+  snapshot: PrInspectionSnapshot,
+  config: { fixCi: boolean; addressComments: boolean; resolveConflicts: boolean; autoMerge: boolean },
+  wakeupNumber: number,
+  maxWakeups: number,
+): string {
+  const lines: string[] = [
+    `<codey-pr-auto-drive pr="${snapshot.target.url}" platform="${snapshot.target.platform}" number="${snapshot.target.number}" round="${wakeupNumber}/${maxWakeups}">`,
+    `PR Auto-Drive detected actionable blockers on ${snapshot.target.platform === 'github' ? 'GitHub' : 'Azure DevOps'} PR #${snapshot.target.number} (${snapshot.target.url}):`,
+    '',
+  ];
+
+  if (config.resolveConflicts && snapshot.hasConflicts) {
+    lines.push(`### 1. Merge Conflicts`);
+    lines.push(
+      `- Source branch \`${snapshot.sourceBranch ?? '(current)'}\` has merge conflicts with target branch \`${snapshot.targetBranch ?? 'main'}\`.`,
+    );
+    lines.push('- Fetch the latest target branch, rebase or merge to resolve all conflicts cleanly, run affected tests, and push.');
+    lines.push('');
+  }
+
+  const failedChecks = config.fixCi
+    ? snapshot.checks.filter((c) => c.isBlocking && c.state === 'failed')
+    : [];
+  if (failedChecks.length > 0) {
+    lines.push(`### Failing CI Checks (${failedChecks.length})`);
+    for (const check of failedChecks.slice(0, MAX_CHECKS_IN_SUMMARY)) {
+      const extra = check.buildId
+        ? ` (buildId=${check.buildId})`
+        : check.detailsUrl
+          ? ` (${check.detailsUrl})`
+          : '';
+      lines.push(`- ${check.name}${extra}`);
+    }
+    lines.push('- Inspect the failing CI logs/errors, fix the root cause (or re-run if it is a verified transient infra flake), verify locally, and push.');
+    lines.push('');
+  }
+
+  if (config.addressComments && snapshot.unresolvedThreads.length > 0) {
+    lines.push(`### Active / Unresolved Review Comments (${snapshot.unresolvedThreads.length})`);
+    for (const thread of snapshot.unresolvedThreads.slice(0, MAX_THREADS_IN_PROMPT)) {
+      const loc = thread.filePath
+        ? `${thread.filePath}${thread.line ? `:${thread.line}` : ''}`
+        : 'general';
+      const who = thread.author ? ` [${thread.author}]` : '';
+      lines.push(`- Thread #${thread.id} (${loc})${who}: ${thread.excerpt}`);
+    }
+    if (snapshot.unresolvedThreads.length > MAX_THREADS_IN_PROMPT) {
+      lines.push(`- ... and ${snapshot.unresolvedThreads.length - MAX_THREADS_IN_PROMPT} more unresolved threads.`);
+    }
+    lines.push('- Review each active thread carefully. Fix valid issues, push commits, and reply directly to each thread explaining the fix (or why a suggestion was intentionally declined). Resolve/mark fixed automated review threads and clearly fixed threads; if a human reviewer asks a design/product decision question, reply clearly and avoid force-resolving disputed human threads.');
+    lines.push('');
+  }
+
+  lines.push('### Guardrails');
+  lines.push('- Work on this PR\'s branch/worktree only. Keep changes focused on making this PR ready to merge.');
+  lines.push('- Run relevant unit/lint checks before pushing.');
+  if (config.autoMerge) {
+    lines.push('- Once pushed, Codey\'s PR Auto-Drive monitor will continue watching CI and automatically enable auto-merge / complete the PR once all checks and required approvals pass.');
+  }
+  lines.push('</codey-pr-auto-drive>');
+
+  return lines.join('\n');
+}
+
+export function normalizePrPlatform(platform: PullRequestPlatform): PullRequestPlatform {
+  return platform === 'ado' ? 'ado' : 'github';
+}

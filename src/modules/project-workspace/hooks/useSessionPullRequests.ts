@@ -2,18 +2,35 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api } from '@/shared/api';
 import { useWebSocket } from '@/shared/context/WebSocketContext';
-import type { SessionPullRequest } from '@/shared/types';
+import type { PrAutoDriveConfig, PrAutoDriveState, PrAutoDriveStatus, PrAutoDriveSummary, SessionPullRequest } from '@/shared/types';
 
 type PullRequestsSnapshot = {
   sessionId: string;
   pullRequests: SessionPullRequest[];
+  drives: PrAutoDriveState[];
   loading: boolean;
   error: boolean;
 };
 
 const MIN_REFRESH_MS = 1_000;
 const REQUEST_TIMEOUT_MS = 15_000;
-const PR_RESULT_SIGNAL = /\/pull\/[1-9]\d*|\/pullrequest\/[1-9]\d*|"pullRequestId"|"html_url"/i;
+const PR_RESULT_SIGNAL = /\/pull\/[1-9]\d*|\/pullrequests?\/[1-9]\d*|"pullRequestId"|"html_url"/i;
+
+const VALID_DRIVE_STATUSES = new Set<PrAutoDriveStatus>([
+  'watching',
+  'driving',
+  'waiting_approval',
+  'merged',
+  'closed',
+  'stopped',
+  'error',
+]);
+
+export const ACTIVE_DRIVE_STATUSES = new Set<PrAutoDriveStatus>([
+  'watching',
+  'driving',
+  'waiting_approval',
+]);
 
 function isSafeHttpUrl(value: unknown): value is string {
   if (typeof value !== 'string') return false;
@@ -53,6 +70,77 @@ function parsePullRequests(value: unknown): SessionPullRequest[] {
   return parsed;
 }
 
+function parseSummary(value: unknown): PrAutoDriveSummary | null {
+  if (!value || typeof value !== 'object') return null;
+  const r = value as Record<string, unknown>;
+  const prState = r.prState === 'open' || r.prState === 'merged' || r.prState === 'closed' ? r.prState : 'unknown';
+  return {
+    prState,
+    isDraft: Boolean(r.isDraft),
+    hasConflicts: Boolean(r.hasConflicts),
+    ciPending: typeof r.ciPending === 'number' ? r.ciPending : 0,
+    ciFailed: typeof r.ciFailed === 'number' ? r.ciFailed : 0,
+    ciPassed: typeof r.ciPassed === 'number' ? r.ciPassed : 0,
+    unresolvedComments: typeof r.unresolvedComments === 'number' ? r.unresolvedComments : 0,
+    approvalSatisfied: Boolean(r.approvalSatisfied),
+    autoMergeEnabled: Boolean(r.autoMergeEnabled),
+    failingChecks: Array.isArray(r.failingChecks) ? r.failingChecks.filter((v): v is string => typeof v === 'string') : [],
+    pendingChecks: Array.isArray(r.pendingChecks) ? r.pendingChecks.filter((v): v is string => typeof v === 'string') : [],
+    ...(typeof r.detail === 'string' && r.detail.trim() ? { detail: r.detail } : {}),
+  };
+}
+
+function parseDrive(value: unknown): PrAutoDriveState | null {
+  if (!value || typeof value !== 'object') return null;
+  const r = value as Record<string, unknown>;
+  if (
+    typeof r.id !== 'string'
+    || typeof r.sessionId !== 'string'
+    || !isSafeHttpUrl(r.prUrl)
+    || (r.platform !== 'github' && r.platform !== 'ado')
+    || typeof r.prNumber !== 'number'
+    || typeof r.status !== 'string'
+    || !VALID_DRIVE_STATUSES.has(r.status as PrAutoDriveStatus)
+  ) {
+    return null;
+  }
+  const cfg = (r.config && typeof r.config === 'object') ? r.config as Record<string, unknown> : {};
+  return {
+    id: r.id,
+    sessionId: r.sessionId,
+    prUrl: r.prUrl,
+    platform: r.platform,
+    prNumber: r.prNumber,
+    ...(typeof r.repository === 'string' && r.repository.trim() ? { repository: r.repository } : {}),
+    ...(typeof r.title === 'string' && r.title.trim() ? { title: r.title } : {}),
+    status: r.status as PrAutoDriveStatus,
+    config: {
+      fixCi: cfg.fixCi !== false,
+      addressComments: cfg.addressComments !== false,
+      resolveConflicts: cfg.resolveConflicts !== false,
+      autoMerge: cfg.autoMerge !== false,
+    },
+    wakeups: typeof r.wakeups === 'number' ? r.wakeups : 0,
+    maxWakeups: typeof r.maxWakeups === 'number' ? r.maxWakeups : 10,
+    lastCheckedAt: typeof r.lastCheckedAt === 'string' ? r.lastCheckedAt : null,
+    lastWakeupAt: typeof r.lastWakeupAt === 'string' ? r.lastWakeupAt : null,
+    lastSummary: parseSummary(r.lastSummary),
+    lastError: typeof r.lastError === 'string' && r.lastError.trim() ? r.lastError : null,
+    createdAt: typeof r.createdAt === 'string' ? r.createdAt : '',
+    updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : '',
+  };
+}
+
+function parseDrives(value: unknown): PrAutoDriveState[] {
+  if (!Array.isArray(value)) return [];
+  const list: PrAutoDriveState[] = [];
+  for (const item of value) {
+    const parsed = parseDrive(item);
+    if (parsed) list.push(parsed);
+  }
+  return list;
+}
+
 function hasPrResultSignal(event: Record<string, unknown>): boolean {
   const direct = typeof event.content === 'string' ? event.content : '';
   const nested = event.toolResult && typeof event.toolResult === 'object'
@@ -62,13 +150,14 @@ function hasPrResultSignal(event: Record<string, unknown>): boolean {
 }
 
 /**
- * Used by SessionPullRequestsMenu in project-workspace to load and refresh
- * GitHub and Azure DevOps pull requests created by the active session.
+ * Used by SessionPullRequestsMenu in project-workspace to load, refresh, and control
+ * GitHub and Azure DevOps pull requests and PR Auto-Drive monitors for the active session.
  */
 export function useSessionPullRequests(sessionId: string | null) {
   const { subscribe } = useWebSocket();
-  // Holds the latest fetched PR list keyed by sessionId so switching sessions never displays another session's PRs.
+  // Holds the latest fetched PR list and auto-drive monitors keyed by sessionId so switching sessions never leaks state.
   const [snapshot, setSnapshot] = useState<PullRequestsSnapshot | null>(null);
+  const [actionState, setActionState] = useState<{ sessionId: string; busyPrUrl: string | null; error: string | null } | null>(null);
   const refreshRef = useRef<() => void>(() => {});
 
   useEffect(() => {
@@ -89,6 +178,7 @@ export function useSessionPullRequests(sessionId: string | null) {
       setSnapshot((previous) => ({
         sessionId: targetSessionId,
         pullRequests: previous?.sessionId === targetSessionId ? previous.pullRequests : [],
+        drives: previous?.sessionId === targetSessionId ? previous.drives : [],
         loading: true,
         error: false,
       }));
@@ -104,19 +194,21 @@ export function useSessionPullRequests(sessionId: string | null) {
             && payload?.error?.code !== 'SESSION_NOT_FOUND'
             && payload?.code !== 'SESSION_NOT_FOUND';
           if (isUnsupported || response.status === 404) {
-            setSnapshot({ sessionId: targetSessionId, pullRequests: [], loading: false, error: false });
+            setSnapshot({ sessionId: targetSessionId, pullRequests: [], drives: [], loading: false, error: false });
             return;
           }
           throw new Error('Failed to load session pull requests');
         }
 
         const pullRequests = parsePullRequests(payload?.data?.pullRequests ?? payload?.pullRequests);
-        setSnapshot({ sessionId: targetSessionId, pullRequests, loading: false, error: false });
+        const drives = parseDrives(payload?.data?.drives ?? payload?.drives);
+        setSnapshot({ sessionId: targetSessionId, pullRequests, drives, loading: false, error: false });
       } catch (err) {
         if (disposed || (err instanceof DOMException && err.name === 'AbortError')) return;
         setSnapshot((previous) => ({
           sessionId: targetSessionId,
           pullRequests: previous?.sessionId === targetSessionId ? previous.pullRequests : [],
+          drives: previous?.sessionId === targetSessionId ? previous.drives : [],
           loading: false,
           error: true,
         }));
@@ -155,6 +247,10 @@ export function useSessionPullRequests(sessionId: string | null) {
         return;
       }
       if (event.sessionId !== targetSessionId) return;
+      if (event.kind === 'pr_auto_drive_changed') {
+        refresh();
+        return;
+      }
       if (['chat_subscribed', 'complete', 'session_upserted', 'history_truncated'].includes(event.kind ?? '')) {
         refresh();
         return;
@@ -177,12 +273,123 @@ export function useSessionPullRequests(sessionId: string | null) {
   }, [sessionId, subscribe]);
 
   const refresh = useCallback(() => refreshRef.current(), []);
+
+  const startAutoDrive = useCallback(async (
+    pr: SessionPullRequest,
+    config?: Partial<PrAutoDriveConfig>,
+  ): Promise<boolean> => {
+    if (!sessionId) return false;
+    setActionState({ sessionId, busyPrUrl: pr.url, error: null });
+    try {
+      const response = await api.providers.startPrAutoDrive(sessionId, {
+        prUrl: pr.url,
+        title: pr.title,
+        repository: pr.repository,
+        config,
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) {
+        const message = payload?.error?.message || payload?.error || `HTTP ${response.status}`;
+        setActionState({ sessionId, busyPrUrl: null, error: String(message) });
+        return false;
+      }
+      const created = parseDrive(payload?.data?.drive ?? payload?.drive);
+      if (created) {
+        setSnapshot((previous) => {
+          if (!previous || previous.sessionId !== sessionId) return previous;
+          const remaining = previous.drives.filter((item) => item.prUrl !== created.prUrl);
+          return { ...previous, drives: [created, ...remaining] };
+        });
+      }
+      setActionState((prev) => (prev?.sessionId === sessionId ? { ...prev, busyPrUrl: null } : prev));
+      return true;
+    } catch (err) {
+      setActionState({
+        sessionId,
+        busyPrUrl: null,
+        error: err instanceof Error ? err.message : 'Failed to start PR Auto-Drive',
+      });
+      return false;
+    }
+  }, [sessionId]);
+
+  const stopAutoDrive = useCallback(async (prUrl: string): Promise<boolean> => {
+    if (!sessionId) return false;
+    setActionState({ sessionId, busyPrUrl: prUrl, error: null });
+    try {
+      const response = await api.providers.stopPrAutoDrive(sessionId, prUrl);
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) {
+        const message = payload?.error?.message || payload?.error || `HTTP ${response.status}`;
+        setActionState({ sessionId, busyPrUrl: null, error: String(message) });
+        return false;
+      }
+      const stoppedList = parseDrives(payload?.data?.drives ?? payload?.drives);
+      if (stoppedList.length > 0) {
+        setSnapshot((previous) => {
+          if (!previous || previous.sessionId !== sessionId) return previous;
+          const byUrl = new Map(stoppedList.map((item) => [item.prUrl, item]));
+          const nextDrives = previous.drives.map((item) => byUrl.get(item.prUrl) ?? item);
+          return { ...previous, drives: nextDrives };
+        });
+      }
+      setActionState((prev) => (prev?.sessionId === sessionId ? { ...prev, busyPrUrl: null } : prev));
+      return true;
+    } catch (err) {
+      setActionState({
+        sessionId,
+        busyPrUrl: null,
+        error: err instanceof Error ? err.message : 'Failed to stop PR Auto-Drive',
+      });
+      return false;
+    }
+  }, [sessionId]);
+
+  const checkAutoDriveNow = useCallback(async (prUrl: string): Promise<boolean> => {
+    if (!sessionId) return false;
+    setActionState({ sessionId, busyPrUrl: prUrl, error: null });
+    try {
+      const response = await api.providers.checkPrAutoDrive(sessionId, prUrl);
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) {
+        const message = payload?.error?.message || payload?.error || `HTTP ${response.status}`;
+        setActionState({ sessionId, busyPrUrl: null, error: String(message) });
+        return false;
+      }
+      const updatedList = parseDrives(payload?.data?.drives ?? payload?.drives);
+      if (updatedList.length > 0) {
+        setSnapshot((previous) => {
+          if (!previous || previous.sessionId !== sessionId) return previous;
+          const byUrl = new Map(updatedList.map((item) => [item.prUrl, item]));
+          const nextDrives = previous.drives.map((item) => byUrl.get(item.prUrl) ?? item);
+          return { ...previous, drives: nextDrives };
+        });
+      }
+      setActionState((prev) => (prev?.sessionId === sessionId ? { ...prev, busyPrUrl: null } : prev));
+      return true;
+    } catch (err) {
+      setActionState({
+        sessionId,
+        busyPrUrl: null,
+        error: err instanceof Error ? err.message : 'Failed to check PR status',
+      });
+      return false;
+    }
+  }, [sessionId]);
+
   const current = sessionId && snapshot?.sessionId === sessionId ? snapshot : null;
+  const currentAction = sessionId && actionState?.sessionId === sessionId ? actionState : null;
 
   return {
     pullRequests: current?.pullRequests ?? [],
+    drives: current?.drives ?? [],
     loading: current?.loading ?? false,
     error: current?.error ?? false,
+    busyPrUrl: currentAction?.busyPrUrl ?? null,
+    actionError: currentAction?.error ?? null,
     refresh,
+    startAutoDrive,
+    stopAutoDrive,
+    checkAutoDriveNow,
   };
 }

@@ -580,6 +580,24 @@ export const api = {
       get(`/api/providers/sessions/${encodeURIComponent(sessionId)}/token-usage`),
     sessionPullRequests: (sessionId: string, options: ApiRequestOptions = {}) =>
       get(`/api/providers/sessions/${encodeURIComponent(sessionId)}/pull-requests`, options),
+    startPrAutoDrive: (
+      sessionId: string,
+      payload: {
+        prUrl: string;
+        title?: string;
+        repository?: string;
+        config?: {
+          fixCi?: boolean;
+          addressComments?: boolean;
+          resolveConflicts?: boolean;
+          autoMerge?: boolean;
+        };
+      },
+    ) => post(`/api/providers/sessions/${encodeURIComponent(sessionId)}/pull-requests/auto-drive`, payload),
+    checkPrAutoDrive: (sessionId: string, prUrl?: string) =>
+      post(`/api/providers/sessions/${encodeURIComponent(sessionId)}/pull-requests/auto-drive/check`, prUrl ? { prUrl } : {}),
+    stopPrAutoDrive: (sessionId: string, prUrl?: string) =>
+      del(`/api/providers/sessions/${encodeURIComponent(sessionId)}/pull-requests/auto-drive${query({ prUrl })}`),
     sessionActiveModel: (provider: string, sessionId: string) =>
       get(`/api/providers/${provider}/sessions/${encodeURIComponent(sessionId)}/active-model`),
     setSessionActiveModel: (provider: string, sessionId: string, model: string) =>

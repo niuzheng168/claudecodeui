@@ -32,3 +32,6 @@ export { userPreferencesDb } from '@/modules/database/repositories/user-preferen
 export { vapidKeysDb } from '@/modules/database/repositories/vapid-keys.js';
 export { scheduledMessagesDb } from './repositories/scheduled-messages.db.js';
 export type { ScheduledMessageRow, ScheduledMessageStatus } from './repositories/scheduled-messages.db.js';
+// prAutoDrivesDb: used by Providers to persist per-session PR auto-drive monitoring state.
+export { prAutoDrivesDb } from './repositories/pr-auto-drives.db.js';
+export type { PrAutoDriveRow } from './repositories/pr-auto-drives.db.js';

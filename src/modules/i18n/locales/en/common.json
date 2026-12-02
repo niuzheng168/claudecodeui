@@ -431,7 +431,30 @@
     "draft": "Draft",
     "github": "GitHub",
     "ado": "ADO",
-    "fallbackTitle": "Pull Request #{{number}}"
+    "fallbackTitle": "Pull Request #{{number}}",
+    "autoDrive": {
+      "start": "Drive to Merge",
+      "resume": "Resume Auto-Drive",
+      "stop": "Stop Auto-Drive",
+      "checkNow": "Check now",
+      "activeIndicator": "Auto-Drive active",
+      "ciFailed": "{{count}} CI failed",
+      "ciPending": "{{count}} CI running",
+      "ciPassed": "{{count}} CI passed",
+      "comments": "{{count}} comments",
+      "conflicts": "Conflicts",
+      "autoMergeOn": "Auto-merge on",
+      "rounds": "Round {{current}}/{{max}}",
+      "status": {
+        "watching": "Watching",
+        "driving": "Fixing PR…",
+        "waitingApproval": "Waiting approval",
+        "merged": "Merged",
+        "closed": "Closed",
+        "stopped": "Stopped",
+        "error": "Needs attention"
+      }
+    }
   },
   "cancel": "Cancel"
 }
