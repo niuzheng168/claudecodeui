@@ -303,6 +303,13 @@ describe('TextSelectionSideChatPopover', () => {
     });
 
     const button = await screen.findByRole('button', { name: /side chat/i });
+    const popoverRoot = button.closest('[data-side-chat-popover]');
+    assert.ok(popoverRoot, 'popover wrapper should be rendered');
+    assert.equal(
+      popoverRoot?.parentElement,
+      document.body,
+      'popover must portal to document.body so contain: layout style paint on .chat-messages-pane never clips it',
+    );
     fireEvent.click(button);
 
     assert.equal(onAskInSideChat.mock.calls.length, 1);

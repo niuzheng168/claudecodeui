@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { MessageSquareQuote } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -34,7 +35,12 @@ function isInsideSelectableTranscript(node: Node | null, container: HTMLElement)
   if (element.closest('button, input, textarea, select, [data-side-chat-popover]')) {
     return false;
   }
-  return Boolean(element.closest('.chat-message, [data-message-id]'));
+  if (element.closest('.chat-message, [data-message-id]')) {
+    return true;
+  }
+  // Triple-clicking or dragging to the very end of a message block can land the
+  // selection endpoint on the wrapper element containing `.chat-message` rows.
+  return Boolean(element.querySelector?.('.chat-message, [data-message-id]'));
 }
 
 /**
@@ -83,8 +89,12 @@ export function TextSelectionSideChatPopover({
       return;
     }
 
-    const rect = range.getBoundingClientRect();
-    if (rect.width === 0 && rect.height === 0) {
+    const clientRects = typeof range.getClientRects === 'function' ? range.getClientRects() : null;
+    const rawRect = range.getBoundingClientRect();
+    const rect = rawRect.width === 0 && rawRect.height === 0 && clientRects && clientRects.length > 0
+      ? clientRects[0]
+      : rawRect;
+    if (!rect || (rect.width === 0 && rect.height === 0)) {
       setPopover(null);
       return;
     }
@@ -136,7 +146,11 @@ export function TextSelectionSideChatPopover({
     }
 
     const container = containerRef.current;
-    const handleMouseUp = () => scheduleEvaluate();
+    const isPointerDownRef = { current: false };
+    const handleMouseUp = () => {
+      isPointerDownRef.current = false;
+      scheduleEvaluate();
+    };
     const handleKeyUp = (event: KeyboardEvent) => {
       if (event.shiftKey || event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'ArrowUp' || event.key === 'ArrowDown') {
         scheduleEvaluate();
@@ -146,6 +160,12 @@ export function TextSelectionSideChatPopover({
       const selection = window.getSelection();
       if (!selection || selection.isCollapsed || !selection.toString().trim()) {
         setPopover(null);
+        return;
+      }
+      // On touch devices (or when adjusting selection handles / double-click / context menu),
+      // selectionchange fires without a mouseup — re-evaluate once pointer is not actively dragging.
+      if (!isPointerDownRef.current) {
+        scheduleEvaluate();
       }
     };
     const handleScrollOrResize = () => {
@@ -156,6 +176,7 @@ export function TextSelectionSideChatPopover({
       if (target?.closest('[data-side-chat-popover]')) {
         return;
       }
+      isPointerDownRef.current = true;
       setPopover(null);
     };
 
@@ -186,7 +207,10 @@ export function TextSelectionSideChatPopover({
     return null;
   }
 
-  return (
+  // Render via portal to document.body because `.chat-messages-pane` sets
+  // `contain: layout style paint`, which traps `position: fixed` descendants
+  // inside the scrolled pane's coordinate box and clips them off-screen.
+  const popoverNode = (
     <div
       data-side-chat-popover
       role="toolbar"
@@ -197,7 +221,7 @@ export function TextSelectionSideChatPopover({
         left: `${popover.left}px`,
         transform: 'translateX(-50%)',
       }}
-      className="z-50 duration-100 animate-in fade-in zoom-in-95"
+      className="z-[100]"
     >
       <button
         type="button"
@@ -221,4 +245,6 @@ export function TextSelectionSideChatPopover({
       </button>
     </div>
   );
+
+  return typeof document === 'undefined' ? popoverNode : createPortal(popoverNode, document.body);
 }
