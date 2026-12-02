@@ -304,11 +304,11 @@
     "ado": "ADO",
     "fallbackTitle": "Pull Request #{{number}}",
     "autoDrive": {
-      "start": "自动驱动到合入",
-      "resume": "继续自动驱动",
-      "stop": "停止自动驱动",
+      "start": "送它上岸",
+      "resume": "继续护送",
+      "stop": "停止护送",
       "checkNow": "立即检查",
-      "activeIndicator": "自动驱动运行中",
+      "activeIndicator": "正在护送上岸",
       "ciFailed": "{{count}} 项 CI 失败",
       "ciPending": "{{count}} 项 CI 运行中",
       "ciPassed": "{{count}} 项 CI 通过",
@@ -317,13 +317,13 @@
       "autoMergeOn": "已开启自动合入",
       "rounds": "第 {{current}}/{{max}} 轮",
       "status": {
-        "watching": "监控中",
-        "driving": "自动修复中…",
-        "waitingApproval": "等待审批",
-        "merged": "已合入",
+        "watching": "护送中",
+        "driving": "清障中…",
+        "waitingApproval": "等审批",
+        "merged": "已上岸",
         "closed": "已关闭",
         "stopped": "已停止",
-        "error": "需要人工处理"
+        "error": "需人工接手"
       }
     }
   }

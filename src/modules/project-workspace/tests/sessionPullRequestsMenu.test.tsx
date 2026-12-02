@@ -309,14 +309,14 @@ test('starts and stops PR Auto-Drive from the PR popover and refreshes on pr_aut
   const trigger = await screen.findByRole('button', { name: /Pull requests created in this session \(1\)/i });
   fireEvent.click(trigger);
 
-  const driveButton = await screen.findByRole('button', { name: /Drive to Merge/i });
+  const driveButton = await screen.findByRole('button', { name: /Auto-Land/i });
   fireEvent.click(driveButton);
 
   await screen.findByText(/Watching/i);
   await screen.findByText(/3 comments/i);
   assert.equal(startPrAutoDriveMock.mock.calls.length, 1);
 
-  const stopButton = await screen.findByRole('button', { name: /Stop Auto-Drive/i });
+  const stopButton = await screen.findByRole('button', { name: /Stop Auto-Land/i });
   fireEvent.click(stopButton);
 
   await screen.findByText(/Stopped/i);

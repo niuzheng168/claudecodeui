@@ -219,7 +219,7 @@ export default function SessionPullRequestsMenu({ sessionId }: SessionPullReques
         return (
           <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium leading-none text-emerald-700 dark:text-emerald-300">
             <GitMerge className="h-2.5 w-2.5" aria-hidden="true" />
-            <span>{t('sessionPullRequests.autoDrive.status.merged', { defaultValue: 'Merged' })}</span>
+            <span>{t('sessionPullRequests.autoDrive.status.merged', { defaultValue: 'Landed' })}</span>
           </span>
         );
       case 'closed':
@@ -415,7 +415,7 @@ export default function SessionPullRequestsMenu({ sessionId }: SessionPullReques
                     className="inline-flex h-6 items-center gap-1 rounded-md border border-destructive/30 bg-destructive/10 px-2 text-[11px] font-medium text-destructive transition-colors hover:bg-destructive/15 disabled:opacity-50"
                   >
                     <Square className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
-                    <span>{t('sessionPullRequests.autoDrive.stop', { defaultValue: 'Stop Auto-Drive' })}</span>
+                    <span>{t('sessionPullRequests.autoDrive.stop', { defaultValue: 'Stop Auto-Land' })}</span>
                   </button>
                 </>
               ) : (
@@ -430,8 +430,8 @@ export default function SessionPullRequestsMenu({ sessionId }: SessionPullReques
                     : <Play className="h-2.5 w-2.5 fill-current" aria-hidden="true" />}
                   <span>
                     {drive?.status === 'error' || drive?.status === 'stopped'
-                      ? t('sessionPullRequests.autoDrive.resume', { defaultValue: 'Resume Auto-Drive' })
-                      : t('sessionPullRequests.autoDrive.start', { defaultValue: 'Drive to Merge' })}
+                      ? t('sessionPullRequests.autoDrive.resume', { defaultValue: 'Resume Auto-Land' })
+                      : t('sessionPullRequests.autoDrive.start', { defaultValue: 'Auto-Land' })}
                   </span>
                 </button>
               )}
@@ -561,7 +561,7 @@ export default function SessionPullRequestsMenu({ sessionId }: SessionPullReques
           {activeDriveCount > 0 && (
             <span
               className="h-1.5 w-1.5 rounded-full bg-primary"
-              aria-label={t('sessionPullRequests.autoDrive.activeIndicator', { defaultValue: 'Auto-Drive active' })}
+              aria-label={t('sessionPullRequests.autoDrive.activeIndicator', { defaultValue: 'Auto-Land active' })}
             />
           )}
           <ChevronDown
