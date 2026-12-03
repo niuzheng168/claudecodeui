@@ -8,6 +8,8 @@ export { providerRuntimeService } from './services/provider-runtime.service.js';
 export { providerModelsService } from './services/provider-models.service.js';
 // Commands uses the provider-owned native goal control path and session mapping.
 export { codexCommandsService } from './services/codex-commands.service.js';
+// Commands reads live Antigravity native swarm board state and worker transcripts.
+export { antigravitySwarmService } from './list/antigravity/antigravity-swarm.service.js';
 // Commands lists Claude Code's own slash commands for Claude chats.
 export { claudeNativeCommandsService } from './list/claude/claude-commands.provider.js';
 

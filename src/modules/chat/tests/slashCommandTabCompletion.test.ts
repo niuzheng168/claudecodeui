@@ -164,4 +164,70 @@ describe('slash command menu keyboard selection', () => {
     );
     assert.deepEqual(setInputCalls, []);
   });
+
+  it('opens skills-only menu on $ trigger and matches $-prefixed skills when typing /', async () => {
+    listCommands.mockResolvedValue(
+      jsonResponse({
+        builtIn: [
+          { name: '/help', description: 'Show help', namespace: 'builtin', metadata: { type: 'builtin' } },
+          { name: '/btw', description: 'Side question', namespace: 'builtin', metadata: { type: 'builtin', completeOnly: true } },
+        ],
+        custom: [],
+      }),
+    );
+    listSkills.mockResolvedValue(
+      jsonResponse({
+        success: true,
+        data: {
+          skills: [
+            { name: 'hello-world', description: 'Say hello', command: '$hello-world', scope: 'user' },
+          ],
+        },
+      }),
+    );
+
+    const setInputCalls: string[] = [];
+    const executedCommands: SlashCommand[] = [];
+    const textarea = document.createElement('textarea');
+    document.body.appendChild(textarea);
+    const textareaRef = { current: textarea } as RefObject<HTMLTextAreaElement>;
+
+    const { result, rerender } = renderHook(
+      ({ input }: { input: string }) =>
+        useSlashCommands({
+          selectedProject: project,
+          provider: 'codex',
+          input,
+          setInput: (value) => { setInputCalls.push(value as string); },
+          textareaRef,
+          onExecuteCommand: (command) => { executedCommands.push(command); },
+        }),
+      { initialProps: { input: '' } },
+    );
+
+    await waitFor(() => assert.equal(result.current.slashCommandsCount, 3));
+
+    // Typing "$" scopes menu to skills only
+    textarea.value = '$';
+    rerender({ input: '$' });
+    act(() => { result.current.handleCommandInputChange('$', 1); });
+    await waitFor(() => {
+      assert.equal(result.current.showCommandMenu, true);
+      assert.deepEqual(result.current.filteredCommands.map((c) => c.name), ['$hello-world']);
+    });
+
+    // Typing "/h" matches both "/help" and "$hello-world"
+    textarea.value = '/h';
+    rerender({ input: '/h' });
+    act(() => { result.current.handleCommandInputChange('/h', 2); });
+    await waitFor(() => {
+      assert.deepEqual(result.current.filteredCommands.map((c) => c.name), ['/help', '$hello-world']);
+    });
+
+    // Selecting complete-only /btw inserts "/btw " instead of executing immediately
+    const btw = result.current.slashCommands.find((c) => c.name === '/btw') ?? null;
+    act(() => { result.current.handleCommandSelect(btw, 0, false); });
+    assert.equal(setInputCalls.at(-1), '/btw ');
+    assert.deepEqual(executedCommands, []);
+  });
 });

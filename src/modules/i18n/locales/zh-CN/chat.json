@@ -20,6 +20,26 @@
     "unavailable": "暂时无法读取 Goal 状态，节点恢复连接后可重试。",
     "unsupported": "请更新此节点的 Codey 后端，以显示原生 Goal。"
   },
+  "swarm": {
+    "title": "Swarm",
+    "workingCount": "{{count}} 运行中",
+    "waitingCount": "{{count}} 等待中",
+    "noWorkersYet": "协调者就绪",
+    "postsCount": "{{count}} 条动态",
+    "emptyHint": "当前对话尚无 Swarm。输入 /swarm <任务> 启动多智能体协同。",
+    "emptyBoard": "当前对话没有活跃的 Swarm。发送 /swarm <任务> 在共享看板上并行调度多个 Worker。",
+    "openBoard": "Swarm 看板",
+    "hideBoard": "收起看板",
+    "refresh": "刷新 Swarm",
+    "tabBoard": "消息板",
+    "tabMembers": "成员",
+    "tabOverview": "概览",
+    "allChannels": "全部",
+    "noPosts": "看板暂无消息。",
+    "memberTranscript": "@{{member}} 执行记录",
+    "loadingTranscript": "正在加载执行记录…",
+    "noMemberTranscript": "暂无执行步骤记录。"
+  },
   "completion": {
     "title": "自动补全",
     "on": "已开启",
@@ -530,11 +550,13 @@
     "loadingModels": "正在加载模型…",
     "modelMenu": "选择模型和推理强度",
     "commands": {
-      "help": "显示 Claude Code 的帮助文档",
+      "help": "显示当前助手的可用命令与帮助文档",
       "models": "查看当前服务商可用的模型",
       "clear": "清空本次会话的上下文，保留历史记录",
       "cost": "显示 token 使用情况",
-      "memory": "打开 CLAUDE.md 记忆文件进行编辑",
+      "fork": "将当前对话分叉为新会话",
+      "btw": "发起临时旁路提问，不打断主对话",
+      "memory": "打开 {{file}} 指令文件进行编辑",
       "config": "打开设置与配置",
       "status": "显示系统状态与版本信息"
     }

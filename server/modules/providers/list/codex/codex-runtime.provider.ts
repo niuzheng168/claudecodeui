@@ -28,8 +28,14 @@ import type { AnyRecord, ProviderRuntimeContext, ProviderRuntimeWriter } from '@
 // Claude side-question provider already uses), so imported directly.
 import type { SideQuestionOutcome, SideQuestionRequest, SideQuestionSink } from '@/shared/types.js';
 
+import { CodexSkillsProvider } from './codex-skills.provider.js';
 import { codexAppServer } from './codex-app-server.client.js';
 import { createCodexProcessEnv, resolveCodexCli } from './codex-cli.js';
+import {
+  extractInvokedSkillTokens,
+  isPathInsideAnyRoot,
+  resolveExistingExtraClaudeSkillRoots,
+} from '@/modules/providers/shared/skills/shared-skill-roots.js';
 
 type ActiveCodexSession = {
   thread: Thread;
@@ -344,7 +350,24 @@ async function queryCodex(
 
     // Execute with streaming. Turns with image attachments send structured
     // input items so Codex reads the images from their local asset paths.
-    const promptWithFiles = appendFilesInputTag(command, files);
+    let effectiveCommand = command;
+    const skillTokens = extractInvokedSkillTokens(command);
+    if (skillTokens.length > 0) {
+      const extraRoots = await resolveExistingExtraClaudeSkillRoots(workingDirectory);
+      if (extraRoots.length > 0) {
+        const skills = await new CodexSkillsProvider().listSkills({ workspacePath: workingDirectory });
+        const byName = new Map(skills.map((skill) => [skill.name.toLowerCase(), skill]));
+        const matchedExtra = skillTokens
+          .map((token) => byName.get(token.name.toLowerCase()))
+          .filter((skill): skill is NonNullable<typeof skill> => Boolean(skill?.sourcePath && isPathInsideAnyRoot(skill.sourcePath, extraRoots)));
+        if (matchedExtra.length > 0) {
+          const unique = Array.from(new Map(matchedExtra.map((skill) => [skill.sourcePath, skill])).values());
+          const refs = unique.map((skill) => `- ${skill.name}: ${skill.sourcePath}`).join('\n');
+          effectiveCommand = `${command}\n\n<referenced_shared_skills>\nRead the SKILL.md file(s) below before proceeding:\n${refs}\n</referenced_shared_skills>`;
+        }
+      }
+    }
+    const promptWithFiles = appendFilesInputTag(effectiveCommand, files);
     const normalizedImages = normalizeImageDescriptors(images);
     const promptWithImageFallback = !promptWithFiles.trim() && normalizedImages.length > 0
       ? CODEX_IMAGE_ONLY_PROMPT

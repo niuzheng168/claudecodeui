@@ -137,7 +137,9 @@ async def run(request):
 
     read_tools = {"view_file", "list_directory", "search_directory", "find_file",
                   "search_web", "read_url_content", "finish", "ask_question",
-                  "list_skills", "lookup_skill", "lookup_skills", "get_skill_resources"}
+                  "list_skills", "lookup_skill", "lookup_skills", "get_skill_resources",
+                  "read_board", "swarm_wait"}
+    swarm_coord_tools = {"swarm", "post_message"}
     edit_tools = {"create_file", "edit_file"}
 
     @hooks.pre_tool_call_decide
@@ -172,7 +174,11 @@ async def run(request):
             hook_decision = hook_result.get("permissionDecision")
         if hook_decision == "allow" or mode == "bypassPermissions" or (
             hook_decision != "ask" and inside and not tool.server_name
-            and (name in read_tools or (mode == "acceptEdits" and name in edit_tools))
+            and (
+                name in read_tools
+                or name in swarm_coord_tools
+                or (mode == "acceptEdits" and name in edit_tools)
+            )
         ):
             return types.HookResult(allow=True, modified_args=hook_modified_args)
         answer = await ask(name, tool_args)
@@ -278,6 +284,16 @@ async def run(request):
     registered_hooks = [permission, tool_result, question]
     if "Stop" in hook_events:
         registered_hooks.append(stop_hook)
+    compaction_config = (
+        types.CompactionConfig(token_threshold=1)
+        if request.get("compact")
+        else None
+    )
+    skills_paths = list(request.get("skillsPaths") or [])
+    if request.get("swarm"):
+        bundled_swarm_skills = str(Path(__file__).resolve().parent / "skills")
+        if Path(bundled_swarm_skills).is_dir() and bundled_swarm_skills not in skills_paths:
+            skills_paths.append(bundled_swarm_skills)
     config = LocalAgentConfig(
         models=models,
         conversation_id=request["conversationId"],
@@ -294,8 +310,9 @@ async def run(request):
         # All decisions, including MCP calls, pass through the UI-aware hook.
         policies=[], hooks=registered_hooks,
         mcp_servers=mcp_servers,
-        skills_paths=request.get("skillsPaths") or [],
+        skills_paths=skills_paths,
         system_instructions=request.get("instructions") or None,
+        compaction_config=compaction_config,
     )
     threading.Thread(target=read_input, daemon=True).start()
     async with Agent(config) as running:
@@ -306,6 +323,8 @@ async def run(request):
         # LocalAgentConfig has already accepted our explicit conversation ID.
         emit("ready", conversationId=agent.conversation_id or request["conversationId"])
         prompt = []
+        if request.get("slashCommand") == "plan":
+            prompt.append(types.SlashCommand(name=types.BuiltinSlashCommandName.PLAN))
         if request.get("context"):
             prompt.append(str(request["context"]))
         prompt.append(request["prompt"])

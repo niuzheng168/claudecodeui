@@ -4,10 +4,11 @@ import type { Dispatch, KeyboardEvent, RefObject, SetStateAction } from 'react';
 import { safeLocalStorage } from '@/modules/chat/utils/chatStorage';
 import { useProjectSlashCommands } from '@/shared/hooks/useProjectSlashCommands';
 import type { LLMProvider, Project, SlashCommand } from '@/shared/types';
-import { isNativeClaudeCommand, isNativeCodexCommand, isSkillCommand } from '@/shared/utils';
+import { isCompleteOnlyCommand, isNativeClaudeCommand, isNativeHarnessCommand, isSkillCommand } from '@/shared/utils';
 
 const COMMAND_QUERY_DEBOUNCE_MS = 150;
 
+type CommandMenuTrigger = '/' | '$';
 
 type UseSlashCommandsOptions = {
   selectedProject: Project | null;
@@ -44,22 +45,28 @@ const isPromiseLike = (value: unknown): value is Promise<unknown> =>
 // Provider-native commands are completed into the input on selection and only
 // run from an exact Enter, like a typed message.
 const isNativeCommand = (command: SlashCommand) =>
-  isNativeCodexCommand(command) || isNativeClaudeCommand(command);
+  isNativeHarnessCommand(command);
+
+const shouldCompleteOnSelect = (command: SlashCommand) =>
+  isSkillCommand(command) || isNativeCommand(command) || isCompleteOnlyCommand(command);
+
+const stripCommandPrefix = (value: string) => value.replace(/^[/$]+/, '');
 
 const filterSlashCommands = (
   commands: SlashCommand[],
   query: string,
+  trigger: CommandMenuTrigger = '/',
 ): SlashCommand[] => {
-  const normalizedQuery = query.trim().toLowerCase();
+  const scopedCommands = trigger === '$'
+    ? commands.filter(isSkillCommand)
+    : commands;
+  const normalizedQuery = stripCommandPrefix(query.trim().toLowerCase());
   if (!normalizedQuery) {
-    return commands;
+    return scopedCommands;
   }
 
-  const commandPrefix = normalizedQuery.startsWith('/')
-    ? normalizedQuery
-    : `/${normalizedQuery}`;
-  const namePrefixMatches = commands.filter((command) =>
-    command.name.toLowerCase().startsWith(commandPrefix),
+  const namePrefixMatches = scopedCommands.filter((command) =>
+    stripCommandPrefix(command.name.toLowerCase()).startsWith(normalizedQuery),
   );
 
   // Namespaced commands should behave like path completion. Once a provider
@@ -68,14 +75,14 @@ const filterSlashCommands = (
     return namePrefixMatches;
   }
 
-  const nameSubstringMatches = commands.filter((command) =>
-    command.name.toLowerCase().includes(normalizedQuery),
+  const nameSubstringMatches = scopedCommands.filter((command) =>
+    stripCommandPrefix(command.name.toLowerCase()).includes(normalizedQuery),
   );
   if (nameSubstringMatches.length > 0) {
     return nameSubstringMatches;
   }
 
-  return commands.filter((command) =>
+  return scopedCommands.filter((command) =>
     command.description?.toLowerCase().includes(normalizedQuery),
   );
 };
@@ -92,6 +99,7 @@ export function useSlashCommands({
   const [filteredCommands, setFilteredCommands] = useState<SlashCommand[]>([]);
   const [showCommandMenu, setShowCommandMenu] = useState(false);
   const [commandQuery, setCommandQuery] = useState('');
+  const [commandTrigger, setCommandTrigger] = useState<CommandMenuTrigger>('/');
   const [selectedCommandIndex, setSelectedCommandIndex] = useState(-1);
   const [slashPosition, setSlashPosition] = useState(-1);
 
@@ -108,6 +116,7 @@ export function useSlashCommands({
     setShowCommandMenu(false);
     setSlashPosition(-1);
     setCommandQuery('');
+    setCommandTrigger('/');
     setSelectedCommandIndex(-1);
     clearCommandQueryTimer();
   }, [clearCommandQueryTimer]);
@@ -143,8 +152,8 @@ export function useSlashCommands({
   }, [showCommandMenu]);
 
   useEffect(() => {
-    setFilteredCommands(filterSlashCommands(slashCommands, commandQuery));
-  }, [commandQuery, slashCommands]);
+    setFilteredCommands(filterSlashCommands(slashCommands, commandQuery, commandTrigger));
+  }, [commandQuery, commandTrigger, slashCommands]);
 
   const frequentCommands = useMemo(() => {
     if (!selectedProject || slashCommands.length === 0) {
@@ -152,8 +161,9 @@ export function useSlashCommands({
     }
 
     const parsedHistory = readCommandHistory(selectedProject.projectId);
+    const candidates = commandTrigger === '$' ? slashCommands.filter(isSkillCommand) : slashCommands;
 
-    return slashCommands
+    return candidates
       .map((command) => ({
         ...command,
         usageCount: parsedHistory[command.name] || 0,
@@ -161,7 +171,7 @@ export function useSlashCommands({
       .filter((command) => command.usageCount > 0)
       .sort((commandA, commandB) => commandB.usageCount - commandA.usageCount)
       .slice(0, 5);
-  }, [selectedProject, slashCommands]);
+  }, [commandTrigger, selectedProject, slashCommands]);
 
   const trackCommandUsage = useCallback(
     (command: SlashCommand) => {
@@ -229,7 +239,7 @@ export function useSlashCommands({
         executeNonSkillCommand(command);
         return;
       }
-      if (isSkillCommand(command) || isNativeCommand(command)) {
+      if (shouldCompleteOnSelect(command)) {
         insertCommandIntoInput(command);
         return;
       }
@@ -251,7 +261,7 @@ export function useSlashCommands({
       }
 
       trackCommandUsage(command);
-      if (isSkillCommand(command) || isNativeCommand(command)) {
+      if (shouldCompleteOnSelect(command)) {
         insertCommandIntoInput(command);
         return;
       }
@@ -265,6 +275,7 @@ export function useSlashCommands({
     const isOpening = !showCommandMenu;
     setShowCommandMenu(isOpening);
     setCommandQuery('');
+    setCommandTrigger('/');
     setSelectedCommandIndex(-1);
 
     if (isOpening) {
@@ -290,20 +301,22 @@ export function useSlashCommands({
         return;
       }
 
-      // Match / at start of input OR after whitespace, capturing the /word up to cursor.
-      const slashPattern = /(?:^|\s)(\/\S*)$/;
-      const match = textBeforeCursor.match(slashPattern);
+      // Match / or $ at start of input OR after whitespace, capturing the token up to cursor.
+      const triggerPattern = /(?:^|\s)([/$]\S*)$/;
+      const match = textBeforeCursor.match(triggerPattern);
 
       if (!match) {
         resetCommandMenuState();
         return;
       }
 
-      // Compute actual position of / in the full input string.
-      const slashPos = match.index! + (match[0].length - match[1].length);
-      const query = match[1].slice(1); // strip leading /
+      // Compute actual position of / or $ in the full input string.
+      const triggerPos = match.index! + (match[0].length - match[1].length);
+      const trigger: CommandMenuTrigger = match[1].startsWith('$') ? '$' : '/';
+      const query = match[1].slice(1); // strip leading / or $
 
-      setSlashPosition(slashPos);
+      setSlashPosition(triggerPos);
+      setCommandTrigger(trigger);
       setShowCommandMenu(true);
       setSelectedCommandIndex(-1);
 

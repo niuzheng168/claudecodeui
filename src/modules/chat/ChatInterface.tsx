@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowDownIcon } from 'lucide-react';
 
@@ -28,8 +28,10 @@ import { useChatComposerState } from '@/modules/chat/hooks/useChatComposerState'
 import { useChatSteering } from '@/modules/chat/hooks/useChatSteering';
 import { useNewSessionWorktree } from '@/modules/chat/hooks/useNewSessionWorktree';
 import { useSessionGoal } from '@/modules/chat/hooks/useSessionGoal';
+import { useSessionSwarm } from '@/modules/chat/hooks/useSessionSwarm';
 import { useSessionStore } from '@/modules/chat/hooks/useSessionStore';
 import { SessionGoalBanner } from '@/modules/chat/SessionGoalBanner';
+import { SessionSwarmBanner } from '@/modules/chat/SessionSwarmBanner';
 import { useEscapeToAbortSession } from '@/modules/chat/hooks/useEscapeToAbortSession';
 import {
   useProcessingSessions,
@@ -284,10 +286,52 @@ function ChatInterface({
   const newSessionWorktree = useNewSessionWorktree(selectedProject, !isSideVariant && !selectedSession && !currentSessionId);
   // Selection is authoritative: local provider/session state can lag a render
   // when opening a new draft or switching to another provider's conversation.
+  const effectiveSessionProvider = selectedSession
+    ? (selectedSession.__provider ?? selectedSession.provider ?? provider)
+    : provider;
   const goalSessionId = !isSideVariant && selectedProject && selectedSession
-    && (selectedSession.__provider ?? selectedSession.provider ?? provider) === 'codex'
+    && effectiveSessionProvider === 'codex'
     ? selectedSession.id : null;
   const sessionGoal = useSessionGoal(goalSessionId, isActive && !isSideVariant);
+
+  const swarmSessionId = !isSideVariant && selectedProject && effectiveSessionProvider === 'antigravity'
+    ? (selectedSession?.id || currentSessionId || null)
+    : null;
+  const sessionSwarm = useSessionSwarm(
+    swarmSessionId,
+    effectiveSessionProvider,
+    isActive && !isSideVariant,
+    isProcessing,
+  );
+  const [swarmBoardOpenState, setSwarmBoardOpenState] = useState<{ sessionId: string | null; open: boolean }>({
+    sessionId: null,
+    open: false,
+  });
+  const swarmBoardExpanded = swarmBoardOpenState.sessionId === swarmSessionId && swarmBoardOpenState.open;
+  const handleToggleSwarmBoard = useCallback(() => {
+    setSwarmBoardOpenState((previous) => ({
+      sessionId: swarmSessionId,
+      open: !(previous.sessionId === swarmSessionId && previous.open),
+    }));
+  }, [swarmSessionId]);
+  const handleOpenSwarmBoard = useCallback(() => {
+    setSwarmBoardOpenState({ sessionId: swarmSessionId, open: true });
+    sessionSwarm.refresh();
+  }, [sessionSwarm.refresh, swarmSessionId]);
+
+  // Match Antigravity Desktop App's Alt+S shortcut to toggle the Swarm Board.
+  useEffect(() => {
+    if (isSideVariant || !isActive || effectiveSessionProvider !== 'antigravity') return;
+    if (!sessionSwarm.swarm && !swarmBoardExpanded) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        handleToggleSwarmBoard();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [effectiveSessionProvider, handleToggleSwarmBoard, isActive, isSideVariant, sessionSwarm.swarm, swarmBoardExpanded]);
 
   /**
    * Clears the open session's context: the conversation stays on screen, with
@@ -331,6 +375,39 @@ function ChatInterface({
       void handleClearContext();
     }
   }, [handleClearContext, t]);
+
+  /**
+   * Forks the current conversation at its latest point into a new session and opens it.
+   * Used by the built-in `/fork` slash command.
+   */
+  const handleForkCurrentSession = useCallback(async (title?: string) => {
+    const sourceSessionId = selectedSession?.id || currentSessionId;
+    if (!sourceSessionId) {
+      addMessage({
+        type: 'error',
+        content: 'Start a conversation before forking a session with /fork.',
+        timestamp: new Date(),
+      });
+      return;
+    }
+
+    try {
+      const response = await api.forkSession(sourceSessionId, title ? { title } : {});
+      const payload = await response.json();
+      const forkedSessionId = payload?.data?.sessionId;
+      if (!response.ok || typeof forkedSessionId !== 'string') {
+        throw new Error(payload?.error?.message || payload?.error || payload?.message || `HTTP ${response.status}`);
+      }
+      onNavigateToSession?.(forkedSessionId);
+    } catch (error) {
+      console.error('Error forking session:', error);
+      addMessage({
+        type: 'error',
+        content: error instanceof Error ? error.message : 'Could not fork this session.',
+        timestamp: new Date(),
+      });
+    }
+  }, [addMessage, currentSessionId, onNavigateToSession, selectedSession?.id]);
 
   const {
     input,
@@ -429,12 +506,15 @@ function ChatInterface({
     onFileOpen,
     onShowSettings,
     onClearContext: handleClearContext,
+    onForkSession: !isSideVariant && supportsSessionForking ? handleForkCurrentSession : undefined,
     scrollToBottom,
     addMessage,
     setIsUserScrolledUp,
     setPendingPermissionRequests,
     resolvePermissionModeForProvider,
     supportsSideQuestions: isSideVariant ? false : supportsSideQuestions,
+    hasActiveSwarm: !isSideVariant && Boolean(sessionSwarm.swarm),
+    onOpenSwarmBoard: !isSideVariant ? handleOpenSwarmBoard : undefined,
     disableDraftPersistence: isSideVariant,
     quotedSnippet: isSideVariant ? quotedSnippet : null,
     onClearQuotedSnippet: isSideVariant ? onClearQuotedSnippet : undefined,
@@ -616,6 +696,17 @@ function ChatInterface({
             loading={sessionGoal.loading}
             error={sessionGoal.error}
             onRefresh={sessionGoal.refresh}
+          />
+        )}
+        {!isSideVariant && effectiveSessionProvider === 'antigravity' && (
+          <SessionSwarmBanner
+            key={swarmSessionId ?? 'no-swarm'}
+            swarm={sessionSwarm.swarm}
+            loading={sessionSwarm.loading}
+            expanded={swarmBoardExpanded}
+            onToggleExpanded={handleToggleSwarmBoard}
+            onRefresh={sessionSwarm.refresh}
+            onLoadMemberMessages={sessionSwarm.loadMemberMessages}
           />
         )}
         <TranscriptSessionContext.Provider value={transcriptSessionValue}>

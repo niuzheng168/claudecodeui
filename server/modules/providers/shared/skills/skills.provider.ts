@@ -1,6 +1,8 @@
 import path from 'node:path';
 import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
 
+import { dedupeSkillsByCommand } from './shared-skill-roots.js';
+
 import type { IProviderSkills } from '@/shared/interfaces.js';
 import type {
   LLMProvider,
@@ -124,7 +126,7 @@ export abstract class SkillsProvider implements IProviderSkills {
       }
     }
 
-    return skills;
+    return dedupeSkillsByCommand(skills);
   }
 
   async addSkills(input: ProviderSkillCreateInput): Promise<ProviderSkill[]> {

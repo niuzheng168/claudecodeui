@@ -36,11 +36,20 @@ test('goal controls validate input and retain native failures without accepting 
   } finally { await new Promise<void>((resolve) => server.close(() => resolve())); }
 });
 
-test('native goal/plan command catalog is provider-scoped and included in Codex help', async () => {
+test('command catalog is harness-scoped across shared and provider-native commands', async () => {
   const missing = async () => { throw Object.assign(new Error('fixture'), { code: 'ENOENT' }); };
+  const existingFiles = new Set(['/workspace/AGENTS.md', '/workspace/GEMINI.md']);
   const router = createCommandsRouter({
-    fileSystem: { access: missing } as never, homeDirectory: () => '/fixture',
-    appRoot: '/fixture', models: {} as never,
+    fileSystem: {
+      access: async (target: string) => {
+        if (!existingFiles.has(target)) {
+          throw Object.assign(new Error('fixture'), { code: 'ENOENT' });
+        }
+      },
+    } as never,
+    homeDirectory: () => '/fixture',
+    appRoot: '/fixture',
+    models: {} as never,
     runtime: { uptime: () => 0, memoryUsage: () => ({} as NodeJS.MemoryUsage), version: 'test', platform: 'linux', pid: 1 },
   });
   const server = express().use(express.json()).use(router).listen(0, '127.0.0.1');
@@ -53,17 +62,118 @@ test('native goal/plan command catalog is provider-scoped and included in Codex 
       assert.equal(response.status, 200);
       return response.json() as Promise<AnyRecord>;
     };
-    for (const provider of ['codex', 'claude', 'cursor']) {
-      const result = await post('/list', { provider });
-      for (const name of ['/goal', '/plan']) {
-        const command = result.builtIn.find((entry: { name: string }) => entry.name === name);
-        assert.equal(Boolean(command), provider === 'codex');
-        if (command) assert.deepEqual(command.metadata, { type: 'native', provider: 'codex' });
-      }
+    const namesOf = (result: AnyRecord) => result.builtIn.map((entry: { name: string }) => entry.name);
+
+    const codex = await post('/list', { provider: 'codex' });
+    const claude = await post('/list', { provider: 'claude' });
+    const antigravity = await post('/list', { provider: 'antigravity' });
+    const cursor = await post('/list', { provider: 'cursor' });
+    const opencode = await post('/list', { provider: 'opencode' });
+
+    // Harness-specific native commands
+    assert.equal(namesOf(codex).includes('/goal'), true);
+    assert.equal(namesOf(codex).includes('/review'), true);
+    assert.equal(namesOf(codex).includes('/compact'), true);
+    assert.equal(namesOf(codex).includes('/plan'), true);
+    for (const [provider, result] of [['claude', claude], ['antigravity', antigravity], ['cursor', cursor], ['opencode', opencode]] as const) {
+      assert.equal(namesOf(result).includes('/goal'), false, `${provider} should not list /goal`);
+      assert.equal(namesOf(result).includes('/review'), false, `${provider} should not list static /review`);
     }
+
+    assert.equal(namesOf(antigravity).includes('/compact'), true);
+    assert.equal(namesOf(antigravity).includes('/plan'), true);
+    assert.equal(namesOf(antigravity).includes('/swarm'), true);
+    assert.deepEqual(
+      antigravity.builtIn.find((entry: AnyRecord) => entry.name === '/compact').metadata,
+      { type: 'native', provider: 'antigravity' },
+    );
+    assert.deepEqual(
+      antigravity.builtIn.find((entry: AnyRecord) => entry.name === '/swarm').metadata,
+      { type: 'native', provider: 'antigravity', completeOnly: true },
+    );
+    for (const [provider, result] of [['codex', codex], ['claude', claude], ['cursor', cursor], ['opencode', opencode]] as const) {
+      assert.equal(namesOf(result).includes('/swarm'), false, `${provider} should not list /swarm`);
+    }
+
+    // Capability-gated shared built-ins
+    assert.equal(namesOf(claude).includes('/clear'), true);
+    assert.equal(namesOf(codex).includes('/clear'), false);
+    assert.equal(namesOf(antigravity).includes('/clear'), false);
+
+    assert.equal(namesOf(codex).includes('/cost'), true);
+    assert.equal(namesOf(cursor).includes('/cost'), false);
+
+    assert.equal(namesOf(claude).includes('/fork'), true);
+    assert.equal(namesOf(codex).includes('/fork'), true);
+    assert.equal(namesOf(antigravity).includes('/fork'), true);
+    assert.equal(namesOf(cursor).includes('/fork'), false);
+
+    assert.equal(namesOf(claude).includes('/btw'), true);
+    assert.equal(namesOf(codex).includes('/btw'), true);
+    assert.equal(namesOf(opencode).includes('/btw'), true);
+    assert.equal(namesOf(antigravity).includes('/btw'), false);
+
+    // /plan is shared across every harness with plan permission mode
+    for (const [provider, result] of [['codex', codex], ['claude', claude], ['antigravity', antigravity], ['cursor', cursor], ['opencode', opencode]] as const) {
+      const plan = result.builtIn.find((entry: AnyRecord) => entry.name === '/plan');
+      assert.ok(plan, `${provider} should list /plan`);
+      assert.deepEqual(plan.metadata, { type: 'native', provider });
+    }
+
+    // Provider-specific /memory file resolution
+    const claudeMemory = await post('/execute', { commandName: '/memory', context: { provider: 'claude', projectPath: '/workspace' } });
+    assert.equal(claudeMemory.data.file, 'CLAUDE.md');
+    assert.equal(claudeMemory.data.exists, false);
+
+    const codexMemory = await post('/execute', { commandName: '/memory', context: { provider: 'codex', projectPath: '/workspace' } });
+    assert.equal(codexMemory.data.file, 'AGENTS.md');
+    assert.equal(codexMemory.data.exists, true);
+
+    // /fork built-in action
+    const fork = await post('/execute', { commandName: '/fork', rawArgs: 'Experiment branch', context: { provider: 'codex' } });
+    assert.equal(fork.action, 'fork');
+    assert.equal(fork.data.title, 'Experiment branch');
+
     const help = await post('/execute', { commandName: '/help', context: { provider: 'codex' } });
     assert.match(help.data.content, /^# Codex Commands/);
     assert.match(help.data.content, /\/goal/);
     assert.match(help.data.content, /\/plan/);
+    assert.match(help.data.content, /\/compact/);
+    assert.match(help.data.content, /\/review/);
+
+    const agHelp = await post('/execute', { commandName: '/help', context: { provider: 'antigravity' } });
+    assert.match(agHelp.data.content, /^# Google Antigravity Commands/);
+    assert.match(agHelp.data.content, /\/swarm/);
+  } finally { await new Promise<void>((resolve) => server.close(() => resolve())); }
+});
+
+test('swarm status route validates sessionId and optional memberName', async () => {
+  const calls: unknown[] = [];
+  const app = express().use(express.json()).use(createNativeCommandsRouter(
+    async () => ({ goal: null, message: 'No goal' }),
+    async (sessionId, memberName) => {
+      calls.push([sessionId, memberName]);
+      return {
+        swarm: sessionId ? { title: 'Demo', source: 'sdk', boardHead: 2, channels: ['main'], members: [], posts: [], overview: null } : null,
+        memberMessages: memberName ? [{ stepIndex: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', content: 'hi' }] : undefined,
+      };
+    },
+  ));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const post = (body: unknown) => fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/swarm`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    });
+    for (const body of [{ sessionId: {} }, { sessionId: 's1', memberName: 42 }, { sessionId: 's1', memberName: 'x'.repeat(200) }]) {
+      assert.equal((await post(body)).status, 400);
+    }
+    assert.equal(calls.length, 0);
+    const ok = await post({ sessionId: 'app-1', memberName: 'auditor' });
+    assert.equal(ok.status, 200);
+    const payload = await ok.json() as AnyRecord;
+    assert.equal(payload.swarm.title, 'Demo');
+    assert.equal(payload.memberMessages[0].content, 'hi');
+    assert.deepEqual(calls, [['app-1', 'auditor']]);
   } finally { await new Promise<void>((resolve) => server.close(() => resolve())); }
 });

@@ -70,6 +70,33 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', line =
     } else if (mode === 'question') {
       emit('permission', { requestId: 'question-1', toolName: 'AskUserQuestion', question: true,
         input: { questions: [{ question: 'Choose a name', options: [{ id: 'one', text: 'First' }], is_multi_select: false }] } });
+    } else if (mode === 'swarm') {
+      const brainRoot = path.join(value.stateDir, 'app', 'brain');
+      const swarmDir = path.join(brainRoot, conversationId, '.system_generated', 'swarm');
+      const workerLogs = path.join(brainRoot, 'worker-conv-1', '.system_generated', 'logs');
+      mkdirSync(swarmDir, { recursive: true });
+      mkdirSync(workerLogs, { recursive: true });
+      writeFileSync(path.join(swarmDir, 'members.json'), JSON.stringify({
+        title: 'Parallel Audit',
+        members: {
+          coordinator: { role: 'coordinator', conversation_id: conversationId, wake_mode: 'mentions', last_read_seq: 2 },
+          auditor: { role: 'worker', conversation_id: 'worker-conv-1', model: 'gemini-4-carbon', wake_mode: 'mentions', last_read_seq: 1 },
+        },
+      }));
+      writeFileSync(path.join(swarmDir, 'board.jsonl'), [
+        JSON.stringify({ seq: 1, agent: 'coordinator', channel: 'main', kind: 'brief', text: 'Audit auth module @auditor', time: '12:00:01' }),
+        JSON.stringify({ seq: 2, agent: 'auditor', channel: 'main', text: '[done] @coordinator No issues found', time: '12:00:05' }),
+      ].join('\n') + '\n');
+      writeFileSync(path.join(workerLogs, 'transcript.jsonl'), [
+        JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', content: 'Audited auth middleware cleanly.' }),
+      ].join('\n') + '\n');
+      emit('tool_start', { tool: { id: 'swarm-call-1', step_id: 'swarm-step-1', name: 'swarm', args: { action: 'add', agent: 'auditor', task: 'Audit auth module' } } });
+      emit('step', { step: {
+        id: 'worker-step-1', step_index: 1, source: 'MODEL', target: 'TARGET_USER',
+        parent_trajectory_id: conversationId, status: 'DONE',
+        content: 'PRIVATE_WORKER_REPLY_MUST_NOT_LEAK', content_delta: 'PRIVATE_WORKER_REPLY_MUST_NOT_LEAK',
+      } });
+      finish();
     } else if (mode === 'error') {
       emit('error', { message: 'Fixture upstream error' });
       process.exit(1);

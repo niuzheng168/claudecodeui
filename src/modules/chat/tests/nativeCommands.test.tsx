@@ -248,3 +248,175 @@ test('native Plan question UI returns stable ids and honors restricted/secret qu
   fireEvent.click(screen.getByText('Other...'));
   expect(document.querySelector('input[type="password"]')).not.toBeNull();
 });
+
+test('/plan works across Claude and Antigravity, while Codex /compact, /review and Antigravity /compact route through chat.send', async () => {
+  const executeSpy = vi.spyOn(api.commands, 'execute').mockImplementation(async (payload: any) =>
+    json({ type: 'builtin', action: 'fork', data: { title: payload.rawArgs || undefined } }));
+  const onForkSession = vi.fn();
+
+  vi.mocked(api.commands.list).mockImplementation(async (_, provider) => {
+    if (provider === 'codex') {
+      return json({
+        builtIn: [
+          { name: '/fork', namespace: 'builtin', metadata: { type: 'builtin' } },
+          ...['/goal', '/plan', '/compact', '/review'].map((name) => ({
+            name, namespace: 'builtin', metadata: { type: 'native', provider: 'codex' },
+          })),
+        ],
+        custom: [],
+      });
+    }
+    if (provider === 'antigravity') {
+      return json({
+        builtIn: ['/plan', '/compact'].map((name) => ({
+          name, namespace: 'builtin', metadata: { type: 'native', provider: 'antigravity' },
+        })),
+        custom: [],
+      });
+    }
+    return json({
+      builtIn: [{ name: '/plan', namespace: 'builtin', metadata: { type: 'native', provider: 'claude' } }],
+      custom: [],
+    });
+  });
+
+  const sendMessage = vi.fn(), addMessage = vi.fn();
+  const view = renderHook(({ session, provider }: { session: string | null; provider: LLMProvider }) => {
+    const [permissionMode, selectPermissionMode] = useState<PermissionMode>('default');
+    const composer = useChatComposerState({
+      selectedProject: PROJECT, selectedSession: session ? { id: session } : null,
+      currentSessionId: session, provider, permissionMode, selectPermissionMode,
+      cyclePermissionMode: () => {}, resolvePermissionModeForProvider: (_, mode) => mode as PermissionMode,
+      currentProviderModel: 'test-model', currentProviderEffort: 'high',
+      isLoading: false, canAbortSession: false, tokenBudget: null, sendMessage, addMessage,
+      onForkSession, scrollToBottom: () => {}, setIsUserScrolledUp: () => {},
+      setPendingPermissionRequests: () => {},
+    });
+    return { ...composer, permissionMode };
+  }, { initialProps: { session: 'app' as string | null, provider: 'codex' as LLMProvider } });
+
+  const send = async (text: string) => {
+    await act(async () => { view.result.current.setInput(text); });
+    await act(async () => { await view.result.current.handleSubmit({ preventDefault() {} } as never); });
+  };
+
+  await waitFor(() => expect(view.result.current.slashCommandsCount).toBe(5));
+
+  // Codex /compact and /review go directly to chat.send, never /api/commands/execute
+  await send('/compact');
+  expect(sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'chat.send', content: '/compact' }));
+  await send('/review base main');
+  expect(sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'chat.send', content: '/review base main' }));
+  expect(executeSpy).not.toHaveBeenCalled();
+
+  // /fork built-in runs via /api/commands/execute and invokes onForkSession
+  await send('/fork Branch A');
+  await waitFor(() => expect(onForkSession).toHaveBeenCalledWith('Branch A'));
+
+  // Claude /plan toggles and sends permissionMode='plan' without codexPlanMode
+  view.rerender({ session: 'app', provider: 'claude' });
+  await waitFor(() => expect(view.result.current.slashCommandsCount).toBe(1));
+  await send('/plan Design the schema');
+  expect(sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+    type: 'chat.send',
+    content: '/plan Design the schema',
+    options: expect.objectContaining({ permissionMode: 'plan' }),
+  }));
+  expect(sendMessage.mock.calls.at(-1)?.[0]?.options?.codexPlanMode).toBeUndefined();
+
+  // Antigravity /compact works on an existing session and rejects on an empty new chat
+  view.rerender({ session: 'app', provider: 'antigravity' });
+  await waitFor(() => expect(view.result.current.slashCommandsCount).toBe(2));
+  await send('/compact');
+  expect(sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'chat.send', content: '/compact' }));
+
+  const sendCountBeforeEmptyCompact = sendMessage.mock.calls.length;
+  view.rerender({ session: null, provider: 'antigravity' });
+  await send('/compact');
+  expect(sendMessage.mock.calls.length).toBe(sendCountBeforeEmptyCompact);
+  expect(addMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+    type: 'error',
+    content: expect.stringContaining('Start a conversation'),
+  }));
+});
+
+test('/swarm routes tasks to Antigravity, opens Swarm Board with /swarm board even while busy, and rejects non-Antigravity providers', async () => {
+  vi.mocked(api.commands.list).mockImplementation(async (_, provider) => json({
+    builtIn: provider === 'antigravity'
+      ? [{ name: '/swarm', namespace: 'builtin', metadata: { type: 'native', provider: 'antigravity', completeOnly: true } }]
+      : [],
+    custom: [],
+  }));
+  const executeSpy = vi.spyOn(api.commands, 'execute');
+  const sendMessage = vi.fn(), addMessage = vi.fn(), onOpenSwarmBoard = vi.fn();
+
+  type SwarmTestProps = { provider: LLMProvider; busy: boolean; hasActiveSwarm: boolean };
+  const view = renderHook(({ provider, busy, hasActiveSwarm }: SwarmTestProps) => {
+    const [permissionMode, selectPermissionMode] = useState<PermissionMode>('default');
+    return useChatComposerState({
+      selectedProject: PROJECT,
+      selectedSession: { id: 'ag-1' },
+      currentSessionId: 'ag-1',
+      provider,
+      permissionMode,
+      selectPermissionMode,
+      cyclePermissionMode: () => {},
+      resolvePermissionModeForProvider: (_, mode) => mode as PermissionMode,
+      currentProviderModel: 'gemini-4-carbon',
+      currentProviderEffort: 'default',
+      isLoading: busy,
+      canAbortSession: busy,
+      tokenBudget: null,
+      sendMessage,
+      addMessage,
+      hasActiveSwarm,
+      onOpenSwarmBoard,
+      scrollToBottom: () => {},
+      setIsUserScrolledUp: () => {},
+      setPendingPermissionRequests: () => {},
+    });
+  }, { initialProps: { provider: 'antigravity' as LLMProvider, busy: false, hasActiveSwarm: false } });
+
+  await waitFor(() => expect(view.result.current.slashCommandsCount).toBe(1));
+
+  const submit = async (text: string) => {
+    await act(async () => { view.result.current.setInput(text); });
+    await act(async () => { await view.result.current.handleSubmit({ preventDefault() {} } as never); });
+  };
+
+  // Bare /swarm with no active swarm prints usage hint without sending
+  await submit('/swarm');
+  expect(sendMessage).not.toHaveBeenCalled();
+  expect(onOpenSwarmBoard).not.toHaveBeenCalled();
+  expect(addMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+    type: 'assistant',
+    content: expect.stringContaining('/swarm <task>'),
+  }));
+
+  // /swarm <task> dispatches directly to Antigravity runtime
+  await submit('/swarm Refactor auth and run tests');
+  expect(sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+    type: 'chat.send',
+    sessionId: 'ag-1',
+    content: '/swarm Refactor auth and run tests',
+  }));
+  expect(executeSpy).not.toHaveBeenCalled();
+
+  // /swarm board opens the board even while a turn is actively running
+  view.rerender({ provider: 'antigravity', busy: true, hasActiveSwarm: true });
+  await submit('/swarm board');
+  expect(onOpenSwarmBoard).toHaveBeenCalledTimes(1);
+  expect(view.result.current.queuedDraft).toBeNull();
+
+  // Bare /swarm opens the board when a swarm already exists
+  await submit('/swarm');
+  expect(onOpenSwarmBoard).toHaveBeenCalledTimes(2);
+
+  // Non-Antigravity provider rejects /swarm cleanly
+  view.rerender({ provider: 'codex', busy: false, hasActiveSwarm: false });
+  await submit('/swarm Do something');
+  expect(addMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+    type: 'error',
+    content: expect.stringContaining('Google Antigravity'),
+  }));
+});

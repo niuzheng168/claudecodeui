@@ -1,11 +1,12 @@
 import express from 'express';
 
 import { AppError, readObjectRecord } from '@/shared/index.js';
-import type { CodexGoalCommandResult } from '@/shared/index.js';
+import type { AntigravitySwarmQueryResult, CodexGoalCommandResult } from '@/shared/index.js';
 
 /** Used by the authenticated Commands mount and route tests; all native work stays in Providers. */
 export function createNativeCommandsRouter(
   goal: (sessionId: string | null, argumentsText: string) => Promise<CodexGoalCommandResult>,
+  swarm?: (sessionId: string | null, memberName?: string) => Promise<AntigravitySwarmQueryResult>,
 ): express.Router {
   const router = express.Router();
   router.post('/goal', async (req, res) => {
@@ -26,5 +27,31 @@ export function createNativeCommandsRouter(
       });
     }
   });
+
+  if (swarm) {
+    router.post('/swarm', async (req, res) => {
+      try {
+        const body = readObjectRecord(req.body);
+        if (!body
+          || (body.sessionId != null && (typeof body.sessionId !== 'string' || !body.sessionId.trim() || body.sessionId.length > 256))
+          || (body.memberName != null && (typeof body.memberName !== 'string' || !body.memberName.trim() || body.memberName.length > 128))) {
+          throw new AppError('Expected an optional Codey sessionId and optional memberName.', {
+            code: 'INVALID_SWARM_REQUEST', statusCode: 400,
+          });
+        }
+        const result = await swarm(
+          body.sessionId ?? null,
+          typeof body.memberName === 'string' ? body.memberName.trim() : undefined,
+        );
+        res.json(result);
+      } catch (error) {
+        res.status(error instanceof AppError ? error.statusCode : 500).json({
+          code: error instanceof AppError ? error.code : 'SWARM_QUERY_FAILED',
+          error: error instanceof Error ? error.message : 'Swarm status query failed.',
+        });
+      }
+    });
+  }
+
   return router;
 }

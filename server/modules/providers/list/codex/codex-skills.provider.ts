@@ -1,12 +1,10 @@
 import os from 'node:os';
 import path from 'node:path';
 
+import { appendSharedSkillSources } from '@/modules/providers/shared/skills/shared-skill-roots.js';
 import { SkillsProvider } from '@/modules/providers/shared/skills/skills.provider.js';
 import type { ProviderSkillSource } from '@/shared/types.js';
-import {
-  addUniqueProviderSkillSource,
-  findTopmostGitRoot,
-} from '@/shared/utils.js';
+import { addUniqueProviderSkillSource } from '@/shared/utils.js';
 
 export class CodexSkillsProvider extends SkillsProvider {
   constructor() {
@@ -16,39 +14,22 @@ export class CodexSkillsProvider extends SkillsProvider {
   protected async getSkillSources(workspacePath: string): Promise<ProviderSkillSource[]> {
     const sources: ProviderSkillSource[] = [];
     const seenRootDirs = new Set<string>();
-    const repoRoot = await findTopmostGitRoot(workspacePath);
 
-    addUniqueProviderSkillSource(sources, seenRootDirs, {
-      scope: 'repo',
-      rootDir: path.join(workspacePath, '.agents', 'skills'),
+    await appendSharedSkillSources(sources, seenRootDirs, {
+      workspacePath,
       commandPrefix: '$',
+      projectScope: 'repo',
+      projectDirs: [
+        ['.agents', 'skills'],
+        ['.claude', 'skills'],
+      ],
+      userDirs: [
+        ['.agents', 'skills'],
+        ['.codex', 'skills'],
+        ['.claude', 'skills'],
+      ],
     });
 
-    if (repoRoot) {
-      // Codex checks repository skills at the launch folder, one folder above it,
-      // and the topmost git root; these can collapse to the same directory.
-      addUniqueProviderSkillSource(sources, seenRootDirs, {
-        scope: 'repo',
-        rootDir: path.join(path.dirname(workspacePath), '.agents', 'skills'),
-        commandPrefix: '$',
-      });
-      addUniqueProviderSkillSource(sources, seenRootDirs, {
-        scope: 'repo',
-        rootDir: path.join(repoRoot, '.agents', 'skills'),
-        commandPrefix: '$',
-      });
-    }
-
-    addUniqueProviderSkillSource(sources, seenRootDirs, {
-      scope: 'user',
-      rootDir: path.join(os.homedir(), '.agents', 'skills'),
-      commandPrefix: '$',
-    });
-    addUniqueProviderSkillSource(sources, seenRootDirs, {
-      scope: 'user',
-      rootDir: path.join(os.homedir(), '.codex', 'skills'),
-      commandPrefix: '$',
-    });
     addUniqueProviderSkillSource(sources, seenRootDirs, {
       scope: 'admin',
       rootDir: path.join('/etc', 'codex', 'skills'),

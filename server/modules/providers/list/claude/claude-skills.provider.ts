@@ -2,6 +2,7 @@ import { readFile, readdir, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import { appendSharedSkillSources } from '@/modules/providers/shared/skills/shared-skill-roots.js';
 import { SkillsProvider } from '@/modules/providers/shared/skills/skills.provider.js';
 import { parseFrontMatter } from '@/shared/frontmatter.js';
 import type {
@@ -83,20 +84,23 @@ export class ClaudeSkillsProvider extends SkillsProvider {
   }
 
   protected async getSkillSources(workspacePath: string): Promise<ProviderSkillSource[]> {
-    const claudeHomePath = getClaudeHomePath();
-
-    return [
-      {
-        scope: 'user',
-        rootDir: path.join(claudeHomePath, 'skills'),
-        commandPrefix: '/',
-      },
-      {
-        scope: 'project',
-        rootDir: path.join(workspacePath, '.claude', 'skills'),
-        commandPrefix: '/',
-      },
-    ];
+    const sources: ProviderSkillSource[] = [];
+    const seenRootDirs = new Set<string>();
+    await appendSharedSkillSources(sources, seenRootDirs, {
+      workspacePath,
+      commandPrefix: '/',
+      projectScope: 'project',
+      projectDirs: [
+        ['.claude', 'skills'],
+        ['.agents', 'skills'],
+      ],
+      userDirs: [
+        ['.claude', 'skills'],
+        ['.agents', 'skills'],
+        ['.codex', 'skills'],
+      ],
+    });
+    return sources;
   }
 
   protected async getGlobalSkillSource(): Promise<ProviderSkillSource> {

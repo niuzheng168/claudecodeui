@@ -46,6 +46,18 @@ export function antigravityBridge(): string {
   throw new Error('The Codey package is missing shared/antigravity/bridge.py.');
 }
 
+/** Packaged skill root containing `native_swarm/SKILL.md` so localharness enables its native swarm engine. */
+export function antigravitySwarmSkillsDir(): string {
+  return path.join(path.dirname(antigravityBridge()), 'skills');
+}
+
+/** Coordinator instructions stripped of YAML frontmatter for `/swarm` turns. */
+export function readAntigravitySwarmSkillInstructions(): string {
+  const skillFile = path.join(antigravitySwarmSkillsDir(), 'native_swarm', 'SKILL.md');
+  const raw = readFileSync(skillFile, 'utf8');
+  return raw.replace(/^---[\s\S]*?---\s*/, '').trim();
+}
+
 /** Auth and runtime read only node-local configuration, never client-supplied credentials. */
 export function readAntigravityCredentials() {
   const file = process.env.CODEY_ANTIGRAVITY_CONFIG

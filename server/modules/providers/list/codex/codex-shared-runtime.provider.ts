@@ -12,12 +12,58 @@ import { controlCodexGoal, formatCodexGoalResult, getCodexGoal, parseCodexGoalCo
 import { projectCodexDaemonItem } from '@/modules/providers/list/codex/codex-daemon-items.js';
 import { codexRuntime as sdkRuntime } from '@/modules/providers/list/codex/codex-runtime.provider.js';
 import { assertCodexDesktopSelection, readCodexHistoryMode } from '@/modules/providers/list/codex/codex-thread-storage.repository.js';
+import { CodexSkillsProvider } from '@/modules/providers/list/codex/codex-skills.provider.js';
 import { readCodexTokenUsage } from '@/modules/providers/services/provider-token-usage.service.js';
+import {
+  extractInvokedSkillTokens,
+  resolveExistingExtraClaudeSkillRoots,
+} from '@/modules/providers/shared/skills/shared-skill-roots.js';
 import type { CodexGoal, CodexGoalCommand, ICodexDesktopThreadOwner, ICodexRpcClient, IProviderRuntime, AnyRecord, ProviderAbortOptions, ProviderRuntimeContext, ProviderRuntimeObservation, ProviderRuntimeWriter } from '@/shared/index.js';
 import {
   AppError, createCompleteMessage, createNormalizedMessage, readObjectRecord,
   appendFilesInputTag, buildCodexInputItems,
 } from '@/shared/index.js';
+
+export type CodexReviewTarget =
+  | { type: 'uncommittedChanges' }
+  | { type: 'baseBranch'; branch: string }
+  | { type: 'commit'; sha: string; title: null }
+  | { type: 'custom'; instructions: string };
+
+/**
+ * Parses `/review` arguments into a Codex app-server `ReviewTarget`:
+ * - `/review` -> uncommitted working tree changes
+ * - `/review base <branch>` or `/review --base <branch>` -> diff against base branch
+ * - `/review commit <sha>` or `/review --commit <sha>` -> specific commit
+ * - `/review <instructions>` -> custom review instructions
+ */
+export function parseCodexReviewCommand(command: string): CodexReviewTarget | undefined {
+  const match = command.trim().match(/^\/review(?:\s+([\s\S]*))?$/i);
+  if (!match) return undefined;
+  const rawArgs = (match[1] ?? '').trim();
+  if (!rawArgs) return { type: 'uncommittedChanges' };
+  const baseMatch = rawArgs.match(/^(?:--base|base)\s+(\S+)$/i);
+  if (baseMatch) return { type: 'baseBranch', branch: baseMatch[1] };
+  const commitMatch = rawArgs.match(/^(?:--commit|commit)\s+(\S+)$/i);
+  if (commitMatch) return { type: 'commit', sha: commitMatch[1], title: null };
+  return { type: 'custom', instructions: rawArgs };
+}
+
+async function resolveCodexSharedSkillInputs(command: string, workingDirectory: string): Promise<AnyRecord[]> {
+  const tokens = extractInvokedSkillTokens(command);
+  if (tokens.length === 0) return [];
+  const skills = await new CodexSkillsProvider().listSkills({ workspacePath: workingDirectory });
+  const byName = new Map(skills.map((skill) => [skill.name.toLowerCase(), skill]));
+  const matched: AnyRecord[] = [];
+  const seenPaths = new Set<string>();
+  for (const token of tokens) {
+    const skill = byName.get(token.name.toLowerCase());
+    if (!skill?.sourcePath || seenPaths.has(skill.sourcePath)) continue;
+    seenPaths.add(skill.sourcePath);
+    matched.push({ type: 'skill', name: skill.name, path: skill.sourcePath });
+  }
+  return matched;
+}
 
 type SharedRun = {
   client: ICodexRpcClient | null;
@@ -171,7 +217,7 @@ export class CodexSharedRuntime implements IProviderRuntime {
     const sessionId = typeof options.sessionId === 'string' ? options.sessionId : undefined;
     const threadId = context.resolveProviderSessionId(sessionId);
     if (!sessionId) {
-      if (/^\/(?:goal|plan)(?:\s|$)/.test(command) || options.permissionMode === 'plan' || options.codexPlanMode === true) {
+      if (/^\/(?:goal|plan|compact|review)(?:\s|$)/i.test(command) || options.permissionMode === 'plan' || options.codexPlanMode === true) {
         throw new AppError('Native commands require a Codey session id. Create the session before sending.', {
           code: 'NATIVE_COMMAND_SESSION_REQUIRED', statusCode: 400,
         });
@@ -213,6 +259,8 @@ export class CodexSharedRuntime implements IProviderRuntime {
     try {
       const goalMatch = command.match(/^\/goal(?:\s+([\s\S]*))?$/);
       const goalCommand = goalMatch ? parseCodexGoalCommand(goalMatch[1] ?? '') : undefined;
+      const compactCommand = /^\/compact(?:\s+([\s\S]*))?$/i.test(command);
+      const reviewTarget = parseCodexReviewCommand(command);
       const planMatch = command.match(/^\/plan(?:\s+([\s\S]*))?$/);
       if (planMatch) {
         const prompt = planMatch[1]?.trim();
@@ -223,6 +271,11 @@ export class CodexSharedRuntime implements IProviderRuntime {
         }
         command = prompt;
         options = { ...options, permissionMode: 'plan', codexPlanMode: true };
+      }
+      if (compactCommand && !run.threadId) {
+        throw new AppError('Start a conversation before compacting context with /compact.', {
+          code: 'CODEX_COMPACT_REQUIRES_SESSION', statusCode: 400,
+        });
       }
       if (goalCommand && (options.permissionMode === 'plan' || options.codexPlanMode === true)
         && (goalCommand.action === 'set' || goalCommand.action === 'resume')) {
@@ -260,7 +313,7 @@ export class CodexSharedRuntime implements IProviderRuntime {
         }
         // An explicit default mode must also reach native RPC: exec cannot
         // acknowledge leaving a previously selected collaboration mode.
-        if (goalCommand || options.permissionMode === 'plan' || typeof options.codexPlanMode === 'boolean') {
+        if (goalCommand || compactCommand || reviewTarget || options.permissionMode === 'plan' || typeof options.codexPlanMode === 'boolean') {
           run.client = await this.connectLocalNative();
           run.localNative = true;
         }
@@ -287,7 +340,10 @@ export class CodexSharedRuntime implements IProviderRuntime {
       if (observation?.owner) {
         await this.runThroughDesktopQueue(run, [], options, output, context, observation.owner, observation.turnId);
       } else {
-        await this.runThroughDaemon(run, command, options, output, context, goalCommand, observation?.turnId);
+        await this.runThroughDaemon(run, command, options, output, context, goalCommand, observation?.turnId, {
+          compact: compactCommand,
+          reviewTarget,
+        });
       }
     } catch (error) {
       if (!run.aborted) {
@@ -413,7 +469,7 @@ export class CodexSharedRuntime implements IProviderRuntime {
   }
 
   async steer(sessionId: string, command: string, options: AnyRecord): Promise<void> {
-    if (/^\/(?:goal|plan)(?:\s|$)/.test(command)) {
+    if (/^\/(?:goal|plan|compact|review)(?:\s|$)/i.test(command)) {
       throw new AppError('Native commands must use the composer command entry, not an in-flight correction.', {
         code: 'STEER_COMMAND_UNSUPPORTED', statusCode: 409,
       });
@@ -449,14 +505,22 @@ export class CodexSharedRuntime implements IProviderRuntime {
     context: ProviderRuntimeContext,
     goalCommand?: CodexGoalCommand,
     observedTurnId?: string,
+    nativeAction?: { compact?: boolean; reviewTarget?: CodexReviewTarget },
   ): Promise<void> {
     const client = run.client!;
+    const compactCommand = nativeAction?.compact === true;
+    const reviewTarget = nativeAction?.reviewTarget;
+    const isSpecialNativeTurn = Boolean(goalCommand || compactCommand || reviewTarget);
     const sessionId = String(options.sessionId);
     const model = observedTurnId ? undefined : await context.resolveResumeModel(sessionId, options.model);
     const workingDirectory = run.workingDirectory;
-    const input = buildCodexInputItems(
+    const baseInput = buildCodexInputItems(
       appendFilesInputTag(command, options.files), options.images, workingDirectory,
     ).map((item) => item.type === 'local_image' ? { type: 'localImage', path: item.path } : item);
+    const sharedSkillInputs = isSpecialNativeTurn || observedTurnId
+      ? []
+      : await resolveCodexSharedSkillInputs(command, workingDirectory);
+    const input = sharedSkillInputs.length > 0 ? [...baseInput, ...sharedSkillInputs] : baseInput;
     const catalog = observedTurnId ? { DEFAULT: '', OPTIONS: [] } : await context.getProviderModels();
     const allowedEfforts = catalog.OPTIONS.find((option) => option.value === model)
       ?.effort?.values?.map((value) => value.value) ?? [];
@@ -494,7 +558,18 @@ export class CodexSharedRuntime implements IProviderRuntime {
     };
     let activeDesktopTurn: AnyRecord | null = null;
 
-    if (run.threadId && client.ownsProcess && !goalCommand && !planMode) {
+    if (client.ownsProcess && !observedTurnId) {
+      const extraRoots = await resolveExistingExtraClaudeSkillRoots(workingDirectory);
+      if (extraRoots.length > 0) {
+        try {
+          await client.request('skills/extraRoots/set', { extraRoots });
+        } catch {
+          // Older Codex CLIs without `skills/extraRoots/set` still receive explicit SkillUserInput entries.
+        }
+      }
+    }
+
+    if (run.threadId && client.ownsProcess && !isSpecialNativeTurn && !planMode) {
       // A desktop may release an idle native writer while still owning the
       // UI stream. Prefer that owner *before* resume; otherwise Codey takes
       // the writer and the desktop cannot send or queue during this turn.
@@ -565,7 +640,7 @@ export class CodexSharedRuntime implements IProviderRuntime {
         // Only the exact native refusal proves that this prompt has not been
         // submitted. Never queue after an ambiguous turn/start/network failure.
         if (['CODEX_STDIO_RPC_ERROR', 'CODEX_DAEMON_RPC_ERROR'].includes(record?.code)
-          && !goalCommand && !planMode
+          && !isSpecialNativeTurn && !planMode
           && error instanceof Error
           && error.message === `thread ${run.threadId} already has an active writer`) {
           if (!run.aborted) await this.runThroughDesktopQueue(run, input, options, writer, context);
@@ -578,7 +653,7 @@ export class CodexSharedRuntime implements IProviderRuntime {
       }
       if (run.aborted) return;
       if (resumed.thread?.status?.type === 'active') {
-        if (client.ownsProcess || goalCommand || planMode) {
+        if (client.ownsProcess || isSpecialNativeTurn || planMode) {
           throw new AppError('This session has an active Codex turn. Native commands and mode changes require an idle session; an ordinary message can be appended through its owning Codex app.', {
             code: 'CODEX_THREAD_BUSY', statusCode: 409,
           });
@@ -614,6 +689,7 @@ export class CodexSharedRuntime implements IProviderRuntime {
     const dirtyItems = new Map<string, AnyRecord>();
     const earlyEvents: Array<[string, AnyRecord]> = [];
     let flushTimer: ReturnType<typeof setTimeout> | undefined;
+    let sawCompactionItem = false;
     let resolveTurn!: (turn: AnyRecord) => void;
     let rejectTurn!: (error: Error) => void;
     const completed = new Promise<AnyRecord>((resolve, reject) => { resolveTurn = resolve; rejectTurn = reject; });
@@ -648,7 +724,29 @@ export class CodexSharedRuntime implements IProviderRuntime {
         this.ownedPermissions.resolvedByNative(client, params.requestId);
         return;
       }
-      if (!run.turnId) {
+      if (compactCommand) {
+        if (method === 'turn/started' && !run.turnId && typeof params.turn?.id === 'string') {
+          run.turnId = params.turn.id;
+          return;
+        }
+        if (method === 'thread/compacted') {
+          if (!sawCompactionItem) {
+            sawCompactionItem = true;
+            for (const message of context.normalizeMessage({
+              type: 'status_note',
+              content: 'Codex compacted this conversation.',
+            }, run.threadId)) send(writer, message);
+          }
+          return;
+        }
+        if (method === 'turn/completed') {
+          flush();
+          run.finished = true;
+          resolveTurn(readObjectRecord(params.turn) ?? { status: 'completed' });
+          return;
+        }
+      }
+      if (!run.turnId && !compactCommand) {
         if (earlyEvents.length >= 1_000) {
           rejectTurn(new Error('Codex sent too many events before acknowledging the turn. Check the session in Codex app before retrying.'));
         } else {
@@ -657,11 +755,12 @@ export class CodexSharedRuntime implements IProviderRuntime {
         return;
       }
       const eventTurnId = params.turnId ?? params.turn?.id;
-      if (eventTurnId && eventTurnId !== run.turnId) return;
+      if (run.turnId && eventTurnId && eventTurnId !== run.turnId) return;
       if (run.observesDesktopTurn && eventTurnId !== run.turnId) return;
       if (method === 'item/started' || method === 'item/completed') {
         const item = readObjectRecord(params.item);
         if (!item || typeof item.id !== 'string') return;
+        if (item.type === 'contextCompaction') sawCompactionItem = true;
         rememberItem(item);
         dirtyItems.delete(item.id);
         emitItem(item);
@@ -754,7 +853,38 @@ export class CodexSharedRuntime implements IProviderRuntime {
         }));
         return;
       }
-      if (activeDesktopTurn) {
+      if (compactCommand) {
+        await client.request('thread/compact/start', { threadId: run.threadId });
+        const turn = await completed;
+        if (run.aborted) return;
+        if (turn.status === 'failed') throw new Error(turn.error?.message || 'Codex compaction failed.');
+        if (!sawCompactionItem) {
+          for (const message of context.normalizeMessage({
+            type: 'status_note',
+            content: 'Codex compacted this conversation.',
+          }, run.threadId)) send(writer, message);
+        }
+        send(writer, createCompleteMessage({
+          provider: 'codex', sessionId, actualSessionId: run.threadId,
+          exitCode: turn.status === 'completed' || !turn.status ? 0 : 1,
+          aborted: turn.status === 'interrupted',
+        }));
+        return;
+      }
+      if (reviewTarget) {
+        const response = await client.request('review/start', {
+          threadId: run.threadId,
+          target: reviewTarget,
+          delivery: 'inline',
+        });
+        if (typeof response.turn?.id !== 'string') {
+          throw new Error('Codex did not acknowledge a review turn id.');
+        }
+        run.turnId = response.turn.id;
+        if (typeof response.turn.startedAt === 'number') {
+          turnStartedAt = new Date(response.turn.startedAt * 1000).toISOString();
+        }
+      } else if (activeDesktopTurn) {
         // Listeners are installed before submission; completion can precede
         // the acknowledgement. Do not advertise steering until it is accepted.
         if (!observedTurnId) {

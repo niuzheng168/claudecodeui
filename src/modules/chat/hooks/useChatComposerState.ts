@@ -22,7 +22,7 @@ import { readUserPreference } from '@/shared/userSettings';
 import type { AttachmentRejection, BackgroundSendChoice, BackgroundSendPrompt, SessionOpenElsewhere, SessionTakeOverPrompt, StoredQueuedMessage, SteerChatMessage, CommandModalPayload, CostCommandData, HelpCommandData, MarkSessionProcessing, ModelCommandData, PendingSteer, QueuedDraft, SessionActivityMap, StatusCommandData, SteerOutcome, QueuedSendOptions, ChatAttachment, ChatMessage, PendingPermissionRequest, PermissionMode, SessionEstablishedContext, Project, ProjectSession, LLMProvider, SlashCommand } from '@/shared/types';
 import { grantClaudeToolPermission } from '@/modules/chat/utils/chatPermissions';
 import { uploadAttachmentFiles } from '@/modules/chat/utils/uploadAttachmentFiles';
-import { isComposerModeShortcut, isNativeClaudeCommand, isNativeCodexCommand } from '@/shared/utils';
+import { isComposerModeShortcut, isNativeCodexCommand, isNativeHarnessCommand } from '@/shared/utils';
 import {
   clearQueuedMessage,
   enqueueQueuedMessage,
@@ -92,6 +92,12 @@ type UseChatComposerStateArgs = {
   onShowSettings?: () => void;
   /** Runs the `/clear` command: clears the open session's context. */
   onClearContext?: () => void;
+  /** Runs the `/fork` command: forks the current conversation into a new session. */
+  onForkSession?: (title?: string) => void | Promise<void>;
+  /** Whether the current Antigravity session already has a native swarm board. */
+  hasActiveSwarm?: boolean;
+  /** Opens/focuses the Antigravity live Swarm Board panel (used by `/swarm board`). */
+  onOpenSwarmBoard?: () => void;
   scrollToBottom: () => void;
   addMessage: (msg: ChatMessage) => void;
   setIsUserScrolledUp: (isScrolledUp: boolean) => void;
@@ -294,6 +300,9 @@ export function useChatComposerState({
   onFileOpen,
   onShowSettings,
   onClearContext,
+  onForkSession,
+  hasActiveSwarm = false,
+  onOpenSwarmBoard,
   scrollToBottom,
   addMessage,
   setIsUserScrolledUp,
@@ -529,11 +538,15 @@ export function useChatComposerState({
           onClearContext?.();
           break;
 
+        case 'fork':
+          void onForkSession?.(typeof data?.title === 'string' ? data.title : undefined);
+          break;
+
         default:
           console.warn('Unknown built-in command action:', action);
       }
     },
-    [onClearContext, onFileOpen, onShowSettings, addMessage],
+    [onClearContext, onForkSession, onFileOpen, onShowSettings, addMessage],
   );
 
   const closeCommandModal = useCallback(() => {
@@ -576,7 +589,7 @@ export function useChatComposerState({
         return;
       }
 
-      if (isNativeCodexCommand(command) || isNativeClaudeCommand(command)) {
+      if (isNativeHarnessCommand(command)) {
         // Exact native commands selected with Enter go through the same
         // guarded submit path; the legacy custom-command executor is not used.
         await handleSubmitRef.current?.(createFakeSubmitEvent());
@@ -1224,15 +1237,26 @@ export function useChatComposerState({
         ? null
         : currentInput.match(/^\/(goal|plan)(?:\s+([\s\S]*))?$/);
       let nativeSendOptions: QueuedSendOptions = {};
+      let rewrittenPlanMessage: string | null = null;
       if (nativeCommand) {
         const name = `/${nativeCommand[1]}`;
         const argumentsText = (nativeCommand[2] ?? '').trim();
-        if (provider !== 'codex' || !slashCommands.some((command) =>
-          command.name === name && isNativeCodexCommand(command))) {
+        if (name === '/goal') {
+          if (provider !== 'codex' || !slashCommands.some((command) =>
+            command.name === name && isNativeCodexCommand(command))) {
+            addMessage({
+              type: 'error',
+              content: provider !== 'codex' ? `${name} is available only for Codex.`
+                : `This node has not advertised native ${name} support. Wait for commands to load, or update the node's Codey backend.`,
+              timestamp: new Date(),
+            });
+            return;
+          }
+        } else if (!slashCommands.some((command) =>
+          command.name === name && isNativeHarnessCommand(command, provider))) {
           addMessage({
             type: 'error',
-            content: provider !== 'codex' ? `${name} is available only for Codex.`
-              : `This node has not advertised native ${name} support. Wait for commands to load, or update the node's Codey backend.`,
+            content: `This node has not advertised native ${name} support. Wait for commands to load, or update the node's Codey backend.`,
             timestamp: new Date(),
           });
           return;
@@ -1279,7 +1303,7 @@ export function useChatComposerState({
           }
         } else {
           if (!selectPermissionMode) return;
-          if (resolvePermissionModeForProvider('codex', 'plan') !== 'plan') {
+          if (resolvePermissionModeForProvider(provider, 'plan') !== 'plan') {
             addMessage({
               type: 'error',
               content: 'Native Plan Mode is not available in this node capability snapshot. Wait for capabilities to load or update the node backend.',
@@ -1296,12 +1320,21 @@ export function useChatComposerState({
             // Leaving planning returns to normal approval mode, never silently
             // restores a previous full-access grant.
             const nextMode = argumentsText === 'off' || (!argumentsText && permissionMode === 'plan') ? 'default' : 'plan';
+            const providerLabel = provider === 'codex'
+              ? 'Codex'
+              : provider === 'claude'
+                ? 'Claude'
+                : provider === 'antigravity'
+                  ? 'Antigravity'
+                  : provider === 'cursor'
+                    ? 'Cursor'
+                    : 'OpenCode';
             selectPermissionMode(nextMode);
             addMessage({
               type: 'assistant',
               content: nextMode === 'plan'
-                ? 'Codex Plan Mode enabled for the next message. Use /plan off to return to normal mode.'
-                : 'Codex Plan Mode disabled. Normal approval mode will apply to the next message.',
+                ? `${providerLabel} Plan Mode enabled for the next message. Use /plan off to return to normal mode.`
+                : `${providerLabel} Plan Mode disabled. Normal approval mode will apply to the next message.`,
               timestamp: new Date(),
             });
             setInput('');
@@ -1311,11 +1344,66 @@ export function useChatComposerState({
           }
           if (!isLoading) selectPermissionMode('plan');
           // React may not render the new mode before the first send.
-          nativeSendOptions = { permissionMode: 'plan', codexPlanMode: true };
+          nativeSendOptions = provider === 'codex'
+            ? { permissionMode: 'plan', codexPlanMode: true }
+            : { permissionMode: 'plan' };
+          if (provider !== 'codex' && provider !== 'claude' && provider !== 'antigravity') {
+            rewrittenPlanMessage = argumentsText;
+          }
         }
         if (isLoading) {
           addMessage({ type: 'error', content: 'Wait for the current run to finish before starting a native command. /goal pause and /goal clear remain available while it runs.', timestamp: new Date() });
           return;
+        }
+      }
+
+      // Codex and Antigravity native /compact require an existing session so we
+      // don't allocate an empty brand-new conversation just to fail compaction.
+      if (!queuedSubmission && !submitOptions?.skipCommandInterception
+        && (provider === 'codex' || provider === 'antigravity')
+        && /^\/compact(?:\s|$)/i.test(currentInput.trim())
+        && !selectedSession?.id && !currentSessionId) {
+        addMessage({
+          type: 'error',
+          content: 'Start a conversation before compacting context with /compact.',
+          timestamp: new Date(),
+        });
+        return;
+      }
+
+      // Antigravity native /swarm: `/swarm board` (or bare `/swarm` when a swarm
+      // already exists) opens the live Swarm Board even while a turn is running;
+      // `/swarm <task>` continues to `chat.send` for the Antigravity runtime.
+      if (!queuedSubmission && !submitOptions?.skipCommandInterception) {
+        const swarmMatch = currentInput.trim().match(/^\/swarm(?:\s+([\s\S]*))?$/i);
+        if (swarmMatch) {
+          if (provider !== 'antigravity') {
+            addMessage({
+              type: 'error',
+              content: '/swarm is only available in Google Antigravity chats.',
+              timestamp: new Date(),
+            });
+            return;
+          }
+          const swarmArgs = (swarmMatch[1] ?? '').trim();
+          if (swarmArgs.toLowerCase() === 'board' || (!swarmArgs && hasActiveSwarm)) {
+            onOpenSwarmBoard?.();
+            setInput('');
+            inputValueRef.current = '';
+            resetCommandMenuState();
+            return;
+          }
+          if (!swarmArgs) {
+            addMessage({
+              type: 'assistant',
+              content: 'Use `/swarm <task>` to start a multi-agent swarm, or `/swarm board` to open the live Swarm Board.',
+              timestamp: new Date(),
+            });
+            setInput('');
+            inputValueRef.current = '';
+            resetCommandMenuState();
+            return;
+          }
         }
       }
 
@@ -1430,14 +1518,14 @@ export function useChatComposerState({
           (commandName === '/help'
             ? ({
                 name: '/help',
-                description: 'Show help documentation for Claude Code',
+                description: 'Show available commands and help',
                 namespace: 'builtin',
                 metadata: { type: 'builtin' },
               } as SlashCommand)
             : undefined);
-        // Skills and Claude Code's own commands are Claude's to run, so they
-        // go out as an ordinary message.
-        if (matchedCommand && matchedCommand.type !== 'skill' && !isNativeClaudeCommand(matchedCommand)) {
+        // Skills and harness-native commands (Claude CLI commands, Codex /compact
+        // & /review, Antigravity /compact...) go straight to the provider runtime.
+        if (matchedCommand && matchedCommand.type !== 'skill' && !isNativeHarnessCommand(matchedCommand)) {
           executeCommand(matchedCommand, isHelpAlias ? '/help' : commandInput);
           recordSentMessage(currentInput);
           setInput('');
@@ -1453,7 +1541,7 @@ export function useChatComposerState({
         }
       }
 
-      const messageContent = currentInput;
+      const messageContent = rewrittenPlanMessage ?? currentInput;
 
       let uploadedAttachments = previouslyUploadedAttachments;
       if (uploadedAttachments.length === 0 && currentAttachments.length > 0) {
@@ -1711,8 +1799,10 @@ export function useChatComposerState({
       disableDraftPersistence,
       editingAnchorId,
       executeCommand,
+      hasActiveSwarm,
       isLoading,
       onClearQuotedSnippet,
+      onOpenSwarmBoard,
       onSessionProcessing,
       onSessionEstablished,
       prepareNewSessionProject,

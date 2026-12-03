@@ -147,12 +147,21 @@ export default function CommandMenu({
     if (!command.description) {
       return undefined;
     }
+    if (command.metadata?.type === 'native') {
+      return command.description;
+    }
     const isBuiltin = getNamespace(command) === 'builtin' || command.metadata?.type === 'builtin';
     if (!isBuiltin) {
       return command.description;
     }
     const key = command.name.replace(/^\//, '');
-    return t(`chat:composer.commands.${key}`, { defaultValue: command.description });
+    const memoryFile = typeof command.metadata?.memoryFile === 'string'
+      ? command.metadata.memoryFile
+      : undefined;
+    return t(`chat:composer.commands.${key}`, {
+      ...(memoryFile ? { file: memoryFile } : {}),
+      defaultValue: command.description,
+    });
   };
   const selectedItemRef = useRef<HTMLDivElement | null>(null);
   const menuPosition = getMenuPosition(position);

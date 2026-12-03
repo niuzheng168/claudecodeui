@@ -86,6 +86,18 @@ export function projectCodexDaemonItem(
     }
     case 'contextCompaction':
       return [{ ...base, type: 'status_note', content: 'Codex compacted this conversation.' }];
+    case 'enteredReviewMode':
+      return [{
+        ...base,
+        type: 'status_note',
+        content: typeof item.review === 'string' && item.review.trim()
+          ? `Started Codex code review: ${item.review.trim()}`
+          : 'Started Codex code review.',
+      }];
+    case 'exitedReviewMode':
+      return typeof item.review === 'string' && item.review.trim()
+        ? [{ ...base, message: { role: 'assistant', content: item.review } }]
+        : [{ ...base, type: 'status_note', content: 'Finished Codex code review.' }];
     default:
       return [];
   }

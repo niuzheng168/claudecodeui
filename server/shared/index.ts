@@ -28,6 +28,9 @@ export type {
   NewSessionTitleRequest, ProviderRunFunction,
   LLMProvider, NativeTranscriptPosition, ProviderAbortOptions, ProviderRuntimeObservation,
   ProviderSteerReceipt, CodexGoal, CodexGoalCommand, CodexGoalCommandResult,
+  AntigravitySwarmMemberStatus, AntigravitySwarmMember, AntigravitySwarmPost,
+  AntigravitySwarmOverview, AntigravitySwarmSnapshot, AntigravitySwarmMemberMessage,
+  AntigravitySwarmQueryResult,
 } from './types.js';
 export {
   createCompleteMessage, createNormalizedMessage, resolveCodexHomeDirectory,

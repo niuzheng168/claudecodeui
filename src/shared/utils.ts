@@ -29,7 +29,8 @@ export function compareNativeTranscriptPositions(left: NormalizedMessage, right:
 
 /** Chat's command palette and submit path recognize only server-advertised built-ins, not custom frontmatter claiming native support. */
 export function isNativeCodexCommand(command: SlashCommand): boolean {
-  return command.namespace === 'builtin' && (command.name === '/goal' || command.name === '/plan')
+  return command.namespace === 'builtin'
+    && (command.name === '/goal' || command.name === '/plan' || command.name === '/compact' || command.name === '/review')
     && command.metadata?.type === 'native' && command.metadata.provider === 'codex';
 }
 
@@ -37,6 +38,19 @@ export function isNativeCodexCommand(command: SlashCommand): boolean {
 export function isNativeClaudeCommand(command: SlashCommand): boolean {
   return command.namespace === 'builtin'
     && command.metadata?.type === 'native' && command.metadata.provider === 'claude';
+}
+
+/** Any harness-native slash command advertised by the server (`/goal`, `/plan`, `/compact`, `/review`, Claude CLI commands...). */
+export function isNativeHarnessCommand(command: SlashCommand, provider?: LLMProvider): boolean {
+  if (command.namespace !== 'builtin' || command.metadata?.type !== 'native') {
+    return false;
+  }
+  return provider ? command.metadata.provider === provider : typeof command.metadata.provider === 'string';
+}
+
+/** Built-in commands (such as `/btw`) that require arguments and should complete into the input on selection. */
+export function isCompleteOnlyCommand(command: SlashCommand): boolean {
+  return command.namespace === 'builtin' && command.metadata?.completeOnly === true;
 }
 
 /** Chat's canonical keyboard handler and input shell recognize the same explicit mode chord, excluding AltGr. */

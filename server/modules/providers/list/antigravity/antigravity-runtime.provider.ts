@@ -1,8 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
 import { readFile, realpath } from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 
@@ -28,9 +26,12 @@ import {
 import { AntigravityMcpProvider } from '@/modules/providers/list/antigravity/antigravity-mcp.provider.js';
 import { antigravityGateway } from '@/modules/providers/list/antigravity/antigravity-gateway.service.js';
 import { readAntigravityTokenUsage } from '@/modules/providers/list/antigravity/antigravity-usage.service.js';
+import { resolveExistingSharedSkillRoots } from '@/modules/providers/shared/skills/shared-skill-roots.js';
 import {
-  antigravityBridge, antigravityPython, readAntigravityCredentials,
+  antigravityBridge, antigravityPython, antigravitySwarmSkillsDir,
+  readAntigravityCredentials, readAntigravitySwarmSkillInstructions,
 } from '@/modules/providers/list/antigravity/antigravity-settings.service.js';
+import { hasAntigravitySdkSwarm } from '@/modules/providers/list/antigravity/antigravity-swarm.service.js';
 import {
   antigravitySessionStore, AntigravitySessionSynchronizer,
 } from '@/modules/providers/list/antigravity/antigravity-sessions.provider.js';
@@ -137,6 +138,8 @@ export function createAntigravityRuntime(dependencies: {
     const recordedTexts = new Set<string>();
     const texts = new Map<string, { content: string; thinking: string }>();
     const toolIds = new Set<string>();
+    const pendingSwarmTools = new Map<string, { toolName: string; summary: string }>();
+    const SWARM_TOOL_NAMES = new Set(['swarm', 'post_message', 'read_board', 'swarm_wait']);
     const turnId = randomUUID();
     const emit = (fields: Partial<NormalizedMessage> & Pick<NormalizedMessage, 'kind'>) => {
       const message = createNormalizedMessage({ ...fields, provider, sessionId: key });
@@ -254,7 +257,48 @@ export function createAntigravityRuntime(dependencies: {
       if (existing && await realpath(existing.projectPath) !== cwd) {
         throw new Error('Antigravity session belongs to another workspace.');
       }
+      let effectivePermissionMode = readOptionalString(options.permissionMode) ?? 'default';
+      let effectivePrompt = command;
+      let slashCommand: 'plan' | undefined = effectivePermissionMode === 'plan' ? 'plan' : undefined;
+      let compact = false;
+      let swarmExplicit = false;
+
+      const planMatch = command.match(/^\/plan(?:\s+([\s\S]*))?$/i);
+      if (planMatch) {
+        const planPrompt = planMatch[1]?.trim();
+        if (!planPrompt || planPrompt.toLowerCase() === 'on' || planPrompt.toLowerCase() === 'off') {
+          throw new Error('Use /plan in the composer to switch modes, or /plan <prompt> to start planning.');
+        }
+        effectivePrompt = planPrompt;
+        effectivePermissionMode = 'plan';
+        slashCommand = 'plan';
+      }
+
+      const compactMatch = command.match(/^\/compact(?:\s+([\s\S]*))?$/i);
+      if (compactMatch) {
+        if (!existing) {
+          throw new Error('Start a conversation before compacting context with /compact.');
+        }
+        compact = true;
+        const focus = compactMatch[1]?.trim();
+        effectivePrompt = focus
+          ? `Compact the conversation context now, preserving: ${focus}`
+          : 'Compact the conversation context now and briefly confirm completion.';
+      }
+
+      const swarmMatch = command.match(/^\/swarm(?:\s+([\s\S]*))?$/i);
+      if (swarmMatch) {
+        const swarmPrompt = swarmMatch[1]?.trim();
+        if (!swarmPrompt || swarmPrompt.toLowerCase() === 'board') {
+          throw new Error('Use /swarm <task> to run a multi-agent swarm, or /swarm board in the composer to open the live board.');
+        }
+        swarmExplicit = true;
+        effectivePrompt = swarmPrompt;
+      }
+
       sdkConversationId = existing?.sdkConversationId ?? nativeId;
+      const stateDir = path.join(antigravitySessionStore.directory(nativeId), 'sdk');
+      const swarmEnabled = swarmExplicit || await hasAntigravitySdkSwarm(stateDir, sdkConversationId);
       const models = await context.getProviderModels();
       model = await context.resolveResumeModel(appId, readOptionalString(options.model)) ?? models.DEFAULT;
       contextWindow = models.OPTIONS.find(option => option.value === model)?.contextWindow;
@@ -347,16 +391,44 @@ export function createAntigravityRuntime(dependencies: {
         void stopChild(turn!, false);
       }, dependencies.startupTimeoutMs ?? 60_000);
       const mcpServers = await new AntigravityMcpProvider().listRuntimeServers(cwd);
+      const skillsPaths = await resolveExistingSharedSkillRoots(cwd);
+      if (swarmEnabled) {
+        const swarmSkillsRoot = antigravitySwarmSkillsDir();
+        if (!skillsPaths.includes(swarmSkillsRoot)) {
+          skillsPaths.push(swarmSkillsRoot);
+        }
+      }
+      if (swarmExplicit) {
+        contextBlocks.unshift(readAntigravitySwarmSkillInstructions());
+      }
+      const flushPendingSwarmTools = async () => {
+        if (pendingSwarmTools.size === 0) return;
+        for (const [toolId, entry] of pendingSwarmTools) {
+          await record(emit({
+            kind: 'tool_result',
+            id: `${toolId}:result`,
+            toolId,
+            toolName: entry.toolName,
+            content: entry.summary,
+            isError: false,
+          }));
+        }
+        pendingSwarmTools.clear();
+        emit({ kind: 'status', text: 'swarm_update' });
+      };
       child.stdin.write(JSON.stringify({
-        prompt: command,
+        prompt: effectivePrompt,
+        ...(slashCommand ? { slashCommand } : {}),
+        ...(compact ? { compact: true } : {}),
+        ...(swarmEnabled ? { swarm: true } : {}),
         ...(contextBlocks.length ? { context: contextBlocks.join('\n\n') } : {}),
         ...(hookEvents.length ? { hookEvents } : {}),
         cwd, model, effort, credentials, managed,
         conversationId: sdkConversationId, resume: Boolean(existing),
-        stateDir: path.join(antigravitySessionStore.directory(nativeId), 'sdk'),
-        permissionMode: readOptionalString(options.permissionMode) ?? 'default',
+        stateDir,
+        permissionMode: effectivePermissionMode,
         attachments: attachmentPaths, mcpServers,
-        skillsPaths: [path.join(cwd, '.agents', 'skills'), path.join(os.homedir(), '.agents', 'skills')].filter(existsSync),
+        skillsPaths,
         instructions: await workspaceInstructions(cwd),
       }) + '\n');
       for await (const line of createInterface({ input: child.stdout, crlfDelay: Infinity })) {
@@ -400,11 +472,22 @@ export function createAntigravityRuntime(dependencies: {
           pendingHooks.add(task);
         } else if (event.event === 'tool_start') {
           const tool = readObjectRecord(event.tool) ?? {};
-          const toolId = String(tool.id || `${tool.step_id}:${tool.name}`);
+          const toolName = String(tool.name);
+          const toolId = String(tool.id || `${tool.step_id}:${toolName}`);
           if (!toolIds.has(toolId)) {
             toolIds.add(toolId);
             await record(emit({ kind: 'tool_use', id: `${toolId}:call`, toolId,
-              toolName: String(tool.name), toolInput: tool.args }));
+              toolName, toolInput: tool.args }));
+            if (SWARM_TOOL_NAMES.has(toolName)) {
+              const args = readObjectRecord(tool.args);
+              const action = readOptionalString(args?.action);
+              const target = readOptionalString(args?.name) ?? readOptionalString(args?.title);
+              const summary = toolName === 'swarm' && action
+                ? `Swarm ${action}${target ? ` (${target})` : ''} completed.`
+                : `${toolName} completed.`;
+              pendingSwarmTools.set(toolId, { toolName, summary });
+              emit({ kind: 'status', text: 'swarm_update' });
+            }
           }
         } else if (event.event === 'permission') {
           const requestId = readOptionalString(event.requestId);
@@ -443,6 +526,18 @@ export function createAntigravityRuntime(dependencies: {
         emit({ kind: 'permission_request', requestId, toolName: pending.toolName, input, context: pending.context });
         } else if (event.event === 'step') {
           const step = readObjectRecord(event.step) ?? {};
+          const isSubagentStep = Boolean(readOptionalString(step.parent_trajectory_id));
+          if (isSubagentStep) {
+            // Worker/subagent trajectories belong to the Swarm Board & member transcripts,
+            // never interleaved into the coordinator's main chat bubble.
+            if (['DONE', 'ERROR', 'CANCELED'].includes(String(step.status))) {
+              emit({ kind: 'status', text: 'swarm_update' });
+            }
+            continue;
+          }
+          if (step.source === 'MODEL') {
+            await flushPendingSwarmTools();
+          }
           const id = String(step.id || `${turnId}:${step.step_index}`);
           const state = texts.get(id) ?? { content: '', thinking: '' };
           if (typeof step.content_delta === 'string' && step.content_delta && step.source === 'MODEL' && step.target === 'TARGET_USER') {
@@ -474,14 +569,20 @@ export function createAntigravityRuntime(dependencies: {
           if (step.status === 'ERROR' && step.error) await record(emit({ kind: 'error', content: String(step.error) }));
         } else if (event.event === 'tool_result') {
           const result = readObjectRecord(event.result) ?? {};
-          const toolId = String(result.id || `${result.step_id}:${result.name}`);
+          const toolName = String(result.name);
+          const toolId = String(result.id || `${result.step_id}:${toolName}`);
+          pendingSwarmTools.delete(toolId);
           await record(emit({ kind: 'tool_result', id: `${toolId}:result`, toolId,
-            toolName: String(result.name), content: stringify(result.error || result.result), isError: Boolean(result.error) }));
+            toolName, content: stringify(result.error || result.result), isError: Boolean(result.error) }));
+          if (SWARM_TOOL_NAMES.has(toolName)) {
+            emit({ kind: 'status', text: 'swarm_update' });
+          }
         } else if (event.event === 'usage') {
           await publishUsage(event.usage);
         } else if (event.event === 'error') {
           reportError(String(event.message || 'Antigravity SDK failed.'));
         } else if (event.event === 'result') {
+          await flushPendingSwarmTools();
           resultReceived = true;
           if (event.cancelled === true && !turn.aborted) {
             reportError(new Error('Antigravity SDK cancelled the turn before completion.'));

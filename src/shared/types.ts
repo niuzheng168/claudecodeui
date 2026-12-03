@@ -137,6 +137,74 @@ export type CodexSessionGoal = {
 /** Distinguishes a failed goal refresh from a node without the native goal API. */
 export type CodexGoalReadError = 'unavailable' | 'unsupported';
 
+//----------------- ANTIGRAVITY SWARM ------------
+
+export type AntigravitySwarmMemberStatus = 'working' | 'waiting' | 'stopped' | 'killed';
+
+export type AntigravitySwarmMember = {
+  name: string;
+  role: string;
+  model: string;
+  status: AntigravitySwarmMemberStatus;
+  wakeMode: string;
+  lastReadSeq: number;
+  unreadCount: number;
+  killed: boolean;
+  stepCount: number;
+  lastActivity?: string;
+  lastError?: string;
+  channels?: string[];
+};
+
+export type AntigravitySwarmPost = {
+  seq: number;
+  agent: string;
+  text: string;
+  time: string;
+  kind?: string;
+  channel?: string;
+  mentions: string[];
+};
+
+export type AntigravitySwarmOverview = {
+  headline?: string;
+  phase?: { label: string; index?: number; total?: number };
+  workstreams?: Array<{
+    id: string;
+    title: string;
+    owners?: string[];
+    state: string;
+    note?: string;
+  }>;
+  attention?: Array<{
+    id: string;
+    kind: string;
+    severity: string;
+    title: string;
+    why?: string;
+  }>;
+};
+
+export type AntigravitySwarmSnapshot = {
+  title: string;
+  source: 'sdk' | 'desktop';
+  boardHead: number;
+  channels: string[];
+  members: AntigravitySwarmMember[];
+  posts: AntigravitySwarmPost[];
+  overview?: AntigravitySwarmOverview | null;
+};
+
+export type AntigravitySwarmMemberMessage = {
+  stepIndex: number;
+  source: string;
+  type: string;
+  status: string;
+  createdAt?: string;
+  content: string;
+  toolNames?: string[];
+};
+
 // ---------------------------
 
 //----------------- PROJECTS AND SESSIONS ------------

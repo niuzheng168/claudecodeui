@@ -20,6 +20,26 @@
     "unavailable": "Goal status is temporarily unavailable. Retry when the node is reachable.",
     "unsupported": "Update this node's Codey backend to display native goals."
   },
+  "swarm": {
+    "title": "Swarm",
+    "workingCount": "{{count}} working",
+    "waitingCount": "{{count}} waiting",
+    "noWorkersYet": "Coordinator ready",
+    "postsCount": "{{count}} posts",
+    "emptyHint": "No swarm in this conversation yet. Run /swarm <task> to start one.",
+    "emptyBoard": "No active swarm in this conversation. Send /swarm <task> to spin up parallel workers on a shared board.",
+    "openBoard": "Swarm Board",
+    "hideBoard": "Hide Board",
+    "refresh": "Refresh swarm",
+    "tabBoard": "Board",
+    "tabMembers": "Members",
+    "tabOverview": "Overview",
+    "allChannels": "All",
+    "noPosts": "No messages posted to the board yet.",
+    "memberTranscript": "@{{member}} transcript",
+    "loadingTranscript": "Loading transcript…",
+    "noMemberTranscript": "No transcript steps recorded yet."
+  },
   "completion": {
     "title": "Inline completion",
     "on": "On",
@@ -390,11 +410,13 @@
       "cancel": "Cancel"
     },
     "commands": {
-      "help": "Show help documentation for Claude Code",
+      "help": "Show available commands and help for the current assistant",
       "models": "View available models for the current provider",
       "clear": "Clear this session's context and keep its history",
       "cost": "Display token usage information",
-      "memory": "Open CLAUDE.md memory file for editing",
+      "fork": "Fork this conversation into a new session",
+      "btw": "Ask a side question without interrupting the main conversation",
+      "memory": "Open {{file}} instructions file for editing",
       "config": "Open settings and configuration",
       "status": "Show system status and version information"
     }

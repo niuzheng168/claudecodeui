@@ -18,6 +18,7 @@ const OPENCODE_USER_SKILL_DIRS = [
   ['.config', 'opencode', 'skills'],
   ['.claude', 'skills'],
   ['.agents', 'skills'],
+  ['.codex', 'skills'],
 ];
 
 export class OpenCodeSkillsProvider extends SkillsProvider {

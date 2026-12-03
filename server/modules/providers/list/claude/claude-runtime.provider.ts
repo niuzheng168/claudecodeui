@@ -42,6 +42,11 @@ import {
   CLAUDE_ULTRACODE_EFFORT
 } from '@/modules/providers/list/claude/claude-models.provider.js';
 import {
+  buildClaudeSharedSkillsSystemPromptAppend,
+  resolveClaudeExternalSharedSkills,
+  rewriteClaudeSharedSkillCommand,
+} from '@/modules/providers/list/claude/claude-shared-skills.js';
+import {
   CODEY_CLAUDE_ENTRYPOINT,
   endForeignSessionProcess,
   findForeignSessionProcess,
@@ -2660,13 +2665,40 @@ export async function queryClaudeSDK(
     }
     contextWindow = managedModel?.contextWindow;
 
+    let effectiveCommand = command;
+    let effectivePermissionMode = options.permissionMode;
+    const planMatch = typeof command === 'string' ? command.match(/^\/plan(?:\s+([\s\S]*))?$/i) : null;
+    if (planMatch) {
+      const planPrompt = planMatch[1]?.trim();
+      if (!planPrompt || planPrompt.toLowerCase() === 'on' || planPrompt.toLowerCase() === 'off') {
+        throw new AppError('Use /plan in the composer to switch modes, or /plan <prompt> to start planning.', {
+          code: 'PLAN_PROMPT_REQUIRED', statusCode: 400,
+        });
+      }
+      effectiveCommand = planPrompt;
+      effectivePermissionMode = 'plan';
+    }
+
     const sdkOptions = mapCliOptionsToSDK({
       ...options,
+      permissionMode: effectivePermissionMode,
       providerSessionId,
       model: resolvedModel || options.model,
       effortModels,
       contextWindow,
     });
+
+    const sharedSkills = await resolveClaudeExternalSharedSkills(options.cwd).catch(() => []);
+    const sharedSkillsAppend = buildClaudeSharedSkillsSystemPromptAppend(sharedSkills);
+    if (sharedSkillsAppend && sdkOptions.systemPrompt && typeof sdkOptions.systemPrompt === 'object') {
+      sdkOptions.systemPrompt = {
+        ...sdkOptions.systemPrompt,
+        append: sdkOptions.systemPrompt.append
+          ? `${sdkOptions.systemPrompt.append}\n\n${sharedSkillsAppend}`
+          : sharedSkillsAppend,
+      };
+    }
+    effectiveCommand = rewriteClaudeSharedSkillCommand(effectiveCommand, sharedSkills);
 
     const mcpServers = await loadMcpConfig(options.cwd);
     if (mcpServers) {
@@ -2685,7 +2717,7 @@ export async function queryClaudeSDK(
 
     // Every turn uses streaming input so stdin stays open past the turn's
     // `result`, for steering, background work and the session's next turn.
-    const [promptMessage] = await buildPromptMessages(command, options.images, options.files, options.cwd);
+    const [promptMessage] = await buildPromptMessages(effectiveCommand, options.images, options.files, options.cwd);
     // The transcript keeps the uuid a prompt is submitted with, so the client's
     // send receipt becomes the persisted row's identity and its optimistic
     // bubble is retired by that row rather than by matching text and time.

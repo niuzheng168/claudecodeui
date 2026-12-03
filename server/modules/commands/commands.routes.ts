@@ -3,6 +3,7 @@ import path from "path";
 
 import express from "express";
 
+import { providerCapabilitiesService } from "@/modules/providers/index.js";
 import { parseFrontMatter } from "@/shared/index.js";
 
 type CommandsRouterDependencies = {
@@ -10,6 +11,7 @@ type CommandsRouterDependencies = {
   homeDirectory(): string;
   appRoot: string;
   models: typeof import('../providers/index.js').providerModelsService;
+  capabilities?: Pick<typeof providerCapabilitiesService, 'getProviderCapabilities'>;
   /** Claude Code's own commands for Claude chats; absent lists none. */
   claudeNativeCommands?: () => Promise<Array<{ name: string; description: string }>>;
   runtime: {
@@ -44,6 +46,7 @@ const fs = dependencies.fileSystem;
 const os = { homedir: dependencies.homeDirectory };
 const APP_ROOT = dependencies.appRoot;
 const providerModelsService = dependencies.models;
+const capabilitiesService = dependencies.capabilities ?? providerCapabilitiesService;
 const process = dependencies.runtime;
 const router = express.Router();
 
@@ -55,6 +58,14 @@ const MODEL_PROVIDER_LABELS = {
   codex: "Codex",
   opencode: "OpenCode",
   antigravity: "Google Antigravity",
+};
+
+const MEMORY_FILES_BY_PROVIDER = {
+  claude: ["CLAUDE.md"],
+  codex: ["AGENTS.md"],
+  antigravity: ["AGENTS.md", "GEMINI.md"],
+  cursor: ["AGENTS.md", ".cursorrules"],
+  opencode: ["AGENTS.md"],
 };
 
 const readModelProvider = (value) => {
@@ -184,82 +195,172 @@ async function scanCommandsDirectory(dir, baseDir, namespace) {
   return commands;
 }
 
-/**
- * Built-in commands that are always available
- */
-const builtInCommands = [
-  {
-    name: "/help",
-    description: "Show help documentation for Claude Code",
-    namespace: "builtin",
-    metadata: { type: "builtin" },
-  },
-  {
-    name: "/models",
-    description: "View available models for the current provider",
-    namespace: "builtin",
-    metadata: { type: "builtin" },
-  },
-  {
-    name: "/clear",
-    description: "Clear this session's context and keep its history",
-    namespace: "builtin",
-    metadata: { type: "builtin" },
-  },
-  {
-    name: "/cost",
-    description: "Display token usage information",
-    namespace: "builtin",
-    metadata: { type: "builtin" },
-  },
-  {
-    name: "/memory",
-    description: "Open CLAUDE.md memory file for editing",
-    namespace: "builtin",
-    metadata: { type: "builtin" },
-  },
-  {
-    name: "/config",
-    description: "Open settings and configuration",
-    namespace: "builtin",
-    metadata: { type: "builtin" },
-  },
-  {
-    name: "/status",
-    description: "Show system status and version information",
-    namespace: "builtin",
-    metadata: { type: "builtin" },
-  },
-];
+const getBuiltInCommandsForProvider = (provider) => {
+  const capabilities = capabilitiesService.getProviderCapabilities(provider);
+  const label = MODEL_PROVIDER_LABELS[provider] || "Codey";
+  const memoryFiles = MEMORY_FILES_BY_PROVIDER[provider] || ["AGENTS.md"];
+  const memoryLabel = memoryFiles.join(" / ");
 
-const codexCommands = [
-  {
-    name: "/goal",
-    description: "Set, view, pause or resume a persistent Codex goal",
-    namespace: "builtin",
-    metadata: { type: "native", provider: "codex" },
-  },
-  {
-    name: "/plan",
-    description: "Toggle Codex Plan Mode, or /plan <prompt> to plan a task",
-    namespace: "builtin",
-    metadata: { type: "native", provider: "codex" },
-  },
-];
+  const commands = [
+    {
+      name: "/help",
+      description: `Show available commands and help for ${label}`,
+      namespace: "builtin",
+      metadata: { type: "builtin" },
+    },
+    {
+      name: "/models",
+      description: "View available models for the current provider",
+      namespace: "builtin",
+      metadata: { type: "builtin" },
+    },
+  ];
+
+  if (capabilities?.supportsContextClearing) {
+    commands.push({
+      name: "/clear",
+      description: "Clear this session's context and keep its history",
+      namespace: "builtin",
+      metadata: { type: "builtin" },
+    });
+  }
+
+  if (capabilities?.supportsTokenUsage !== false) {
+    commands.push({
+      name: "/cost",
+      description: "Display token usage information",
+      namespace: "builtin",
+      metadata: { type: "builtin" },
+    });
+  }
+
+  if (capabilities?.supportsSessionForking) {
+    commands.push({
+      name: "/fork",
+      description: "Fork this conversation into a new session",
+      namespace: "builtin",
+      metadata: { type: "builtin" },
+    });
+  }
+
+  if (capabilities?.supportsSideQuestions) {
+    commands.push({
+      name: "/btw",
+      description: "Ask a side question without interrupting the main conversation",
+      namespace: "builtin",
+      metadata: { type: "builtin", completeOnly: true },
+    });
+  }
+
+  commands.push(
+    {
+      name: "/memory",
+      description: `Open ${memoryLabel} instructions file for editing`,
+      namespace: "builtin",
+      metadata: { type: "builtin", memoryFile: memoryLabel },
+    },
+    {
+      name: "/config",
+      description: "Open settings and configuration",
+      namespace: "builtin",
+      metadata: { type: "builtin" },
+    },
+    {
+      name: "/status",
+      description: "Show system status and version information",
+      namespace: "builtin",
+      metadata: { type: "builtin" },
+    },
+  );
+
+  return commands;
+};
+
+const getProviderNativeCommands = (provider) => {
+  const capabilities = capabilitiesService.getProviderCapabilities(provider);
+  const label = MODEL_PROVIDER_LABELS[provider] || provider;
+  const commands = [];
+
+  if (provider === "codex") {
+    commands.push(
+      {
+        name: "/goal",
+        description: "Set, view, pause or resume a persistent Codex goal",
+        namespace: "builtin",
+        metadata: { type: "native", provider: "codex" },
+      },
+      {
+        name: "/plan",
+        description: "Toggle Codex Plan Mode, or /plan <prompt> to plan a task",
+        namespace: "builtin",
+        metadata: { type: "native", provider: "codex" },
+      },
+      {
+        name: "/compact",
+        description: "Compact this Codex conversation context to free up space",
+        namespace: "builtin",
+        metadata: { type: "native", provider: "codex" },
+      },
+      {
+        name: "/review",
+        description: "Review uncommitted changes, a base branch, or a commit with Codex",
+        namespace: "builtin",
+        metadata: { type: "native", provider: "codex" },
+      },
+    );
+    return commands;
+  }
+
+  if (provider === "antigravity") {
+    commands.push(
+      {
+        name: "/swarm",
+        description: "Run a multi-agent swarm working in parallel through a shared message board, or /swarm board to open the live board",
+        namespace: "builtin",
+        metadata: { type: "native", provider: "antigravity", completeOnly: true },
+      },
+      {
+        name: "/plan",
+        description: "Toggle Antigravity Plan Mode, or /plan <prompt> to plan a task",
+        namespace: "builtin",
+        metadata: { type: "native", provider: "antigravity" },
+      },
+      {
+        name: "/compact",
+        description: "Compact this Antigravity conversation context to free up space",
+        namespace: "builtin",
+        metadata: { type: "native", provider: "antigravity" },
+      },
+    );
+    return commands;
+  }
+
+  if (capabilities?.permissionModes?.includes("plan")) {
+    commands.push({
+      name: "/plan",
+      description: `Toggle ${label} Plan Mode, or /plan <prompt> to plan a task`,
+      namespace: "builtin",
+      metadata: { type: "native", provider },
+    });
+  }
+
+  return commands;
+};
+
 /**
  * Claude Code's own commands for a Claude chat. The composer sends them to
  * Claude as an ordinary message, so they only take names Codey's built-ins
  * leave free (`/cost`, `/status`, `/help`...), and `/goal` stays the Codex
  * command. When discovery fails the built-ins are listed on their own.
  */
-const listClaudeNativeCommands = async () => {
+const listClaudeNativeCommands = async (existingNames) => {
   let discovered = [];
   try {
     discovered = (await dependencies.claudeNativeCommands?.()) ?? [];
   } catch (error) {
     console.warn("Error listing Claude Code commands:", error?.message ?? error);
   }
-  const reserved = new Set([...builtInCommands, ...codexCommands].map((command) => command.name));
+  const reserved = new Set([...existingNames, "/goal"]);
   return discovered
     .filter((command) => !reserved.has(command.name))
     .map((command) => ({
@@ -271,12 +372,14 @@ const listClaudeNativeCommands = async () => {
 };
 
 const commandsForProvider = async (provider) => {
-  if (provider === "codex") {
-    return [...builtInCommands, ...codexCommands];
+  const builtIns = getBuiltInCommandsForProvider(provider);
+  const native = getProviderNativeCommands(provider);
+  if (provider !== "claude") {
+    return [...builtIns, ...native];
   }
-  return provider === "claude"
-    ? [...builtInCommands, ...(await listClaudeNativeCommands())]
-    : builtInCommands;
+  const existingNames = new Set([...builtIns, ...native].map((command) => command.name));
+  const discoveredClaude = await listClaudeNativeCommands(existingNames);
+  return [...builtIns, ...native, ...discoveredClaude];
 };
 
 /**
@@ -468,6 +571,9 @@ Custom commands can be created in:
 
   "/memory": async (args, context) => {
     const projectPath = context?.projectPath;
+    const provider = readModelProvider(context?.provider);
+    const candidateFiles = MEMORY_FILES_BY_PROVIDER[provider] || ["AGENTS.md"];
+    const primaryFile = candidateFiles[0];
 
     if (!projectPath) {
       return {
@@ -475,31 +581,51 @@ Custom commands can be created in:
         action: "memory",
         data: {
           error: "No project selected",
-          message: "Please select a project to access its CLAUDE.md file",
+          message: `Please select a project to access its ${primaryFile} file`,
         },
       };
     }
 
-    const claudeMdPath = path.join(projectPath, "CLAUDE.md");
-
-    // Check if CLAUDE.md exists
+    let resolvedFile = primaryFile;
+    let resolvedPath = path.join(projectPath, primaryFile);
     let exists = false;
-    try {
-      await fs.access(claudeMdPath);
-      exists = true;
-    } catch (err) {
-      // File doesn't exist
+    for (const candidate of candidateFiles) {
+      const candidatePath = path.join(projectPath, candidate);
+      try {
+        await fs.access(candidatePath);
+        resolvedFile = candidate;
+        resolvedPath = candidatePath;
+        exists = true;
+        break;
+      } catch {
+        // Try next candidate
+      }
     }
 
     return {
       type: "builtin",
       action: "memory",
       data: {
-        path: claudeMdPath,
+        path: resolvedPath,
+        file: resolvedFile,
         exists,
         message: exists
-          ? `Opening CLAUDE.md at ${claudeMdPath}`
-          : `CLAUDE.md not found at ${claudeMdPath}. Create it to store project-specific instructions.`,
+          ? `Opening ${resolvedFile} at ${resolvedPath}`
+          : `${resolvedFile} not found at ${resolvedPath}. Create it to store project-specific instructions.`,
+      },
+    };
+  },
+
+  "/fork": async (args, context, rawArgs) => {
+    const title = typeof rawArgs === "string" && rawArgs.trim()
+      ? rawArgs.trim()
+      : args.join(" ").trim() || undefined;
+    return {
+      type: "builtin",
+      action: "fork",
+      data: {
+        ...(title ? { title } : {}),
+        message: "Forking session...",
       },
     };
   },
@@ -605,7 +731,7 @@ router.post("/execute", async (req, res) => {
     const handler = builtInHandlers[commandName];
     if (handler) {
       try {
-        const result = await handler(args, context);
+        const result = await handler(args, context, rawArgs);
         return res.json({
           ...result,
           command: commandName,

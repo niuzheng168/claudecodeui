@@ -91,6 +91,10 @@ const UNIFIED_TOOL_LABELS: Record<string, string> = {
   TodoWrite: 'Checklist',
   TodoRead: 'Checklist',
   AskUserQuestion: 'Question',
+  swarm: 'Swarm',
+  post_message: 'Swarm Board',
+  read_board: 'Read Board',
+  swarm_wait: 'Swarm Wait',
 };
 
 export function formatToolDisplayName(toolName: string): string {
@@ -727,6 +731,68 @@ export const TOOL_CONFIGS: Record<string, ToolDisplayConfig> = {
       contentType: 'text',
       getContentProps: (result) => ({ content: String(result?.content || ''), format: 'plain' })
     }
+  },
+
+  // ============================================================================
+  // ANTIGRAVITY NATIVE SWARM TOOLS
+  // ============================================================================
+
+  swarm: {
+    input: {
+      type: 'one-line',
+      getValue: (input) => {
+        const action = typeof input?.action === 'string' ? input.action : 'manage';
+        const target = input?.name || input?.title || input?.channel;
+        return target ? `${action} ${target}` : action;
+      },
+      getSecondary: (input) => {
+        if (typeof input?.brief === 'string' && input.brief.trim()) {
+          const single = input.brief.replace(/\s+/g, ' ').trim();
+          return single.length > 90 ? `${single.slice(0, 90)}…` : single;
+        }
+        return typeof input?.model === 'string' ? input.model : undefined;
+      },
+    },
+    result: {
+      hideOnSuccess: true,
+    },
+  },
+
+  post_message: {
+    input: {
+      type: 'one-line',
+      getValue: (input) => {
+        const text = typeof input?.text === 'string' ? input.text.replace(/\s+/g, ' ').trim() : '';
+        return text.length > 100 ? `${text.slice(0, 100)}…` : text || 'Post to board';
+      },
+      getSecondary: (input) => (typeof input?.channel === 'string' ? `#${input.channel}` : undefined),
+    },
+    result: {
+      hideOnSuccess: true,
+    },
+  },
+
+  read_board: {
+    input: {
+      type: 'one-line',
+      getValue: (input) => {
+        const since = typeof input?.since === 'number' ? `since #${input.since}` : 'latest';
+        return typeof input?.channel === 'string' ? `#${input.channel} (${since})` : since;
+      },
+    },
+    result: {
+      hideOnSuccess: true,
+    },
+  },
+
+  swarm_wait: {
+    input: {
+      type: 'one-line',
+      getValue: (input) => (typeof input?.since === 'number' ? `waiting after #${input.since}` : 'waiting for board activity'),
+    },
+    result: {
+      hideOnSuccess: true,
+    },
   },
 
   // ============================================================================

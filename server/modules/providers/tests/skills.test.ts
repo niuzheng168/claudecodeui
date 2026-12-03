@@ -706,3 +706,45 @@ test('providerSkillsService rejects managed skill creation for opencode', { conc
     /does not support managed global skills/i,
   );
 });
+
+test('providerSkillsService shares skills across claude, codex, antigravity, cursor, and opencode with deduplication', { concurrency: false }, async () => {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'llm-skills-shared-'));
+  const workspacePath = path.join(tempRoot, 'workspace');
+  await fs.mkdir(workspacePath, { recursive: true });
+
+  const restoreHomeDir = patchHomeDir(tempRoot);
+  try {
+    // One skill in each shared location
+    await writeSkill(path.join(workspacePath, '.agents', 'skills'), 'proj-agents-dir', 'proj-agents', 'Project agents skill');
+    await writeSkill(path.join(workspacePath, '.claude', 'skills'), 'proj-claude-dir', 'proj-claude', 'Project claude skill');
+    await writeSkill(path.join(tempRoot, '.agents', 'skills'), 'user-agents-dir', 'user-agents', 'User agents skill');
+    await writeSkill(path.join(tempRoot, '.claude', 'skills'), 'user-claude-dir', 'user-claude', 'User claude skill');
+    await writeSkill(path.join(tempRoot, '.codex', 'skills'), 'user-codex-dir', 'user-codex', 'User codex skill');
+    // Duplicate skill name in both ~/.claude/skills and ~/.agents/skills must be deduplicated
+    await writeSkill(path.join(tempRoot, '.claude', 'skills'), 'dup-claude', 'shared-dup', 'From claude user dir');
+    await writeSkill(path.join(tempRoot, '.agents', 'skills'), 'dup-agents', 'shared-dup', 'From agents user dir');
+
+    const expectedNames = ['proj-agents', 'proj-claude', 'user-agents', 'user-claude', 'user-codex', 'shared-dup'];
+
+    for (const [provider, prefix] of [
+      ['claude', '/'],
+      ['codex', '$'],
+      ['antigravity', '$'],
+      ['cursor', '/'],
+      ['opencode', '/'],
+    ] as const) {
+      const skills = await providerSkillsService.listProviderSkills(provider, { workspacePath });
+      const commands = skills.map((skill) => skill.command);
+      for (const name of expectedNames) {
+        assert.equal(
+          commands.filter((command) => command === `${prefix}${name}`).length,
+          1,
+          `${provider} should list ${prefix}${name} exactly once (got: ${commands.join(', ')})`,
+        );
+      }
+    }
+  } finally {
+    restoreHomeDir();
+    await fs.rm(tempRoot, { recursive: true, force: true });
+  }
+});
