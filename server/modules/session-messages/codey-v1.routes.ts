@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'node:url';
 import express from 'express';
 import type { Request, Response } from 'express';
 
@@ -49,7 +50,9 @@ export function createCodeyV1Routes({ runtime, environment = process.env }: {
   const router = express.Router();
 
   router.get('/info', (_req: Request, res: Response) => {
-    res.json(createApiSuccessResponse({ contract: CODEY_NODE_CONTRACT, features: ['messages', 'sessions', 'session-archive', 'session-start', 'session-start-options', 'session-turn', 'session-live'] }));
+    const features = ['messages', 'sessions', 'session-archive', 'session-start', 'session-start-options', 'session-turn', 'session-live'];
+    if (environment.CODEY_MACHINE_UPDATE_MODULE) features.push('machine-update');
+    res.json(createApiSuccessResponse({ contract: CODEY_NODE_CONTRACT, features }));
   });
 
   /**
@@ -364,5 +367,66 @@ export function createCodeyV1Routes({ runtime, environment = process.env }: {
       res.json(createApiSuccessResponse(reported));
     }),
   );
+
+  async function loadMachineUpdateModule(): Promise<{
+    readRemoteUpdateStatus: () => Promise<Record<string, unknown>>;
+    triggerRemoteUpdate: (input?: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  }> {
+    const modulePath = environment.CODEY_MACHINE_UPDATE_MODULE;
+    if (!modulePath) {
+      throw new AppError('Remote machine updates require a Codey-managed node.', { code: 'MACHINE_UPDATE_UNAVAILABLE', statusCode: 501 });
+    }
+    const mod = await import(pathToFileURL(modulePath).href) as {
+      readRemoteUpdateStatus?: () => Promise<Record<string, unknown>>;
+      triggerRemoteUpdate?: (input?: Record<string, unknown>) => Promise<Record<string, unknown>>;
+    };
+    if (typeof mod.readRemoteUpdateStatus !== 'function' || typeof mod.triggerRemoteUpdate !== 'function') {
+      throw new AppError('Remote machine update module is incomplete.', { code: 'MACHINE_UPDATE_UNAVAILABLE', statusCode: 501 });
+    }
+    return {
+      readRemoteUpdateStatus: mod.readRemoteUpdateStatus,
+      triggerRemoteUpdate: mod.triggerRemoteUpdate,
+    };
+  }
+
+  router.get(
+    '/machine/update',
+    asyncHandler(async (_req: Request, res: Response) => {
+      const mod = await loadMachineUpdateModule();
+      try {
+        const status = await mod.readRemoteUpdateStatus();
+        res.json(createApiSuccessResponse(status));
+      } catch (error) {
+        const statusCode = Number((error as { statusCode?: number })?.statusCode) || 500;
+        const message = error instanceof Error ? error.message : 'Unable to read machine update status.';
+        throw new AppError(message, { code: 'MACHINE_UPDATE_FAILED', statusCode });
+      }
+    }),
+  );
+
+  router.post(
+    '/machine/update',
+    asyncHandler(async (req: Request, res: Response) => {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      if (typeof body !== 'object' || Array.isArray(body)) {
+        throw new AppError('Request body must be a JSON object.', { code: 'MACHINE_UPDATE_INVALID', statusCode: 400 });
+      }
+      const allowed = new Set(['expectedVersion', 'expectedSha256', 'registry']);
+      const unknown = Object.keys(body).filter((key) => !allowed.has(key));
+      if (unknown.length) {
+        throw new AppError(`Unsupported fields: ${unknown.join(', ')}`, { code: 'MACHINE_UPDATE_INVALID', statusCode: 400 });
+      }
+      const mod = await loadMachineUpdateModule();
+      try {
+        const result = await mod.triggerRemoteUpdate(body);
+        res.status(result.queued ? 202 : 200).json(createApiSuccessResponse(result));
+      } catch (error) {
+        const statusCode = Number((error as { statusCode?: number })?.statusCode) || 500;
+        const message = error instanceof Error ? error.message : 'Unable to start machine update.';
+        throw new AppError(message, { code: 'MACHINE_UPDATE_FAILED', statusCode });
+      }
+    }),
+  );
+
   return router;
 }
