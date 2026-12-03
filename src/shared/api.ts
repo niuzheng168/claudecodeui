@@ -381,6 +381,9 @@ export const api = {
   sessionDetails: (sessionId: string) =>
     get(`/api/providers/sessions/${encodeURIComponent(sessionId)}`),
   runningSessions: () => get('/api/providers/sessions/running'),
+  pinnedSessions: (options: ApiRequestOptions = {}) => get('/api/providers/sessions/pinned', options),
+  setSessionPinned: (sessionId: string, isPinned: boolean, options: ApiRequestOptions = {}) =>
+    put(`/api/providers/sessions/${encodeURIComponent(sessionId)}/pin`, { isPinned }, options),
   recentConversations: ({ limit = 40, offset = 0 }: { limit?: number; offset?: number } = {}) =>
     get(`/api/providers/sessions/recent${query({ limit, offset })}`),
   providerSessionId: (sessionId: string) =>
@@ -399,6 +402,10 @@ export const api = {
     del(`/api/providers/side-chats/${encodeURIComponent(sessionId)}`, options),
   detachSession: (sessionId: string) =>
     post(`/api/providers/sessions/${encodeURIComponent(sessionId)}/detach`),
+  // Starts the session's next message on a fresh context. Its history stays
+  // visible; `cleared` is false when there was no context to clear.
+  clearSessionContext: (sessionId: string) =>
+    post(`/api/providers/sessions/${encodeURIComponent(sessionId)}/clear-context`),
   renameSession: (sessionId: string, summary: string) =>
     put(`/api/providers/sessions/${sessionId}`, { summary }),
   // What one agent of a workflow run did, read from its transcript on demand
@@ -570,6 +577,10 @@ export const api = {
       provider: string;
       projectPath: string;
       initialMessage?: unknown;
+      // The composer's selection, from the same untyped options a send carries.
+      model?: unknown;
+      effort?: unknown;
+      permissionMode?: unknown;
     }) => post('/api/providers/sessions', payload),
     sessionMessages: (
       sessionId: string,
@@ -598,8 +609,8 @@ export const api = {
       post(`/api/providers/sessions/${encodeURIComponent(sessionId)}/pull-requests/auto-drive/check`, prUrl ? { prUrl } : {}),
     stopPrAutoDrive: (sessionId: string, prUrl?: string) =>
       del(`/api/providers/sessions/${encodeURIComponent(sessionId)}/pull-requests/auto-drive${query({ prUrl })}`),
-    sessionActiveModel: (provider: string, sessionId: string) =>
-      get(`/api/providers/${provider}/sessions/${encodeURIComponent(sessionId)}/active-model`),
+    sessionActiveModel: (provider: string, sessionId: string, options: ApiRequestOptions = {}) =>
+      get(`/api/providers/${provider}/sessions/${encodeURIComponent(sessionId)}/active-model`, options),
     setSessionActiveModel: (provider: string, sessionId: string, model: string) =>
       post(`/api/providers/${provider}/sessions/${encodeURIComponent(sessionId)}/active-model`, {
         model,
@@ -608,6 +619,12 @@ export const api = {
       post(`/api/providers/${provider}/sessions/${encodeURIComponent(sessionId)}/active-effort`, {
         effort,
       }),
+    setSessionActivePermissionMode: (provider: string, sessionId: string, permissionMode: string) =>
+      post(`/api/providers/${provider}/sessions/${encodeURIComponent(sessionId)}/active-permission-mode`, {
+        permissionMode,
+      }),
+    projectSelection: (provider: string, workspacePath: string) =>
+      get(`/api/providers/${provider}/project-selection${query({ workspacePath })}`),
 
     mcpServers: (
       provider: string,
@@ -643,10 +660,10 @@ export const api = {
 
   // Chat attachments, stored globally under ~/.cloudcli/assets
   assets: {
-    uploadFiles: (formData: FormData) =>
+    uploadFiles: (formData: FormData, requestId?: string) =>
       authenticatedFetch('/api/assets/files', {
         method: 'POST',
-        headers: {}, // Let browser set Content-Type for FormData
+        headers: requestId ? { 'X-Upload-Request-ID': requestId } : {},
         body: formData,
       }),
     file: (storedName: string, options: ApiRequestOptions = {}) => get(`/api/assets/files/${encodeURIComponent(storedName)}`, options),

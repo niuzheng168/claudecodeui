@@ -49,7 +49,7 @@ test('Claude chats list Claude Code\'s own commands after Codey\'s, and other pr
 
   await withRouter(discovered, async (post) => {
     const claude = await post('/list', { provider: 'claude' });
-    assert.deepEqual(builtInNames(claude), ['/help', '/models', '/cost', '/memory', '/config', '/status', '/compact']);
+    assert.deepEqual(builtInNames(claude), ['/help', '/models', '/clear', '/cost', '/memory', '/config', '/status', '/compact']);
     assert.deepEqual(claude.builtIn.at(-1), {
       name: '/compact',
       description: 'Free up context by summarizing the conversation so far',
@@ -76,7 +76,7 @@ test('Codey\'s built-ins are still listed when Claude Code command discovery fai
   for (const source of [failing, undefined]) {
     await withRouter(source, async (post) => {
       const claude = await post('/list', { provider: 'claude' });
-      assert.deepEqual(builtInNames(claude), ['/help', '/models', '/cost', '/memory', '/config', '/status']);
+      assert.deepEqual(builtInNames(claude), ['/help', '/models', '/clear', '/cost', '/memory', '/config', '/status']);
     });
   }
 });

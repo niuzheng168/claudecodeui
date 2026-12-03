@@ -1,5 +1,5 @@
 import type { FocusEvent, ReactNode } from 'react';
-import { PaperclipIcon } from 'lucide-react';
+import { EraserIcon, PaperclipIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { PromptInputButton, PromptInputFooter, PromptInputTools } from '@/modules/chat/composer/PromptInput';
@@ -18,6 +18,8 @@ type Props = {
   tokenUsage: Record<string, unknown> | null;
   contextWindow?: number;
   onShowTokenUsage: () => void;
+  onClearContext?: () => void;
+  clearContextDisabled?: boolean;
   commandsCount: number;
   onShowCommands: () => void;
   hasInput: boolean;
@@ -47,7 +49,7 @@ function revealFocusedTool({ currentTarget, target }: FocusEvent<HTMLDivElement>
 /** ChatComposer keeps primary actions on one line, with secondary status below and scrollable tools on narrow panes. */
 export function ComposerToolbar({
   onAttachFiles, completionControl, voiceControl, rewriteControl, modelControl, permissionControl, submitControl,
-  tokenUsage, contextWindow, onShowTokenUsage, commandsCount, onShowCommands, hasInput, onClearInput,
+  tokenUsage, contextWindow, onShowTokenUsage, onClearContext, clearContextDisabled, commandsCount, onShowCommands, hasInput, onClearInput,
   canSchedule, onSchedule, onQueueUntilTurnEnds, submitHint, hideHint, voiceStatus, voiceError, collapseControl,
 }: Props) {
   const { t } = useTranslation('chat');
@@ -69,6 +71,17 @@ export function ComposerToolbar({
           {completionControl}
           {voiceControl}
           {rewriteControl}
+          {onClearContext && (
+            <PromptInputButton
+              tooltip={{ content: t('misc.clearContext') }}
+              onClick={onClearContext}
+              disabled={clearContextDisabled}
+              aria-label={t('misc.clearContext')}
+              className="text-muted-foreground"
+            >
+              <EraserIcon />
+            </PromptInputButton>
+          )}
           <ComposerToolsMenu commandsCount={commandsCount} onShowCommands={onShowCommands}
             hasInput={hasInput} onClearInput={onClearInput} canSchedule={canSchedule} onSchedule={onSchedule}
             onQueueUntilTurnEnds={onQueueUntilTurnEnds} />

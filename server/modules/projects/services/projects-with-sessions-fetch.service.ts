@@ -6,7 +6,7 @@ import { describeProjectRepository } from '@/modules/projects/services/project-r
 import type { ProjectRepository } from '@/modules/projects/services/project-repository.service.js';
 import { sessionSynchronizerService } from '@/modules/providers/index.js';
 import { WS_OPEN_STATE, connectedClients } from '@/modules/websocket/index.js';
-import type { RealtimeClientConnection } from '@/shared/types.js';
+import type { RealtimeClientConnection, SessionForkAncestor } from '@/shared/types.js';
 import { AppError } from '@/shared/utils.js';
 
 type SessionSummary = {
@@ -19,6 +19,8 @@ type SessionSummary = {
   createdAt?: string;
   /** Canonical app session id of this session's parent, when forked or spawned as a child. */
   parentSessionId: string | null;
+  forkedFromSessionId: string | null;
+  forkAncestors: SessionForkAncestor[];
 };
 
 type SessionRepositoryRow = {
@@ -28,6 +30,7 @@ type SessionRepositoryRow = {
   updated_at?: string | null;
   created_at?: string | null;
   parent_session_id?: string | null;
+  forked_from_session_id?: string | null;
 };
 
 export type ProjectListItem = {
@@ -135,6 +138,8 @@ function mapSessionRowToSummary(row: SessionRepositoryRow): SessionSummary {
     lastActivity: row.updated_at ?? row.created_at ?? new Date().toISOString(),
     ...(row.created_at ? { createdAt: row.created_at } : {}),
     parentSessionId: row.parent_session_id ?? null,
+    forkedFromSessionId: row.forked_from_session_id ?? null,
+    forkAncestors: row.forked_from_session_id ? sessionsDb.getForkAncestors(row.session_id) : [],
   };
 }
 

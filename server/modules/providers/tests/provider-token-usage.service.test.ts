@@ -26,6 +26,7 @@ function createSessionRow(overrides: Record<string, unknown> = {}) {
     legacy_custom_name: null,
     model: null,
     effort: null,
+    permission_mode: null,
     forked_from_session_id: null,
     parent_session_id: null,
     parent_detached: 0,

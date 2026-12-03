@@ -149,7 +149,8 @@ function ComposerCompletionPreview() {
             onEditQueuedDraft={composer.editQueuedDraft} onDeleteQueuedDraft={composer.deleteQueuedDraft}
             attachedFiles={composer.attachedFiles}
             onRemoveAttachment={(index) => composer.setAttachedFiles((files) => files.filter((_file, i) => i !== index))}
-            fileErrors={composer.fileErrors}
+            attachmentRejections={composer.attachmentRejections}
+            onDismissAttachmentRejections={composer.dismissAttachmentRejections}
             showFileDropdown={composer.showFileDropdown} filteredFiles={composer.filteredFiles}
             selectedFileIndex={composer.selectedFileIndex} onSelectFile={composer.selectFile}
             filteredCommands={composer.filteredCommands} selectedCommandIndex={composer.selectedCommandIndex}

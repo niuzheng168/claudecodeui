@@ -234,7 +234,7 @@ function ChatMessagesPane({
           </div>
         </div>
       )}
-      <div className={`mx-auto w-full ${isSideVariant ? 'max-w-full space-y-2.5 px-3' : 'max-w-[54.25rem] space-y-3 px-4 sm:space-y-4'}`}>
+      <div className={`mx-auto w-full ${isSideVariant ? 'max-w-full space-y-2.5 px-3' : 'chat-content-width space-y-3 px-2 sm:space-y-4 sm:px-4'}`}>
       {historyError && (
         <div role="alert" className="rounded-md border border-amber-300 px-3 py-2 text-sm text-amber-800 dark:text-amber-200">
           <p>{t('session.messages.loadFailed', { defaultValue: 'History could not be loaded. Retry, or reload the full conversation.' })}</p>

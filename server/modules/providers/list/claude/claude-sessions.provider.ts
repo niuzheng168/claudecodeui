@@ -693,11 +693,14 @@ async function getSessionMessages(
   limit: number | null,
   offset: number,
   getLiveRunStartTime: LiveRunStartTimeProbe,
+  transcriptPath?: string,
 ): Promise<ClaudeHistoryMessagesResult> {
   try {
     // The DB row is keyed by the app-facing session id, while the JSONL rows
-    // on disk carry the provider-native id — both ids are needed here.
-    const jsonLPath = sessionsDb.getSessionById(sessionId)?.jsonl_path;
+    // on disk carry the provider-native id — both ids are needed here. An
+    // explicit path is an earlier part of the conversation (its context was
+    // cleared since), which the row no longer points at.
+    const jsonLPath = transcriptPath ?? sessionsDb.getSessionById(sessionId)?.jsonl_path;
 
     // No transcript has been recorded yet (the first turn is still starting),
     // so the conversation really is empty.
@@ -1844,6 +1847,7 @@ export class ClaudeSessionsProvider implements IProviderSessions {
       null,
       0,
       this.getLiveRunStartTime,
+      options.transcriptPath,
     );
 
     const rawMessages = Array.isArray(result) ? result : (result.messages || []);

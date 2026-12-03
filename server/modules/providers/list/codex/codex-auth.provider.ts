@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import TOML from '@iarna/toml';
 
-import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
+import { resolveCodexCli } from '@/modules/providers/list/codex/codex-cli.js';
 import type { CliVersionProbe, IProviderAuth, ProviderAuthStatus } from '@/shared/index.js';
 import { probeCliVersion, readObjectRecord, readOptionalString } from '@/shared/index.js';
 
@@ -58,23 +58,17 @@ export class CodexProviderAuth implements IProviderAuth {
   /**
    * Checks whether the Codex CLI that chats run is available, and which version
    * it is. Codey supplies its owner's absolute executable; ordinary CloudCLI
-   * falls back to the same guarded npm launcher the app-server adapter uses.
-   * Never search PATH or hide a missing configured CLI with another install.
+   * falls back to the user's own Codex when it is at least as new as the bundled
+   * `@openai/codex`, else the bundled one (see codex-cli.ts).
    */
-  checkInstalled(): CliVersionProbe {
+  checkInstalled(resolveCli: () => { probe: CliVersionProbe } | null = resolveCodexCli): CliVersionProbe {
     const executable = process.env.CODEY_CODEX_EXECUTABLE;
     if (executable) {
       return path.isAbsolute(executable)
         ? probeCliVersion(executable)
         : { installed: false, exitCode: null, version: null };
     }
-    let launcherPath: string;
-    try {
-      launcherPath = codexAppServer.resolveLauncher();
-    } catch {
-      return { installed: false, exitCode: null, version: null };
-    }
-    return probeCliVersion(process.execPath, [launcherPath, '--version']);
+    return resolveCli()?.probe ?? { installed: false, exitCode: null, version: null };
   }
 
   /**

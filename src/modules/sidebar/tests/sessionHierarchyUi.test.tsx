@@ -176,13 +176,13 @@ test('SidebarProjectSessions nests children under parents, toggles collapse with
   assert.ok(screen.getAllByText('Child Beta').length > 0);
   assert.ok(screen.getAllByText('Grandchild Gamma').length > 0);
 
-  // Collapse Parent Alpha via its desktop toggle button.
-  const collapseButtons = screen.getAllByRole('button', { name: /Collapse child sessions/ });
+  // Collapse Parent Alpha via its tree toggle button.
+  const collapseButtons = screen.getAllByRole('button', { name: /sessions\.collapseForks/ });
   fireEvent.click(collapseButtons[0]);
 
   assert.equal(screen.queryByText('Child Beta'), null);
   assert.equal(screen.queryByText('Grandchild Gamma'), null);
-  assert.ok(screen.getAllByText('+2').length > 0);
+  assert.equal(screen.getAllByRole('button', { name: /sessions\.expandForks/ })[0].getAttribute('aria-expanded'), 'false');
 
   // Selecting Grandchild Gamma auto-expands Parent Alpha and reveals both descendants.
   rerender(

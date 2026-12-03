@@ -52,12 +52,15 @@ export { parseFrontMatter } from './frontmatter.js';
 // Providers use the shared session/history contracts and projections through this barrel.
 export type { IProviderSessions, IProviderSessionSynchronizer, IProviderFork } from './interfaces.js';
 export type {
-  BackgroundTaskSummary, CodexHistoryPageRequest, FetchHistoryOptions, FetchHistoryResult, MemoryCitation,
-  NormalizedMessage, ScheduledTaskSummary, SubagentActivity, SubagentInfo, WorkflowAgentActivity,
+  BackgroundTaskSummary, ClearedContextSegment, CodexHistoryPageRequest, FetchHistoryOptions, FetchHistoryResult, MemoryCitation,
+  NormalizedMessage, ScheduledTaskSummary, SessionForkAncestor, SessionPinRecord, SubagentActivity, SubagentInfo, WorkflowAgentActivity,
+} from './types.js';
+export type {
+  CustomProviderModelEffort, CustomProviderModelInput, McpTransport, ProviderSkillCreateFile, ProviderSkillCreateInput,
 } from './types.js';
 export {
   buildLookupMap, extractFirstValidJsonlData, findFilesRecursivelyCreatedAfter,
-  normalizeSessionName, readFileTimestamps, sliceTailPage,
+  normalizeSessionName, readFileTimestamps, SIDE_QUESTION_ID_PATTERN, sliceTailPage,
   truncateSubagentActivity,
 } from './utils.js';
 export { parseFilesInputTag, toImageAttachments } from './image-attachments.js';
@@ -105,4 +108,3 @@ export type {
   PullRequestPlatform,
   SessionPullRequest,
 } from './types.js';
-

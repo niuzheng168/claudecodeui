@@ -5,7 +5,6 @@ import test from 'node:test';
 import type { TestContext } from 'node:test';
 
 import { CodexProviderAuth, resolveCodexCustomProviderCredentials } from '@/modules/providers/list/codex/codex-auth.provider.js';
-import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
 
 function configureExecutable(t: TestContext, executable?: string): void {
   const previous = process.env.CODEY_CODEX_EXECUTABLE;
@@ -19,30 +18,29 @@ function configureExecutable(t: TestContext, executable?: string): void {
 
 test('configured owner CLI is probed without an npm Codex dependency', (t) => {
   configureExecutable(t, process.execPath);
-  t.mock.method(codexAppServer, 'resolveLauncher', () => { throw new Error('npm launcher must not be used'); });
-  assert.deepEqual(new CodexProviderAuth().checkInstalled(), {
+  const rejectFallback = () => { throw new Error('npm launcher must not be used'); };
+  assert.deepEqual(new CodexProviderAuth().checkInstalled(rejectFallback), {
     installed: true, exitCode: 0, version: process.versions.node,
   });
 });
 
 test('relative configured executables are refused without searching PATH', (t) => {
   configureExecutable(t, 'codex');
-  t.mock.method(codexAppServer, 'resolveLauncher', () => { throw new Error('unexpected fallback'); });
-  assert.deepEqual(new CodexProviderAuth().checkInstalled(), {
+  const rejectFallback = () => { throw new Error('unexpected fallback'); };
+  assert.deepEqual(new CodexProviderAuth().checkInstalled(rejectFallback), {
     installed: false, exitCode: null, version: null,
   });
 });
 
 test('a missing configured owner CLI is not hidden by the npm fallback', (t) => {
   configureExecutable(t, path.join(os.tmpdir(), 'codey-absent-cli-probe', 'codex'));
-  t.mock.method(codexAppServer, 'resolveLauncher', () => { throw new Error('unexpected fallback'); });
-  assert.equal(new CodexProviderAuth().checkInstalled().installed, false);
+  const rejectFallback = () => { throw new Error('unexpected fallback'); };
+  assert.equal(new CodexProviderAuth().checkInstalled(rejectFallback).installed, false);
 });
 
 test('standalone installations tolerate an absent npm launcher', (t) => {
   configureExecutable(t);
-  t.mock.method(codexAppServer, 'resolveLauncher', () => { throw new Error('not installed'); });
-  assert.deepEqual(new CodexProviderAuth().checkInstalled(), {
+  assert.deepEqual(new CodexProviderAuth().checkInstalled(() => null), {
     installed: false, exitCode: null, version: null,
   });
 });

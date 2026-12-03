@@ -1,13 +1,13 @@
 import { spawn } from 'node:child_process';
 import { stat } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import path from 'node:path';
 import readline from 'node:readline';
 
+import { createCodexProcessEnv, resolveCodexCli } from '@/modules/providers/list/codex/codex-cli.js';
+import { connectCodexNativeClient } from '@/modules/providers/list/codex/codex-native-client.service.js';
+import { readCodexHistoryMode } from '@/modules/providers/list/codex/codex-thread-storage.repository.js';
 import type { AnyRecord, CodexHistoryPageRequest, ICodexRpcClient, NativeTranscriptPosition } from '@/shared/index.js';
 import { AppError, SIDE_CONVERSATION_BOUNDARY_PROMPT, SIDE_CONVERSATION_DEVELOPER_INSTRUCTIONS, SIDE_QUESTION_ANSWER_SEPARATOR, readObjectRecord, resolveCodexHomeDirectory } from '@/shared/index.js';
-import { readCodexHistoryMode } from '@/modules/providers/list/codex/codex-thread-storage.repository.js';
-import { connectCodexNativeClient } from '@/modules/providers/list/codex/codex-native-client.service.js';
 
 /**
  * Minimal JSON-RPC client for `codex app-server`.
@@ -96,28 +96,6 @@ export type CodexThreadFork = {
 };
 
 /**
- * Resolve the explicitly configured owner CLI first. Managed Codey packages
- * install Codex from OpenAI and do not carry a second native runtime.
- */
-function resolveCodexLauncher(): { executable: string; args: string[] } {
-  const configured = process.env.CODEY_CODEX_EXECUTABLE;
-  if (configured && path.isAbsolute(configured)) {
-    return { executable: configured, args: ['app-server', '--stdio'] };
-  }
-  try {
-    return {
-      executable: process.execPath,
-      args: [codexAppServer.resolveLauncher(), 'app-server'],
-    };
-  } catch {
-    throw new AppError('No configured Codex CLI is available, so Codex conversations cannot be branched.', {
-      code: 'CODEX_APP_SERVER_UNAVAILABLE',
-      statusCode: 501,
-    });
-  }
-}
-
-/**
  * Runs one exchange against a freshly spawned `codex app-server`.
  *
  * A process per operation keeps read-only snapshots isolated from live thread
@@ -142,14 +120,27 @@ async function withAppServer<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   const readOnly = mode.kind === 'read-only';
-  const command = readOnly
-    ? { executable: mode.executable, args: ['app-server', '--stdio'] }
-    : resolveCodexLauncher();
-  const { executable, args } = command;
+  // Resolved through the exported object, not a module-local function, so
+  // tests can replace `codexAppServer.resolveCommand` with a fake app-server
+  // script the same way they already replace `forkThread`.
+  const launch = readOnly
+    ? {
+        command: mode.executable,
+        args: ['app-server', '--stdio'],
+        env: { ...process.env, CODEX_HOME: mode.home },
+      }
+    : (() => {
+        const resolved = codexAppServer.resolveCommand();
+        return {
+          command: resolved.command,
+          args: [...resolved.args, 'app-server'],
+          env: resolved.env,
+        };
+      })();
   const requestTimeoutMs = readOnly ? mode.timeoutMs : REQUEST_TIMEOUT_MS;
-  const child = spawn(executable, args, {
+  const child = spawn(launch.command, launch.args, {
     ...(readOnly ? { cwd: mode.home } : {}),
-    env: readOnly ? { ...process.env, CODEX_HOME: mode.home } : process.env,
+    env: launch.env,
     windowsHide: true,
     stdio: ['pipe', 'pipe', 'pipe'],
   });
@@ -631,24 +622,25 @@ export const codexAppServer = {
   },
 
   /**
-   * Resolves the `codex` launcher shipped in node_modules.
-   *
-   * Deliberately not the `codex` on PATH: a machine can have a second, older
-   * install, and the protocol this speaks is only guaranteed against the
-   * version this package depends on. A property on the exported object
-   * rather than a module function so tests can swap in a fake app-server
-   * script, the same seam `forkThread` already uses.
+   * Resolves how to start the Codex that chats run, without its `app-server`
+   * argument. Codey's configured owner CLI takes precedence when set; otherwise
+   * resolves the user's or bundled `@openai/codex` (see codex-cli.ts). A
+   * property on the exported object rather than a module function so tests can
+   * swap in a fake app-server script, the same seam `forkThread` already uses.
    */
-  resolveLauncher(): string {
-    const require_ = createRequire(import.meta.url);
-    try {
-      return require_.resolve('@openai/codex/bin/codex.js');
-    } catch {
-      throw new AppError('The Codex CLI package is not installed, so Codex conversations cannot be branched.', {
+  resolveCommand(): { command: string; args: string[]; env: NodeJS.ProcessEnv } {
+    const configured = process.env.CODEY_CODEX_EXECUTABLE;
+    if (configured && path.isAbsolute(configured)) {
+      return { command: configured, args: [], env: process.env };
+    }
+    const cli = resolveCodexCli();
+    if (!cli) {
+      throw new AppError('The Codex CLI is not installed, so Codex conversations cannot be branched.', {
         code: 'CODEX_APP_SERVER_UNAVAILABLE',
         statusCode: 501,
       });
     }
+    return { command: cli.command, args: cli.commandArgs, env: createCodexProcessEnv(cli) };
   },
 
   /**

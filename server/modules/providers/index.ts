@@ -21,6 +21,10 @@ export { sessionsService } from './services/sessions.service.js';
 // OpenCode turn servers a killed CloudCLI process left running.
 export { reapOrphanedOpenCodeServers } from './list/opencode/opencode-runtime.provider.js';
 
+// resolveCodexCommandLine: used by the websocket module's Shell tab to start
+// the same Codex install that chats run.
+export { resolveCodexCommandLine } from './list/codex/codex-cli.js';
+
 export { initializeSessionsWatcher } from './services/sessions-watcher.service.js';
 // codexThreadStatus: what the local Codex daemon says about every thread, for
 // the running list and Activity; started and closed with the server.

@@ -20,7 +20,7 @@ import { useCodeyVoice } from '@/shared/hooks/useCodeyVoice';
 import { useDeviceSettings } from '@/shared/hooks/useDeviceSettings';
 import { useUiPreferences } from '@/shared/context/UiPreferencesContext';
 import { isCodeyPortalSso, isComposerModeShortcut } from '@/shared/utils';
-import type { PendingSteer, BackgroundSendChoice, BackgroundSendPrompt, SessionTakeOverPrompt, ChatMessage, VoiceDraftInsertion, QueuedDraft, ScheduledMessage, SlashCommand,SessionActivity,PendingPermissionRequest,PermissionMode,ProviderModelOption } from '@/shared/types';
+import type { AttachmentRejection, PendingSteer, BackgroundSendChoice, BackgroundSendPrompt, SessionTakeOverPrompt, ChatMessage, VoiceDraftInsertion, QueuedDraft, ScheduledMessage, SlashCommand, SessionActivity, PendingPermissionRequest, PermissionMode, ProviderModelOption } from '@/shared/types';
 import { MCP_ELICITATION_TOOL_NAME } from '@/shared/constants';
 import {
   PromptInput,
@@ -32,9 +32,11 @@ import {
 import CommandMenu from '@/modules/chat/composer/CommandMenu';
 import ActivityIndicator from '@/modules/chat/composer/ActivityIndicator';
 import ComposerAttachment from '@/modules/chat/composer/ComposerAttachment';
+import AttachmentRejectionNotice from '@/modules/chat/composer/AttachmentRejectionNotice';
 import { ComposerToolbar } from '@/modules/chat/composer/ComposerToolbar';
 import { ComposerVoiceControl } from '@/modules/chat/composer/ComposerVoiceControl';
 import { VoiceRewriteControl } from '@/modules/chat/composer/VoiceRewriteControl';
+import TokenUsageSummary from '@/modules/chat/composer/TokenUsageSummary';
 import PermissionRequestsBanner from '@/modules/chat/composer/PermissionRequestsBanner';
 import QueuedMessageCard from '@/modules/chat/composer/QueuedMessageCard';
 import SteeredMessageCard from '@/modules/chat/composer/SteeredMessageCard';
@@ -94,6 +96,8 @@ type ChatComposerProps = {
   modelsLoading: boolean;
   tokenBudget: Record<string, unknown> | null;
   onShowTokenUsage: () => void;
+  /** Clears the session's context; absent when the session cannot be cleared. */
+  onClearContext?: () => void;
   slashCommandsCount: number;
   onToggleCommandMenu: () => void;
   hasInput: boolean;
@@ -127,7 +131,9 @@ type ChatComposerProps = {
   pendingSteers?: PendingSteer[];
   attachedFiles: File[];
   onRemoveAttachment: (index: number) => void;
-  fileErrors: Map<string, string>;
+  /** Files the latest attach attempt refused (too large, or past the count limit), listed in a notice above the chips. */
+  attachmentRejections: AttachmentRejection[];
+  onDismissAttachmentRejections: () => void;
   showFileDropdown: boolean;
   filteredFiles: MentionableFile[];
   selectedFileIndex: number;
@@ -207,6 +213,7 @@ export default function ChatComposer({
   onSelectModel,
   modelsLoading,
   tokenBudget,
+  onClearContext,
   onShowTokenUsage,
   slashCommandsCount,
   onToggleCommandMenu,
@@ -233,7 +240,8 @@ export default function ChatComposer({
   pendingSteers = NO_PENDING_STEERS,
   attachedFiles,
   onRemoveAttachment,
-  fileErrors,
+  attachmentRejections,
+  onDismissAttachmentRejections,
   showFileDropdown,
   filteredFiles,
   selectedFileIndex,
@@ -457,13 +465,18 @@ export default function ChatComposer({
   return (
     <div className={`chat-composer-shell relative flex-shrink-0 ${compact ? 'px-2.5 pb-2.5 pt-0' : 'px-2 pb-2 pt-0 sm:px-4 sm:pb-4 md:px-4 md:pb-6'}`}>
       {!hasPendingPermissions && (
-        <div className="pointer-events-none absolute bottom-full left-1/2 z-10 w-[calc(100%-1rem)] max-w-[54.25rem] -translate-x-1/2 translate-y-px bg-transparent sm:w-[calc(100%-2rem)]">
-          <ActivityIndicator activity={activity} onAbort={onAbortSession} isInputFocused={isInputFocused} />
+        // The outer box is inset by the shell's horizontal padding so it matches the
+        // shell's content box. The input below takes its percentage width from that
+        // content box, so the tabs line up with the input's edges at every pane width.
+        <div className="pointer-events-none absolute inset-x-2 bottom-full z-10 translate-y-px bg-transparent sm:inset-x-4">
+          <div className="chat-content-width mx-auto">
+            <ActivityIndicator activity={activity} onAbort={onAbortSession} isInputFocused={isInputFocused} />
+          </div>
         </div>
       )}
 
       {pendingPermissionRequests.length > 0 && (
-        <div className="mx-auto mb-3 max-w-[54.25rem]">
+        <div className="mx-auto mb-3 chat-content-width">
           <PermissionRequestsBanner
             pendingPermissionRequests={pendingPermissionRequests}
             providerLabel={providerLabel}
@@ -479,7 +492,7 @@ export default function ChatComposer({
       />
 
       {isEditingSentMessage && (
-        <div className="mx-auto mb-2 flex max-w-[54.25rem] items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-foreground">
+        <div className="mx-auto mb-2 flex chat-content-width items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-foreground">
           <PencilIcon className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
           <span className="min-w-0 flex-1">
             {t('composer.editing.title')}
@@ -539,7 +552,15 @@ export default function ChatComposer({
       ))}
       </div>}
 
-      {!hasQuestionPanel && <div className="relative mx-auto max-w-[54.25rem]">
+      {/* The question panel replaces the input, but how to answer often depends on
+          how much context is left, so the token usage stays reachable below it. */}
+      {hasQuestionPanel && (
+        <div className="mx-auto flex chat-content-width justify-end">
+          <TokenUsageSummary usage={tokenBudget} onClick={onShowTokenUsage} />
+        </div>
+      )}
+
+      {!hasQuestionPanel && <div className="relative mx-auto chat-content-width">
         {isComposerCollapsed && (
           <button
             ref={composerToggleRef}
@@ -634,12 +655,12 @@ export default function ChatComposer({
             </div>
           )}
 
-          {(quotedSnippet?.trim() || attachedFiles.length > 0) && (
-            <PromptInputHeader>
+          {(quotedSnippet?.trim() || attachmentRejections.length > 0 || attachedFiles.length > 0) && (
+            <PromptInputHeader className="flex flex-col gap-2">
               {quotedSnippet?.trim() && (
                 <div
                   data-slot="side-chat-quote"
-                  className="mb-1.5 flex items-start gap-2 rounded-xl border border-primary/25 bg-primary/5 px-2.5 py-2 text-xs text-foreground"
+                  className="flex items-start gap-2 rounded-xl border border-primary/25 bg-primary/5 px-2.5 py-2 text-xs text-foreground"
                 >
                   <Quote className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
                   <div className="min-w-0 flex-1">
@@ -663,6 +684,10 @@ export default function ChatComposer({
                   )}
                 </div>
               )}
+              <AttachmentRejectionNotice
+                rejections={attachmentRejections}
+                onDismiss={onDismissAttachmentRejections}
+              />
               {attachedFiles.length > 0 && (
                 <div className="rounded-xl bg-muted/40 p-2">
                   <div className="flex flex-wrap gap-2">
@@ -671,7 +696,6 @@ export default function ChatComposer({
                         key={`${file.name}-${file.lastModified}-${index}`}
                         file={file}
                         onRemove={() => onRemoveAttachment(index)}
-                        error={fileErrors.get(file.name)}
                       />
                     ))}
                   </div>
@@ -850,6 +874,8 @@ export default function ChatComposer({
           tokenUsage={tokenBudget}
           contextWindow={availableModelOptions.find((option) => option.value === model)?.contextWindow}
           onShowTokenUsage={onShowTokenUsage}
+          onClearContext={onClearContext}
+          clearContextDisabled={isLoading}
           commandsCount={slashCommandsCount}
           onShowCommands={onToggleCommandMenu}
           hasInput={hasInput}

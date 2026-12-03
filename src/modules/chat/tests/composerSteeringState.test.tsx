@@ -43,7 +43,9 @@ beforeEach(() => {
     return { ok: true };
   });
   mocks.upload.mockResolvedValue({
-    ok: true, json: async () => ({ attachments: [{ path: '/uploads/notes.txt', name: 'notes.txt' }] }),
+    ok: true,
+    headers: new Headers(),
+    json: async () => ({ attachments: [{ path: '/uploads/notes.txt', name: 'notes.txt' }] }),
   });
 });
 
