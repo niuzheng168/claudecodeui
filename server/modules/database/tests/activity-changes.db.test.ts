@@ -7,6 +7,7 @@ import test from 'node:test';
 import { closeConnection, getConnection } from '@/modules/database/connection.js';
 import { initializeDatabase } from '@/modules/database/init-db.js';
 import { activityChangesDb } from '@/modules/database/repositories/activity-changes.db.js';
+import { projectsDb } from '@/modules/database/repositories/projects.db.js';
 import { sessionsDb } from '@/modules/database/repositories/sessions.db.js';
 
 async function withIsolatedDatabase(runTest: () => void | Promise<void>): Promise<void> {
@@ -70,5 +71,35 @@ test('the triggers come back after a migration rebuilds the sessions table and t
     activityChangesDb.initialize();
     sessionsDb.updateSessionIsArchived('c-1', true);
     assert.deepEqual(pending(), ['c-1 claude archived 1']);
+  });
+});
+
+test('archiving and restoring a project reports its active Claude/Codex sessions without exposing individually archived ones', async () => {
+  await withIsolatedDatabase(() => {
+    const created = projectsDb.createProjectPath('/repo');
+    const projectId = created.project!.project_id;
+    sessionsDb.createSession('c-active', 'claude', '/repo');
+    sessionsDb.createSession('x-active', 'codex', '/repo');
+    sessionsDb.createSession('c-archived', 'claude', '/repo');
+    sessionsDb.createSession('g-active', 'gemini', '/repo');
+    sessionsDb.updateSessionIsArchived('c-archived', true);
+    activityChangesDb.initialize();
+
+    projectsDb.updateProjectIsArchivedById(projectId, true);
+    assert.deepEqual(pending(), ['c-active claude archived 1', 'x-active codex archived 1']);
+
+    activityChangesDb.acknowledge([
+      { sessionId: 'c-active', revision: 1 },
+      { sessionId: 'x-active', revision: 1 },
+    ]);
+    // Unarchiving a session while its project is still archived does not report it restored yet.
+    sessionsDb.updateSessionIsArchived('c-archived', false);
+    assert.deepEqual(pending(), []);
+    sessionsDb.updateSessionIsArchived('c-archived', true);
+    assert.deepEqual(pending(), ['c-archived claude archived 1']);
+    activityChangesDb.acknowledge([{ sessionId: 'c-archived', revision: 1 }]);
+
+    projectsDb.updateProjectIsArchivedById(projectId, false);
+    assert.deepEqual(pending(), ['c-active claude restored 1', 'x-active codex restored 1']);
   });
 });

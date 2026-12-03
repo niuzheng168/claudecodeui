@@ -25,7 +25,9 @@ export async function synchronizeMemoryArchives(options: {
       let cursor: string|undefined;
       const seen=new Set<string>();
       do {
-        const page=await client.request('thread/list',{limit:100,archived,useStateDbOnly:true,...(cursor?{cursor}:{})});
+        const page=await client.request('thread/list',{
+          limit:100,archived,useStateDbOnly:true,sourceKinds:['cli','vscode','exec','appServer'],...(cursor?{cursor}:{}),
+        });
         for (const thread of Array.isArray(page.data)?page.data:[]) {
           const existingRow = typeof thread?.id === 'string'
             ? sessionsDb.getSessionByProviderSessionId(thread.id)

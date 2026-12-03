@@ -192,12 +192,17 @@ test('native first discovery does not backfill; affirmative later archive/restor
 test('native archive discovery indexes missed conversations but first-install historical archives stay silent',async t=>{
   await fixture(t);
   const archived=[{id:'old-archived',cwd:'/repo',name:'Old',createdAt:1,updatedAt:2,path:null}];
+  const requestedSourceKinds: unknown[] = [];
   const client={
-    request:async (_method:string,params:{archived:boolean})=>({data:params.archived?archived:[],nextCursor:null}),
+    request:async (_method:string,params:{archived:boolean;sourceKinds?:string[]})=>{
+      requestedSourceKinds.push(params.sourceKinds);
+      return {data:params.archived?archived:[],nextCursor:null};
+    },
     close:async()=>{},
   } as unknown as ICodexRpcClient;
   const options={connect:async()=>client,syncClaude:async()=>{}};
   await synchronizeMemoryArchives(options);
+  assert.deepEqual(requestedSourceKinds[0],['cli','vscode','exec','appServer']);
   assert.equal(sessionsDb.getSessionById('old-archived')?.isArchived,1);
   assert.equal(memoryArchiveDb.pending().length,0);
   archived.push({id:'new-archived',cwd:'/repo',name:'New',createdAt:3,updatedAt:4,path:null});
