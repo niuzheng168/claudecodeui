@@ -70,6 +70,7 @@ type SessionDetailsApiPayload = {
     createdAt?: string | null;
     lastActivity?: string | null;
     parentSessionId?: string | null;
+    desktopOwned?: boolean;
     project?: {
       projectId?: string;
       path?: string;
@@ -388,6 +389,18 @@ const detachSessionInProject = (project: Project, sessionIdToDetach: string): Pr
 
   const nextSessions = [...sessions];
   nextSessions[existingIndex] = { ...sessions[existingIndex], parentSessionId: null };
+  return { ...project, sessions: nextSessions };
+};
+
+const detachDesktopSessionInProject = (project: Project, sessionIdToDetach: string): Project => {
+  const sessions = project.sessions ?? [];
+  const existingIndex = sessions.findIndex((session) => session.id === sessionIdToDetach);
+  if (existingIndex < 0 || !sessions[existingIndex].desktopOwned) {
+    return project;
+  }
+
+  const nextSessions = [...sessions];
+  nextSessions[existingIndex] = { ...sessions[existingIndex], desktopOwned: false };
   return { ...project, sessions: nextSessions };
 };
 
@@ -905,6 +918,22 @@ export function useProjectsState({
         return mergeProjectSelectionMetadata(previousProject, upsert.project);
       });
 
+      if (typeof upsert.session.desktopOwned === 'boolean') {
+        setSelectedSession((previousSession) => {
+          if (
+            previousSession?.id !== upsert.sessionId
+            || Boolean(previousSession.desktopOwned) === upsert.session.desktopOwned
+          ) {
+            return previousSession;
+          }
+
+          return {
+            ...previousSession,
+            desktopOwned: upsert.session.desktopOwned,
+          };
+        });
+      }
+
       const aliasedSelectedSessionId =
         typeof upsert.providerSessionId === 'string' && upsert.providerSessionId !== upsert.sessionId
           ? upsert.providerSessionId
@@ -964,7 +993,9 @@ export function useProjectsState({
         const normalizedSession = normalizeSessionProvider(match);
         const shouldUpdateProject = selectedProject?.projectId !== project.projectId;
         const shouldUpdateSession =
-          selectedSession?.id !== sessionId || selectedSession.__provider !== normalizedSession.__provider;
+          selectedSession?.id !== sessionId
+          || selectedSession.__provider !== normalizedSession.__provider
+          || Boolean(selectedSession.desktopOwned) !== Boolean(normalizedSession.desktopOwned);
 
         if (shouldUpdateProject) {
           setSelectedProject(project);
@@ -1068,6 +1099,7 @@ export function useProjectsState({
         createdAt: details.createdAt ?? undefined,
         lastActivity: details.lastActivity ?? undefined,
         parentSessionId: details.parentSessionId ?? null,
+        ...(details.desktopOwned ? { desktopOwned: true } : {}),
         __provider:
           typeof details.provider === 'string' && details.provider.trim()
             ? (details.provider as LLMProvider)
@@ -1081,7 +1113,7 @@ export function useProjectsState({
           : resolvedSession,
       );
     })();
-  }, [navigate, sessionId, projects, selectedProject, selectedSession?.id, selectedSession?.__provider]);
+  }, [navigate, sessionId, projects, selectedProject, selectedSession?.id, selectedSession?.__provider, selectedSession?.desktopOwned]);
 
   const handleProjectSelect = useCallback(
     (project: Project) => {
@@ -1381,6 +1413,27 @@ export function useProjectsState({
     });
   }, []);
 
+  const handleSessionDetachDesktop = useCallback((sessionIdToDetach: string) => {
+    setProjects((previousProjects) => {
+      let changed = false;
+      const nextProjects = previousProjects.map((project) => {
+        const detachedProject = detachDesktopSessionInProject(project, sessionIdToDetach);
+        if (detachedProject !== project) {
+          changed = true;
+        }
+        return detachedProject;
+      });
+      return changed ? nextProjects : previousProjects;
+    });
+
+    setSelectedSession((previousSession) => {
+      if (previousSession?.id !== sessionIdToDetach || !previousSession.desktopOwned) {
+        return previousSession;
+      }
+      return { ...previousSession, desktopOwned: false };
+    });
+  }, []);
+
   const sidebarSharedProps = useMemo(
     () => ({
       projects,
@@ -1392,6 +1445,7 @@ export function useProjectsState({
       onNewSession: handleNewSession,
       onSessionDelete: handleSessionDelete,
       onSessionDetach: handleSessionDetach,
+      onSessionDetachDesktop: handleSessionDetachDesktop,
       onLoadMoreSessions: loadMoreProjectSessions,
       onProjectDelete: handleProjectDelete,
       isLoading: isLoadingProjects,
@@ -1410,6 +1464,7 @@ export function useProjectsState({
       handleProjectSelect,
       handleSessionDelete,
       handleSessionDetach,
+      handleSessionDetachDesktop,
       loadMoreProjectSessions,
       handleSessionSelect,
       handleSidebarRefresh,
@@ -1448,6 +1503,7 @@ export function useProjectsState({
     handleSessionSelect,
     handleNewSession,
     handleSessionDelete,
+    handleSessionDetachDesktop,
     loadMoreProjectSessions,
     handleProjectDelete,
     handleSidebarRefresh,

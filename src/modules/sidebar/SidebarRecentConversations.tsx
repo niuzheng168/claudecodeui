@@ -348,6 +348,7 @@ export default function SidebarRecentConversations({
           provider={conversation.provider}
           projectId={conversation.projectId}
           parentSessionId={conversation.parentSessionId}
+          desktopOwned={conversation.desktopOwned}
           isProcessing={isProcessing}
           isEditing={sessionRename !== null}
           renameDraft={sessionRename?.draft ?? ''}
@@ -358,6 +359,7 @@ export default function SidebarRecentConversations({
           onArchiveSession={sessionActions.onArchiveSession}
           onDeleteSession={sessionActions.onDeleteSession}
           onDetachSession={sessionActions.onDetachSession}
+          onDetachDesktopSession={sessionActions.onDetachDesktopSession}
           // The fork path reads only the id, provider and owning project,
           // which is all a recents row knows about the session.
           onFork={sessionActions.onForkSession

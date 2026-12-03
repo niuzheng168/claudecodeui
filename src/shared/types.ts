@@ -244,6 +244,8 @@ export type ProjectSession = {
   provider?: LLMProvider;
   __provider?: LLMProvider;
   parentSessionId?: string | null;
+  /** True when the session is still owned by Antigravity Desktop and read-only until detached or forked. */
+  desktopOwned?: boolean;
   // Tags the session with the owning project's DB `projectId` so UI handlers
   // (session switching, sidebar focus, etc.) can match against selectedProject.
   __projectId?: string;
@@ -2121,6 +2123,8 @@ export type SessionRowActions = {
   onForkSession?: (session: SessionWithProvider) => void;
   /** Detaches a child session from its parent so it becomes an independent session. */
   onDetachSession?: (sessionId: string) => void;
+  /** Takes over an Antigravity Desktop session in place so Codey can continue it directly. */
+  onDetachDesktopSession?: (sessionId: string) => void;
 };
 
 export type SidebarProjectListProps = SessionRowActions & {
@@ -2201,12 +2205,13 @@ export type ArchivedSessionListItem = {
   lastActivity: string | null;
   isProjectArchived: boolean;
   parentSessionId?: string | null;
+  desktopOwned?: boolean;
 };
 
 /** The subset of archived-session fields needed to render a recent-conversations row and reopen the session it points at. */
 export type RecentConversationListItem = Pick<
   ArchivedSessionListItem,
-  'sessionId' | 'provider' | 'projectId' | 'projectDisplayName' | 'sessionTitle' | 'lastActivity' | 'parentSessionId'
+  'sessionId' | 'provider' | 'projectId' | 'projectDisplayName' | 'sessionTitle' | 'lastActivity' | 'parentSessionId' | 'desktopOwned'
 >;
 
 /** Pin summaries include canonical ancestry so Projects can attach forks outside the loaded page. */

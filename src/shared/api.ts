@@ -402,6 +402,10 @@ export const api = {
     del(`/api/providers/side-chats/${encodeURIComponent(sessionId)}`, options),
   detachSession: (sessionId: string) =>
     post(`/api/providers/sessions/${encodeURIComponent(sessionId)}/detach`),
+  // Takes over an Antigravity Desktop session in place so Codey can continue it
+  // directly via its bundled SDK without forking a second session.
+  detachDesktopSession: (sessionId: string) =>
+    post(`/api/providers/sessions/${encodeURIComponent(sessionId)}/detach-desktop`),
   // Starts the session's next message on a fresh context. Its history stays
   // visible; `cleared` is false when there was no context to clear.
   clearSessionContext: (sessionId: string) =>

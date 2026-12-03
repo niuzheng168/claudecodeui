@@ -39,6 +39,7 @@ type SidebarProjectSessionsProps = {
   onDeleteSession: (sessionId: string, sessionTitle: string) => void;
   onForkSession?: (session: SessionWithProvider) => void;
   onDetachSession?: (sessionId: string) => void;
+  onDetachDesktopSession?: (sessionId: string) => void;
   onLoadMoreSessions: (projectId: string) => void;
   onNewSession: (project: Project) => void;
   /** The sessions ticked here, or null when this project's list is not in selection mode. */
@@ -94,6 +95,7 @@ export default function SidebarProjectSessions({
   onDeleteSession,
   onForkSession,
   onDetachSession,
+  onDetachDesktopSession,
   onLoadMoreSessions,
   onNewSession,
   selectedSessionIds,
@@ -115,6 +117,7 @@ export default function SidebarProjectSessions({
       forkedFromSessionId: pin.forkedFromSessionId,
       forkAncestors: pin.forkAncestors,
       ...ancestors.get(pin.sessionId),
+      ...(pin.desktopOwned ? { desktopOwned: true } : {}),
       id: pin.sessionId, summary: pin.sessionTitle, __provider: pin.provider,
       __projectId: project.projectId, lastActivity: pin.lastActivity ?? undefined,
     }));
@@ -387,6 +390,7 @@ export default function SidebarProjectSessions({
                     onDeleteSession={onDeleteSession}
                     onForkSession={onForkSession}
                     onDetachSession={onDetachSession}
+                    onDetachDesktopSession={onDetachDesktopSession}
                     isSelecting={isSelecting}
                     isChecked={checkedSessionIds.has(session.id)}
                     onToggleSessionSelected={onToggleSessionSelected}

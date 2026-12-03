@@ -61,3 +61,6 @@ export {
   closePrAutoDriveMonitor,
   initializePrAutoDriveMonitor,
 } from './services/pr-auto-drive.service.js';
+// isDesktopTranscriptPath: used by Projects and WebSocket to flag Antigravity Desktop-owned sessions.
+export { isDesktopTranscriptPath } from './list/antigravity/antigravity-desktop-store.service.js';
+

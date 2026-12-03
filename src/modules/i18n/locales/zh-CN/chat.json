@@ -544,6 +544,12 @@
       "filesNotReverted": "已修改的文件不会被还原",
       "cancel": "取消"
     },
+    "desktopOwned": {
+      "description": "此会话当前由 Antigravity 桌面端管理。脱离桌面端后，Codey 可直接原位继续对话，无需 Fork。",
+      "action": "脱离桌面端",
+      "detaching": "正在脱离…",
+      "error": "无法将此会话脱离 Antigravity 桌面端。"
+    },
     "reasoning": "推理强度",
     "model": "模型",
     "effortDefault": "默认",

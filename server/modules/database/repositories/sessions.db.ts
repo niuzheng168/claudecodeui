@@ -571,9 +571,10 @@ export const sessionsDb = {
    */
   repointSessionToProviderSession(
     sessionId: string,
-    input: { providerSessionId: string; jsonlPath: string },
+    input: { providerSessionId: string; jsonlPath: string; updatedAt?: string },
   ): void {
     const db = getConnection();
+    const updatedAtValue = normalizeTimestamp(input.updatedAt);
 
     db.transaction(() => preservePinsOnReplacement(input.providerSessionId, sessionId, () => {
       repointChildSessions(db, input.providerSessionId, sessionId);
@@ -583,9 +584,9 @@ export const sessionsDb = {
         `UPDATE sessions SET
            provider_session_id = ?,
            jsonl_path = ?,
-           updated_at = CURRENT_TIMESTAMP
+           updated_at = COALESCE(?, CURRENT_TIMESTAMP)
          WHERE session_id = ?`
-      ).run(input.providerSessionId, input.jsonlPath, sessionId);
+      ).run(input.providerSessionId, input.jsonlPath, updatedAtValue, sessionId);
     }))();
   },
 
@@ -762,7 +763,7 @@ export const sessionsDb = {
     sessionId: string;
     jsonlPath: string | null;
     /** Defaults to 'edit': a discarded version, never read back as history. */
-    reason?: 'edit' | 'context_cleared';
+    reason?: 'edit' | 'context_cleared' | 'detached_desktop';
   }): void {
     const db = getConnection();
     db.prepare(
@@ -847,10 +848,18 @@ export const sessionsDb = {
    * Without this the record outlives the row it was written for and keeps the
    * indexer refusing a transcript that no longer belongs to anything — a
    * conversation invisible to the app and impossible to delete through it.
+   *
+   * Exclusions recorded with `reason = 'detached_desktop'` are preserved so
+   * permanently deleting a Codey session detached from Antigravity Desktop
+   * does not cause Desktop's still-existing conversation to reappear on the
+   * next poll.
    */
   clearSupersededProviderSessions(sessionId: string): void {
     const db = getConnection();
-    db.prepare('DELETE FROM superseded_provider_sessions WHERE session_id = ?').run(sessionId);
+    db.prepare(
+      `DELETE FROM superseded_provider_sessions
+       WHERE session_id = ? AND reason <> 'detached_desktop'`
+    ).run(sessionId);
   },
 
   /**

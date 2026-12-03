@@ -12,6 +12,7 @@ import {
   readDesktopConversationSummary,
   readDesktopTranscriptMessages,
 } from '@/modules/providers/list/antigravity/antigravity-desktop-store.service.js';
+import { antigravitySessionStore } from '@/modules/providers/list/antigravity/antigravity-sessions.provider.js';
 import { readAntigravityTokenUsage } from '@/modules/providers/list/antigravity/antigravity-usage.service.js';
 import { createCompleteMessage, createNormalizedMessage } from '@/shared/index.js';
 import type {
@@ -75,7 +76,7 @@ export async function prepareAntigravityDesktopObservation(
   const row = sessionsDb.getSessionById(sessionId);
   const desktopHome = options.desktopHome;
   const isDesktop = isDesktopTranscriptPath(row?.jsonl_path, desktopHome)
-    || await hasDesktopConversation(nativeId, desktopHome);
+    || (!(await antigravitySessionStore.read(nativeId).catch(() => null)) && await hasDesktopConversation(nativeId, desktopHome));
   if (!isDesktop) return null;
 
   const client = options.client ?? antigravityDesktopClient;

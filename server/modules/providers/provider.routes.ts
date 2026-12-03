@@ -1244,6 +1244,15 @@ router.post(
   }),
 );
 
+router.post(
+  '/sessions/:sessionId/detach-desktop',
+  asyncHandler(async (req: Request, res: Response) => {
+    const sessionId = parseSessionId(req.params.sessionId);
+    const result = await sessionsService.detachDesktopSessionById(sessionId);
+    res.json(createApiSuccessResponse(result));
+  }),
+);
+
 router.put(
   '/sessions/:sessionId',
   asyncHandler(async (req: Request, res: Response) => {

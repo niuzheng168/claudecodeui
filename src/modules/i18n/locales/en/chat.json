@@ -409,6 +409,12 @@
       "filesNotReverted": "files the agent already changed are not reverted",
       "cancel": "Cancel"
     },
+    "desktopOwned": {
+      "description": "This session is managed by Antigravity Desktop. Detach it so Codey can continue directly in place without forking.",
+      "action": "Detach from Desktop",
+      "detaching": "Detaching…",
+      "error": "Could not detach session from Antigravity Desktop."
+    },
     "commands": {
       "help": "Show available commands and help for the current assistant",
       "models": "View available models for the current provider",

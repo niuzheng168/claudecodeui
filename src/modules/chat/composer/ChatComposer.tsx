@@ -10,7 +10,7 @@ import type {
   RefObject,
   TouchEvent,
 } from 'react';
-import { Loader2, ArrowUpIcon, ChevronDownIcon, ChevronUpIcon, PencilIcon, Quote, XIcon } from 'lucide-react';
+import { Loader2, ArrowUpIcon, ChevronDownIcon, ChevronUpIcon, PencilIcon, Quote, Unlink, XIcon } from 'lucide-react';
 
 import { useVoiceInput } from '@/modules/chat/hooks/useVoiceInput';
 import { useVoiceRewrite } from '@/modules/chat/hooks/useVoiceRewrite';
@@ -177,6 +177,11 @@ type ChatComposerProps = {
   /** Optional selected text quoted from the main chat; shown as a removable card above the input. */
   quotedSnippet?: string | null;
   onClearQuotedSnippet?: () => void;
+  /** True while the open session is still owned by Antigravity Desktop and can be detached in place. */
+  isDesktopOwned?: boolean;
+  isDetachingDesktop?: boolean;
+  detachDesktopError?: string | null;
+  onDetachDesktop?: () => void;
 };
 
 /**
@@ -282,6 +287,10 @@ export default function ChatComposer({
   compact = false,
   quotedSnippet = null,
   onClearQuotedSnippet,
+  isDesktopOwned = false,
+  isDetachingDesktop = false,
+  detachDesktopError = null,
+  onDetachDesktop,
 }: ChatComposerProps) {
   const { t } = useTranslation('chat');
   const { isMobile } = useDeviceSettings({ trackPWA: false });
@@ -490,6 +499,37 @@ export default function ChatComposer({
         scheduledMessages={scheduledMessages}
         onCancel={onCancelScheduledMessage}
       />
+
+      {isDesktopOwned && onDetachDesktop && (
+        <div
+          data-testid="desktop-owned-session-banner"
+          className="mx-auto mb-2 flex chat-content-width flex-wrap items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-foreground"
+        >
+          <Unlink className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+          <div className="min-w-0 flex-1">
+            <span>
+              {t('composer.desktopOwned.description', {
+                defaultValue:
+                  'This session is managed by Antigravity Desktop. Detach it so Codey can continue directly in place without forking.',
+              })}
+            </span>
+            {detachDesktopError && (
+              <p className="mt-1 text-red-600 dark:text-red-400">{detachDesktopError}</p>
+            )}
+          </div>
+          <button
+            type="button"
+            disabled={isDetachingDesktop || isLoading}
+            onClick={onDetachDesktop}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-amber-600 px-2.5 py-1 font-medium text-white transition-colors hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-amber-500 dark:text-zinc-950 dark:hover:bg-amber-400"
+          >
+            {isDetachingDesktop && <Loader2 className="h-3 w-3 animate-spin" />}
+            {isDetachingDesktop
+              ? t('composer.desktopOwned.detaching', { defaultValue: 'Detaching…' })
+              : t('composer.desktopOwned.action', { defaultValue: 'Detach from Desktop' })}
+          </button>
+        </div>
+      )}
 
       {isEditingSentMessage && (
         <div className="mx-auto mb-2 flex chat-content-width items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-foreground">

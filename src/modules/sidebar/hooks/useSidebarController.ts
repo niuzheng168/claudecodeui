@@ -106,6 +106,7 @@ type UseSidebarControllerArgs = {
   onSessionSelect: (session: ProjectSession) => void;
   onSessionDelete?: (sessionId: string) => void;
   onSessionDetach?: (sessionId: string) => void;
+  onSessionDetachDesktop?: (sessionId: string) => void;
   onLoadMoreSessions?: (projectId: string) => Promise<void> | void;
   // `projectId` is the DB-assigned identifier; callbacks use that post-migration.
   onProjectDelete?: (projectId: string) => void;
@@ -130,6 +131,7 @@ export function useSidebarController({
   onSessionSelect,
   onSessionDelete,
   onSessionDetach,
+  onSessionDetachDesktop,
   onLoadMoreSessions,
   onProjectDelete,
   setCurrentProject,
@@ -1379,6 +1381,40 @@ export function useSidebarController({
     [onSessionDetach, t],
   );
 
+  const detachDesktopSession = useCallback(
+    async (sessionId: string) => {
+      try {
+        const response = await api.detachDesktopSession(sessionId);
+        if (!response.ok) {
+          const errorText = await response.text();
+          console.error('[Sidebar] Failed to detach Desktop session:', {
+            status: response.status,
+            error: errorText,
+          });
+          const serverMessage = readErrorMessageFromText(errorText);
+          alert(
+            serverMessage
+              ?? t('messages.detachDesktopFailed', 'Failed to detach session from Antigravity Desktop. Please try again.'),
+          );
+          return;
+        }
+
+        onSessionDetachDesktop?.(sessionId);
+        setRecentConversations((previous) =>
+          previous.map((conversation) =>
+            conversation.sessionId === sessionId
+              ? { ...conversation, desktopOwned: false }
+              : conversation,
+          ),
+        );
+      } catch (error) {
+        console.error('[Sidebar] Error detaching Desktop session:', error);
+        alert(t('messages.detachDesktopError', 'Error detaching session from Antigravity Desktop. Please try again.'));
+      }
+    },
+    [onSessionDetachDesktop, t],
+  );
+
   const collapseSidebar = useCallback(() => {
     setSidebarVisible(false);
   }, [setSidebarVisible]);
@@ -1425,6 +1461,7 @@ export function useSidebarController({
     handleSessionClick,
     forkSession,
     detachSession,
+    detachDesktopSession,
     toggleStarProject,
     isProjectStarred,
     getProjectSessions,

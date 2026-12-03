@@ -767,3 +767,39 @@ test('the workflow agent route reads an agent\'s timeline and status from its ru
     assert.equal(missing.error.code, 'WORKFLOW_AGENT_NOT_FOUND');
   });
 });
+
+test('POST /api/providers/sessions/:sessionId/detach-desktop handles missing, unsupported, and already-SDK sessions', async () => {
+  await withProviderServer(async (baseUrl, workspacePath) => {
+    const missing = await fetch(`${baseUrl}/api/providers/sessions/no-such-session/detach-desktop`, {
+      method: 'POST',
+    });
+    assert.equal(missing.status, 404);
+
+    sessionsDb.createSession('claude-not-desktop', 'claude', workspacePath, 'Claude thread');
+    const unsupported = await fetch(`${baseUrl}/api/providers/sessions/claude-not-desktop/detach-desktop`, {
+      method: 'POST',
+    });
+    const unsupportedPayload = await unsupported.json() as { error: { code: string } };
+    assert.equal(unsupported.status, 409);
+    assert.equal(unsupportedPayload.error.code, 'DESKTOP_DETACH_UNSUPPORTED');
+
+    const sdkJsonl = path.join(workspacePath, 'codey-antigravity', 'sessions', 'ag-sdk-1', 'messages.jsonl');
+    sessionsDb.createSession('ag-sdk-1', 'antigravity', workspacePath, 'SDK thread', undefined, undefined, sdkJsonl);
+    const alreadyDetached = await fetch(`${baseUrl}/api/providers/sessions/ag-sdk-1/detach-desktop`, {
+      method: 'POST',
+    });
+    const detachedPayload = await alreadyDetached.json() as {
+      success: boolean;
+      data: { sessionId: string; providerSessionId: string; desktopOwned: boolean; alreadyDetached: boolean };
+    };
+    assert.equal(alreadyDetached.status, 200);
+    assert.equal(detachedPayload.success, true);
+    assert.deepEqual(detachedPayload.data, {
+      sessionId: 'ag-sdk-1',
+      providerSessionId: 'ag-sdk-1',
+      desktopOwned: false,
+      alreadyDetached: true,
+    });
+  });
+});
+

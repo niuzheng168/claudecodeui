@@ -7,11 +7,18 @@ import { broadcastSessionUpserted, broadcastSessionsArchived, chatRunRegistry } 
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
 import { readCodexHistoryMode } from '@/modules/providers/list/codex/codex-thread-storage.repository.js';
-import { antigravityDesktopClient } from '@/modules/providers/list/antigravity/antigravity-desktop.client.js';
 import {
+  antigravityDesktopClient,
+  type AntigravityDesktopClient,
+} from '@/modules/providers/list/antigravity/antigravity-desktop.client.js';
+import {
+  hasDesktopConversation,
   isDesktopTranscriptPath,
   listBusyAntigravityDesktopSessions,
+  readDesktopConversationSummary,
 } from '@/modules/providers/list/antigravity/antigravity-desktop-store.service.js';
+import { materializeAntigravityDesktopSessionForSdk } from '@/modules/providers/list/antigravity/antigravity-fork.provider.js';
+import { antigravitySessionStore } from '@/modules/providers/list/antigravity/antigravity-sessions.provider.js';
 import { listBusyClaudeCliSessions } from '@/modules/providers/services/claude-cli-liveness.service.js';
 import { codexThreadStatus } from '@/modules/providers/list/codex/codex-thread-status.service.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
@@ -84,6 +91,13 @@ type DestroySideChatResult = {
   deletedFromDisk: boolean;
 };
 
+type DetachDesktopSessionResult = {
+  sessionId: string;
+  providerSessionId: string | null;
+  desktopOwned: false;
+  alreadyDetached: boolean;
+};
+
 type ArchivedSessionListItem = {
   sessionId: string;
   provider: LLMProvider;
@@ -96,11 +110,12 @@ type ArchivedSessionListItem = {
   lastActivity: string | null;
   isProjectArchived: boolean;
   parentSessionId: string | null;
+  desktopOwned?: boolean;
 };
 
 type RecentSessionListItem = Pick<
   ArchivedSessionListItem,
-  'sessionId' | 'provider' | 'projectId' | 'projectDisplayName' | 'sessionTitle' | 'lastActivity' | 'parentSessionId'
+  'sessionId' | 'provider' | 'projectId' | 'projectDisplayName' | 'sessionTitle' | 'lastActivity' | 'parentSessionId' | 'desktopOwned'
 >;
 
 type PinnedSessionListItem = RecentSessionListItem & {
@@ -124,6 +139,7 @@ type SessionDetails = {
   lastActivity: string | null;
   isArchived: boolean;
   parentSessionId: string | null;
+  desktopOwned?: boolean;
   project: {
     projectId: string;
     path: string;
@@ -135,6 +151,11 @@ type SessionDetails = {
 };
 
 const MAX_CLOUDCLI_SESSION_NAME_WORDS = 4;
+const detachDesktopInFlight = new Map<string, Promise<DetachDesktopSessionResult>>();
+
+function isAntigravityDesktopOwned(session: { provider: string; jsonl_path?: string | null }): boolean {
+  return session.provider === 'antigravity' && isDesktopTranscriptPath(session.jsonl_path);
+}
 
 function buildCloudCliSessionName(initialMessage: string): string {
   const words = initialMessage.trim().split(/\s+/).filter(Boolean);
@@ -487,7 +508,12 @@ export const sessionsService = {
     // Likewise an Antigravity Desktop conversation running in the local language server.
     for (const desktop of await listBusyAntigravityDesktopSessions()) {
       const session = sessionsDb.getSessionByProviderSessionId(desktop.providerSessionId);
-      if (!session || session.provider !== 'antigravity' || runningById.has(session.session_id)) {
+      if (
+        !session
+        || session.provider !== 'antigravity'
+        || !isDesktopTranscriptPath(session.jsonl_path)
+        || runningById.has(session.session_id)
+      ) {
         continue;
       }
       entries.push({
@@ -539,6 +565,7 @@ export const sessionsService = {
         sessionTitle: session.custom_name?.trim() || session.session_id,
         lastActivity: session.updated_at ?? session.created_at ?? null,
         parentSessionId: session.parent_session_id ?? null,
+        ...(isAntigravityDesktopOwned(session) ? { desktopOwned: true } : {}),
       };
     });
 
@@ -566,6 +593,7 @@ export const sessionsService = {
         parentSessionId: session.parent_session_id ?? null,
         forkedFromSessionId: session.forked_from_session_id,
         forkAncestors: session.forked_from_session_id ? sessionsDb.getForkAncestors(session.session_id) : [],
+        ...(isAntigravityDesktopOwned(session) ? { desktopOwned: true } : {}),
       };
     });
   },
@@ -1221,6 +1249,7 @@ export const sessionsService = {
       lastActivity: session.updated_at ?? session.created_at ?? null,
       isArchived: Boolean(session.isArchived),
       parentSessionId: session.parent_session_id ?? null,
+      ...(isAntigravityDesktopOwned(session) ? { desktopOwned: true } : {}),
       project: project && projectPath
         ? {
             projectId: project.project_id,
@@ -1258,6 +1287,163 @@ export const sessionsService = {
   },
 
   /**
+   * Takes over an Antigravity Desktop conversation in place so Codey can
+   * continue it directly via its bundled SDK without forking a second session.
+   *
+   * Desktop's live `~/.gemini/antigravity` files are left untouched and its
+   * conversation ID is recorded in `superseded_provider_sessions` with
+   * `reason = 'detached_desktop'` so Desktop polling neither duplicates nor
+   * resurrects it, while keeping the canonical Codey `session_id`, title,
+   * project placement, pins, and open tabs intact.
+   */
+  async detachDesktopSessionById(
+    sessionId: string,
+    options: {
+      desktopHome?: string;
+      projectsDir?: string;
+      client?: AntigravityDesktopClient;
+    } = {},
+  ): Promise<DetachDesktopSessionResult> {
+    const initial =
+      sessionsDb.getSessionById(sessionId) ?? sessionsDb.getSessionByProviderSessionId(sessionId);
+    if (!initial) {
+      throw new AppError(`Session "${sessionId}" was not found.`, {
+        code: 'SESSION_NOT_FOUND',
+        statusCode: 404,
+      });
+    }
+
+    if (initial.provider !== 'antigravity' || initial.is_ephemeral) {
+      throw new AppError('Only Antigravity Desktop sessions can be detached from Desktop.', {
+        code: 'DESKTOP_DETACH_UNSUPPORTED',
+        statusCode: 409,
+      });
+    }
+
+    const canonicalId = initial.session_id;
+    const existingFlight = detachDesktopInFlight.get(canonicalId);
+    if (existingFlight) {
+      return existingFlight;
+    }
+
+    const work = (async (): Promise<DetachDesktopSessionResult> => {
+      const session = sessionsDb.getSessionById(canonicalId);
+      if (!session) {
+        throw new AppError(`Session "${sessionId}" was not found.`, {
+          code: 'SESSION_NOT_FOUND',
+          statusCode: 404,
+        });
+      }
+
+      const nativeId = session.provider_session_id;
+      const hasSdkMetadata = Boolean(
+        nativeId && (await antigravitySessionStore.read(nativeId).catch(() => null)),
+      );
+      const isDesktopOwned = Boolean(nativeId)
+        && !hasSdkMetadata
+        && (
+          isDesktopTranscriptPath(session.jsonl_path, options.desktopHome)
+          || (await hasDesktopConversation(nativeId!, options.desktopHome))
+        );
+
+      if (!isDesktopOwned) {
+        return {
+          sessionId: session.session_id,
+          providerSessionId: session.provider_session_id ?? null,
+          desktopOwned: false,
+          alreadyDetached: true,
+        };
+      }
+
+      if (chatRunRegistry.isProcessing(session.session_id)) {
+        throw new AppError('Stop this session before detaching it from Antigravity Desktop.', {
+          code: 'SESSION_BUSY',
+          statusCode: 409,
+        });
+      }
+
+      const desktopSummary = await readDesktopConversationSummary(nativeId!, {
+        desktopHome: options.desktopHome,
+        projectsDir: options.projectsDir,
+        client: options.client,
+      }).catch(() => null);
+      if (desktopSummary?.running) {
+        throw new AppError(
+          'Wait for Antigravity Desktop to finish its current turn before detaching this session.',
+          {
+            code: 'SESSION_BUSY',
+            statusCode: 409,
+          },
+        );
+      }
+
+      const materialized = await materializeAntigravityDesktopSessionForSdk({
+        desktopConversationId: nativeId!,
+        jsonlPath: session.jsonl_path,
+        projectPath: session.project_path,
+        title: session.custom_name,
+        createdAt: session.created_at,
+        mode: 'detach',
+        desktopHome: options.desktopHome,
+        projectsDir: options.projectsDir,
+        client: options.client,
+      });
+
+      const transcriptStat = await fsp.stat(materialized.jsonlPath).catch(() => null);
+      const transcriptMs = transcriptStat?.mtimeMs ?? Date.now();
+      const existingUpdatedMs = session.updated_at ? Date.parse(session.updated_at) : Number.NaN;
+      const repointedAt = new Date(
+        Number.isFinite(existingUpdatedMs) ? Math.max(transcriptMs, existingUpdatedMs) : transcriptMs,
+      ).toISOString();
+
+      const db = getConnection();
+      try {
+        db.transaction(() => {
+          sessionsDb.markProviderSessionSuperseded({
+            providerSessionId: nativeId!,
+            provider: 'antigravity',
+            sessionId: session.session_id,
+            jsonlPath: null,
+            reason: 'detached_desktop',
+          });
+          sessionsDb.repointSessionToProviderSession(session.session_id, {
+            providerSessionId: materialized.providerSessionId,
+            jsonlPath: materialized.jsonlPath,
+            updatedAt: repointedAt,
+          });
+          if (!session.model && materialized.detectedModel) {
+            sessionsDb.setSessionModel(session.session_id, materialized.detectedModel);
+          }
+          if (!session.effort && materialized.detectedEffort) {
+            sessionsDb.setSessionEffort(session.session_id, materialized.detectedEffort);
+          }
+        })();
+      } catch (error) {
+        await fsp.rm(antigravitySessionStore.directory(materialized.providerSessionId), {
+          recursive: true,
+          force: true,
+        }).catch(() => undefined);
+        throw error;
+      }
+
+      sessionHistoryCache.invalidate(session.session_id);
+      await broadcastSessionUpserted(session.session_id);
+
+      return {
+        sessionId: session.session_id,
+        providerSessionId: materialized.providerSessionId,
+        desktopOwned: false,
+        alreadyDetached: false,
+      };
+    })().finally(() => {
+      detachDesktopInFlight.delete(canonicalId);
+    });
+
+    detachDesktopInFlight.set(canonicalId, work);
+    return work;
+  },
+
+  /**
    * Returns archived sessions with enough project metadata for the sidebar to
    * group, filter, open, and restore them without a per-row follow-up query.
    */
@@ -1288,6 +1474,7 @@ export const sessionsService = {
         lastActivity: session.updated_at ?? session.created_at ?? null,
         isProjectArchived: Boolean(project?.isArchived),
         parentSessionId: session.parent_session_id ?? null,
+        ...(isAntigravityDesktopOwned(session) ? { desktopOwned: true } : {}),
       };
     });
   },

@@ -266,3 +266,76 @@ test('SidebarRecentConversations nests child conversations and supports collapsi
   assert.equal(screen.queryByText('Recent Child'), null);
   assert.ok(screen.getByText('+1'));
 });
+
+test('SessionOptions renders Detach from Desktop only for idle desktop-owned sessions and invokes callback', async () => {
+  compactSidebarMock = false;
+  const onDetachDesktopSession = vi.fn();
+  const baseProps: ComponentProps<typeof SessionOptions> = {
+    sessionId: 'desktop-1',
+    sessionName: 'Desktop AG Thread',
+    provider: 'antigravity',
+    projectId: 'proj-1',
+    isProcessing: false,
+    isEditing: false,
+    renameDraft: '',
+    onRenameDraftChange: noop,
+    onStartEditingSession: noop,
+    onCancelEditingSession: noop,
+    onSaveEditingSession: noop,
+    onArchiveSession: noop,
+    onDeleteSession: noop,
+    onDetachDesktopSession,
+    t,
+  };
+
+  // Non-desktop session: no detach-from-desktop item.
+  const regularView = render(<SessionOptions {...baseProps} desktopOwned={false} />);
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Session options for Desktop AG Thread' }));
+  });
+  assert.equal(screen.queryByRole('menuitem', { name: /Detach from Desktop/ }), null);
+  regularView.unmount();
+
+  // Processing desktop-owned session: hidden while busy.
+  const busyView = render(<SessionOptions {...baseProps} desktopOwned={true} isProcessing={true} />);
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Session options for Desktop AG Thread' }));
+  });
+  assert.equal(screen.queryByRole('menuitem', { name: /Detach from Desktop/ }), null);
+  busyView.unmount();
+
+  // Idle desktop-owned session: renders item and invokes callback.
+  render(<SessionOptions {...baseProps} desktopOwned={true} isProcessing={false} />);
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Session options for Desktop AG Thread' }));
+  });
+  fireEvent.click(screen.getByRole('menuitem', { name: /Detach from Desktop/ }));
+  assert.deepEqual(onDetachDesktopSession.mock.calls, [['desktop-1']]);
+});
+
+test('compact mobile bottom sheet renders Detach from Desktop only for idle desktop-owned sessions', async () => {
+  compactSidebarMock = true;
+  try {
+    const onDetachDesktopSession = vi.fn();
+    const sessions: SessionWithProvider[] = [
+      { ...makeSession('sdk-m', 'SDK Session', null, '2026-10-01T11:00:00.000Z'), __provider: 'antigravity' },
+      { ...makeSession('desk-m', 'Desktop Session', null, '2026-10-01T11:30:00.000Z'), __provider: 'antigravity', desktopOwned: true },
+    ];
+    render(<SidebarProjectSessions {...projectSessionsProps(sessions, { onDetachDesktopSession })} />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Session options for SDK Session' }));
+    });
+    assert.equal(screen.queryByRole('button', { name: 'Detach from Desktop' }), null);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Session options for Desktop Session' }));
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Detach from Desktop' }));
+    assert.deepEqual(onDetachDesktopSession.mock.calls, [['desk-m']]);
+  } finally {
+    compactSidebarMock = false;
+  }
+});
+

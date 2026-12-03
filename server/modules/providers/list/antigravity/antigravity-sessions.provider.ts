@@ -38,6 +38,7 @@ export type SessionMetadata = {
   model: string;
   sdkConversationId?: string;
   forkedFromNativeId?: string;
+  detachedFromDesktopId?: string;
 };
 
 const SESSION_ID = /^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i;
@@ -59,6 +60,9 @@ export const antigravitySessionStore = {
         throw new Error('Invalid Antigravity session metadata.');
       }
       if (value.forkedFromNativeId !== undefined && (typeof value.forkedFromNativeId !== 'string' || !SESSION_ID.test(value.forkedFromNativeId))) {
+        throw new Error('Invalid Antigravity session metadata.');
+      }
+      if (value.detachedFromDesktopId !== undefined && (typeof value.detachedFromDesktopId !== 'string' || !SESSION_ID.test(value.detachedFromDesktopId))) {
         throw new Error('Invalid Antigravity session metadata.');
       }
       return value;

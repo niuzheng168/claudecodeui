@@ -27,6 +27,7 @@ type ProjectMainState = Pick<
   | 'handleProjectSelect'
   | 'refreshProjectsSilently'
   | 'renameSession'
+  | 'handleSessionDetachDesktop'
 >;
 
 type ProjectCommandState = Pick<
@@ -99,11 +100,13 @@ export function ProjectsStateProvider({
       handleProjectSelect: state.handleProjectSelect,
       refreshProjectsSilently: state.refreshProjectsSilently,
       renameSession: state.renameSession,
+      handleSessionDetachDesktop: state.handleSessionDetachDesktop,
     }),
     [
       state.activeTab,
       state.externalMessageUpdate,
       state.handleProjectSelect,
+      state.handleSessionDetachDesktop,
       state.isLoadingProjects,
       state.newSessionTrigger,
       state.openSettings,

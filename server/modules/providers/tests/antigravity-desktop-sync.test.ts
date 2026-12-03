@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { once } from 'node:events';
@@ -10,7 +10,9 @@ import { pathToFileURL } from 'node:url';
 
 import Database from 'better-sqlite3';
 
-import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
+import { closeConnection, initializeDatabase, sessionPinsDb, sessionsDb, userDb } from '@/modules/database/index.js';
+import { getProjectsWithSessions } from '@/modules/projects/index.js';
+import { broadcastSessionUpserted, connectedClients } from '@/modules/websocket/index.js';
 import {
   AntigravityDesktopClient,
   discoverAntigravityDesktopEndpoint,
@@ -23,7 +25,11 @@ import {
   normalizeDesktopTranscriptRows,
   parseAnnotationPbtxt,
 } from '@/modules/providers/list/antigravity/antigravity-desktop-store.service.js';
-import { AntigravityForkProvider } from '@/modules/providers/list/antigravity/antigravity-fork.provider.js';
+import {
+  AntigravityForkProvider,
+  sanitizeAntigravityTrajectoryDb,
+  stripUserConfigFromStepPayload,
+} from '@/modules/providers/list/antigravity/antigravity-fork.provider.js';
 import { createAntigravityRuntime } from '@/modules/providers/list/antigravity/antigravity-runtime.provider.js';
 import {
   AntigravitySessionsProvider,
@@ -201,6 +207,7 @@ async function withDesktopEnv(
       csrfToken: server.csrfToken,
     });
   } finally {
+    connectedClients.clear();
     await server.close();
     closeConnection();
     for (const key of Object.keys(process.env)) {
@@ -682,3 +689,357 @@ test('target=desktop returns 503 when Antigravity Desktop server is not running'
     );
   });
 });
+
+function pbVarint(value: number): Buffer {
+  const bytes: number[] = [];
+  let v = value;
+  while (v >= 0x80) {
+    bytes.push((v % 0x80) | 0x80);
+    v = Math.floor(v / 0x80);
+  }
+  bytes.push(v);
+  return Buffer.from(bytes);
+}
+
+function pbFieldBytes(fieldNumber: number, content: Buffer): Buffer {
+  return Buffer.concat([pbVarint(fieldNumber * 8 + 2), pbVarint(content.length), content]);
+}
+
+function pbFieldVarint(fieldNumber: number, value: number): Buffer {
+  return Buffer.concat([pbVarint(fieldNumber * 8), pbVarint(value)]);
+}
+
+function buildDesktopUserInputStepPayload(promptText: string, includeLastConfig = true): Buffer {
+  // PlannerConfig with plan_model = 1468 (MODEL_PLACEHOLDER_M468 -> 0xbc 0x0b)
+  const cascadeConfig = pbFieldBytes(1, pbFieldVarint(1, 1468));
+  const userInput = Buffer.concat([
+    pbFieldBytes(2, Buffer.from(promptText, 'utf8')),
+    pbFieldBytes(3, pbFieldBytes(1, Buffer.from(promptText, 'utf8'))),
+    pbFieldBytes(12, cascadeConfig), // user_config
+    ...(includeLastConfig ? [pbFieldBytes(13, cascadeConfig)] : []), // last_user_config
+    pbFieldBytes(18, Buffer.from('1a080a06080018012803', 'hex')), // user_agent_spec
+  ]);
+  return Buffer.concat([
+    pbFieldVarint(1, 14), // step_type = USER_INPUT
+    pbFieldVarint(4, 3), // status = DONE
+    pbFieldBytes(5, Buffer.from('step-meta')),
+    pbFieldBytes(19, userInput), // user_input
+  ]);
+}
+
+test('stripUserConfigFromStepPayload strips Desktop user_config/last_user_config while preserving prompt fields and tolerating malformed bytes', () => {
+  const desktopPayload = buildDesktopUserInputStepPayload('Keep this prompt', true);
+  assert.ok(desktopPayload.includes(Buffer.from([0x08, 0xbc, 0x0b])));
+
+  const first = stripUserConfigFromStepPayload(desktopPayload);
+  assert.equal(first.changed, true);
+  assert.equal(first.buffer.includes(Buffer.from([0x08, 0xbc, 0x0b])), false);
+  assert.ok(first.buffer.includes(Buffer.from('Keep this prompt', 'utf8')));
+  assert.ok(first.buffer.includes(Buffer.from('step-meta', 'utf8')));
+  assert.ok(first.buffer.includes(Buffer.from('1a080a06080018012803', 'hex')));
+
+  // Second pass is a strict no-op (native SDK steps also have no fields 12/13).
+  const second = stripUserConfigFromStepPayload(first.buffer);
+  assert.equal(second.changed, false);
+  assert.deepEqual(second.buffer, first.buffer);
+
+  // Truncated/invalid protobuf bytes are returned unchanged without throwing.
+  const malformed = Buffer.from([0x9a, 0x01, 0x7f, 0x01, 0x02]);
+  const safe = stripUserConfigFromStepPayload(malformed);
+  assert.equal(safe.changed, false);
+  assert.deepEqual(safe.buffer, malformed);
+});
+
+test('Forking a Desktop session strips Desktop user_config model overrides from cloned trajectory DB without mutating Desktop DB', async () => {
+  await withDesktopEnv(async ({ workspace, desktopHome, serverState }) => {
+    const desktopId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+    createSummariesDb(desktopHome, [{
+      conversation_id: desktopId,
+      title: 'Desktop Neon Thread',
+      workspace_uris: JSON.stringify([pathToFileURL(workspace).href]),
+      status: 'CASCADE_RUN_STATUS_IDLE',
+    }]);
+    serverState.conversations.set(desktopId, {
+      id: desktopId,
+      metadata: { createTime: '2026-12-03T10:00:00Z', projectId: 'proj-1' },
+      annotations: { title: 'Desktop Neon Thread', archived: false },
+      state: { runState: 'RUN_STATE_IDLE', updateTime: '2026-12-03T10:05:00Z' },
+    });
+
+    const brainDir = path.join(desktopHome, 'brain', desktopId, '.system_generated', 'logs');
+    await mkdir(brainDir, { recursive: true });
+    const transcriptFile = path.join(brainDir, 'transcript_full.jsonl');
+    await writeFile(transcriptFile, [
+      JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content: '<USER_REQUEST>\nFirst turn\n</USER_REQUEST>' }),
+      JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', model: 'gemini-4-neon-xhigh', content: 'Answer 1' }),
+      JSON.stringify({ step_index: 2, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content: '<USER_REQUEST>\nSecond turn\n</USER_REQUEST>' }),
+    ].join('\n') + '\n');
+
+    const sourceDbPath = desktopConversationDbPath(desktopId, desktopHome);
+    await mkdir(path.dirname(sourceDbPath), { recursive: true });
+    const sourceDb = new Database(sourceDbPath);
+    sourceDb.pragma('journal_mode = WAL');
+    sourceDb.pragma('wal_autocheckpoint = 0');
+    sourceDb.exec(`
+      CREATE TABLE steps (
+        idx INTEGER PRIMARY KEY,
+        step_type INTEGER NOT NULL DEFAULT 0,
+        status INTEGER NOT NULL DEFAULT 0,
+        step_payload BLOB
+      )
+    `);
+    const turn1Payload = buildDesktopUserInputStepPayload('First turn', false);
+    const plannerPayload = Buffer.concat([pbFieldVarint(1, 15), pbFieldBytes(2, Buffer.from([0x08, 0xbc, 0x0b]))]);
+    const turn2Payload = buildDesktopUserInputStepPayload('Second turn', true);
+    sourceDb.prepare('INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)').run(0, 14, 3, turn1Payload);
+    sourceDb.prepare('INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)').run(1, 15, 3, plannerPayload);
+    sourceDb.prepare('INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)').run(2, 14, 3, turn2Payload);
+
+    try {
+      const forkProvider = new AntigravityForkProvider();
+      const forked = await forkProvider.forkSession({
+        providerSessionId: desktopId,
+        jsonlPath: transcriptFile,
+        projectPath: workspace,
+        title: 'Desktop Neon Thread (fork)',
+      });
+
+      const forkedDbPath = path.join(antigravitySessionStore.directory(forked.providerSessionId), 'sdk', 'trajectories', `${desktopId}.db`);
+      const forkedDb = new Database(forkedDbPath, { readonly: true });
+      const forkedRows = forkedDb.prepare('SELECT idx, step_type, step_payload FROM steps ORDER BY idx').all() as Array<{
+        idx: number;
+        step_type: number;
+        step_payload: Buffer;
+      }>;
+      forkedDb.close();
+
+      assert.equal(forkedRows.length, 3);
+      // Both USER_INPUT steps lost MODEL_PLACEHOLDER_M468 config overrides while preserving prompt text.
+      assert.equal(forkedRows[0].step_payload.includes(Buffer.from([0x08, 0xbc, 0x0b])), false);
+      assert.ok(forkedRows[0].step_payload.includes(Buffer.from('First turn', 'utf8')));
+      assert.equal(forkedRows[2].step_payload.includes(Buffer.from([0x08, 0xbc, 0x0b])), false);
+      assert.ok(forkedRows[2].step_payload.includes(Buffer.from('Second turn', 'utf8')));
+      // Non-USER_INPUT steps remain untouched.
+      assert.deepEqual(forkedRows[1].step_payload, plannerPayload);
+
+      // Re-running sanitizer is an idempotent no-op.
+      assert.equal(sanitizeAntigravityTrajectoryDb(forkedDbPath), 0);
+
+      // Original Desktop DB remains completely untouched.
+      const sourceRow2 = sourceDb.prepare('SELECT step_payload FROM steps WHERE idx = 2').get() as { step_payload: Buffer };
+      assert.deepEqual(sourceRow2.step_payload, turn2Payload);
+    } finally {
+      sourceDb.close();
+    }
+  });
+});
+
+test('Detaching a Desktop session takes ownership in place, sanitizes trajectory DB, preserves pins/archive/idempotency, and shields Desktop on delete', async () => {
+  await withDesktopEnv(async ({ workspace, desktopHome, serverState }) => {
+    const desktopId = '12121212-1212-4121-8121-121212121212';
+    createSummariesDb(desktopHome, [{
+      conversation_id: desktopId,
+      title: 'Desktop Detach Target',
+      workspace_uris: JSON.stringify([pathToFileURL(workspace).href]),
+      status: 'CASCADE_RUN_STATUS_IDLE',
+    }]);
+    serverState.conversations.set(desktopId, {
+      id: desktopId,
+      metadata: { createTime: '2026-12-03T10:00:00Z', projectId: 'proj-1' },
+      annotations: { title: 'Desktop Detach Target', archived: false },
+      state: { runState: 'RUN_STATE_IDLE', updateTime: '2026-12-03T10:05:00Z' },
+    });
+
+    const brainDir = path.join(desktopHome, 'brain', desktopId);
+    const logsDir = path.join(brainDir, '.system_generated', 'logs');
+    await mkdir(logsDir, { recursive: true });
+    await writeFile(path.join(brainDir, 'plan.md'), '# Saved Plan\n');
+    const transcriptFile = path.join(logsDir, 'transcript_full.jsonl');
+    await writeFile(transcriptFile, [
+      JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: '2026-12-03T10:00:00Z', content: '<USER_REQUEST>\nDetach me\n</USER_REQUEST>' }),
+      JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-03T10:00:10Z', model: 'gemini-4-neon-xhigh', input_tokens: 500, output_tokens: 90, content: 'Ready for Codey.' }),
+    ].join('\n') + '\n');
+
+    const sourceDbPath = desktopConversationDbPath(desktopId, desktopHome);
+    await mkdir(path.dirname(sourceDbPath), { recursive: true });
+    const sourceDb = new Database(sourceDbPath);
+    sourceDb.pragma('journal_mode = WAL');
+    sourceDb.pragma('wal_autocheckpoint = 0');
+    sourceDb.exec(`
+      CREATE TABLE steps (
+        idx INTEGER PRIMARY KEY,
+        step_type INTEGER NOT NULL DEFAULT 0,
+        status INTEGER NOT NULL DEFAULT 0,
+        step_payload BLOB
+      )
+    `);
+    const turn1Payload = buildDesktopUserInputStepPayload('Detach me', true);
+    const plannerPayload = Buffer.concat([pbFieldVarint(1, 15), pbFieldBytes(2, Buffer.from([0x08, 0xbc, 0x0b]))]);
+    sourceDb.prepare('INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)').run(0, 14, 3, turn1Payload);
+    sourceDb.prepare('INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)').run(1, 15, 3, plannerPayload);
+
+    try {
+      const sync = new AntigravitySessionSynchronizer();
+      await sync.synchronize();
+
+      const userId = Number(userDb.createUser('detach-owner', 'unused-test-hash').id);
+      sessionPinsDb.setPinned(userId, desktopId, true);
+
+      const frames: Array<AnyRecord> = [];
+      connectedClients.add({
+        readyState: 1,
+        send: (data: string) => { frames.push(JSON.parse(data) as AnyRecord); },
+      } as never);
+
+      // Before detach: every surface reports desktopOwned: true.
+      assert.equal(sessionsService.getSessionDetailsById(desktopId).desktopOwned, true);
+      assert.equal(sessionsService.listRecentSessions(20, 0).conversations.find((s) => s.sessionId === desktopId)?.desktopOwned, true);
+      assert.equal(sessionsService.listPinnedSessions(userId).find((s) => s.sessionId === desktopId)?.desktopOwned, true);
+      const projectsBefore = await getProjectsWithSessions({ skipSynchronization: true });
+      const listedBefore = projectsBefore.flatMap((p) => p.sessions).find((s) => s.id === desktopId);
+      assert.equal(listedBefore?.desktopOwned, true);
+      await broadcastSessionUpserted(desktopId);
+      assert.equal((frames.at(-1)?.session as AnyRecord | undefined)?.desktopOwned, true);
+
+      // Busy Desktop conversation cannot be detached.
+      serverState.conversations.get(desktopId)!.state.runState = 'RUN_STATE_RUNNING';
+      await assert.rejects(
+        () => sessionsService.detachDesktopSessionById(desktopId),
+        (error: unknown) => error instanceof AppError && error.statusCode === 409 && error.code === 'SESSION_BUSY',
+      );
+      serverState.conversations.get(desktopId)!.state.runState = 'RUN_STATE_IDLE';
+
+      // Non-antigravity session is rejected with DESKTOP_DETACH_UNSUPPORTED.
+      sessionsDb.createSession('claude-other', 'claude', workspace, 'Claude Chat');
+      await assert.rejects(
+        () => sessionsService.detachDesktopSessionById('claude-other'),
+        (error: unknown) => error instanceof AppError && error.statusCode === 409 && error.code === 'DESKTOP_DETACH_UNSUPPORTED',
+      );
+
+      // Perform in-place detach.
+      frames.length = 0;
+      const detached = await sessionsService.detachDesktopSessionById(desktopId);
+      assert.equal(detached.sessionId, desktopId);
+      assert.ok(detached.providerSessionId);
+      const detachedProviderSessionId = detached.providerSessionId;
+      assert.notEqual(detachedProviderSessionId, desktopId);
+      assert.equal(detached.desktopOwned, false);
+      assert.equal(detached.alreadyDetached, false);
+
+      // Broadcasted session_upserted flips desktopOwned explicitly to false.
+      const upsertFrame = frames.find((f) => f.kind === 'session_upserted' && f.sessionId === desktopId);
+      assert.ok(upsertFrame);
+      assert.equal(upsertFrame.providerSessionId, detachedProviderSessionId);
+      assert.equal((upsertFrame.session as AnyRecord).desktopOwned, false);
+
+      // Row keeps same id, title, project, pin, no parent/fork linkage, and seeds detected model/effort.
+      const row = sessionsDb.getSessionById(desktopId)!;
+      assert.equal(row.session_id, desktopId);
+      assert.equal(row.provider_session_id, detachedProviderSessionId);
+      assert.equal(row.custom_name, 'Desktop Detach Target');
+      assert.equal(row.parent_session_id, null);
+      assert.equal(row.forked_from_session_id, null);
+      assert.equal(row.model, 'gemini-4-neon');
+      assert.equal(row.effort, 'extra_high');
+      assert.equal(sessionsDb.isProviderSessionSuperseded(desktopId, 'antigravity'), true);
+
+      // Details and listings no longer flag desktopOwned, and pin stays intact.
+      assert.equal(sessionsService.getSessionDetailsById(desktopId).desktopOwned, undefined);
+      assert.equal(sessionsService.listRecentSessions(20, 0).conversations.find((s) => s.sessionId === desktopId)?.desktopOwned, undefined);
+      const pinnedAfter = sessionsService.listPinnedSessions(userId).find((s) => s.sessionId === desktopId);
+      assert.ok(pinnedAfter);
+      assert.equal(pinnedAfter.desktopOwned, undefined);
+      const projectsAfter = await getProjectsWithSessions({ skipSynchronization: true });
+      const listedAfter = projectsAfter.flatMap((p) => p.sessions).find((s) => s.id === desktopId);
+      assert.ok(listedAfter);
+      assert.equal(listedAfter.desktopOwned, undefined);
+
+      // SDK metadata records detachedFromDesktopId without forkedFromNativeId.
+      const sdkMeta = await antigravitySessionStore.read(detachedProviderSessionId);
+      assert.equal(sdkMeta?.sdkConversationId, desktopId);
+      assert.equal(sdkMeta?.detachedFromDesktopId, desktopId);
+      assert.equal(sdkMeta?.forkedFromNativeId, undefined);
+
+      // Cloned trajectory DB is sanitized, has no WAL sidecars, brain artifacts copied, and Desktop DB untouched.
+      const sdkSessionDir = antigravitySessionStore.directory(detachedProviderSessionId);
+      const detachedDbPath = path.join(sdkSessionDir, 'sdk', 'trajectories', `${desktopId}.db`);
+      await assert.rejects(() => access(`${detachedDbPath}-wal`));
+      await assert.rejects(() => access(`${detachedDbPath}-shm`));
+      const detachedDb = new Database(detachedDbPath, { readonly: true });
+      const detachedRows = detachedDb.prepare('SELECT idx, step_type, step_payload FROM steps ORDER BY idx').all() as Array<{
+        idx: number;
+        step_type: number;
+        step_payload: Buffer;
+      }>;
+      detachedDb.close();
+      assert.equal(detachedRows.length, 2);
+      assert.equal(detachedRows[0].step_payload.includes(Buffer.from([0x08, 0xbc, 0x0b])), false);
+      assert.ok(detachedRows[0].step_payload.includes(Buffer.from('Detach me', 'utf8')));
+      assert.deepEqual(detachedRows[1].step_payload, plannerPayload);
+      assert.deepEqual(
+        (sourceDb.prepare('SELECT step_payload FROM steps WHERE idx = 0').get() as { step_payload: Buffer }).step_payload,
+        turn1Payload,
+      );
+      const copiedPlan = await readFile(path.join(sdkSessionDir, 'sdk', 'app', 'brain', desktopId, 'plan.md'), 'utf8');
+      assert.equal(copiedPlan, '# Saved Plan\n');
+
+      // History now reads cleanly from Codey's SDK journal.
+      const history = await new AntigravitySessionsProvider().fetchHistory(desktopId);
+      assert.equal(history.total, 2);
+      assert.equal(history.messages[0].content, 'Detach me');
+      assert.equal(history.messages[1].content, 'Ready for Codey.');
+
+      // Idempotent repeat detach returns alreadyDetached: true without re-cloning.
+      const repeat = await sessionsService.detachDesktopSessionById(desktopId);
+      assert.deepEqual(repeat, {
+        sessionId: desktopId,
+        providerSessionId: detached.providerSessionId,
+        desktopOwned: false,
+        alreadyDetached: true,
+      });
+
+      // Desktop activity no longer marks the detached session as running in Desktop.
+      serverState.conversations.get(desktopId)!.state.runState = 'RUN_STATE_RUNNING';
+      const runningAfterDetach = await sessionsService.listRunningSessions();
+      assert.equal(runningAfterDetach.some((entry) => entry.sessionId === desktopId), false);
+      serverState.conversations.get(desktopId)!.state.runState = 'RUN_STATE_IDLE';
+
+      // Re-sync does not duplicate or revert the detached session.
+      await sync.synchronize();
+      assert.equal(sessionsDb.getSessionById(desktopId)?.provider_session_id, detached.providerSessionId);
+
+      // Subsequent archive, sync, restore, and rename do not mirror back to Desktop, and archive sticks across sync.
+      const callsBeforeMutations = serverState.calls.length;
+      await sessionsService.deleteOrArchiveSessionById(desktopId, { force: false });
+      assert.equal(sessionsDb.getSessionById(desktopId)?.isArchived, 1);
+      await sync.synchronize();
+      assert.equal(sessionsDb.getSessionById(desktopId)?.isArchived, 1);
+      sessionsService.restoreSessionById(desktopId);
+      sessionsService.renameSessionById(desktopId, 'Renamed After Detach');
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      const desktopMutations = serverState.calls.slice(callsBeforeMutations).filter(
+        (call) => call.method === 'UpdateConversation' || call.method === 'DeleteConversation',
+      );
+      assert.deepEqual(desktopMutations, []);
+      assert.equal(serverState.conversations.get(desktopId)?.annotations?.title, 'Desktop Detach Target');
+
+      // Permanent deletion removes Codey's SDK state only, leaves Desktop untouched, and keeps Desktop ID suppressed.
+      const deleted = await sessionsService.deleteOrArchiveSessionById(desktopId, { force: true, deletedFromDisk: true });
+      assert.equal(deleted.action, 'deleted');
+      assert.equal(deleted.deletedFromDisk, true);
+      await assert.rejects(() => access(sdkSessionDir));
+      await access(transcriptFile);
+      assert.equal(serverState.conversations.has(desktopId), true);
+      assert.equal(serverState.calls.some((call) => call.method === 'DeleteConversation'), false);
+      assert.equal(sessionsDb.isProviderSessionSuperseded(desktopId, 'antigravity'), true);
+
+      // Re-sync after permanent delete must not resurrect Desktop's conversation.
+      await sync.synchronize();
+      assert.equal(sessionsDb.getSessionById(desktopId), null);
+    } finally {
+      sourceDb.close();
+    }
+  });
+});
+
+

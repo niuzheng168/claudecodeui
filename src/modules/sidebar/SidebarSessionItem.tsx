@@ -38,6 +38,8 @@ type SidebarSessionItemProps = {
   onForkSession?: (session: SessionWithProvider) => void;
   /** Detaches this child session from its parent so it becomes an independent session. */
   onDetachSession?: (sessionId: string) => void;
+  /** Takes over this Antigravity Desktop session in place so Codey can continue it directly. */
+  onDetachDesktopSession?: (sessionId: string) => void;
   /** Whether this session has nested child sessions rendered beneath it. */
   hasChildren?: boolean;
   /** Total number of descendant child sessions, shown when collapsed. */
@@ -78,6 +80,7 @@ function SidebarSessionItem({
   onDeleteSession,
   onForkSession,
   onDetachSession,
+  onDetachDesktopSession,
   hasChildren = false,
   childCount = 0,
   isChildrenExpanded = true,
@@ -110,6 +113,7 @@ function SidebarSessionItem({
   const forkableProviders = useSessionForkingProviders();
   const canForkThisSession = forkableProviders.has(session.__provider);
   const canDetachThisSession = Boolean(session.parentSessionId && onDetachSession);
+  const canDetachDesktopThisSession = Boolean(session.desktopOwned && onDetachDesktopSession && !isProcessing);
 
   // The desktop controls live in SessionOptions, which owns the rename panel and
   // its outside-click dismissal. The mobile rename sits inside the bottom sheet,
@@ -427,6 +431,26 @@ function SidebarSessionItem({
                   </button>
                 )}
 
+                {canDetachDesktopThisSession && onDetachDesktopSession && (
+                  <button
+                    type="button"
+                    aria-label="Detach from Desktop"
+                    onClick={() => {
+                      setMobileOptionsOpen(false);
+                      onDetachDesktopSession(session.id);
+                    }}
+                    className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-border bg-muted/35 px-4 py-3 text-left text-foreground transition-colors active:bg-muted"
+                  >
+                    <Unlink className="h-5 w-5 flex-shrink-0" />
+                    <span>
+                      <span className="block text-sm font-medium">Detach from Desktop</span>
+                      <span className="mt-0.5 block text-xs text-muted-foreground">
+                        Take over in Codey to continue directly without forking.
+                      </span>
+                    </span>
+                  </button>
+                )}
+
                 {canDetachThisSession && onDetachSession && (
                   <button
                     type="button"
@@ -615,6 +639,7 @@ function SidebarSessionItem({
             provider={session.__provider}
             projectId={project.projectId}
             parentSessionId={session.parentSessionId}
+            desktopOwned={session.desktopOwned}
             isProcessing={isProcessing}
             isEditing={isEditing}
             renameDraft={renameDraft}
@@ -626,6 +651,7 @@ function SidebarSessionItem({
             onDeleteSession={onDeleteSession}
             onFork={onForkSession ? () => onForkSession(session) : undefined}
             onDetachSession={onDetachSession}
+            onDetachDesktopSession={onDetachDesktopSession}
             t={t}
           />
         )}

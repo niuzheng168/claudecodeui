@@ -502,6 +502,8 @@ export type SessionUpsertedEvent = {
     forkedFromSessionId?: string | null;
     /** Active ancestors outside the current page, for the Projects tree only. */
     forkAncestors?: SessionForkAncestor[];
+    /** True while an Antigravity session is still owned by Antigravity Desktop; false once detached into Codey SDK. */
+    desktopOwned?: boolean;
   };
   project: SessionUpsertedProject | null;
   timestamp: string;
@@ -538,6 +540,7 @@ export type SessionPinRecord = {
   provider: LLMProvider;
   project_id: string | null;
   project_path: string | null;
+  jsonl_path?: string | null;
   custom_project_name: string | null;
   custom_name: string | null;
   last_activity: string | null;

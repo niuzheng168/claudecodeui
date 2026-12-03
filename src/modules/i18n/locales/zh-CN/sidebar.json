@@ -133,6 +133,8 @@
     "restoreSessionFailed": "恢复会话失败，请重试。",
     "restoreSessionError": "恢复会话时出错，请重试。",
     "forkSessionError": "无法派生该会话，请重试。",
+    "detachDesktopFailed": "脱离 Antigravity 桌面端失败，请重试。",
+    "detachDesktopError": "脱离 Antigravity 桌面端时出错，请重试。",
     "deleteSessionsPartialFailure_one": "{{total}} 个会话中有 {{count}} 个删除失败，请重试。",
     "deleteSessionsPartialFailure_other": "{{total}} 个会话中有 {{count}} 个删除失败，请重试。"
   },

@@ -43,6 +43,7 @@ export default function SidebarProjectList({
   onDeleteSession,
   onForkSession,
   onDetachSession,
+  onDetachDesktopSession,
   onNewSession,
   onStartEditingSession,
   onCancelEditingSession,
@@ -128,6 +129,7 @@ export default function SidebarProjectList({
                 onDeleteSession={onDeleteSession}
                 onForkSession={onForkSession}
                 onDetachSession={onDetachSession}
+                onDetachDesktopSession={onDetachDesktopSession}
                 onLoadMoreSessions={onLoadMoreSessions}
                 activeSessions={activeSessions}
                 backgroundSessionIds={backgroundSessionIds}

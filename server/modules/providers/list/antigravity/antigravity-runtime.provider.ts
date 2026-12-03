@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -19,6 +20,7 @@ import {
   hasDesktopConversation,
   isDesktopTranscriptPath,
 } from '@/modules/providers/list/antigravity/antigravity-desktop-store.service.js';
+import { sanitizeAntigravityTrajectoryDb } from '@/modules/providers/list/antigravity/antigravity-fork.provider.js';
 import {
   loadAntigravityHooks, runAntigravityHooks,
   type AntigravityHookEvent, type AntigravityHooksConfig,
@@ -186,7 +188,7 @@ export function createAntigravityRuntime(dependencies: {
       );
       if (isExistingDesktopSession) {
         throw new AppError(
-          'This conversation is owned by Antigravity Desktop, whose public API does not support sending follow-up turns from external clients. Continue in Antigravity Desktop, or Fork the session in Codey to continue independently with Codey.',
+          'This conversation is owned by Antigravity Desktop, whose public API does not support sending follow-up turns from external clients. Detach it from Antigravity Desktop to continue directly in Codey, or Fork it to branch.',
           { code: 'ANTIGRAVITY_DESKTOP_FOLLOWUP_UNSUPPORTED', statusCode: 409 },
         );
       }
@@ -299,6 +301,16 @@ export function createAntigravityRuntime(dependencies: {
       sdkConversationId = existing?.sdkConversationId ?? nativeId;
       const stateDir = path.join(antigravitySessionStore.directory(nativeId), 'sdk');
       const swarmEnabled = swarmExplicit || await hasAntigravitySdkSwarm(stateDir, sdkConversationId);
+      if (existing) {
+        const trajectoryDbPath = path.join(stateDir, 'trajectories', `${sdkConversationId}.db`);
+        if (existsSync(trajectoryDbPath)) {
+          try {
+            sanitizeAntigravityTrajectoryDb(trajectoryDbPath);
+          } catch {
+            // Best-effort sanitization; never block SDK startup on unexpected DB layouts.
+          }
+        }
+      }
       const models = await context.getProviderModels();
       model = await context.resolveResumeModel(appId, readOptionalString(options.model)) ?? models.DEFAULT;
       contextWindow = models.OPTIONS.find(option => option.value === model)?.contextWindow;

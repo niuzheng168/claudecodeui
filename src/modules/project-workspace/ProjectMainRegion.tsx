@@ -25,6 +25,7 @@ function ProjectMainRegion({
     handleProjectSelect,
     refreshProjectsSilently,
     renameSession,
+    handleSessionDetachDesktop,
   } = useProjectMainState();
 
   const handleOpenSidebar = useCallback(() => {
@@ -68,6 +69,7 @@ function ProjectMainRegion({
       onProjectSelect={handleProjectSelect}
       onProjectsRefresh={handleProjectsRefresh}
       onRenameSession={renameSession}
+      onSessionDetachDesktop={handleSessionDetachDesktop}
     />
   );
 }

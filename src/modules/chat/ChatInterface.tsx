@@ -69,6 +69,8 @@ type ChatInterfaceProps = {
   onSupportsSideChatChange?: (supported: boolean) => void;
   /** Main chat callback when the user selects text in the transcript to ask in Side Chat. */
   onAskSelectionInSideChat?: (selectedText: string) => void;
+  /** Clears desktopOwned locally after detaching an Antigravity Desktop session in place. */
+  onSessionDetachDesktop?: (sessionId: string) => void;
   /** Side chat quoted passage attached from a main-chat selection. */
   quotedSnippet?: string | null;
   onClearQuotedSnippet?: () => void;
@@ -108,6 +110,7 @@ function ChatInterface({
   onPermissionModeChange,
   onSupportsSideChatChange,
   onAskSelectionInSideChat,
+  onSessionDetachDesktop,
   quotedSnippet = null,
   onClearQuotedSnippet,
   externalFocusRequest = 0,
@@ -520,6 +523,64 @@ function ChatInterface({
     onClearQuotedSnippet: isSideVariant ? onClearQuotedSnippet : undefined,
   });
 
+  const [isDetachingDesktop, setIsDetachingDesktop] = useState(false);
+  const [detachDesktopError, setDetachDesktopError] = useState<string | null>(null);
+  const [detachedDesktopSessionId, setDetachedDesktopSessionId] = useState<string | null>(null);
+  const activeSelectedSessionIdRef = useRef<string | null>(selectedSession?.id ?? null);
+  activeSelectedSessionIdRef.current = selectedSession?.id ?? null;
+
+  useEffect(() => {
+    setDetachDesktopError(null);
+  }, [selectedSession?.id]);
+
+  const isDesktopOwnedSession = !isSideVariant
+    && Boolean(selectedSession?.desktopOwned)
+    && detachedDesktopSessionId !== selectedSession?.id;
+
+  const handleDetachFromDesktop = useCallback(async () => {
+    const targetSessionId = selectedSession?.id;
+    if (!targetSessionId || isDetachingDesktop) {
+      return;
+    }
+
+    setIsDetachingDesktop(true);
+    setDetachDesktopError(null);
+    try {
+      const response = await api.detachDesktopSession(targetSessionId);
+      const payload = await response.json().catch(() => null) as {
+        error?: string | { message?: string };
+        message?: string;
+      } | null;
+      if (!response.ok) {
+        const errorMessage =
+          (typeof payload?.error === 'string' ? payload.error : payload?.error?.message)
+          || payload?.message
+          || t('composer.desktopOwned.error', {
+            defaultValue: 'Could not detach session from Antigravity Desktop.',
+          });
+        throw new Error(errorMessage);
+      }
+
+      setDetachedDesktopSessionId(targetSessionId);
+      onSessionDetachDesktop?.(targetSessionId);
+      if (activeSelectedSessionIdRef.current === targetSessionId) {
+        textareaRef.current?.focus();
+      }
+    } catch (error) {
+      if (activeSelectedSessionIdRef.current === targetSessionId) {
+        setDetachDesktopError(
+          error instanceof Error
+            ? error.message
+            : t('composer.desktopOwned.error', {
+                defaultValue: 'Could not detach session from Antigravity Desktop.',
+              }),
+        );
+      }
+    } finally {
+      setIsDetachingDesktop(false);
+    }
+  }, [isDetachingDesktop, onSessionDetachDesktop, selectedSession?.id, t, textareaRef]);
+
   useChatRealtimeHandlers({
     isActive,
     subscribe,
@@ -903,6 +964,10 @@ function ChatInterface({
           compact={isSideVariant}
           quotedSnippet={isSideVariant ? quotedSnippet : null}
           onClearQuotedSnippet={isSideVariant ? onClearQuotedSnippet : undefined}
+          isDesktopOwned={isDesktopOwnedSession}
+          isDetachingDesktop={isDetachingDesktop}
+          detachDesktopError={detachDesktopError}
+          onDetachDesktop={handleDetachFromDesktop}
         />
         </div>
       </div>

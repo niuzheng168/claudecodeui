@@ -21,6 +21,8 @@ type SessionOptionsProps = {
   projectId: string | null;
   /** Non-empty when this session is currently nested as a child of another session. */
   parentSessionId?: string | null;
+  /** True when the session is still owned by Antigravity Desktop and read-only until detached or forked. */
+  desktopOwned?: boolean;
   /** A running session cannot be archived, deleted or forked, matching the Projects row. */
   isProcessing: boolean;
   isEditing: boolean;
@@ -35,6 +37,8 @@ type SessionOptionsProps = {
   onFork?: () => void;
   /** Detaches this child session from its parent so it becomes an independent session. */
   onDetachSession?: (sessionId: string) => void;
+  /** Takes over this Antigravity Desktop session in place so Codey can continue it directly. */
+  onDetachDesktopSession?: (sessionId: string) => void;
   /** Withheld where the row has nowhere to send an archive or delete. */
   canDelete?: boolean;
   className?: string;
@@ -57,6 +61,7 @@ export default function SessionOptions({
   provider,
   projectId,
   parentSessionId,
+  desktopOwned = false,
   isProcessing,
   isEditing,
   renameDraft,
@@ -68,6 +73,7 @@ export default function SessionOptions({
   onDeleteSession,
   onFork,
   onDetachSession,
+  onDetachDesktopSession,
   canDelete = true,
   className,
   t,
@@ -92,6 +98,7 @@ export default function SessionOptions({
   // Unlike delete, fork stays available while the session is running.
   const canFork = Boolean(onFork) && forkableProviders.has(provider);
   const canDetach = Boolean(parentSessionId && onDetachSession);
+  const canDetachDesktop = Boolean(desktopOwned && onDetachDesktopSession && !isProcessing);
 
   // While editing, dismiss only when the click lands outside the rename panel,
   // matching Escape and the cancel button.
@@ -216,6 +223,13 @@ export default function SessionOptions({
               description: 'Continue from a copy, leaving this one untouched.',
               icon: GitBranch,
               onSelect: onFork,
+            }] : []),
+            ...(canDetachDesktop && onDetachDesktopSession ? [{
+              key: 'detach-desktop',
+              label: 'Detach from Desktop',
+              description: 'Take over in Codey to continue directly without forking.',
+              icon: Unlink,
+              onSelect: () => onDetachDesktopSession(sessionId),
             }] : []),
             ...(canDetach && onDetachSession ? [{
               key: 'detach',

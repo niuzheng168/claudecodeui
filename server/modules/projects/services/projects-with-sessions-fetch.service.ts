@@ -4,7 +4,7 @@ import path from 'node:path';
 import { projectsDb, sessionsDb } from '@/modules/database/index.js';
 import { describeProjectRepository } from '@/modules/projects/services/project-repository.service.js';
 import type { ProjectRepository } from '@/modules/projects/services/project-repository.service.js';
-import { sessionSynchronizerService } from '@/modules/providers/index.js';
+import { isDesktopTranscriptPath, sessionSynchronizerService } from '@/modules/providers/index.js';
 import { WS_OPEN_STATE, connectedClients } from '@/modules/websocket/index.js';
 import type { RealtimeClientConnection, SessionForkAncestor } from '@/shared/types.js';
 import { AppError } from '@/shared/utils.js';
@@ -21,11 +21,14 @@ type SessionSummary = {
   parentSessionId: string | null;
   forkedFromSessionId: string | null;
   forkAncestors: SessionForkAncestor[];
+  /** True while an Antigravity session is still backed by Antigravity Desktop storage. */
+  desktopOwned?: boolean;
 };
 
 type SessionRepositoryRow = {
   provider: string;
   session_id: string;
+  jsonl_path?: string | null;
   custom_name?: string | null;
   updated_at?: string | null;
   created_at?: string | null;
@@ -130,6 +133,7 @@ function normalizeSessionPagination(options: SessionPaginationOptions = {}): { l
 }
 
 function mapSessionRowToSummary(row: SessionRepositoryRow): SessionSummary {
+  const desktopOwned = row.provider === 'antigravity' && isDesktopTranscriptPath(row.jsonl_path);
   return {
     id: row.session_id,
     provider: row.provider,
@@ -140,6 +144,7 @@ function mapSessionRowToSummary(row: SessionRepositoryRow): SessionSummary {
     parentSessionId: row.parent_session_id ?? null,
     forkedFromSessionId: row.forked_from_session_id ?? null,
     forkAncestors: row.forked_from_session_id ? sessionsDb.getForkAncestors(row.session_id) : [],
+    ...(desktopOwned ? { desktopOwned: true } : {}),
   };
 }
 

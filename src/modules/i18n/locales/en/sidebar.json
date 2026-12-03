@@ -133,6 +133,8 @@
     "restoreSessionFailed": "Failed to restore session. Please try again.",
     "restoreSessionError": "Error restoring session. Please try again.",
     "forkSessionError": "Could not fork this session. Please try again.",
+    "detachDesktopFailed": "Failed to detach session from Antigravity Desktop. Please try again.",
+    "detachDesktopError": "Error detaching session from Antigravity Desktop. Please try again.",
     "deleteSessionsPartialFailure_one": "{{count}} session out of {{total}} could not be deleted. Please try again.",
     "deleteSessionsPartialFailure_other": "{{count}} of {{total}} sessions could not be deleted. Please try again."
   },

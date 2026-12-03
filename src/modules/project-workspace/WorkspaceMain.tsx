@@ -39,6 +39,8 @@ type WorkspaceMainProps = {
   onProjectsRefresh: () => void;
   /** Persists a new title for a session; resolves false when the backend refuses it. Used by the header's inline rename. */
   onRenameSession: (sessionId: string, summary: string) => Promise<boolean>;
+  /** Clears desktopOwned locally after detaching an Antigravity Desktop session in place. */
+  onSessionDetachDesktop?: (sessionId: string) => void;
 };
 
 /** Tells the Codey Workbench the workspace is drawn, past its loading screen, so a frame it kept out of sight can be shown. */
@@ -66,6 +68,7 @@ function WorkspaceMain({
   onProjectSelect,
   onProjectsRefresh,
   onRenameSession,
+  onSessionDetachDesktop,
 }: WorkspaceMainProps) {
   const preferences = useUiPreferences();
   const { showRawParameters, showThinking, sendByCtrlEnter } = preferences;
@@ -249,6 +252,7 @@ function WorkspaceMain({
                 onPermissionModeChange={handleMainPermissionModeChange}
                 onSupportsSideChatChange={setSupportsSideChat}
                 onAskSelectionInSideChat={handleAskSelectionInSideChat}
+                onSessionDetachDesktop={onSessionDetachDesktop}
               />
             </WorkspaceErrorBoundary>
           </div>
