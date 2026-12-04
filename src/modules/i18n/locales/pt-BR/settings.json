@@ -68,10 +68,14 @@
   "quickSettings": {
     "title": "Configurações rápidas",
     "sections": {
+      "session": "Sessão",
       "appearance": "Aparência",
       "toolDisplay": "Exibição de ferramentas",
       "inputSettings": "Configurações de entrada"
     },
+    "refreshSession": "Atualizar sessão atual",
+    "refreshingSession": "Atualizando sessão…",
+    "noActiveSession": "Abra uma sessão para atualizar",
     "darkMode": "Modo escuro",
     "showRawParameters": "Mostrar parâmetros brutos",
     "showThinking": "Mostrar raciocínio",

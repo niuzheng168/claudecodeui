@@ -4,6 +4,7 @@ import {
   Languages,
   Mic,
   Moon,
+  RefreshCw,
   Sun,
   type LucideIcon,
 } from 'lucide-react';
@@ -50,17 +51,25 @@ const INPUT_SETTING_TOGGLES: PreferenceToggleItem[] = [
   },
 ];
 
+const ACTION_ROW_CLASS = `${SETTING_ROW_CLASS} w-full cursor-pointer text-left disabled:cursor-not-allowed disabled:opacity-50`;
+
 type QuickSettingsContentProps = {
   isDarkMode: boolean;
   preferences: QuickSettingsPreferences;
   onPreferenceChange: (key: PreferenceToggleKey, value: boolean) => void;
+  hasActiveSession?: boolean;
+  isRefreshingSession?: boolean;
+  onRefreshSession?: () => void;
 };
 
-/** Rendered by QuickSettingsPanelView to show the drawer's appearance, tool display and input preference rows. */
+/** Rendered by QuickSettingsPanelView to show the drawer's session actions, appearance, tool display and input preference rows. */
 export default function QuickSettingsContent({
   isDarkMode,
   preferences,
   onPreferenceChange,
+  hasActiveSession = false,
+  isRefreshingSession = false,
+  onRefreshSession,
 }: QuickSettingsContentProps) {
   const { t } = useTranslation('settings');
   const managedVoice = isCodeyPortalSso();
@@ -82,6 +91,29 @@ export default function QuickSettingsContent({
 
   return (
     <div className="flex-1 space-y-6 overflow-y-auto overflow-x-hidden bg-background p-4">
+      {onRefreshSession && (
+        <QuickSettingsSection title={t('quickSettings.sections.session')}>
+          <button
+            type="button"
+            onClick={onRefreshSession}
+            disabled={!hasActiveSession || isRefreshingSession}
+            aria-busy={isRefreshingSession}
+            title={hasActiveSession ? t('quickSettings.refreshSession') : t('quickSettings.noActiveSession')}
+            className={ACTION_ROW_CLASS}
+          >
+            <span className="flex items-center gap-2 text-sm text-foreground">
+              <RefreshCw
+                className={`h-4 w-4 text-muted-foreground ${isRefreshingSession ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              {isRefreshingSession
+                ? t('quickSettings.refreshingSession')
+                : t('quickSettings.refreshSession')}
+            </span>
+          </button>
+        </QuickSettingsSection>
+      )}
+
       <QuickSettingsSection title={t('quickSettings.sections.appearance')}>
         <div className={SETTING_ROW_CLASS}>
           <span className="flex items-center gap-2 text-sm text-foreground">

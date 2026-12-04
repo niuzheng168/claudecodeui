@@ -83,10 +83,14 @@
   "quickSettings": {
     "title": "Quick Settings",
     "sections": {
+      "session": "Session",
       "appearance": "Appearance",
       "toolDisplay": "Tool Display",
       "inputSettings": "Input Settings"
     },
+    "refreshSession": "Refresh current session",
+    "refreshingSession": "Refreshing session…",
+    "noActiveSession": "Open a session to refresh",
     "darkMode": "Dark Mode",
     "showRawParameters": "Show raw parameters",
     "showThinking": "Show thinking",

@@ -52,10 +52,14 @@
   "quickSettings": {
     "title": "クイック設定",
     "sections": {
+      "session": "セッション",
       "appearance": "外観",
       "toolDisplay": "ツール表示",
       "inputSettings": "入力設定"
     },
+    "refreshSession": "現在のセッションを更新",
+    "refreshingSession": "セッションを更新中…",
+    "noActiveSession": "更新するセッションを開いてください",
     "darkMode": "ダークモード",
     "showRawParameters": "生パラメータを表示",
     "showThinking": "思考を表示",

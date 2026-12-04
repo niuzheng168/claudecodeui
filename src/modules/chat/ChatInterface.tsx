@@ -119,7 +119,7 @@ function ChatInterface({
   const isSideVariant = variant === 'side';
   const rootContainerRef = useRef<HTMLDivElement | null>(null);
   const { tasksEnabled, isTaskMasterInstalled } = useTasksSettings();
-  const { subscribe, isConnected } = useWebSocket();
+  const { subscribe, isConnected, reconnect } = useWebSocket();
   const { t } = useTranslation('chat');
   const processingSessions = useProcessingSessions();
   const {
@@ -148,6 +148,9 @@ function ChatInterface({
   // this tab never attached to — a queued or scheduled message the server
   // sent — and gets subscribed so that turn shows live.
   const watchedRunSessionsRef = useRef(new Set<string>());
+  // Sessions that requested a manual full replay from `lastSeq: 0`; their next
+  // `chat_subscribed` ack resets accumulated stream text before replayed deltas arrive.
+  const pendingReplayResetSessionsRef = useRef(new Set<string>());
 
   const resetStreamingState = useCallback(() => {
     if (streamTimerRef.current) {
@@ -190,6 +193,7 @@ function ChatInterface({
     handleHistoryScrollIntent,
     historyError,
     requestLatestMessages,
+    refreshCurrentSession: refreshSessionState,
   } = useChatSessionState({
     isActive,
     selectedProject,
@@ -204,6 +208,7 @@ function ChatInterface({
     statusCheckSentAtRef,
     lastSeqRef,
     watchedRunSessionsRef,
+    pendingReplayResetSessionsRef,
     sessionStore,
     provider: selectedSession?.__provider ?? selectedSession?.provider,
   });
@@ -595,6 +600,7 @@ function ChatInterface({
     lastSeqRef,
     statusCheckSentAtRef,
     watchedRunSessionsRef,
+    pendingReplayResetSessionsRef,
     onSessionProcessing,
     onSessionIdle,
     onSessionBackground,
@@ -606,6 +612,16 @@ function ChatInterface({
     scopedToViewedSession: isSideVariant,
     excludedSessionId: isSideVariant ? null : excludedSessionId,
   });
+
+  const {
+    scheduledMessages,
+    schedule: scheduleMessage,
+    cancel: cancelScheduledMessage,
+    refresh: refreshScheduledMessages,
+  } = useScheduledMessages(isSideVariant ? null : (selectedSession?.id || currentSessionId || null), subscribe);
+
+  const { refresh: refreshSessionGoal } = sessionGoal;
+  const { refresh: refreshSessionSwarm } = sessionSwarm;
 
   // Lets other modules (the quick settings Commands tab) hand text to the
   // composer: append it after a separating space, then focus the textarea with
@@ -626,7 +642,31 @@ function ChatInterface({
     });
   }, [setInput, textareaRef]);
 
-  usePaletteOpsRegister(isSideVariant ? {} : { insertComposerText });
+  // Refreshes only the currently open session (history, realtime subscription,
+  // token usage, Codex goal, Antigravity swarm, and scheduled messages) without
+  // reloading the workspace or affecting other open sessions/tabs.
+  const refreshCurrentSession = useCallback(async () => {
+    if (!(selectedSession?.id || currentSessionId)) {
+      return;
+    }
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      reconnect?.();
+    }
+    refreshSessionGoal();
+    refreshSessionSwarm();
+    await Promise.all([refreshSessionState(), refreshScheduledMessages()]);
+  }, [
+    currentSessionId,
+    reconnect,
+    refreshScheduledMessages,
+    refreshSessionGoal,
+    refreshSessionState,
+    refreshSessionSwarm,
+    selectedSession?.id,
+    ws,
+  ]);
+
+  usePaletteOpsRegister(isSideVariant ? {} : { insertComposerText, refreshCurrentSession });
 
   useEscapeToAbortSession({
     canAbortSession,
@@ -663,9 +703,6 @@ function ChatInterface({
       window.alert(error instanceof Error ? error.message : 'Could not fork this session.');
     }
   }, [onNavigateToSession, selectedSession?.id]);
-
-  const { scheduledMessages, schedule: scheduleMessage, cancel: cancelScheduledMessage } =
-    useScheduledMessages(isSideVariant ? null : (selectedSession?.id || currentSessionId || null), subscribe);
 
   /**
    * Hands the composer's current text to the server to send later, and clears

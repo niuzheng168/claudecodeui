@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
 
 import { useDeviceSettings } from '@/shared/hooks/useDeviceSettings';
@@ -23,13 +23,21 @@ import QuickSettingsTabs from '@/modules/quick-settings-panel/QuickSettingsTabs'
 
 type QuickSettingsPanelViewProps = {
   selectedProject: Project | null;
+  hasActiveSession?: boolean;
   // Receives a command picked on the Commands tab; the caller decides where
   // it goes (the project workspace hands it to the chat composer).
   onInsertCommand?: (command: SlashCommand) => void;
+  // Refreshes only the currently open chat session without reloading the page.
+  onRefreshSession?: () => Promise<void> | void;
 };
 
 /** Exported as QuickSettingsPanel and rendered by the project-workspace module as its quick settings drawer — an overlay by default, docked into the workspace row when pinned. */
-function QuickSettingsPanelView({ selectedProject, onInsertCommand }: QuickSettingsPanelViewProps) {
+function QuickSettingsPanelView({
+  selectedProject,
+  hasActiveSession = false,
+  onInsertCommand,
+  onRefreshSession,
+}: QuickSettingsPanelViewProps) {
   const { isMobile } = useDeviceSettings({ trackPWA: false });
   const canPin = !isMobile;
   const {
@@ -60,6 +68,28 @@ function QuickSettingsPanelView({ selectedProject, onInsertCommand }: QuickSetti
     startDrag,
     consumeSuppressedClick,
   } = useQuickSettingsDrag({ isMobile });
+  const [isRefreshingSession, setIsRefreshingSession] = useState(false);
+  const isRefreshingSessionRef = useRef(false);
+  const isMountedRef = useRef(true);
+  const openGenerationRef = useRef(0);
+  const isPinnedRef = useRef(isPinned);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    isPinnedRef.current = isPinned;
+  }, [isPinned]);
+
+  useEffect(() => {
+    if (isOpen) {
+      openGenerationRef.current += 1;
+    }
+  }, [isOpen]);
 
   const quickSettingsPreferences = useMemo<QuickSettingsPreferences>(() => ({
     showRawParameters: preferences.showRawParameters,
@@ -104,6 +134,32 @@ function QuickSettingsPanelView({ selectedProject, onInsertCommand }: QuickSetti
     },
     [close, isPinned, onInsertCommand],
   );
+
+  const handleRefreshSession = useCallback(() => {
+    if (!hasActiveSession || !onRefreshSession || isRefreshingSessionRef.current) {
+      return;
+    }
+
+    const generation = openGenerationRef.current;
+    isRefreshingSessionRef.current = true;
+    setIsRefreshingSession(true);
+
+    void (async () => {
+      try {
+        await onRefreshSession();
+      } catch (error) {
+        console.error('Failed to refresh current session:', error);
+      } finally {
+        isRefreshingSessionRef.current = false;
+        if (isMountedRef.current) {
+          setIsRefreshingSession(false);
+          if (!isPinnedRef.current && openGenerationRef.current === generation) {
+            close();
+          }
+        }
+      }
+    })();
+  }, [close, hasActiveSession, onRefreshSession]);
 
   // Escape dismisses an open overlay. The overlay is the topmost layer, so it
   // must see the key before the handlers underneath it — the chat's
@@ -150,6 +206,9 @@ function QuickSettingsPanelView({ selectedProject, onInsertCommand }: QuickSetti
             isDarkMode={isDarkMode}
             preferences={quickSettingsPreferences}
             onPreferenceChange={handlePreferenceChange}
+            hasActiveSession={hasActiveSession}
+            isRefreshingSession={isRefreshingSession}
+            onRefreshSession={onRefreshSession ? handleRefreshSession : undefined}
           />
         ) : (
           <QuickSettingsCommandsTab

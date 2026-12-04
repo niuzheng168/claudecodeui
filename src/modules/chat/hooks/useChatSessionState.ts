@@ -110,6 +110,8 @@ type UseChatSessionStateArgs = {
   lastSeqRef: MutableRefObject<Map<string, number>>;
   /** Sessions whose current run already streams to this socket, or has a subscribe in flight. */
   watchedRunSessionsRef?: MutableRefObject<Set<string>>;
+  /** Sessions awaiting a fresh `chat_subscribed` replay from `lastSeq: 0` after a manual refresh. */
+  pendingReplayResetSessionsRef?: MutableRefObject<Set<string>>;
   sessionStore: SessionStore;
   /** Provider override for this view (used by side chat so optimistic echoes match its provider). */
   provider?: LLMProvider;
@@ -226,6 +228,7 @@ export function useChatSessionState({
   statusCheckSentAtRef,
   lastSeqRef,
   watchedRunSessionsRef: providedWatchedRunSessionsRef,
+  pendingReplayResetSessionsRef,
   sessionStore,
   provider: providedProvider,
 }: UseChatSessionStateArgs) {
@@ -1443,6 +1446,124 @@ export function useChatSessionState({
     requestAnimationFrame(() => attempt(10));
   }, [chatMessages]);
 
+  const wsRef = useRef(ws);
+  useEffect(() => {
+    wsRef.current = ws;
+  }, [ws]);
+  const refreshingSessionRequestRef = useRef<{ sessionId: string; promise: Promise<void> } | null>(null);
+
+  /**
+   * Forces a fresh authoritative reload of only the currently open session:
+   * fetches the latest history directly from the server (dropping stale
+   * pre-fetch realtime rows), re-subscribes this session over WebSocket so
+   * live activity, permissions, and any in-flight run replay stay in sync, and
+   * refreshes token usage when not carried by the history response.
+   */
+  const refreshCurrentSession = useCallback(async () => {
+    const sessionId = activeSessionIdRef.current;
+    if (!sessionId) {
+      return;
+    }
+
+    const inFlight = refreshingSessionRequestRef.current;
+    if (inFlight && inFlight.sessionId === sessionId) {
+      return inFlight.promise;
+    }
+
+    const shouldStickToBottom = isActiveRef.current && !isUserScrolledUpRef.current;
+    refreshCoordinatorRef.current?.discardPending(sessionId);
+    olderRequestRef.current = null;
+    isLoadingMoreRef.current = false;
+    setIsLoadingMoreMessages(false);
+    setHistoryError(null);
+
+    const request = (async () => {
+      const slot = await sessionStore.fetchFromServer(sessionId, {
+        limit: SESSION_MESSAGES_PAGE_SIZE,
+        offset: 0,
+        clearRealtime: true,
+        canRequest: () => activeSessionIdRef.current === sessionId,
+      });
+
+      if (activeSessionIdRef.current !== sessionId || !slot) {
+        return;
+      }
+
+      setHistoryError(slot.historyError ?? null);
+      setIsLoadingSessionMessages(false);
+
+      if (slot.status === 'error') {
+        return;
+      }
+
+      setHasMoreMessages(slot.hasMore);
+      setTotalMessages(slot.total);
+      messagesOffsetRef.current = slot.offset;
+      setVisibleMessageCount(INITIAL_VISIBLE_MESSAGES);
+      allMessagesLoadedRef.current = !slot.hasMore;
+      setAllMessagesLoaded(!slot.hasMore);
+      topLoadLockRef.current = false;
+      wasNearTopRef.current = false;
+
+      resetStreamingState();
+      lastSeqRef.current.delete(sessionId);
+      pendingReplayResetSessionsRef?.current.add(sessionId);
+      const currentWs = wsRef.current;
+      if (currentWs?.readyState === WebSocket.OPEN) {
+        statusCheckSentAtRef.current.set(sessionId, Date.now());
+        watchedRunSessionsRef.current.add(sessionId);
+        sendMessage({
+          type: 'chat.subscribe',
+          sessions: [{ sessionId, lastSeq: 0 }],
+        });
+      }
+
+      if (shouldStickToBottom && isActiveRef.current) {
+        setTimeout(() => {
+          if (!isUserScrolledUpRef.current && activeSessionIdRef.current === sessionId) {
+            scrollToBottom();
+          }
+        }, 50);
+      }
+
+      if (slot.tokenUsage !== undefined) {
+        setTokenBudget((slot.tokenUsage as Record<string, unknown> | null) ?? null);
+      } else if (typeof api.providers.sessionTokenUsage === 'function') {
+        try {
+          const response = await api.providers.sessionTokenUsage(sessionId);
+          if (activeSessionIdRef.current === sessionId) {
+            if (response.ok) {
+              const payload = await response.json();
+              setTokenBudget(payload.data ?? null);
+            } else {
+              setTokenBudget(null);
+            }
+          }
+        } catch (error) {
+          console.error('Failed to refresh token usage:', error);
+        }
+      }
+    })();
+
+    refreshingSessionRequestRef.current = { sessionId, promise: request };
+    try {
+      await request;
+    } finally {
+      if (refreshingSessionRequestRef.current?.promise === request) {
+        refreshingSessionRequestRef.current = null;
+      }
+    }
+  }, [
+    lastSeqRef,
+    pendingReplayResetSessionsRef,
+    resetStreamingState,
+    scrollToBottom,
+    sendMessage,
+    sessionStore,
+    statusCheckSentAtRef,
+    watchedRunSessionsRef,
+  ]);
+
   return {
     chatMessages,
     addMessage,
@@ -1478,5 +1599,6 @@ export function useChatSessionState({
     handleHistoryScrollIntent,
     historyError,
     requestLatestMessages,
+    refreshCurrentSession,
   };
 }

@@ -44,6 +44,11 @@ type UseChatRealtimeHandlersArgs = {
    * attached to can be told apart and subscribed to.
    */
   watchedRunSessionsRef?: MutableRefObject<Set<string>>;
+  /**
+   * Sessions awaiting a fresh `chat_subscribed` replay from `lastSeq: 0` after
+   * a manual refresh; resets the streaming buffer right before replayed frames.
+   */
+  pendingReplayResetSessionsRef?: MutableRefObject<Set<string>>;
   onSessionProcessing?: MarkSessionProcessing;
   onSessionIdle?: MarkSessionIdle;
   /** Reports the tasks a session still runs once its turn ends, so it reads as background work rather than idle. */
@@ -100,6 +105,7 @@ export function useChatRealtimeHandlers({
   lastSeqRef,
   statusCheckSentAtRef,
   watchedRunSessionsRef: providedWatchedRunSessionsRef,
+  pendingReplayResetSessionsRef,
   onSessionProcessing,
   onSessionIdle,
   onSessionBackground,
@@ -210,6 +216,14 @@ export function useChatRealtimeHandlers({
           // Ack for chat.subscribe: authoritative processing state plus any
           // pending tool-permission prompts for the run.
           if (!sid) return;
+
+          if (pendingReplayResetSessionsRef?.current.delete(sid) && sid === activeViewSessionId) {
+            if (streamTimerRef.current) {
+              clearTimeout(streamTimerRef.current);
+              streamTimerRef.current = null;
+            }
+            accumulatedStreamRef.current = '';
+          }
 
           if (msg.isProcessing) {
             watchedRunSessionsRef.current.add(sid);
@@ -596,6 +610,7 @@ export function useChatRealtimeHandlers({
     accumulatedStreamRef,
     lastSeqRef,
     watchedRunSessionsRef,
+    pendingReplayResetSessionsRef,
     statusCheckSentAtRef,
     onSessionProcessing,
     onSessionIdle,

@@ -891,6 +891,7 @@ export function useSessionStore(
       offset?: number;
       snapshotId?: string;
       canRequest?: CanRequestHistory;
+      clearRealtime?: boolean;
     } = {},
   ) => {
     const slot = getSlot(sessionId);
@@ -898,7 +899,7 @@ export function useSessionStore(
     notify(sessionId);
 
     return enqueueHistoryMutation(slot, async () => {
-      const { canRequest = () => true, ...requestOptions } = opts;
+      const { canRequest = () => true, clearRealtime = false, ...requestOptions } = opts;
       if (!canRequest()) {
         slot.status = 'idle';
         notify(sessionId);
@@ -906,6 +907,7 @@ export function useSessionStore(
       }
 
       try {
+        const realtimeBeforeFetch = clearRealtime ? new Set(slot.realtimeMessages) : null;
         let data: SessionHistoryPage;
         try {
           data = await requestSessionHistoryPage(sessionId, requestOptions);
@@ -927,9 +929,17 @@ export function useSessionStore(
         slot.offset = (requestOptions.offset ?? 0) + data.messages.length;
         slot.fetchedAt = Date.now();
         slot.status = 'idle';
+        const survivingRealtime = realtimeBeforeFetch
+          ? slot.realtimeMessages.filter((message) => !realtimeBeforeFetch.has(message))
+          : slot.realtimeMessages;
+        if (realtimeBeforeFetch) {
+          slot._realtimeOrder = survivingRealtime.length > 0
+            ? slot._realtimeOrder.filter((entry) => survivingRealtime.some((message) => message.id === entry.id))
+            : EMPTY;
+        }
         slot.realtimeMessages = pruneRealtimeSupersededByServer(
           slot.serverMessages,
-          slot.realtimeMessages,
+          survivingRealtime,
         );
         recomputeMergedIfNeeded(slot);
         if (data.tokenUsage !== undefined) {

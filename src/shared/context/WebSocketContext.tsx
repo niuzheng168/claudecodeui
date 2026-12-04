@@ -37,6 +37,8 @@ type WebSocketContextType = {
    * one opens, never `disconnected`.
    */
   connectionStatus: ConnectionStatus;
+  /** Forces a fresh WebSocket handshake (used by manual recovery actions when the socket is down). */
+  reconnect?: () => void;
 };
 
 const WebSocketContext = createContext<WebSocketContextType | null>(null);
@@ -75,6 +77,7 @@ const useWebSocketProviderState = (): WebSocketContextType => {
    * re-renders of the provider tree.
    */
   const listenersRef = useRef(new Set<ServerEventListener>());
+  const reconnectRef = useRef<() => void>(() => {});
   // Publish socket identity, not just a boolean: React can batch close/open,
   // but session subscriptions still need to see the replacement transport.
   const [connectedSocket, setConnectedSocket] = useState<WebSocket | null>(null);
@@ -204,6 +207,11 @@ const useWebSocketProviderState = (): WebSocketContextType => {
       if (event.persisted) recoverConnection();
     };
 
+    reconnectRef.current = () => {
+      if (disposed) return;
+      wasHidden = false;
+      connect();
+    };
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('focus', handleFocus);
     window.addEventListener('online', recoverConnection);
@@ -211,6 +219,7 @@ const useWebSocketProviderState = (): WebSocketContextType => {
     connect();
     return () => {
       disposed = true;
+      reconnectRef.current = () => {};
       clearTimeout(reconnectTimer);
       retireSocket();
       // What comes next is a socket with a refreshed token, or none after a
@@ -241,6 +250,10 @@ const useWebSocketProviderState = (): WebSocketContextType => {
     };
   }, []);
 
+  const reconnect = useCallback(() => {
+    reconnectRef.current();
+  }, []);
+
   const connectionStatus: ConnectionStatus = connectedSocket
     ? 'connected'
     : connectionLost ? 'disconnected' : 'connecting';
@@ -252,7 +265,8 @@ const useWebSocketProviderState = (): WebSocketContextType => {
     subscribe,
     isConnected: connectedSocket !== null,
     connectionStatus,
-  }), [connectedSocket, connectionStatus, sendMessage, subscribe]);
+    reconnect,
+  }), [connectedSocket, connectionStatus, reconnect, sendMessage, subscribe]);
 
   return value;
 };

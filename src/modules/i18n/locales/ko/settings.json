@@ -68,10 +68,14 @@
   "quickSettings": {
     "title": "빠른 설정",
     "sections": {
+      "session": "세션",
       "appearance": "외관",
       "toolDisplay": "도구 표시",
       "inputSettings": "입력 설정"
     },
+    "refreshSession": "현재 세션 새로고침",
+    "refreshingSession": "세션 새로고침 중…",
+    "noActiveSession": "새로고침할 세션을 열어 주세요",
     "darkMode": "다크 모드",
     "showRawParameters": "Raw 파라미터 표시",
     "showThinking": "생각 과정 표시",

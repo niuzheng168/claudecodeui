@@ -52,10 +52,14 @@
   "quickSettings": {
     "title": "Impostazioni rapide",
     "sections": {
+      "session": "Sessione",
       "appearance": "Aspetto",
       "toolDisplay": "Visualizzazione strumenti",
       "inputSettings": "Impostazioni input"
     },
+    "refreshSession": "Aggiorna sessione corrente",
+    "refreshingSession": "Aggiornamento sessione…",
+    "noActiveSession": "Apri una sessione per aggiornare",
     "darkMode": "Modalità scura",
     "showRawParameters": "Mostra parametri grezzi",
     "showThinking": "Mostra ragionamento",

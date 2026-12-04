@@ -68,10 +68,14 @@
   "quickSettings": {
     "title": "Pengaturan Cepat",
     "sections": {
+      "session": "Sesi",
       "appearance": "Tampilan",
       "toolDisplay": "Tampilan Tool",
       "inputSettings": "Pengaturan Input"
     },
+    "refreshSession": "Segarkan sesi saat ini",
+    "refreshingSession": "Menyegarkan sesi…",
+    "noActiveSession": "Buka sesi untuk menyegarkan",
     "darkMode": "Mode Gelap",
     "showRawParameters": "Tampilkan parameter mentah",
     "showThinking": "Tampilkan proses berpikir",

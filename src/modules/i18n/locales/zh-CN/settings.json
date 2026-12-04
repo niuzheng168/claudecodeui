@@ -83,10 +83,14 @@
   "quickSettings": {
     "title": "快速设置",
     "sections": {
+      "session": "当前会话",
       "appearance": "外观",
       "toolDisplay": "工具显示",
       "inputSettings": "输入设置"
     },
+    "refreshSession": "刷新当前会话",
+    "refreshingSession": "正在刷新当前会话…",
+    "noActiveSession": "请先打开一个会话",
     "darkMode": "深色模式",
     "showRawParameters": "显示原始参数",
     "showThinking": "显示思考过程",

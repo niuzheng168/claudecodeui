@@ -68,10 +68,14 @@
   "quickSettings": {
     "title": "Hızlı Ayarlar",
     "sections": {
+      "session": "Oturum",
       "appearance": "Görünüm",
       "toolDisplay": "Araç Gösterimi",
       "inputSettings": "Girdi Ayarları"
     },
+    "refreshSession": "Geçerli oturumu yenile",
+    "refreshingSession": "Oturum yenileniyor…",
+    "noActiveSession": "Yenilemek için bir oturum açın",
     "darkMode": "Koyu Mod",
     "showRawParameters": "Ham parametreleri göster",
     "showThinking": "Düşünmeyi göster",

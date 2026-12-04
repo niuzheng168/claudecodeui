@@ -52,10 +52,14 @@
   "quickSettings": {
     "title": "Быстрые настройки",
     "sections": {
+      "session": "Сессия",
       "appearance": "Внешний вид",
       "toolDisplay": "Отображение инструментов",
       "inputSettings": "Настройки ввода"
     },
+    "refreshSession": "Обновить текущую сессию",
+    "refreshingSession": "Обновление сессии…",
+    "noActiveSession": "Откройте сессию для обновления",
     "darkMode": "Темная тема",
     "showRawParameters": "Показывать сырые параметры",
     "showThinking": "Показывать размышления",

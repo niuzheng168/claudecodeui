@@ -68,10 +68,14 @@
   "quickSettings": {
     "title": "Rychlé nastavení",
     "sections": {
+      "session": "Relace",
       "appearance": "Vzhled",
       "toolDisplay": "Zobrazení nástrojů",
       "inputSettings": "Nastavení vstupu"
     },
+    "refreshSession": "Obnovit aktuální relaci",
+    "refreshingSession": "Obnovování relace…",
+    "noActiveSession": "Otevřete relaci pro obnovení",
     "darkMode": "Tmavý režim",
     "showRawParameters": "Zobrazit surové parametry",
     "showThinking": "Zobrazit přemýšlení",

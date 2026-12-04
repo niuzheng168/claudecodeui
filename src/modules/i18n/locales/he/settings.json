@@ -68,10 +68,14 @@
   "quickSettings": {
     "title": "הגדרות מהירות",
     "sections": {
+      "session": "סשן",
       "appearance": "מראה",
       "toolDisplay": "תצוגת כלים",
       "inputSettings": "הגדרות קלט"
     },
+    "refreshSession": "רענן סשן נוכחי",
+    "refreshingSession": "מרענן סשן…",
+    "noActiveSession": "פתח סשן כדי לרענן",
     "darkMode": "מצב כהה",
     "showRawParameters": "הצגת פרמטרים גולמיים",
     "showThinking": "הצגת חשיבה",
