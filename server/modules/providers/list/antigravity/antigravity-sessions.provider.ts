@@ -24,7 +24,7 @@ import {
 } from '@/modules/providers/list/antigravity/antigravity-settings.service.js';
 import { readAntigravityTokenUsage } from '@/modules/providers/list/antigravity/antigravity-usage.service.js';
 import { applyDiscoveredSessionParent } from '@/modules/providers/services/session-lineage.service.js';
-import { normalizeSessionName, readObjectRecord, sliceTailPage } from '@/shared/index.js';
+import { normalizeSessionName, prepareTranscriptMessages, readObjectRecord, sliceTailPage } from '@/shared/index.js';
 import type {
   FetchHistoryOptions, FetchHistoryResult, IProviderSessions, IProviderSessionSynchronizer,
   NormalizedMessage,
@@ -95,15 +95,91 @@ export const antigravitySessionStore = {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
       throw error;
     }
-    return content.split('\n').filter(Boolean).flatMap(line => {
+    const messages: NormalizedMessage[] = [];
+    let start = 0;
+    while (start < content.length) {
+      const nl = content.indexOf('\n', start);
+      const end = nl === -1 ? content.length : nl;
+      const line = end > start && content.charCodeAt(end - 1) === 13
+        ? content.slice(start, end - 1)
+        : content.slice(start, end);
+      start = nl === -1 ? content.length : nl + 1;
+      if (!line) continue;
       try {
         const value = readObjectRecord(JSON.parse(line));
-        return value?.provider === 'antigravity' && typeof value.id === 'string' && typeof value.kind === 'string'
-          ? [value as NormalizedMessage] : [];
-      } catch { return []; } // A crash can leave one partial final append.
-    });
+        if (value?.provider === 'antigravity' && typeof value.id === 'string' && typeof value.kind === 'string') {
+          messages.push(value as NormalizedMessage);
+        }
+      } catch {
+        // A crash can leave one partial final append.
+      }
+    }
+    return messages;
   },
 };
+
+/**
+ * Resolves the stat-validated transcript file (`messages.jsonl` for SDK sessions
+ * or `transcript_full.jsonl` for Desktop sessions) so `sessionHistoryCache` and
+ * `sessionHistorySnapshots` can cache Antigravity histories like Claude/Codex.
+ */
+export async function resolveAntigravityTranscriptPath(
+  providerSessionId: string,
+  recordedPath?: string | null,
+): Promise<string | null> {
+  if (recordedPath) return recordedPath;
+  if (!SESSION_ID.test(providerSessionId)) return null;
+  const sdkTranscript = antigravitySessionStore.transcript(providerSessionId);
+  if (await stat(sdkTranscript).then(() => true, () => false)) {
+    return sdkTranscript;
+  }
+  const desktopTranscript = desktopTranscriptPath(providerSessionId);
+  if (await stat(desktopTranscript).then(() => true, () => false)) {
+    return desktopTranscript;
+  }
+  return null;
+}
+
+/**
+ * Attaches standalone `tool_result` rows onto their matching `tool_use` rows
+ * and runs the shared transcript pass (`prepareTranscriptMessages`) so
+ * Antigravity pages never double-count tool calls/results, never split a call
+ * from its result across page boundaries, and cap oversized tool outputs.
+ */
+function attachToolResultsAndPrepare(messages: NormalizedMessage[]): NormalizedMessage[] {
+  const toolResultById = new Map<string, NormalizedMessage>();
+  for (let i = 0; i < messages.length; i += 1) {
+    const message = messages[i];
+    if (message.kind === 'tool_result' && message.toolId) {
+      toolResultById.set(message.toolId, message);
+    }
+  }
+  const attached: NormalizedMessage[] = new Array(messages.length);
+  for (let i = 0; i < messages.length; i += 1) {
+    const message = messages[i];
+    if (message.kind === 'tool_use' && message.toolId && !message.toolResult) {
+      const result = toolResultById.get(message.toolId);
+      if (result) {
+        const rawContent = result.content ?? result.toolResult?.content;
+        attached[i] = {
+          ...message,
+          toolResult: {
+            content: typeof rawContent === 'string'
+              ? rawContent
+              : rawContent == null ? '' : JSON.stringify(rawContent),
+            isError: Boolean(result.isError ?? result.toolResult?.isError),
+            ...(result.toolResult?.toolUseResult !== undefined
+              ? { toolUseResult: result.toolResult.toolUseResult }
+              : {}),
+          },
+        };
+        continue;
+      }
+    }
+    attached[i] = { ...message };
+  }
+  return prepareTranscriptMessages(attached);
+}
 
 /**
  * Synchronizes one Antigravity Desktop conversation summary into Codey's
@@ -246,8 +322,9 @@ export class AntigravitySessionsProvider implements IProviderSessions {
   async fetchHistory(sessionId: string, options: FetchHistoryOptions = {}): Promise<FetchHistoryResult> {
     const row = sessionsDb.getSessionById(sessionId);
     const nativeId = row?.provider_session_id ?? options.providerSessionId ?? sessionId;
+    let metadata: SessionMetadata | null | undefined;
     const isDesktop = isDesktopTranscriptPath(row?.jsonl_path)
-      || (!(await antigravitySessionStore.read(nativeId)) && await hasDesktopConversation(nativeId));
+      || (!(metadata = await antigravitySessionStore.read(nativeId)) && await hasDesktopConversation(nativeId));
 
     if (isDesktop) {
       const transcript = row?.jsonl_path && isDesktopTranscriptPath(row.jsonl_path)
@@ -256,20 +333,29 @@ export class AntigravitySessionsProvider implements IProviderSessions {
       const parsed = await readDesktopTranscriptMessages(transcript, sessionId);
       const tokenUsage = await readAntigravityTokenUsage(nativeId, transcript, {
         model: row?.model ?? parsed.latestModel,
+        precomputedNativeUsage: parsed.nativeUsage,
       }).catch(() => undefined);
+      const messages = attachToolResultsAndPrepare(parsed.messages);
       const limit = options.limit === undefined ? 50 : options.limit;
       const offset = options.offset ?? 0;
-      const { page, hasMore } = sliceTailPage(parsed.messages, limit, offset);
-      return { messages: page, total: parsed.messages.length, hasMore, offset, limit, tokenUsage };
+      const { page, hasMore } = sliceTailPage(messages, limit, offset);
+      return { messages: page, total: messages.length, hasMore, offset, limit, tokenUsage };
     }
 
-    const journal = await antigravitySessionStore.messages(nativeId);
-    const metadata = await antigravitySessionStore.read(nativeId);
+    const [journal, resolvedMetadata] = await Promise.all([
+      antigravitySessionStore.messages(nativeId),
+      metadata !== undefined ? Promise.resolve(metadata) : antigravitySessionStore.read(nativeId),
+    ]);
     const tokenUsage = await readAntigravityTokenUsage(nativeId, antigravitySessionStore.transcript(nativeId),
-      { messages: journal, model: row?.model ?? metadata?.model, sdkConversationId: metadata?.sdkConversationId }).catch(() => undefined);
-    const messages = journal
-      .filter(message => message.kind !== 'status')
-      .map(message => ({ ...message, sessionId }));
+      { messages: journal, model: row?.model ?? resolvedMetadata?.model, sdkConversationId: resolvedMetadata?.sdkConversationId }).catch(() => undefined);
+    const nonStatus: NormalizedMessage[] = [];
+    for (let i = 0; i < journal.length; i += 1) {
+      const message = journal[i];
+      if (message.kind !== 'status') {
+        nonStatus.push(message.sessionId === sessionId ? message : { ...message, sessionId });
+      }
+    }
+    const messages = attachToolResultsAndPrepare(nonStatus);
     const limit = options.limit === undefined ? 50 : options.limit;
     const offset = options.offset ?? 0;
     const { page, hasMore } = sliceTailPage(messages, limit, offset);

@@ -14,6 +14,7 @@ import { useLazyRowObserver } from '@/modules/chat/hooks/useLazyRowObserver';
 import ProviderSelectionEmptyState from '@/modules/chat/transcript/ProviderSelectionEmptyState';
 import type { NewSessionWorktree } from '@/modules/chat/hooks/useNewSessionWorktree';
 import TranscriptRows from '@/modules/chat/transcript/TranscriptRows';
+import HistoryLoadingBar from '@/modules/chat/transcript/HistoryLoadingBar';
 import LoadAllMessagesOverlay from '@/modules/chat/transcript/LoadAllMessagesOverlay';
 import ChatExportMenu from '@/modules/chat/transcript/ChatExportMenu';
 import { BackgroundTasksStrip } from '@/modules/chat/transcript/BackgroundTasksStrip';
@@ -24,6 +25,8 @@ type ChatMessagesPaneProps = {
   onWheel: () => void;
   onTouchMove: () => void;
   isLoadingSessionMessages: boolean;
+  /** True while refreshing a cached session's latest messages from the server. */
+  isRefreshingSessionMessages?: boolean;
   /** True while the viewed session has an active provider run in flight. */
   isProcessing?: boolean;
   /** True while ChatComposer's floating activity/stop tab is rendered above the input. */
@@ -97,6 +100,7 @@ function ChatMessagesPane({
   onWheel,
   onTouchMove,
   isLoadingSessionMessages,
+  isRefreshingSessionMessages = false,
   isProcessing = false,
   hasActivityIndicator = false,
   chatMessages,
@@ -202,6 +206,16 @@ function ChatMessagesPane({
         hasActivityIndicator ? 'pb-12 sm:pb-14' : isSideVariant ? 'pb-2.5' : 'pb-3 sm:pb-4'
       }`}
     >
+      <HistoryLoadingBar
+        isLoadingSessionMessages={isLoadingSessionMessages}
+        isRefreshingSessionMessages={isRefreshingSessionMessages}
+        isLoadingMoreMessages={isLoadingMoreMessages}
+        isLoadingAllMessages={isLoadingAllMessages}
+        loadedMessages={sessionMessagesCount}
+        totalMessages={totalMessages}
+        totalIsExact={totalIsExact}
+        compact={isSideVariant}
+      />
       {!isSideVariant && onAskSelectionInSideChat && (
         <TextSelectionSideChatPopover
           containerRef={scrollContainerRef}
@@ -271,10 +285,23 @@ function ChatMessagesPane({
         </div>
       )}
       {(isLoadingSessionMessages || isProcessing) && chatMessages.length === 0 ? (
-        <div className="mt-8 text-center text-gray-500 dark:text-gray-400">
+        <div className="mx-auto mt-10 max-w-xs text-center text-gray-500 dark:text-gray-400">
           <div className="flex items-center justify-center space-x-2">
-            <div className="h-4 w-4 animate-spin rounded-full border-b-2 border-gray-400" />
-            <p>{t('session.loading.sessionMessages')}</p>
+            <div className="h-4 w-4 animate-spin rounded-full border-2 border-primary/25 border-t-primary" />
+            <p className="text-sm font-medium text-foreground/80">
+              {isLoadingSessionMessages
+                ? t('session.loading.latestMessages', { defaultValue: 'Loading latest messages...' })
+                : t('session.loading.sessionMessages')}
+            </p>
+          </div>
+          <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-primary/15">
+            <div
+              className={
+                isLoadingSessionMessages
+                  ? 'history-loading-indeterminate h-full w-full rounded-full bg-primary/80'
+                  : 'h-full w-2/5 animate-pulse rounded-full bg-primary/70'
+              }
+            />
           </div>
         </div>
       ) : !isSideVariant && chatMessages.length === 0 ? (
@@ -349,10 +376,12 @@ function ChatMessagesPane({
 
           {(!isSideVariant || showInheritedHistory) && (
             <LoadAllMessagesOverlay
-              showLoadAllOverlay={showLoadAllOverlay}
-              isLoadingAllMessages={isLoadingAllMessages}
+              showLoadAllOverlay={showLoadAllOverlay && !isLoadingAllMessages}
+              isLoadingAllMessages={false}
               loadAllJustFinished={loadAllJustFinished}
               totalMessages={totalMessages}
+              loadedMessages={sessionMessagesCount}
+              totalIsExact={totalIsExact}
               onLoadAllMessages={loadAllMessages}
             />
           )}

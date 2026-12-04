@@ -188,6 +188,7 @@ export type ReasoningContentProps = {
 export const ReasoningContent = React.memo<ReasoningContentProps>(
   ({ className, children, ...props }) => (
     <CollapsibleContent
+      lazy
       className={cn('mt-4 text-sm text-muted-foreground', className)}
       {...props}
     >

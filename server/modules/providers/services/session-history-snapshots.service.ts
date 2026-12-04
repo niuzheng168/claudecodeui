@@ -95,11 +95,45 @@ export function createSessionHistorySnapshots({
     }
   }
 
+  function estimateValueBytes(value: unknown, depth = 0): number {
+    if (value == null) return 4;
+    if (typeof value === 'string') return value.length * 2 + 8;
+    if (typeof value === 'number' || typeof value === 'boolean') return 8;
+    if (depth >= 6) return 32;
+    if (Array.isArray(value)) {
+      let sum = 16;
+      for (let i = 0; i < value.length; i += 1) {
+        sum += estimateValueBytes(value[i], depth + 1);
+      }
+      return sum;
+    }
+    if (typeof value === 'object') {
+      let sum = 32;
+      for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+        sum += key.length * 2 + estimateValueBytes(entry, depth + 1);
+      }
+      return sum;
+    }
+    return 8;
+  }
+
+  function estimateHistoryBytes(history: FetchHistoryResult): number {
+    let bytes = 64 + estimateValueBytes(history.tokenUsage);
+    for (let i = 0; i < history.messages.length; i += 1) {
+      bytes += estimateValueBytes(history.messages[i]);
+    }
+    return bytes;
+  }
+
   function retain(source: string, history: FetchHistoryResult): Snapshot {
+    const positions = new Map<string, number>();
+    for (let index = 0; index < history.messages.length; index += 1) {
+      positions.set(history.messages[index].id, index);
+    }
     const entry: Snapshot = {
       id: randomUUID(), source, history,
-      positions: new Map(history.messages.map((message, index) => [message.id, index])),
-      bytes: Buffer.byteLength(JSON.stringify(history)),
+      positions,
+      bytes: estimateHistoryBytes(history),
       usedAt: now(),
     };
     if (entry.bytes <= maxBytes) {

@@ -15,6 +15,7 @@ type CollapsibleSectionProps = {
   onTitleClick?: () => void;
   children: React.ReactNode;
   className?: string;
+  lazy?: boolean;
 };
 
 /**
@@ -33,6 +34,7 @@ export const CollapsibleSection: React.FC<CollapsibleSectionProps> = ({
   onTitleClick,
   children,
   className = '',
+  lazy = false,
 }) => {
   // A document has no chevron to click, so a section that stays collapsed in
   // an export is simply content the reader can never reach.
@@ -93,7 +95,7 @@ export const CollapsibleSection: React.FC<CollapsibleSectionProps> = ({
         </CollapsibleTrigger>
       )}
 
-      <CollapsibleContent>
+      <CollapsibleContent lazy={lazy}>
         <div className="mt-1.5 pl-[18px]">
           {children}
         </div>

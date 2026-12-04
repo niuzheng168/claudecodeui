@@ -78,10 +78,19 @@ export const CollapsibleTrigger = React.forwardRef<HTMLButtonElement, React.Butt
 );
 CollapsibleTrigger.displayName = 'CollapsibleTrigger';
 
+export type CollapsibleContentProps = React.HTMLAttributes<HTMLDivElement> & {
+  /** Defer mounting children until first open (avoids parsing collapsed markdown/tool bodies on initial render). */
+  lazy?: boolean;
+};
+
 /** Body slot of Collapsible, used by the chat module and the shared Reasoning primitive. */
-export const CollapsibleContent = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
-  ({ className, children, ...props }, ref) => {
+export const CollapsibleContent = React.forwardRef<HTMLDivElement, CollapsibleContentProps>(
+  ({ className, children, lazy = false, ...props }, ref) => {
     const { open } = useCollapsible();
+    const [hasOpened, setHasOpened] = React.useState(open);
+    if (open && !hasOpened) {
+      setHasOpened(true);
+    }
 
     return (
       <div
@@ -95,7 +104,7 @@ export const CollapsibleContent = React.forwardRef<HTMLDivElement, React.HTMLAtt
         {...props}
       >
         <div className="overflow-hidden">
-          {children}
+          {!lazy || open || hasOpened ? children : null}
         </div>
       </div>
     );

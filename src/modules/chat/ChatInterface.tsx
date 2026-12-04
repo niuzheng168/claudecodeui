@@ -169,6 +169,7 @@ function ChatInterface({
     currentSessionId,
     setCurrentSessionId,
     isLoadingSessionMessages,
+    isRefreshingSessionMessages,
     isLoadingMoreMessages,
     hasMoreMessages,
     totalMessages,
@@ -818,6 +819,7 @@ function ChatInterface({
             onWheel={handleHistoryScrollIntent}
             onTouchMove={handleHistoryScrollIntent}
             isLoadingSessionMessages={isLoadingSessionMessages}
+            isRefreshingSessionMessages={isRefreshingSessionMessages}
             isProcessing={isProcessing}
             hasActivityIndicator={hasActivityIndicator}
             chatMessages={chatMessages}

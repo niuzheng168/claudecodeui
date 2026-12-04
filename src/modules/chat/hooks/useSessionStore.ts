@@ -368,6 +368,18 @@ function pruneRealtimeSupersededByServer(
   }
 
   const serverById = new Map(serverMessages.map((message) => [message.id, message]));
+  const serverToolUseIds = new Set<string>();
+  const serverToolResultIds = new Set<string>();
+  for (const serverMessage of serverMessages) {
+    if (serverMessage.kind === 'tool_use' && serverMessage.toolId) {
+      serverToolUseIds.add(serverMessage.toolId);
+      if (serverMessage.toolResult !== undefined) {
+        serverToolResultIds.add(serverMessage.toolId);
+      }
+    } else if (serverMessage.kind === 'tool_result' && serverMessage.toolId) {
+      serverToolResultIds.add(serverMessage.toolId);
+    }
+  }
   const reconciledRealtimeMessages = removeOptimisticUserEchoes(serverMessages, realtimeMessages);
 
   return reconciledRealtimeMessages.filter((message) => {
@@ -395,7 +407,13 @@ function pruneRealtimeSupersededByServer(
     }
 
     if (message.kind === 'tool_use' && message.toolId) {
-      if (serverMessages.some((serverMessage) => serverMessage.kind === 'tool_use' && serverMessage.toolId === message.toolId)) {
+      if (serverToolUseIds.has(message.toolId)) {
+        return false;
+      }
+    }
+
+    if (message.kind === 'tool_result' && message.toolId) {
+      if (serverToolResultIds.has(message.toolId)) {
         return false;
       }
     }
@@ -513,14 +531,14 @@ async function refreshLatestSlotFromServer(
   limit: number,
   canRequest: CanRequestHistory = () => true,
   onPage: () => void | Promise<void> = () => {},
-  { resetCheckpoint = false }: { resetCheckpoint?: boolean } = {},
+  { resetCheckpoint = false, newestFirst = false }: { resetCheckpoint?: boolean; newestFirst?: boolean } = {},
 ): Promise<LatestHistoryRefreshResult> {
   if (!canRequest()) {
     return { applied: false, changed: false, deferred: true };
   }
 
   let resetAfterRewrite = resetCheckpoint;
-  if (!resetAfterRewrite && (slot.snapshotId || slot.syncCursor) && slot.serverMessages.length > 0) {
+  if (!newestFirst && !resetAfterRewrite && (slot.snapshotId || slot.syncCursor) && slot.serverMessages.length > 0) {
     let changed = false;
     while (canRequest()) {
       // A native item can project to multiple rows (e.g. a multi-file edit).
@@ -620,6 +638,24 @@ async function refreshLatestSlotFromServer(
     // which would materialize the fork or combine incompatible seek points.
     nextServerMessages = latestPage.messages;
     nextHasMore = true;
+  } else if (newestFirst) {
+    // Reverse-order catch-up: show the newest tail page immediately in one
+    // request. Stitch seamlessly when it overlaps cached rows; otherwise adopt
+    // the fresh tail right away so the user sees the latest model output first
+    // and older rows load backwards on demand via snapshotId / pagination.
+    const mergedPage = mergeLatestServerPage(previousServerMessages, latestPage.messages);
+    if (mergedPage.overlapLength > 0) {
+      nextServerMessages = mergedPage.messages;
+      nextHasMore = resolveLatestPagePagination(
+        previousServerMessages.length,
+        nextServerMessages.length,
+        previousHasMore,
+        latestPage.hasMore,
+      ).hasMore;
+    } else {
+      nextServerMessages = latestPage.messages;
+      nextHasMore = true;
+    }
   } else {
     let fetchedWindow = latestPage.messages;
     let oldestFetchedPage = latestPage;
@@ -1224,14 +1260,17 @@ export function useSessionStore(
   }, [getSlot, notify]);
 
   /**
-   * Refreshes the persisted tail in forward pages, notifying after each page
-   * while retaining cached older rows. Legacy offset bridging stays bounded.
+   * Refreshes the persisted tail. When `newestFirst` is true, fetches the newest
+   * page first in one request (stitching on overlap or adopting the fresh tail
+   * immediately so older rows load backwards on demand). Otherwise walks forward
+   * pages from the confirmed anchor to preserve a scrolled-up reading position.
    */
   const refreshLatestFromServer = useCallback(async (
     sessionId: string,
     opts: {
       limit?: number;
       canRequest?: CanRequestHistory;
+      newestFirst?: boolean;
     } = {},
   ) => {
     const slot = getSlot(sessionId);
@@ -1247,6 +1286,7 @@ export function useSessionStore(
             notify(sessionId);
             return persist(sessionId, slot);
           },
+          { newestFirst: opts.newestFirst },
         );
         if (result.changed) {
           notify(sessionId);

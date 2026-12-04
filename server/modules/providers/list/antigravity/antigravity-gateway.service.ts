@@ -73,8 +73,14 @@ export function createAntigravityGateway(dependencies: {
     getModels,
     async getContextWindow(model: string): Promise<number | undefined> {
       if (environment().CODEY_MANAGED !== 'true') return undefined;
+      const cached = contextWindows.get(model);
       if (Date.now() - catalogReadAt > 60_000) {
         catalogRequest ??= getModels().catch(() => undefined).finally(() => { catalogRequest = undefined; });
+        // Return a known cached context window immediately and refresh in the
+        // background so history/usage reads never block on a slow /models call.
+        if (cached !== undefined && catalogReadAt > 0) {
+          return cached;
+        }
         await catalogRequest;
       }
       return contextWindows.get(model);

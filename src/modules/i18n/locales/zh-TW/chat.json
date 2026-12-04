@@ -279,7 +279,9 @@
     },
     "loading": {
       "olderMessages": "正在載入較早的訊息...",
-      "sessionMessages": "正在載入工作階段訊息..."
+      "sessionMessages": "正在載入工作階段訊息...",
+      "latestMessages": "正在載入最新訊息...",
+      "syncingLatest": "正在同步最新訊息..."
     },
     "messages": {
       "showingOf": "顯示 {{shown}} / {{total}} 則訊息",

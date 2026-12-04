@@ -398,7 +398,9 @@
     },
     "loading": {
       "olderMessages": "正在加载更早的消息...",
-      "sessionMessages": "正在加载会话消息..."
+      "sessionMessages": "正在加载会话消息...",
+      "latestMessages": "正在加载最新消息...",
+      "syncingLatest": "正在同步最新消息..."
     },
     "messages": {
       "showingOf": "显示 {{shown}} / {{total}} 条消息",

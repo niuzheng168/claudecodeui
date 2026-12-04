@@ -182,6 +182,7 @@ export async function followAntigravityDesktopTurn(input: {
 
     const tokenBudget = await readAntigravityTokenUsage(input.nativeId, input.transcriptPath, {
       model: input.initialModel ?? parsed.latestModel,
+      precomputedNativeUsage: parsed.nativeUsage,
     }).catch(() => null);
     if (tokenBudget && (tokenBudget.sessionTokens !== undefined || tokenBudget.contextUsageAvailable)) {
       const serialized = JSON.stringify(tokenBudget);

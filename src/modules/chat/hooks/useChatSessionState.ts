@@ -81,6 +81,10 @@ function findRenderedMessageElement(
 }
 /** Stable empty list so `chatMessages` keeps its identity while no session is selected. */
 const NO_MESSAGES: NormalizedMessage[] = [];
+/** Reverse-order chunk size for "Load all" on large snapshot-backed sessions. */
+const LOAD_ALL_CHUNK_SIZE = 100;
+/** Sessions above this row count stream backwards in chunks so progress advances smoothly. */
+const LOAD_ALL_CHUNK_THRESHOLD = 200;
 
 /**
  * The visible-window size that shows the row at `index` of `total` rows, with
@@ -239,6 +243,7 @@ export function useChatSessionState({
   const { t } = useTranslation('chat');
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(selectedSession?.id || null);
   const [isLoadingSessionMessages, setIsLoadingSessionMessages] = useState(false);
+  const [isRefreshingSessionMessages, setIsRefreshingSessionMessages] = useState(false);
   const [isLoadingMoreMessages, setIsLoadingMoreMessages] = useState(false);
   const [hasMoreMessages, setHasMoreMessages] = useState(false);
   const [totalMessages, setTotalMessages] = useState(0);
@@ -274,6 +279,8 @@ export function useChatSessionState({
   const isLoadingMoreRef = useRef(false);
   // Fence both paging and load-all results across A → B → A navigation.
   const olderRequestRef = useRef<symbol | null>(null);
+  // Fence background latest-refresh indicator across session switches.
+  const activeRefreshRef = useRef<symbol | null>(null);
   const allMessagesLoadedRef = useRef(false);
   const topLoadLockRef = useRef(false);
   const pendingScrollRestoreRef = useRef<ScrollRestoreState | null>(null);
@@ -333,6 +340,8 @@ export function useChatSessionState({
     // The session left may still be loading; its result is dropped once it is
     // no longer the active one, so nothing else would end the loading state.
     setIsLoadingSessionMessages(false);
+    activeRefreshRef.current = null;
+    setIsRefreshingSessionMessages(false);
     messagesOffsetRef.current = 0;
     setHasMoreMessages(false);
     setTotalMessages(0);
@@ -391,26 +400,39 @@ export function useChatSessionState({
     async () => true,
   );
   latestRefreshExecutorRef.current = async (sessionId: string) => {
-    const result = await sessionStore.refreshLatestFromServer(sessionId, {
-      limit: SESSION_MESSAGES_PAGE_SIZE,
-      canRequest: () => (
-        isActiveRef.current
-        && activeSessionIdRef.current === sessionId
-        && document.visibilityState !== 'hidden'
-      ),
-    });
-    const slot = result.slot;
-    if (slot && activeSessionIdRef.current === sessionId) {
-      setHistoryError(slot.historyError ?? null);
-      setIsLoadingSessionMessages(false);
-      setHasMoreMessages(slot.hasMore);
-      setTotalMessages(slot.total);
-      messagesOffsetRef.current = slot.offset;
-      if (slot.tokenUsage !== undefined) {
-        setTokenBudget((slot.tokenUsage as Record<string, unknown> | null) ?? null);
+    const refreshToken = Symbol('latest-refresh');
+    if (activeSessionIdRef.current === sessionId) {
+      activeRefreshRef.current = refreshToken;
+      setIsRefreshingSessionMessages(true);
+    }
+    try {
+      const result = await sessionStore.refreshLatestFromServer(sessionId, {
+        limit: SESSION_MESSAGES_PAGE_SIZE,
+        newestFirst: !isUserScrolledUpRef.current,
+        canRequest: () => (
+          isActiveRef.current
+          && activeSessionIdRef.current === sessionId
+          && document.visibilityState !== 'hidden'
+        ),
+      });
+      const slot = result.slot;
+      if (slot && activeSessionIdRef.current === sessionId) {
+        setHistoryError(slot.historyError ?? null);
+        setIsLoadingSessionMessages(false);
+        setHasMoreMessages(slot.hasMore);
+        setTotalMessages(slot.total);
+        messagesOffsetRef.current = slot.offset;
+        if (slot.tokenUsage !== undefined) {
+          setTokenBudget((slot.tokenUsage as Record<string, unknown> | null) ?? null);
+        }
+      }
+      return !result.deferred;
+    } finally {
+      if (activeRefreshRef.current === refreshToken) {
+        activeRefreshRef.current = null;
+        setIsRefreshingSessionMessages(false);
       }
     }
-    return !result.deferred;
   };
 
   const refreshCoordinatorRef = useRef<ReturnType<typeof createMessageHistoryRefreshCoordinator> | null>(null);
@@ -777,6 +799,8 @@ export function useChatSessionState({
     olderRequestRef.current = null;
     isLoadingMoreRef.current = false;
     setIsLoadingMoreMessages(false);
+    activeRefreshRef.current = null;
+    setIsRefreshingSessionMessages(false);
     setHistoryError(null);
   }, [selectedProject?.projectId, selectedSession?.id]);
 
@@ -908,6 +932,8 @@ export function useChatSessionState({
       setCurrentSessionId(null);
       // A load still in flight for the session left ends without a word.
       setIsLoadingSessionMessages(false);
+      activeRefreshRef.current = null;
+      setIsRefreshingSessionMessages(false);
       messagesOffsetRef.current = 0;
       setHasMoreMessages(false);
       setTotalMessages(0);
@@ -918,6 +944,8 @@ export function useChatSessionState({
 
     if (!isActive) {
       setIsLoadingSessionMessages(false);
+      activeRefreshRef.current = null;
+      setIsRefreshingSessionMessages(false);
       return;
     }
 
@@ -1313,8 +1341,24 @@ export function useChatSessionState({
         while (slot.hasMore && canRequest()) {
           const result = await sessionStore.fetchMore(requestSessionId, { limit: SESSION_MESSAGES_PAGE_SIZE, canRequest });
           slot = result.slot;
-          if (slot.historyError || !result.prependedCount) break;
+          if (!canRequest() || slot.historyError || !result.prependedCount) break;
           setTotalMessages(slot.total);
+          setHasMoreMessages(slot.hasMore);
+          messagesOffsetRef.current = slot.offset;
+          await new Promise(resolve => setTimeout(resolve, 0));
+        }
+      } else if (slot?.fetchedAt && slot.hasMore && slot.snapshotId && slot.total > LOAD_ALL_CHUNK_THRESHOLD) {
+        // Large snapshot-backed history (Antigravity, Claude, legacy Codex):
+        // stream older pages in reverse order (newest → oldest) in bounded
+        // chunks so the newest output stays visible and the progress bar
+        // advances smoothly without blocking on one giant JSON payload.
+        while (slot.hasMore && canRequest()) {
+          const result = await sessionStore.fetchMore(requestSessionId, { limit: LOAD_ALL_CHUNK_SIZE, canRequest });
+          slot = result.slot;
+          if (!canRequest() || slot.historyError || !result.prependedCount) break;
+          setTotalMessages(slot.total);
+          setHasMoreMessages(slot.hasMore);
+          messagesOffsetRef.current = slot.offset;
           await new Promise(resolve => setTimeout(resolve, 0));
         }
       } else {
@@ -1331,7 +1375,11 @@ export function useChatSessionState({
         while (slot?.beforeCursor && slot.hasMore && canRequest()) {
           const result = await sessionStore.fetchMore(requestSessionId, { limit: SESSION_MESSAGES_PAGE_SIZE, canRequest });
           slot = result.slot;
-          if (slot.historyError || !result.prependedCount) break;
+          if (!canRequest() || slot.historyError || !result.prependedCount) break;
+          setTotalMessages(slot.total);
+          setHasMoreMessages(slot.hasMore);
+          messagesOffsetRef.current = slot.offset;
+          await new Promise(resolve => setTimeout(resolve, 0));
         }
       }
 
@@ -1574,6 +1622,7 @@ export function useChatSessionState({
     currentSessionId,
     setCurrentSessionId,
     isLoadingSessionMessages,
+    isRefreshingSessionMessages,
     isLoadingMoreMessages,
     hasMoreMessages,
     totalMessages,

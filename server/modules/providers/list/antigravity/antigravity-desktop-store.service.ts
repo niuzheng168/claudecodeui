@@ -1,7 +1,5 @@
-import { createReadStream } from 'node:fs';
 import { open, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { createInterface } from 'node:readline';
 
 import Database from 'better-sqlite3';
 
@@ -451,12 +449,26 @@ export async function readDesktopConversationSummary(
 export function normalizeDesktopTranscriptRows(
   rows: DesktopTranscriptRow[],
   sessionId: string,
-): { messages: NormalizedMessage[]; latestModel?: string; latestEffort?: string } {
+): {
+  messages: NormalizedMessage[];
+  latestModel?: string;
+  latestEffort?: string;
+  nativeUsage: {
+    steps: Map<number, { input: number; output: number; cached: number }>;
+    latestModel?: string;
+  };
+} {
   const messages: NormalizedMessage[] = [];
   const pendingTools: Array<{ toolId: string; toolName: string }> = [];
+  const usageSteps = new Map<number, { input: number; output: number; cached: number }>();
   let latestModel: string | undefined;
   let latestEffort: string | undefined;
+  let usageLatestModel: string | undefined;
+  let usageNewestStep = -1;
   let fallbackIndex = 0;
+
+  const validCount = (value: unknown): number | undefined =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 
   for (const row of rows) {
     const stepIndex = typeof row.step_index === 'number' && Number.isSafeInteger(row.step_index)
@@ -491,6 +503,20 @@ export function normalizeDesktopTranscriptRows(
       const parsedModel = normalizeDesktopModel(row.model);
       if (parsedModel.model) latestModel = parsedModel.model;
       if (parsedModel.effort) latestEffort = parsedModel.effort;
+
+      const explicitStep = validCount(row.step_index);
+      if (explicitStep !== undefined) {
+        if (typeof row.model === 'string' && row.model.trim() && explicitStep >= usageNewestStep) {
+          usageNewestStep = explicitStep;
+          usageLatestModel = row.model.trim().replace(/-(?:minimal|low|medium|high|xhigh|extra_high)$/i, '');
+        }
+        const input = validCount(row.input_tokens);
+        const output = validCount(row.output_tokens);
+        const cached = validCount(row.cache_read_tokens) ?? 0;
+        if (input !== undefined && output !== undefined && input + cached + output > 0) {
+          usageSteps.set(explicitStep, { input: input + cached, output, cached });
+        }
+      }
 
       const thinking = typeof row.thinking === 'string' ? row.thinking.trim() : '';
       if (thinking) {
@@ -593,7 +619,12 @@ export function normalizeDesktopTranscriptRows(
     }
   }
 
-  return { messages, latestModel, latestEffort };
+  return {
+    messages,
+    latestModel,
+    latestEffort,
+    nativeUsage: { steps: usageSteps, latestModel: usageLatestModel },
+  };
 }
 
 /**
@@ -602,30 +633,42 @@ export function normalizeDesktopTranscriptRows(
 export async function readDesktopTranscriptMessages(
   transcriptPath: string,
   sessionId: string,
-): Promise<{ messages: NormalizedMessage[]; latestModel?: string; latestEffort?: string; rowCount: number }> {
-  const rows: DesktopTranscriptRow[] = [];
+): Promise<{
+  messages: NormalizedMessage[];
+  latestModel?: string;
+  latestEffort?: string;
+  nativeUsage: {
+    steps: Map<number, { input: number; output: number; cached: number }>;
+    latestModel?: string;
+  };
+  rowCount: number;
+}> {
+  let content: string;
   try {
-    const stream = createReadStream(transcriptPath, { encoding: 'utf8' });
-    const rl = createInterface({ input: stream, crlfDelay: Infinity });
-    try {
-      for await (const line of rl) {
-        if (!line.trim()) continue;
-        try {
-          const parsed = readObjectRecord(JSON.parse(line));
-          if (parsed) rows.push(parsed as unknown as DesktopTranscriptRow);
-        } catch {
-          // A live writer may still be appending the final line.
-        }
-      }
-    } finally {
-      rl.close();
-      stream.destroy();
-    }
+    content = await readFile(transcriptPath, 'utf8');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return { messages: [], rowCount: 0 };
+      return { messages: [], rowCount: 0, nativeUsage: { steps: new Map() } };
     }
     throw error;
+  }
+
+  const rows: DesktopTranscriptRow[] = [];
+  let start = 0;
+  while (start < content.length) {
+    const nl = content.indexOf('\n', start);
+    const end = nl === -1 ? content.length : nl;
+    const rawLine = end > start && content.charCodeAt(end - 1) === 13
+      ? content.slice(start, end - 1)
+      : content.slice(start, end);
+    start = nl === -1 ? content.length : nl + 1;
+    if (!rawLine || !rawLine.trim()) continue;
+    try {
+      const parsed = readObjectRecord(JSON.parse(rawLine));
+      if (parsed) rows.push(parsed as unknown as DesktopTranscriptRow);
+    } catch {
+      // A live writer may still be appending the final line.
+    }
   }
 
   const normalized = normalizeDesktopTranscriptRows(rows, sessionId);

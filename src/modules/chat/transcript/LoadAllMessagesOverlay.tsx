@@ -18,6 +18,8 @@ type LoadAllMessagesOverlayProps = {
   isLoadingAllMessages: boolean;
   loadAllJustFinished: boolean;
   totalMessages: number;
+  loadedMessages?: number;
+  totalIsExact?: boolean;
   onLoadAllMessages: () => void;
 };
 
@@ -30,6 +32,8 @@ export default function LoadAllMessagesOverlay({
   isLoadingAllMessages,
   loadAllJustFinished,
   totalMessages,
+  loadedMessages = 0,
+  totalIsExact = true,
   onLoadAllMessages,
 }: LoadAllMessagesOverlayProps) {
   const { t } = useTranslation('chat');
@@ -37,6 +41,12 @@ export default function LoadAllMessagesOverlay({
   if (!showLoadAllOverlay && !isLoadingAllMessages && !loadAllJustFinished) {
     return null;
   }
+
+  const hasExactProgress = totalIsExact && totalMessages > 0 && loadedMessages > 0;
+  const clampedLoaded = hasExactProgress ? Math.min(loadedMessages, totalMessages) : loadedMessages;
+  const percent = hasExactProgress
+    ? Math.min(100, Math.max(1, Math.round((clampedLoaded / totalMessages) * 100)))
+    : null;
 
   return (
     <div
@@ -62,7 +72,12 @@ export default function LoadAllMessagesOverlay({
           )}
           <span>
             {isLoadingAllMessages
-              ? t('session.messages.loadingAll')
+              ? (
+                <>
+                  {t('session.messages.loadingAll')}
+                  {percent !== null && ` (${clampedLoaded}/${totalMessages} · ${percent}%)`}
+                </>
+              )
               : <>{t('session.messages.loadAll')} {totalMessages > 0 && `(${totalMessages})`}</>}
           </span>
         </button>

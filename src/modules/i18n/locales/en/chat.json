@@ -479,7 +479,9 @@
     },
     "loading": {
       "olderMessages": "Loading older messages...",
-      "sessionMessages": "Loading session messages..."
+      "sessionMessages": "Loading session messages...",
+      "latestMessages": "Loading latest messages...",
+      "syncingLatest": "Syncing latest messages..."
     },
     "messages": {
       "showingOf": "Showing {{shown}} of {{total}} messages",

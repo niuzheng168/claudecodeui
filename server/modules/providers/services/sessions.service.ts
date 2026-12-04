@@ -18,7 +18,10 @@ import {
   readDesktopConversationSummary,
 } from '@/modules/providers/list/antigravity/antigravity-desktop-store.service.js';
 import { materializeAntigravityDesktopSessionForSdk } from '@/modules/providers/list/antigravity/antigravity-fork.provider.js';
-import { antigravitySessionStore } from '@/modules/providers/list/antigravity/antigravity-sessions.provider.js';
+import {
+  antigravitySessionStore,
+  resolveAntigravityTranscriptPath,
+} from '@/modules/providers/list/antigravity/antigravity-sessions.provider.js';
 import { listBusyClaudeCliSessions } from '@/modules/providers/services/claude-cli-liveness.service.js';
 import { codexThreadStatus } from '@/modules/providers/list/codex/codex-thread-status.service.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
@@ -364,7 +367,9 @@ async function readCurrentContextHistory(
   // changes, even though the daemon already returned the newer messages.
   const transcriptPath = provider === 'claude' || (provider === 'codex' && !nativeCodexHistory)
     ? session.jsonl_path
-    : null;
+    : provider === 'antigravity'
+      ? await resolveAntigravityTranscriptPath(providerSessionId, session.jsonl_path)
+      : null;
   const fullHistory = await sessionHistoryCache.getFullHistory({
     sessionId,
     transcriptPath,
@@ -380,7 +385,7 @@ async function readCurrentContextHistory(
   if (fullHistory) {
     result = await sessionHistorySnapshots.page({
       ...options,
-      source: JSON.stringify([getDatabasePath(), sessionId, provider, providerSessionId, projectPath, session.jsonl_path]),
+      source: JSON.stringify([getDatabasePath(), sessionId, provider, providerSessionId, projectPath, transcriptPath ?? session.jsonl_path]),
       load: async () => fullHistory,
     });
   } else {
