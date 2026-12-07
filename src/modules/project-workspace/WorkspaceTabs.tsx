@@ -101,6 +101,7 @@ export default function WorkspaceTabs({
 
   return (
     <PillBar
+      data-slot="workspace-tabs"
       role="tablist"
       aria-label={t('tabs.views', { defaultValue: 'Workspace views' })}
       className="min-w-max border border-border/40 bg-muted/50 shadow-inner shadow-black/[0.025] dark:shadow-black/10"

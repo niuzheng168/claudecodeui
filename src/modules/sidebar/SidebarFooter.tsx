@@ -1,6 +1,7 @@
-import { Settings, ArrowUpCircle, Bug, AlertTriangle } from 'lucide-react';
+import { Settings, ArrowUpCircle, Bug, AlertTriangle, Sparkles } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
+import { isEmbeddedInWorkbench, setNewUiMode, useNewUiMode } from '@/shared/newUiMode';
 import { IS_PLATFORM } from '@/shared/utils';
 import type { ReleaseInfo } from '@/shared/types';
 
@@ -39,6 +40,13 @@ export default function SidebarFooter({
   onShowSettings,
   t,
 }: SidebarFooterProps) {
+  const newUi = useNewUiMode();
+  const showStandaloneNewUiToggle = !isEmbeddedInWorkbench();
+  const newUiLabel = t('actions.newUi', { defaultValue: 'New UI' });
+  const newUiTitle = newUi
+    ? t('actions.newUiOnTitle', { defaultValue: 'Using New UI — click to switch back to Classic UI' })
+    : t('actions.newUiOffTitle', { defaultValue: 'Switch to New UI (off by default)' });
+
   return (
     <div className="flex-shrink-0" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0)' }}>
       {/* Restart-required banner: the running server version differs from the
@@ -108,6 +116,30 @@ export default function SidebarFooter({
       {/* Community + Settings */}
       <div className="nav-divider" />
 
+      {/* Desktop New UI toggle (standalone only; Workbench provides its own left-sidebar toggle) */}
+      {showStandaloneNewUiToggle && (
+        <div className="hidden px-2 pt-1.5 md:block">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={newUi}
+            aria-label={newUiLabel}
+            title={newUiTitle}
+            onClick={() => setNewUiMode(!newUi)}
+            className="codey-sidebar-new-ui-toggle"
+            data-testid="codey-new-ui-toggle"
+          >
+            <span className="codey-sidebar-new-ui-meta">
+              <Sparkles className="h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />
+              <span className="codey-sidebar-new-ui-label">{newUiLabel}</span>
+            </span>
+            <span className="codey-sidebar-new-ui-track" aria-hidden="true">
+              <span className="codey-sidebar-new-ui-thumb" />
+            </span>
+          </button>
+        </div>
+      )}
+
       {/* Desktop Report Issue */}
       <div className="hidden px-2 pt-1.5 md:block">
         <a
@@ -159,8 +191,34 @@ export default function SidebarFooter({
         </div>
       )}
 
+      {/* Mobile New UI toggle (standalone only) */}
+      {showStandaloneNewUiToggle && (
+        <div className="px-3 pt-3 md:hidden">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={newUi}
+            aria-label={newUiLabel}
+            title={newUiTitle}
+            onClick={() => setNewUiMode(!newUi)}
+            className="codey-sidebar-new-ui-toggle codey-sidebar-new-ui-toggle-mobile"
+            data-testid="codey-new-ui-toggle-mobile"
+          >
+            <span className="codey-sidebar-new-ui-meta">
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-background/80">
+                <Sparkles className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+              </span>
+              <span className="codey-sidebar-new-ui-label">{newUiLabel}</span>
+            </span>
+            <span className="codey-sidebar-new-ui-track" aria-hidden="true">
+              <span className="codey-sidebar-new-ui-thumb" />
+            </span>
+          </button>
+        </div>
+      )}
+
       {/* Mobile Report Issue */}
-      <div className="px-3 pt-3 md:hidden">
+      <div className="px-3 pt-2 md:hidden">
         <a
           href={GITHUB_ISSUES_URL}
           target="_blank"

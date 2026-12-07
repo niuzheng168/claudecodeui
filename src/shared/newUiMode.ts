@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 
 export const NEW_UI_STORAGE_KEY = 'codey.ui.newUi.v1';
 export const NEW_UI_ATTR = 'data-codey-new-ui';
+export const NEW_UI_READY_ATTR = 'data-codey-new-ui-ready';
 export const NEW_UI_MESSAGE = 'codey-workbench:ui-mode';
 export const TOOL_TRACE_MODE_STORAGE_KEY = 'codey.ui.toolTraceMode.v1';
 
@@ -70,6 +71,10 @@ function notifyTraceMode(next: ToolTraceMode): void {
 function ensureInitialized(): void {
   if (initialized || typeof window === 'undefined') return;
   initialized = true;
+
+  if (typeof document !== 'undefined' && document.documentElement) {
+    document.documentElement.setAttribute(NEW_UI_READY_ATTR, '1');
+  }
 
   const attrEnabled =
     typeof document !== 'undefined' &&
