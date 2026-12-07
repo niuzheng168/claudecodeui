@@ -108,6 +108,7 @@ export type {
   PrAutoDriveState,
   PrAutoDriveStatus,
   PrAutoDriveSummary,
+  PullRequestLiveStatus,
   PullRequestPlatform,
   SessionPullRequest,
 } from './types.js';

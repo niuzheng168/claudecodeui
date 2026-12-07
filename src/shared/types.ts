@@ -2580,6 +2580,22 @@ export type SharedSessionLive = {
 /** Hosting platform for a pull request created during a session. */
 export type PullRequestPlatform = 'github' | 'ado';
 
+/** Live PR status fetched from GitHub / Azure DevOps or derived from an active PR Auto-Drive snapshot. */
+export type PullRequestLiveStatus = {
+  state: 'open' | 'merged' | 'closed' | 'unknown';
+  isDraft: boolean;
+  hasConflicts: boolean;
+  ciPending: number;
+  ciFailed: number;
+  ciPassed: number;
+  unresolvedComments: number;
+  approvalSatisfied: boolean;
+  approvalDetail?: string;
+  autoMergeEnabled: boolean;
+  mergeStatusDetail?: string;
+  checkedAt?: string;
+};
+
 /** A GitHub or Azure DevOps pull request created by a session, returned by `GET /api/providers/sessions/:sessionId/pull-requests`. */
 export type SessionPullRequest = {
   url: string;
@@ -2589,6 +2605,7 @@ export type SessionPullRequest = {
   repository?: string;
   isDraft?: boolean;
   createdAt?: string;
+  status?: PullRequestLiveStatus;
 };
 
 /** Lifecycle state of a backend-monitored PR Auto-Drive loop attached to a session. */

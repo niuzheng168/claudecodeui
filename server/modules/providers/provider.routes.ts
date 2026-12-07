@@ -1055,8 +1055,16 @@ router.get(
   '/sessions/:sessionId/pull-requests',
   asyncHandler(async (req: Request, res: Response) => {
     const sessionId = parseSessionId(req.params.sessionId);
-    const result = await sessionPullRequestsService.listSessionPullRequests(sessionId);
+    const includeStatusRaw = readOptionalQueryString(req.query.includeStatus)?.toLowerCase();
+    const refreshRaw = readOptionalQueryString(req.query.refresh)?.toLowerCase();
+    const includeStatus = includeStatusRaw === '1' || includeStatusRaw === 'true';
+    const forceRefresh = refreshRaw === '1' || refreshRaw === 'true';
     const drives = prAutoDriveService.listForSession(sessionId);
+    const result = await sessionPullRequestsService.listSessionPullRequests(sessionId, {
+      includeStatus,
+      forceRefresh,
+      drives,
+    });
     res.json(createApiSuccessResponse({ ...result, drives }));
   }),
 );

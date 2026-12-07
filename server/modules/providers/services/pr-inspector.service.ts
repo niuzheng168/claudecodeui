@@ -1,13 +1,18 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
-import type { PrAutoDriveSummary, PullRequestPlatform } from '@/shared/index.js';
+import type { PrAutoDriveSummary, PullRequestLiveStatus, PullRequestPlatform } from '@/shared/index.js';
 
 const execFileAsync = promisify(execFile);
 
 const ADO_RESOURCE = '499b84ac-1321-427f-aa17-267ca6975798';
 const CLI_TIMEOUT_MS = 25_000;
 const HTTP_TIMEOUT_MS = 20_000;
+const DEFAULT_LIVE_STATUS_TIMEOUT_MS = 10_000;
+const ADO_TOKEN_CACHE_TTL_MS = 5 * 60_000;
+const OPEN_STATUS_CACHE_TTL_MS = 60_000;
+const TERMINAL_STATUS_CACHE_TTL_MS = 10 * 60_000;
+const MAX_STATUS_CACHE_ENTRIES = 500;
 const MAX_BUFFER_BYTES = 8 * 1024 * 1024;
 const MAX_THREADS_IN_PROMPT = 15;
 const MAX_CHECKS_IN_SUMMARY = 12;
@@ -434,41 +439,94 @@ export async function inspectGitHubPr(
   };
 }
 
+let cachedAdoToken: { token: string; expiresAt: number } | null = null;
+let inFlightAdoToken: Promise<string> | null = null;
+
+async function getAdoAccessToken(
+  runCli: NonNullable<PrInspectorDeps['runCli']>,
+  options: { cwd?: string; useCache: boolean; forceRefresh?: boolean },
+): Promise<string> {
+  const fetchFresh = async (): Promise<string> => {
+    const { stdout: tokenStdout } = await runCli(
+      'az',
+      [
+        'account',
+        'get-access-token',
+        '--resource',
+        ADO_RESOURCE,
+        '--query',
+        'accessToken',
+        '-o',
+        'tsv',
+        '--only-show-errors',
+      ],
+      options.cwd,
+    );
+    const token = tokenStdout.trim();
+    if (!token || /\s/.test(token)) {
+      throw new Error('Azure CLI login required to inspect ADO pull requests (`az login`).');
+    }
+    return token;
+  };
+
+  if (!options.useCache) {
+    return fetchFresh();
+  }
+
+  const now = Date.now();
+  if (!options.forceRefresh && cachedAdoToken && cachedAdoToken.expiresAt > now) {
+    return cachedAdoToken.token;
+  }
+
+  if (options.forceRefresh) {
+    cachedAdoToken = null;
+  }
+
+  if (!inFlightAdoToken) {
+    inFlightAdoToken = fetchFresh()
+      .then((token) => {
+        cachedAdoToken = { token, expiresAt: Date.now() + ADO_TOKEN_CACHE_TTL_MS };
+        return token;
+      })
+      .finally(() => {
+        inFlightAdoToken = null;
+      });
+  }
+
+  return inFlightAdoToken;
+}
+
 export async function inspectAdoPr(
   target: Extract<ParsedPrTarget, { platform: 'ado' }>,
   options: { cwd?: string; deps?: PrInspectorDeps } = {},
 ): Promise<PrInspectionSnapshot> {
   const runCli = options.deps?.runCli ?? defaultRunCli;
   const fetchJson = options.deps?.fetchJson ?? defaultFetchJson;
+  const useTokenCache = !options.deps?.runCli;
 
-  const { stdout: tokenStdout } = await runCli(
-    'az',
-    [
-      'account',
-      'get-access-token',
-      '--resource',
-      ADO_RESOURCE,
-      '--query',
-      'accessToken',
-      '-o',
-      'tsv',
-      '--only-show-errors',
-    ],
-    options.cwd,
-  );
-  const token = tokenStdout.trim();
-  if (!token || /\s/.test(token)) {
-    throw new Error('Azure CLI login required to inspect ADO pull requests (`az login`).');
-  }
-
-  const headers = {
+  let token = await getAdoAccessToken(runCli, { cwd: options.cwd, useCache: useTokenCache });
+  let headers = {
     Authorization: `Bearer ${token}`,
     Accept: 'application/json',
   };
 
   const repoSeg = encodeURIComponent(target.repo);
   const prUrl = `${target.apiBaseUrl}/_apis/git/repositories/${repoSeg}/pullrequests/${target.number}?api-version=7.1`;
-  const pr = (await fetchJson(prUrl, { headers })) as Record<string, unknown>;
+  let pr: Record<string, unknown>;
+  try {
+    pr = (await fetchJson(prUrl, { headers })) as Record<string, unknown>;
+  } catch (error) {
+    if (useTokenCache && error instanceof Error && /\bHTTP 401\b/.test(error.message)) {
+      token = await getAdoAccessToken(runCli, { cwd: options.cwd, useCache: true, forceRefresh: true });
+      headers = {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/json',
+      };
+      pr = (await fetchJson(prUrl, { headers })) as Record<string, unknown>;
+    } else {
+      throw error;
+    }
+  }
 
   const rawStatus = String(pr.status ?? 'active').toLowerCase();
   const prState: 'open' | 'merged' | 'closed' = rawStatus === 'completed'
@@ -489,7 +547,8 @@ export async function inspectAdoPr(
   const headSha = typeof lastMergeSource?.commitId === 'string' ? lastMergeSource.commitId : null;
 
   const mergeStatus = String(pr.mergeStatus ?? '').toLowerCase();
-  const hasConflicts = mergeStatus === 'conflicts' || mergeStatus === 'failure' || mergeStatus === 'rejectedbypolicy';
+  // In ADO, `rejectedByPolicy` indicates unmet branch policies (evaluated separately below), not git merge conflicts.
+  const hasConflicts = mergeStatus === 'conflicts' || mergeStatus === 'failure';
   const isDraft = Boolean(pr.isDraft);
   const autoMergeEnabled = Boolean(pr.autoCompleteSetBy);
 
@@ -905,3 +964,174 @@ export function buildPrDriveWakeupPrompt(
 export function normalizePrPlatform(platform: PullRequestPlatform): PullRequestPlatform {
   return platform === 'ado' ? 'ado' : 'github';
 }
+
+export function buildLiveStatusFromSnapshot(
+  snapshot: PrInspectionSnapshot,
+  checkedAt = new Date().toISOString(),
+): PullRequestLiveStatus {
+  const summary = buildSummaryFromSnapshot(snapshot);
+  return {
+    state: summary.prState,
+    isDraft: summary.isDraft,
+    hasConflicts: summary.hasConflicts,
+    ciPending: summary.ciPending,
+    ciFailed: summary.ciFailed,
+    ciPassed: summary.ciPassed,
+    unresolvedComments: summary.unresolvedComments,
+    approvalSatisfied: summary.approvalSatisfied,
+    ...(snapshot.approvalDetail ? { approvalDetail: snapshot.approvalDetail } : {}),
+    autoMergeEnabled: summary.autoMergeEnabled,
+    ...(snapshot.mergeStatusDetail ? { mergeStatusDetail: snapshot.mergeStatusDetail } : {}),
+    checkedAt,
+  };
+}
+
+export function buildLiveStatusFromDriveSummary(
+  summary: PrAutoDriveSummary,
+  checkedAt?: string | null,
+): PullRequestLiveStatus {
+  return {
+    state: summary.prState,
+    isDraft: summary.isDraft,
+    hasConflicts: summary.hasConflicts,
+    ciPending: summary.ciPending,
+    ciFailed: summary.ciFailed,
+    ciPassed: summary.ciPassed,
+    unresolvedComments: summary.unresolvedComments,
+    approvalSatisfied: summary.approvalSatisfied,
+    autoMergeEnabled: summary.autoMergeEnabled,
+    ...(checkedAt ? { checkedAt } : {}),
+  };
+}
+
+type CachedPrStatusEntry = {
+  status: PullRequestLiveStatus;
+  title?: string;
+  cachedAt: number;
+};
+
+const liveStatusCache = new Map<string, CachedPrStatusEntry>();
+const inFlightStatusByUrl = new Map<string, Promise<{ status: PullRequestLiveStatus; title?: string } | null>>();
+
+function canonicalizePrCacheKey(prUrl: string): string {
+  const parsed = parsePullRequestTargetUrl(prUrl);
+  return (parsed?.url ?? prUrl).trim().toLowerCase().replace(/\/+$/, '');
+}
+
+function getCacheTtlMs(state: PullRequestLiveStatus['state']): number {
+  return state === 'merged' || state === 'closed'
+    ? TERMINAL_STATUS_CACHE_TTL_MS
+    : OPEN_STATUS_CACHE_TTL_MS;
+}
+
+export function recordPullRequestSnapshot(
+  snapshot: PrInspectionSnapshot,
+  checkedAt = new Date().toISOString(),
+  nowMs = Date.now(),
+): PullRequestLiveStatus {
+  const status = buildLiveStatusFromSnapshot(snapshot, checkedAt);
+  const key = canonicalizePrCacheKey(snapshot.target.url);
+  if (liveStatusCache.size >= MAX_STATUS_CACHE_ENTRIES && !liveStatusCache.has(key)) {
+    const oldestKey = liveStatusCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      liveStatusCache.delete(oldestKey);
+    }
+  }
+  liveStatusCache.set(key, {
+    status,
+    ...(snapshot.title ? { title: snapshot.title } : {}),
+    cachedAt: nowMs,
+  });
+  return status;
+}
+
+export function getCachedPullRequestStatus(
+  prUrl: string,
+  options: { allowStale?: boolean; now?: number } = {},
+): { status: PullRequestLiveStatus; title?: string; fresh: boolean } | null {
+  const entry = liveStatusCache.get(canonicalizePrCacheKey(prUrl));
+  if (!entry) {
+    return null;
+  }
+  const nowMs = options.now ?? Date.now();
+  const fresh = nowMs - entry.cachedAt < getCacheTtlMs(entry.status.state);
+  if (!fresh && !options.allowStale) {
+    return null;
+  }
+  return {
+    status: entry.status,
+    ...(entry.title ? { title: entry.title } : {}),
+    fresh,
+  };
+}
+
+export async function inspectPullRequestStatus(
+  prUrl: string,
+  options: {
+    cwd?: string;
+    forceRefresh?: boolean;
+    timeoutMs?: number;
+    deps?: PrInspectorDeps;
+    now?: () => number;
+  } = {},
+): Promise<{ status: PullRequestLiveStatus; title?: string } | null> {
+  const nowMs = (options.now ?? Date.now)();
+  const cacheKey = canonicalizePrCacheKey(prUrl);
+  const cached = getCachedPullRequestStatus(prUrl, { allowStale: true, now: nowMs });
+  if (!options.forceRefresh && cached?.fresh) {
+    return { status: cached.status, ...(cached.title ? { title: cached.title } : {}) };
+  }
+
+  const useSharedInFlight = !options.deps && !options.forceRefresh;
+  if (useSharedInFlight) {
+    const existing = inFlightStatusByUrl.get(cacheKey);
+    if (existing) {
+      return existing;
+    }
+  }
+
+  const timeoutMs = options.timeoutMs ?? DEFAULT_LIVE_STATUS_TIMEOUT_MS;
+  const run = (async (): Promise<{ status: PullRequestLiveStatus; title?: string } | null> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const snapshot = await Promise.race([
+        inspectPullRequest(prUrl, { cwd: options.cwd, deps: options.deps }),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('PR status inspection timed out')), timeoutMs);
+          timer.unref?.();
+        }),
+      ]);
+      const checkedAt = new Date((options.now ?? Date.now)()).toISOString();
+      const status = recordPullRequestSnapshot(snapshot, checkedAt, (options.now ?? Date.now)());
+      return {
+        status,
+        ...(snapshot.title ? { title: snapshot.title } : {}),
+      };
+    } catch {
+      return cached
+        ? { status: cached.status, ...(cached.title ? { title: cached.title } : {}) }
+        : null;
+    } finally {
+      clearTimeout(timer);
+    }
+  })();
+
+  if (useSharedInFlight) {
+    inFlightStatusByUrl.set(cacheKey, run);
+    void run.finally(() => {
+      if (inFlightStatusByUrl.get(cacheKey) === run) {
+        inFlightStatusByUrl.delete(cacheKey);
+      }
+    });
+  }
+
+  return run;
+}
+
+export function clearPrInspectorCaches(): void {
+  liveStatusCache.clear();
+  inFlightStatusByUrl.clear();
+  cachedAdoToken = null;
+  inFlightAdoToken = null;
+}
+

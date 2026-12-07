@@ -13,13 +13,14 @@ import {
   Play,
   RefreshCw,
   Square,
+  XCircle,
 } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
 import { ACTIVE_DRIVE_STATUSES, useSessionPullRequests } from '@/modules/project-workspace/hooks/useSessionPullRequests';
-import type { PrAutoDriveState, PullRequestPlatform, SessionPullRequest } from '@/shared/types';
+import type { PrAutoDriveState, PullRequestLiveStatus, PullRequestPlatform, SessionPullRequest } from '@/shared/types';
 import { Tooltip } from '@/shared/ui';
 import { cn } from '@/shared/utils';
 
@@ -77,6 +78,7 @@ export default function SessionPullRequestsMenu({ sessionId }: SessionPullReques
     pullRequests,
     drives,
     loading,
+    statusLoading,
     error,
     busyPrUrl,
     actionError,
@@ -176,7 +178,7 @@ export default function SessionPullRequestsMenu({ sessionId }: SessionPullReques
     const nextCoords = measureCoords();
     if (!nextCoords) return;
     setOpenMenu({ sessionId, coords: nextCoords });
-    refresh();
+    refresh({ includeStatus: true });
   };
 
   const handleCopyUrl = async (url: string) => {
@@ -245,6 +247,57 @@ export default function SessionPullRequestsMenu({ sessionId }: SessionPullReques
     }
   };
 
+  const renderPrStatusBadge = (
+    platform: PullRequestPlatform,
+    status: PullRequestLiveStatus | null,
+    isDraft: boolean,
+  ) => {
+    const state = status?.state ?? null;
+    if (state === 'merged') {
+      return (
+        <span className="inline-flex items-center gap-1 rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-medium leading-none text-violet-700 dark:text-violet-300">
+          <GitMerge className="h-2.5 w-2.5" aria-hidden="true" />
+          <span>
+            {platform === 'ado'
+              ? t('sessionPullRequests.status.completed', { defaultValue: 'Completed' })
+              : t('sessionPullRequests.status.merged', { defaultValue: 'Merged' })}
+          </span>
+        </span>
+      );
+    }
+    if (state === 'closed') {
+      return (
+        <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground">
+          <XCircle className="h-2.5 w-2.5" aria-hidden="true" />
+          <span>
+            {platform === 'ado'
+              ? t('sessionPullRequests.status.abandoned', { defaultValue: 'Abandoned' })
+              : t('sessionPullRequests.status.closed', { defaultValue: 'Closed' })}
+          </span>
+        </span>
+      );
+    }
+    if (isDraft) {
+      return (
+        <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium leading-none text-amber-700 dark:text-amber-300">
+          {t('sessionPullRequests.draft', { defaultValue: 'Draft' })}
+        </span>
+      );
+    }
+    if (state === 'open') {
+      return (
+        <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium leading-none text-emerald-700 dark:text-emerald-300">
+          <span>
+            {platform === 'ado'
+              ? t('sessionPullRequests.status.active', { defaultValue: 'Active' })
+              : t('sessionPullRequests.status.open', { defaultValue: 'Open' })}
+          </span>
+        </span>
+      );
+    }
+    return null;
+  };
+
   const count = pullRequests.length;
   const triggerAriaLabel = count > 0
     ? t('sessionPullRequests.ariaLabelWithCount', { count, defaultValue: `Pull requests created in this session (${count})` })
@@ -263,9 +316,58 @@ export default function SessionPullRequestsMenu({ sessionId }: SessionPullReques
     const isCopied = copiedUrl === pr.url;
     const drive = drivesByKey.get(normalizeDriveKey(pr.url)) ?? null;
     const isDriveActive = Boolean(drive && ACTIVE_DRIVE_STATUSES.has(drive.status));
-    const isMergedOrClosed = drive?.status === 'merged' || drive?.status === 'closed';
     const isBusy = busyPrUrl === pr.url;
-    const summary = drive?.lastSummary ?? null;
+    const driveSummary = drive?.lastSummary ?? null;
+    const effectiveStatus: PullRequestLiveStatus | null = pr.status ?? (driveSummary
+      ? {
+        state: driveSummary.prState,
+        isDraft: driveSummary.isDraft,
+        hasConflicts: driveSummary.hasConflicts,
+        ciPending: driveSummary.ciPending,
+        ciFailed: driveSummary.ciFailed,
+        ciPassed: driveSummary.ciPassed,
+        unresolvedComments: driveSummary.unresolvedComments,
+        approvalSatisfied: driveSummary.approvalSatisfied,
+        autoMergeEnabled: driveSummary.autoMergeEnabled,
+      }
+      : null);
+    const isDraft = effectiveStatus ? effectiveStatus.isDraft : Boolean(pr.isDraft);
+    const prState = effectiveStatus?.state ?? (drive?.status === 'merged' ? 'merged' : drive?.status === 'closed' ? 'closed' : null);
+    const isMergedOrClosed = prState === 'merged' || prState === 'closed'
+      || drive?.status === 'merged' || drive?.status === 'closed';
+    const showConflictBadge = !isMergedOrClosed && Boolean(effectiveStatus?.hasConflicts);
+    const showDriveBadge = Boolean(drive && !(drive.status === 'closed' && prState === 'closed'));
+
+    const approvalDetail = effectiveStatus?.approvalDetail?.toLowerCase() ?? '';
+    const isChangesRequested = approvalDetail === 'changes_requested' || approvalDetail === 'reviewer_rejected';
+    const isExplicitlyApproved = Boolean(
+      effectiveStatus?.approvalSatisfied && (approvalDetail === 'approved' || approvalDetail === 'approved_with_suggestions'),
+    );
+    const showApprovalPending = Boolean(
+      effectiveStatus
+      && effectiveStatus.state === 'open'
+      && !isDraft
+      && !isChangesRequested
+      && !effectiveStatus.approvalSatisfied
+      && drive?.status !== 'waiting_approval',
+    );
+    const showCiFailed = Boolean(!isMergedOrClosed && effectiveStatus && effectiveStatus.ciFailed > 0);
+    const showCiPending = Boolean(!isMergedOrClosed && !showCiFailed && effectiveStatus && effectiveStatus.ciPending > 0);
+    const showCiPassed = Boolean(!isMergedOrClosed && !showCiFailed && !showCiPending && effectiveStatus && effectiveStatus.ciPassed > 0);
+    const showComments = Boolean(!isMergedOrClosed && effectiveStatus && effectiveStatus.unresolvedComments > 0);
+    const showAutoMerge = Boolean(!isMergedOrClosed && effectiveStatus?.autoMergeEnabled);
+    const showRounds = Boolean(drive && drive.wakeups > 0);
+    const hasTelemetry = showCiFailed
+      || showCiPending
+      || showCiPassed
+      || showComments
+      || (!isMergedOrClosed && (isChangesRequested || isExplicitlyApproved || showApprovalPending))
+      || showAutoMerge
+      || showRounds;
+    const hasFooterSection = hasTelemetry
+      || Boolean(drive?.lastError)
+      || Boolean(!drive?.lastError && drive?.lastSummary?.detail)
+      || !isMergedOrClosed;
 
     return (
       <li key={pr.url} className="group px-3 py-2.5 transition-colors hover:bg-accent/40">
@@ -293,12 +395,20 @@ export default function SessionPullRequestsMenu({ sessionId }: SessionPullReques
               <span className="font-mono text-xs font-semibold text-foreground/90">
                 #{pr.number}
               </span>
-              {pr.isDraft && (
-                <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium leading-none text-amber-700 dark:text-amber-300">
-                  {t('sessionPullRequests.draft', { defaultValue: 'Draft' })}
+              {renderPrStatusBadge(pr.platform, effectiveStatus, isDraft)}
+              {showConflictBadge && (
+                <span className="inline-flex items-center gap-1 rounded bg-destructive/15 px-1.5 py-0.5 text-[10px] font-medium leading-none text-destructive">
+                  <AlertCircle className="h-2.5 w-2.5" aria-hidden="true" />
+                  <span>{t('sessionPullRequests.status.conflict', { defaultValue: 'Conflict' })}</span>
                 </span>
               )}
-              {drive && renderDriveStatusBadge(drive)}
+              {statusLoading && !effectiveStatus && (
+                <Loader2
+                  className="h-3 w-3 animate-spin text-muted-foreground"
+                  aria-label={t('sessionPullRequests.checkingStatus', { defaultValue: 'Checking status…' })}
+                />
+              )}
+              {showDriveBadge && drive && renderDriveStatusBadge(drive)}
               {timestamp && (
                 <span className="ml-auto text-[11px] text-muted-foreground">
                   {timestamp}
@@ -328,116 +438,132 @@ export default function SessionPullRequestsMenu({ sessionId }: SessionPullReques
           </button>
         </div>
 
-        {/* Auto-Drive status telemetry and one-click controls */}
-        <div className="mt-2 flex flex-col gap-1.5">
-          {drive && summary && (
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-muted-foreground">
-              {summary.ciFailed > 0 ? (
-                <span className="inline-flex items-center gap-1 text-destructive">
-                  <AlertCircle className="h-3 w-3" aria-hidden="true" />
-                  <span>{t('sessionPullRequests.autoDrive.ciFailed', { count: summary.ciFailed, defaultValue: `${summary.ciFailed} CI failed` })}</span>
-                </span>
-              ) : summary.ciPending > 0 ? (
-                <span className="inline-flex items-center gap-1 text-sky-600 dark:text-sky-400">
-                  <Clock className="h-3 w-3" aria-hidden="true" />
-                  <span>{t('sessionPullRequests.autoDrive.ciPending', { count: summary.ciPending, defaultValue: `${summary.ciPending} CI running` })}</span>
-                </span>
-              ) : summary.ciPassed > 0 ? (
-                <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
-                  <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                  <span>{t('sessionPullRequests.autoDrive.ciPassed', { count: summary.ciPassed, defaultValue: `${summary.ciPassed} CI passed` })}</span>
-                </span>
-              ) : null}
+        {/* Live PR status telemetry and Auto-Drive one-click controls */}
+        {hasFooterSection && (
+          <div className="mt-2 flex flex-col gap-1.5">
+            {hasTelemetry && (
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-muted-foreground">
+                {showCiFailed && effectiveStatus ? (
+                  <span className="inline-flex items-center gap-1 text-destructive">
+                    <AlertCircle className="h-3 w-3" aria-hidden="true" />
+                    <span>{t('sessionPullRequests.autoDrive.ciFailed', { count: effectiveStatus.ciFailed, defaultValue: `${effectiveStatus.ciFailed} CI failed` })}</span>
+                  </span>
+                ) : showCiPending && effectiveStatus ? (
+                  <span className="inline-flex items-center gap-1 text-sky-600 dark:text-sky-400">
+                    <Clock className="h-3 w-3" aria-hidden="true" />
+                    <span>{t('sessionPullRequests.autoDrive.ciPending', { count: effectiveStatus.ciPending, defaultValue: `${effectiveStatus.ciPending} CI running` })}</span>
+                  </span>
+                ) : showCiPassed && effectiveStatus ? (
+                  <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+                    <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                    <span>{t('sessionPullRequests.autoDrive.ciPassed', { count: effectiveStatus.ciPassed, defaultValue: `${effectiveStatus.ciPassed} CI passed` })}</span>
+                  </span>
+                ) : null}
 
-              {summary.unresolvedComments > 0 && (
-                <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400">
-                  <MessageSquare className="h-3 w-3" aria-hidden="true" />
-                  <span>{t('sessionPullRequests.autoDrive.comments', { count: summary.unresolvedComments, defaultValue: `${summary.unresolvedComments} comments` })}</span>
-                </span>
-              )}
+                {showComments && effectiveStatus && (
+                  <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400">
+                    <MessageSquare className="h-3 w-3" aria-hidden="true" />
+                    <span>{t('sessionPullRequests.autoDrive.comments', { count: effectiveStatus.unresolvedComments, defaultValue: `${effectiveStatus.unresolvedComments} comments` })}</span>
+                  </span>
+                )}
 
-              {summary.hasConflicts && (
-                <span className="inline-flex items-center gap-1 text-destructive">
-                  <AlertCircle className="h-3 w-3" aria-hidden="true" />
-                  <span>{t('sessionPullRequests.autoDrive.conflicts', { defaultValue: 'Conflicts' })}</span>
-                </span>
-              )}
+                {!isMergedOrClosed && isChangesRequested && (
+                  <span className="inline-flex items-center gap-1 text-destructive">
+                    <AlertCircle className="h-3 w-3" aria-hidden="true" />
+                    <span>{t('sessionPullRequests.status.changesRequested', { defaultValue: 'Changes requested' })}</span>
+                  </span>
+                )}
 
-              {summary.autoMergeEnabled && drive.status !== 'merged' && (
-                <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
-                  <GitMerge className="h-3 w-3" aria-hidden="true" />
-                  <span>{t('sessionPullRequests.autoDrive.autoMergeOn', { defaultValue: 'Auto-merge on' })}</span>
-                </span>
-              )}
+                {!isMergedOrClosed && !isChangesRequested && isExplicitlyApproved && (
+                  <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+                    <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                    <span>{t('sessionPullRequests.status.approved', { defaultValue: 'Approved' })}</span>
+                  </span>
+                )}
 
-              {drive.wakeups > 0 && (
-                <span className="ml-auto tabular-nums">
-                  {t('sessionPullRequests.autoDrive.rounds', {
-                    current: drive.wakeups,
-                    max: drive.maxWakeups,
-                    defaultValue: `Round ${drive.wakeups}/${drive.maxWakeups}`,
-                  })}
-                </span>
-              )}
-            </div>
-          )}
+                {!isMergedOrClosed && showApprovalPending && (
+                  <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400">
+                    <Clock className="h-3 w-3" aria-hidden="true" />
+                    <span>{t('sessionPullRequests.status.approvalPending', { defaultValue: 'Approval pending' })}</span>
+                  </span>
+                )}
 
-          {drive?.lastError && (
-            <p className="line-clamp-2 text-[11px] leading-snug text-destructive">
-              {drive.lastError}
-            </p>
-          )}
-          {!drive?.lastError && drive?.lastSummary?.detail && (
-            <p className="line-clamp-2 text-[11px] leading-snug text-muted-foreground">
-              {drive.lastSummary.detail}
-            </p>
-          )}
+                {showAutoMerge && (
+                  <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+                    <GitMerge className="h-3 w-3" aria-hidden="true" />
+                    <span>{t('sessionPullRequests.autoDrive.autoMergeOn', { defaultValue: 'Auto-merge on' })}</span>
+                  </span>
+                )}
 
-          {!isMergedOrClosed && (
-            <div className="flex items-center gap-1.5">
-              {isDriveActive ? (
-                <>
+                {showRounds && drive && (
+                  <span className="ml-auto tabular-nums">
+                    {t('sessionPullRequests.autoDrive.rounds', {
+                      current: drive.wakeups,
+                      max: drive.maxWakeups,
+                      defaultValue: `Round ${drive.wakeups}/${drive.maxWakeups}`,
+                    })}
+                  </span>
+                )}
+              </div>
+            )}
+
+            {drive?.lastError && (
+              <p className="line-clamp-2 text-[11px] leading-snug text-destructive">
+                {drive.lastError}
+              </p>
+            )}
+            {!drive?.lastError && drive?.lastSummary?.detail && (
+              <p className="line-clamp-2 text-[11px] leading-snug text-muted-foreground">
+                {drive.lastSummary.detail}
+              </p>
+            )}
+
+            {!isMergedOrClosed && (
+              <div className="flex items-center gap-1.5">
+                {isDriveActive ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => { void checkAutoDriveNow(pr.url); }}
+                      className="inline-flex h-6 items-center gap-1 rounded-md border border-border/80 bg-background px-2 text-[11px] font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50"
+                    >
+                      {isBusy
+                        ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                        : <RefreshCw className="h-3 w-3" aria-hidden="true" />}
+                      <span>{t('sessionPullRequests.autoDrive.checkNow', { defaultValue: 'Check now' })}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => { void stopAutoDrive(pr.url); }}
+                      className="inline-flex h-6 items-center gap-1 rounded-md border border-destructive/30 bg-destructive/10 px-2 text-[11px] font-medium text-destructive transition-colors hover:bg-destructive/15 disabled:opacity-50"
+                    >
+                      <Square className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
+                      <span>{t('sessionPullRequests.autoDrive.stop', { defaultValue: 'Stop Auto-Land' })}</span>
+                    </button>
+                  </>
+                ) : (
                   <button
                     type="button"
                     disabled={isBusy}
-                    onClick={() => { void checkAutoDriveNow(pr.url); }}
-                    className="inline-flex h-6 items-center gap-1 rounded-md border border-border/80 bg-background px-2 text-[11px] font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50"
+                    onClick={() => { void startAutoDrive(pr); }}
+                    className="inline-flex h-6 items-center gap-1 rounded-md border border-primary/35 bg-primary/10 px-2 text-[11px] font-medium text-primary transition-colors hover:bg-primary/15 disabled:opacity-50"
                   >
                     {isBusy
                       ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-                      : <RefreshCw className="h-3 w-3" aria-hidden="true" />}
-                    <span>{t('sessionPullRequests.autoDrive.checkNow', { defaultValue: 'Check now' })}</span>
+                      : <Play className="h-2.5 w-2.5 fill-current" aria-hidden="true" />}
+                    <span>
+                      {drive?.status === 'error' || drive?.status === 'stopped'
+                        ? t('sessionPullRequests.autoDrive.resume', { defaultValue: 'Resume Auto-Land' })
+                        : t('sessionPullRequests.autoDrive.start', { defaultValue: 'Auto-Land' })}
+                    </span>
                   </button>
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => { void stopAutoDrive(pr.url); }}
-                    className="inline-flex h-6 items-center gap-1 rounded-md border border-destructive/30 bg-destructive/10 px-2 text-[11px] font-medium text-destructive transition-colors hover:bg-destructive/15 disabled:opacity-50"
-                  >
-                    <Square className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
-                    <span>{t('sessionPullRequests.autoDrive.stop', { defaultValue: 'Stop Auto-Land' })}</span>
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={() => { void startAutoDrive(pr); }}
-                  className="inline-flex h-6 items-center gap-1 rounded-md border border-primary/35 bg-primary/10 px-2 text-[11px] font-medium text-primary transition-colors hover:bg-primary/15 disabled:opacity-50"
-                >
-                  {isBusy
-                    ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-                    : <Play className="h-2.5 w-2.5 fill-current" aria-hidden="true" />}
-                  <span>
-                    {drive?.status === 'error' || drive?.status === 'stopped'
-                      ? t('sessionPullRequests.autoDrive.resume', { defaultValue: 'Resume Auto-Land' })
-                      : t('sessionPullRequests.autoDrive.start', { defaultValue: 'Auto-Land' })}
-                  </span>
-                </button>
-              )}
-            </div>
-          )}
-        </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </li>
     );
   };
@@ -464,10 +590,10 @@ export default function SessionPullRequestsMenu({ sessionId }: SessionPullReques
           </div>
           <button
             type="button"
-            onClick={refresh}
+            onClick={() => refresh({ includeStatus: true, forceRefresh: true })}
             disabled={loading}
-            aria-label={t('sessionPullRequests.refresh', { defaultValue: 'Refresh pull requests' })}
-            title={t('sessionPullRequests.refresh', { defaultValue: 'Refresh pull requests' })}
+            aria-label={t('sessionPullRequests.refresh', { defaultValue: 'Refresh pull requests and status' })}
+            title={t('sessionPullRequests.refresh', { defaultValue: 'Refresh pull requests and status' })}
             className="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/60 disabled:opacity-50"
           >
             <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
@@ -492,7 +618,7 @@ export default function SessionPullRequestsMenu({ sessionId }: SessionPullReques
             </p>
             <button
               type="button"
-              onClick={refresh}
+              onClick={() => refresh({ includeStatus: true, forceRefresh: true })}
               className="rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent"
             >
               {t('buttons.retry', { defaultValue: 'Retry' })}

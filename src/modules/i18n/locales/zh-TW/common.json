@@ -287,8 +287,9 @@
     "empty": "目前會話尚未建立 PR",
     "emptyHint": "此會話在 GitHub 或 Azure DevOps 建立的 PR 會自動列在這裡。",
     "loading": "正在載入 PR…",
+    "checkingStatus": "正在檢查狀態…",
     "error": "載入 PR 清單失敗",
-    "refresh": "重新整理 PR 清單",
+    "refresh": "重新整理 PR 清單與狀態",
     "copyUrl": "複製 PR 連結",
     "copied": "已複製",
     "openInNewTab": "在新分頁開啟 PR",
@@ -296,12 +297,24 @@
     "github": "GitHub",
     "ado": "ADO",
     "fallbackTitle": "Pull Request #{{number}}",
+    "status": {
+      "open": "開啟中",
+      "active": "進行中",
+      "merged": "已合併",
+      "completed": "已完成",
+      "closed": "已關閉",
+      "abandoned": "已放棄",
+      "conflict": "存在衝突",
+      "approved": "已核准",
+      "changesRequested": "需修改",
+      "approvalPending": "待核准"
+    },
     "autoDrive": {
-      "start": "送它上岸",
-      "resume": "繼續護送",
-      "stop": "停止護送",
-      "checkNow": "立即檢查",
-      "activeIndicator": "正在護送上岸",
+      "start": "統籌推進",
+      "resume": "持續推進",
+      "stop": "暫停推進",
+      "checkNow": "核查進展",
+      "activeIndicator": "正在統籌推進",
       "ciFailed": "{{count}} 項 CI 失敗",
       "ciPending": "{{count}} 項 CI 執行中",
       "ciPassed": "{{count}} 項 CI 通過",
@@ -310,13 +323,13 @@
       "autoMergeOn": "已開啟自動合併",
       "rounds": "第 {{current}}/{{max}} 輪",
       "status": {
-        "watching": "護送中",
-        "driving": "清障中…",
-        "waitingApproval": "等核准",
-        "merged": "已上岸",
+        "watching": "有序推進",
+        "driving": "攻堅克難中…",
+        "waitingApproval": "待批覆",
+        "merged": "順利收官",
         "closed": "已關閉",
-        "stopped": "已停止",
-        "error": "需人工接手"
+        "stopped": "已暫緩",
+        "error": "請示匯報"
       }
     }
   }

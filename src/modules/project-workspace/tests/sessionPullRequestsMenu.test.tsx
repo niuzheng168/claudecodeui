@@ -322,3 +322,123 @@ test('starts and stops PR Auto-Drive from the PR popover and refreshes on pr_aut
   await screen.findByText(/Stopped/i);
   assert.equal(stopPrAutoDriveMock.mock.calls.length, 1);
 });
+
+test('fetches live status on open/refresh, renders Conflict and Completed/Merged badges, and hides start button on terminal PRs', async () => {
+  sessionPullRequestsMock.mockImplementation(async (_sessionId: string, opts?: { includeStatus?: boolean; refresh?: boolean }) =>
+    jsonResponse({
+      success: true,
+      data: {
+        pullRequests: [
+          {
+            url: 'https://dev.azure.com/contoso/Engineering/_git/portal/pullrequest/901',
+            platform: 'ado',
+            number: 901,
+            title: 'Completed ADO PR',
+            repository: 'Engineering/portal',
+            isDraft: false,
+            ...(opts?.includeStatus
+              ? {
+                status: {
+                  state: 'merged',
+                  isDraft: false,
+                  hasConflicts: false,
+                  ciPending: 0,
+                  ciFailed: 0,
+                  ciPassed: 2,
+                  unresolvedComments: 0,
+                  approvalSatisfied: true,
+                  approvalDetail: 'approved',
+                  autoMergeEnabled: true,
+                },
+              }
+              : {}),
+          },
+          {
+            url: 'https://github.com/acme/codey/pull/88',
+            platform: 'github',
+            number: 88,
+            title: 'Conflicting GitHub PR',
+            repository: 'acme/codey',
+            isDraft: false,
+            ...(opts?.includeStatus
+              ? {
+                status: {
+                  state: 'open',
+                  isDraft: false,
+                  hasConflicts: true,
+                  ciPending: 0,
+                  ciFailed: 1,
+                  ciPassed: 3,
+                  unresolvedComments: 2,
+                  approvalSatisfied: false,
+                  approvalDetail: 'CHANGES_REQUESTED',
+                  autoMergeEnabled: false,
+                },
+              }
+              : {}),
+          },
+        ],
+        drives: [],
+      },
+    }),
+  );
+
+  renderHeader(SESSION);
+  const trigger = await screen.findByRole('button', { name: /Pull requests created in this session \(2\)/i });
+
+  // Initial load should use fast path without includeStatus.
+  assert.equal(sessionPullRequestsMock.mock.calls.length, 1);
+  assert.equal((sessionPullRequestsMock.mock.calls[0]?.[1] as { includeStatus?: boolean } | undefined)?.includeStatus, undefined);
+
+  // Opening the popover requests live status.
+  fireEvent.click(trigger);
+
+  await screen.findByText('Completed');
+  await screen.findByText('Conflict');
+  await screen.findByText('1 CI failed');
+  await screen.findByText('2 comments');
+  await screen.findByText('Changes requested');
+
+  const openCallOpts = sessionPullRequestsMock.mock.calls[1]?.[1] as { includeStatus?: boolean; refresh?: boolean } | undefined;
+  assert.equal(openCallOpts?.includeStatus, true);
+  assert.equal(openCallOpts?.refresh, undefined);
+
+  // Only the open conflicting PR should render the Auto-Land start button; the Completed PR must not.
+  const startButtons = screen.getAllByRole('button', { name: /Auto-Land/i });
+  assert.equal(startButtons.length, 1);
+
+  // Clicking the manual refresh button forces a fresh status check.
+  const refreshButton = screen.getByRole('button', { name: /Refresh pull requests and status/i });
+  fireEvent.click(refreshButton);
+  await waitFor(() => {
+    const refreshOpts = sessionPullRequestsMock.mock.calls.at(-1)?.[1] as { includeStatus?: boolean; refresh?: boolean } | undefined;
+    assert.equal(refreshOpts?.includeStatus, true);
+    assert.equal(refreshOpts?.refresh, true);
+  });
+});
+
+test('Chinese locales use official party/government terminology instead of 上岸/护送 for PR Auto-Drive', async () => {
+  const { default: zhCN } = await import('@/modules/i18n/locales/zh-CN/common.json');
+  const { default: zhTW } = await import('@/modules/i18n/locales/zh-TW/common.json');
+
+  assert.equal(zhCN.sessionPullRequests.autoDrive.start, '统筹推进');
+  assert.equal(zhCN.sessionPullRequests.autoDrive.status.driving, '攻坚克难中…');
+  assert.equal(zhCN.sessionPullRequests.autoDrive.status.watching, '有序推进');
+  assert.equal(zhCN.sessionPullRequests.autoDrive.status.waitingApproval, '待批复');
+  assert.equal(zhCN.sessionPullRequests.autoDrive.status.merged, '顺利收官');
+  assert.equal(zhCN.sessionPullRequests.autoDrive.status.error, '请示汇报');
+  assert.equal(zhCN.sessionPullRequests.status.conflict, '存在冲突');
+  assert.equal(zhCN.sessionPullRequests.status.completed, '已完成');
+
+  assert.equal(zhTW.sessionPullRequests.autoDrive.start, '統籌推進');
+  assert.equal(zhTW.sessionPullRequests.autoDrive.status.driving, '攻堅克難中…');
+  assert.equal(zhTW.sessionPullRequests.autoDrive.status.watching, '有序推進');
+  assert.equal(zhTW.sessionPullRequests.autoDrive.status.waitingApproval, '待批覆');
+  assert.equal(zhTW.sessionPullRequests.autoDrive.status.merged, '順利收官');
+  assert.equal(zhTW.sessionPullRequests.status.conflict, '存在衝突');
+  assert.equal(zhTW.sessionPullRequests.status.completed, '已完成');
+
+  assert.doesNotMatch(JSON.stringify(zhCN.sessionPullRequests), /上岸|护送|清障/);
+  assert.doesNotMatch(JSON.stringify(zhTW.sessionPullRequests), /上岸|護送|清障/);
+});
+

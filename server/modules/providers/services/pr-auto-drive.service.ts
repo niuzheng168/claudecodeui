@@ -8,6 +8,7 @@ import {
   computeBlockerFingerprint,
   inspectPullRequest,
   parsePullRequestTargetUrl,
+  recordPullRequestSnapshot,
   triggerPrAutoMerge,
 } from '@/modules/providers/services/pr-inspector.service.js';
 import type { PrInspectionSnapshot, PrInspectorDeps } from '@/modules/providers/services/pr-inspector.service.js';
@@ -222,6 +223,7 @@ export async function pollSinglePrAutoDrive(
       return updated ? toPrAutoDriveState(updated) : null;
     }
 
+    recordPullRequestSnapshot(snapshot, nowIso, nowMs);
     const summary = buildSummaryFromSnapshot(snapshot);
     const basePatch = {
       title: snapshot.title ?? row.title,

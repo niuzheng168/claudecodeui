@@ -2,18 +2,32 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api } from '@/shared/api';
 import { useWebSocket } from '@/shared/context/WebSocketContext';
-import type { PrAutoDriveConfig, PrAutoDriveState, PrAutoDriveStatus, PrAutoDriveSummary, SessionPullRequest } from '@/shared/types';
+import type {
+  PrAutoDriveConfig,
+  PrAutoDriveState,
+  PrAutoDriveStatus,
+  PrAutoDriveSummary,
+  PullRequestLiveStatus,
+  SessionPullRequest,
+} from '@/shared/types';
+
+export type RefreshPullRequestsOptions = {
+  includeStatus?: boolean;
+  forceRefresh?: boolean;
+};
 
 type PullRequestsSnapshot = {
   sessionId: string;
   pullRequests: SessionPullRequest[];
   drives: PrAutoDriveState[];
   loading: boolean;
+  statusLoading: boolean;
   error: boolean;
 };
 
 const MIN_REFRESH_MS = 1_000;
 const REQUEST_TIMEOUT_MS = 15_000;
+const LIVE_STATUS_TIMEOUT_MS = 22_000;
 const PR_RESULT_SIGNAL = /\/pull\/[1-9]\d*|\/pullrequests?\/[1-9]\d*|"pullRequestId"|"html_url"/i;
 
 const VALID_DRIVE_STATUSES = new Set<PrAutoDriveStatus>([
@@ -42,6 +56,32 @@ function isSafeHttpUrl(value: unknown): value is string {
   }
 }
 
+function normalizePrUrlKey(url: string): string {
+  return url.trim().toLowerCase().replace(/\/+$/, '');
+}
+
+function parseLiveStatus(value: unknown): PullRequestLiveStatus | null {
+  if (!value || typeof value !== 'object') return null;
+  const r = value as Record<string, unknown>;
+  const state = r.state === 'open' || r.state === 'merged' || r.state === 'closed' ? r.state : 'unknown';
+  return {
+    state,
+    isDraft: Boolean(r.isDraft),
+    hasConflicts: Boolean(r.hasConflicts),
+    ciPending: typeof r.ciPending === 'number' ? r.ciPending : 0,
+    ciFailed: typeof r.ciFailed === 'number' ? r.ciFailed : 0,
+    ciPassed: typeof r.ciPassed === 'number' ? r.ciPassed : 0,
+    unresolvedComments: typeof r.unresolvedComments === 'number' ? r.unresolvedComments : 0,
+    approvalSatisfied: Boolean(r.approvalSatisfied),
+    ...(typeof r.approvalDetail === 'string' && r.approvalDetail.trim() ? { approvalDetail: r.approvalDetail } : {}),
+    autoMergeEnabled: Boolean(r.autoMergeEnabled),
+    ...(typeof r.mergeStatusDetail === 'string' && r.mergeStatusDetail.trim()
+      ? { mergeStatusDetail: r.mergeStatusDetail }
+      : {}),
+    ...(typeof r.checkedAt === 'string' && r.checkedAt.trim() ? { checkedAt: r.checkedAt } : {}),
+  };
+}
+
 function parsePullRequests(value: unknown): SessionPullRequest[] {
   if (!Array.isArray(value)) return [];
   const parsed: SessionPullRequest[] = [];
@@ -57,6 +97,7 @@ function parsePullRequests(value: unknown): SessionPullRequest[] {
     ) {
       continue;
     }
+    const status = parseLiveStatus(record.status);
     parsed.push({
       url: record.url,
       platform: record.platform,
@@ -65,6 +106,7 @@ function parsePullRequests(value: unknown): SessionPullRequest[] {
       ...(typeof record.repository === 'string' && record.repository.trim() ? { repository: record.repository } : {}),
       ...(typeof record.isDraft === 'boolean' ? { isDraft: record.isDraft } : {}),
       ...(typeof record.createdAt === 'string' && record.createdAt.trim() ? { createdAt: record.createdAt } : {}),
+      ...(status ? { status } : {}),
     });
   }
   return parsed;
@@ -158,7 +200,7 @@ export function useSessionPullRequests(sessionId: string | null) {
   // Holds the latest fetched PR list and auto-drive monitors keyed by sessionId so switching sessions never leaks state.
   const [snapshot, setSnapshot] = useState<PullRequestsSnapshot | null>(null);
   const [actionState, setActionState] = useState<{ sessionId: string; busyPrUrl: string | null; error: string | null } | null>(null);
-  const refreshRef = useRef<() => void>(() => {});
+  const refreshRef = useRef<(options?: RefreshPullRequestsOptions) => void>(() => {});
 
   useEffect(() => {
     if (!sessionId) return;
@@ -166,25 +208,32 @@ export function useSessionPullRequests(sessionId: string | null) {
     let disposed = false;
     let request: AbortController | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let refreshPending = false;
+    let pendingRefresh: { includeStatus: boolean; forceRefresh: boolean } | null = null;
     let lastRequestAt = -Infinity;
 
-    async function load() {
+    async function load(options: { includeStatus: boolean; forceRefresh: boolean }) {
       const controller = new AbortController();
       request = controller;
       lastRequestAt = Date.now();
-      const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+      const timeoutMs = options.includeStatus ? LIVE_STATUS_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
+      const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
       setSnapshot((previous) => ({
         sessionId: targetSessionId,
         pullRequests: previous?.sessionId === targetSessionId ? previous.pullRequests : [],
         drives: previous?.sessionId === targetSessionId ? previous.drives : [],
         loading: true,
+        statusLoading: options.includeStatus,
         error: false,
       }));
 
       try {
-        const response = await api.providers.sessionPullRequests(targetSessionId, { signal: controller.signal });
+        const requestOptions: { signal: AbortSignal; includeStatus?: boolean; refresh?: boolean } = {
+          signal: controller.signal,
+          ...(options.includeStatus ? { includeStatus: true } : {}),
+          ...(options.forceRefresh ? { refresh: true } : {}),
+        };
+        const response = await api.providers.sessionPullRequests(targetSessionId, requestOptions);
         const payload = await response.json().catch(() => null);
         if (disposed) return;
 
@@ -194,15 +243,44 @@ export function useSessionPullRequests(sessionId: string | null) {
             && payload?.error?.code !== 'SESSION_NOT_FOUND'
             && payload?.code !== 'SESSION_NOT_FOUND';
           if (isUnsupported || response.status === 404) {
-            setSnapshot({ sessionId: targetSessionId, pullRequests: [], drives: [], loading: false, error: false });
+            setSnapshot({
+              sessionId: targetSessionId,
+              pullRequests: [],
+              drives: [],
+              loading: false,
+              statusLoading: false,
+              error: false,
+            });
             return;
           }
           throw new Error('Failed to load session pull requests');
         }
 
-        const pullRequests = parsePullRequests(payload?.data?.pullRequests ?? payload?.pullRequests);
+        const fetchedPullRequests = parsePullRequests(payload?.data?.pullRequests ?? payload?.pullRequests);
         const drives = parseDrives(payload?.data?.drives ?? payload?.drives);
-        setSnapshot({ sessionId: targetSessionId, pullRequests, drives, loading: false, error: false });
+        setSnapshot((previous) => {
+          const previousStatusByKey = new Map<string, PullRequestLiveStatus>();
+          if (previous?.sessionId === targetSessionId) {
+            for (const pr of previous.pullRequests) {
+              if (pr.status) {
+                previousStatusByKey.set(normalizePrUrlKey(pr.url), pr.status);
+              }
+            }
+          }
+          const pullRequests = fetchedPullRequests.map((pr) => {
+            if (pr.status) return pr;
+            const prevStatus = previousStatusByKey.get(normalizePrUrlKey(pr.url));
+            return prevStatus ? { ...pr, status: prevStatus, isDraft: prevStatus.isDraft } : pr;
+          });
+          return {
+            sessionId: targetSessionId,
+            pullRequests,
+            drives,
+            loading: false,
+            statusLoading: false,
+            error: false,
+          };
+        });
       } catch (err) {
         if (disposed || (err instanceof DOMException && err.name === 'AbortError')) return;
         setSnapshot((previous) => ({
@@ -210,34 +288,42 @@ export function useSessionPullRequests(sessionId: string | null) {
           pullRequests: previous?.sessionId === targetSessionId ? previous.pullRequests : [],
           drives: previous?.sessionId === targetSessionId ? previous.drives : [],
           loading: false,
+          statusLoading: false,
           error: true,
         }));
       } finally {
         clearTimeout(timeout);
         request = null;
-        if (!disposed && refreshPending) {
-          refreshPending = false;
+        if (!disposed && pendingRefresh) {
+          const next = pendingRefresh;
+          pendingRefresh = null;
+          const delay = next.includeStatus ? 0 : MIN_REFRESH_MS;
           timer = setTimeout(() => {
-            void load();
-          }, MIN_REFRESH_MS);
+            void load(next);
+          }, delay);
         }
       }
     }
 
-    function refresh(immediate = false) {
+    function refresh(immediate = false, options: RefreshPullRequestsOptions = {}) {
       if (disposed) return;
+      const includeStatus = Boolean(options.includeStatus);
+      const forceRefresh = Boolean(options.forceRefresh);
       if (request) {
-        refreshPending = true;
+        pendingRefresh = {
+          includeStatus: Boolean(pendingRefresh?.includeStatus || includeStatus),
+          forceRefresh: Boolean(pendingRefresh?.forceRefresh || forceRefresh),
+        };
         return;
       }
       clearTimeout(timer);
       const wait = immediate ? 0 : Math.max(0, MIN_REFRESH_MS - (Date.now() - lastRequestAt));
       if (wait > 0) {
         timer = setTimeout(() => {
-          void load();
+          void load({ includeStatus, forceRefresh });
         }, wait);
       } else {
-        void load();
+        void load({ includeStatus, forceRefresh });
       }
     }
 
@@ -260,7 +346,7 @@ export function useSessionPullRequests(sessionId: string | null) {
       }
     });
 
-    refreshRef.current = () => refresh(true);
+    refreshRef.current = (options?: RefreshPullRequestsOptions) => refresh(true, options);
     refresh(true);
 
     return () => {
@@ -272,7 +358,9 @@ export function useSessionPullRequests(sessionId: string | null) {
     };
   }, [sessionId, subscribe]);
 
-  const refresh = useCallback(() => refreshRef.current(), []);
+  const refresh = useCallback((options?: RefreshPullRequestsOptions) => {
+    refreshRef.current(options);
+  }, []);
 
   const startAutoDrive = useCallback(async (
     pr: SessionPullRequest,
@@ -384,6 +472,7 @@ export function useSessionPullRequests(sessionId: string | null) {
     pullRequests: current?.pullRequests ?? [],
     drives: current?.drives ?? [],
     loading: current?.loading ?? false,
+    statusLoading: current?.statusLoading ?? false,
     error: current?.error ?? false,
     busyPrUrl: currentAction?.busyPrUrl ?? null,
     actionError: currentAction?.error ?? null,

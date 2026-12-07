@@ -7,9 +7,11 @@ import test from 'node:test';
 import { closeConnection, initializeDatabase, sessionsDb, userDb } from '@/modules/database/index.js';
 import {
   buildPrDriveWakeupPrompt,
+  clearPrInspectorCaches,
   computeBlockerFingerprint,
   inspectAdoPr,
   inspectGitHubPr,
+  inspectPullRequestStatus,
   parsePullRequestTargetUrl,
 } from '@/modules/providers/services/pr-inspector.service.js';
 import type { PrInspectionSnapshot } from '@/modules/providers/services/pr-inspector.service.js';
@@ -370,3 +372,99 @@ test('prAutoDriveService.stopDrive stops an active drive cleanly', async () => {
     assert.equal(stopped[0]?.status, 'stopped');
   });
 });
+
+test('inspectAdoPr treats rejectedByPolicy as policy rejection rather than merge conflict', async () => {
+  const target = parsePullRequestTargetUrl('https://dev.azure.com/contoso/Platform/_git/orchestrator/pullrequest/48500')!;
+  assert.equal(target.platform, 'ado');
+
+  const snapshot = await inspectAdoPr(target, {
+    deps: {
+      runCli: async () => ({ stdout: 'fake-token\n', stderr: '' }),
+      fetchJson: async (url: string) => {
+        if (url.includes('/threads?') || url.includes('/policy/evaluations')) {
+          return { value: [] };
+        }
+        return {
+          pullRequestId: 48500,
+          title: 'Policy-gated PR',
+          status: 'active',
+          isDraft: false,
+          mergeStatus: 'rejectedByPolicy',
+          repository: { id: 'r1', project: { id: 'p1' } },
+          reviewers: [],
+        };
+      },
+    },
+  });
+
+  assert.equal(snapshot.prState, 'open');
+  assert.equal(snapshot.hasConflicts, false);
+  assert.equal(snapshot.mergeStatusDetail, 'rejectedbypolicy');
+});
+
+test('inspectPullRequestStatus caches live status with TTL, respects forceRefresh, and falls back on errors', async () => {
+  clearPrInspectorCaches();
+  let calls = 0;
+  let nowMs = Date.parse('2026-12-07T12:00:00.000Z');
+  let failNext = false;
+
+  const deps = {
+    runCli: async () => {
+      calls += 1;
+      if (failNext) {
+        throw new Error('gh unavailable');
+      }
+      return {
+        stdout: JSON.stringify({
+          data: {
+            repository: {
+              pullRequest: {
+                title: calls === 1 ? 'First title' : 'Updated title',
+                state: calls >= 2 ? 'MERGED' : 'OPEN',
+                isDraft: false,
+                headRefOid: 'sha-1',
+                mergeable: calls === 1 ? 'CONFLICTING' : 'MERGEABLE',
+                mergeStateStatus: calls === 1 ? 'DIRTY' : 'CLEAN',
+                reviewDecision: 'APPROVED',
+                autoMergeRequest: null,
+                commits: { nodes: [] },
+                reviewThreads: { nodes: [] },
+              },
+            },
+          },
+        }),
+        stderr: '',
+      };
+    },
+  };
+
+  try {
+    const url = 'https://github.com/acme/codey/pull/123';
+    const first = await inspectPullRequestStatus(url, { deps, now: () => nowMs });
+    assert.equal(calls, 1);
+    assert.equal(first?.status.state, 'open');
+    assert.equal(first?.status.hasConflicts, true);
+    assert.equal(first?.title, 'First title');
+
+    // Within 60s TTL -> served from cache without calling CLI again.
+    nowMs += 30_000;
+    const cached = await inspectPullRequestStatus(url, { deps, now: () => nowMs });
+    assert.equal(calls, 1);
+    assert.equal(cached?.status.hasConflicts, true);
+
+    // forceRefresh bypasses cache and observes MERGED state.
+    const refreshed = await inspectPullRequestStatus(url, { deps, forceRefresh: true, now: () => nowMs });
+    assert.equal(calls, 2);
+    assert.equal(refreshed?.status.state, 'merged');
+    assert.equal(refreshed?.title, 'Updated title');
+
+    // On failure during a subsequent refresh, gracefully returns last cached status.
+    failNext = true;
+    const fallback = await inspectPullRequestStatus(url, { deps, forceRefresh: true, now: () => nowMs });
+    assert.equal(calls, 3);
+    assert.equal(fallback?.status.state, 'merged');
+  } finally {
+    clearPrInspectorCaches();
+  }
+});
+

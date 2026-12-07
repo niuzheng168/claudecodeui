@@ -2330,6 +2330,24 @@ export type AzureDevOpsTarget = {
 export type PullRequestPlatform = 'github' | 'ado';
 
 /**
+ * Live PR status fetched from GitHub / Azure DevOps or derived from an active PR auto-drive snapshot.
+ */
+export type PullRequestLiveStatus = {
+  state: 'open' | 'merged' | 'closed' | 'unknown';
+  isDraft: boolean;
+  hasConflicts: boolean;
+  ciPending: number;
+  ciFailed: number;
+  ciPassed: number;
+  unresolvedComments: number;
+  approvalSatisfied: boolean;
+  approvalDetail?: string;
+  autoMergeEnabled: boolean;
+  mergeStatusDetail?: string;
+  checkedAt?: string;
+};
+
+/**
  * Pull request created by an agent session, extracted from its normalized transcript.
  * `url` is always a normalized http(s) browser URL suitable for opening directly.
  */
@@ -2341,6 +2359,7 @@ export type SessionPullRequest = {
   repository?: string;
   isDraft?: boolean;
   createdAt?: string;
+  status?: PullRequestLiveStatus;
 };
 
 /** Lifecycle state of a backend-monitored PR auto-drive loop attached to a session. */

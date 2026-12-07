@@ -593,8 +593,19 @@ export const api = {
     ) => get(sessionMessagesUrl(sessionId, pagination), options),
     sessionTokenUsage: (sessionId: string) =>
       get(`/api/providers/sessions/${encodeURIComponent(sessionId)}/token-usage`),
-    sessionPullRequests: (sessionId: string, options: ApiRequestOptions = {}) =>
-      get(`/api/providers/sessions/${encodeURIComponent(sessionId)}/pull-requests`, options),
+    sessionPullRequests: (
+      sessionId: string,
+      options: ApiRequestOptions & { includeStatus?: boolean; refresh?: boolean } = {},
+    ) => {
+      const { includeStatus, refresh, ...requestOptions } = options;
+      return get(
+        `/api/providers/sessions/${encodeURIComponent(sessionId)}/pull-requests${query({
+          includeStatus: includeStatus ? '1' : undefined,
+          refresh: refresh ? '1' : undefined,
+        })}`,
+        requestOptions,
+      );
+    },
     startPrAutoDrive: (
       sessionId: string,
       payload: {

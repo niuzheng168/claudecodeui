@@ -4,9 +4,17 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 
 import { sessionsDb } from '@/modules/database/index.js';
+import {
+  buildLiveStatusFromDriveSummary,
+  getCachedPullRequestStatus,
+  inspectPullRequestStatus,
+  parsePullRequestTargetUrl,
+} from '@/modules/providers/services/pr-inspector.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import type {
   NormalizedMessage,
+  PrAutoDriveState,
+  PullRequestLiveStatus,
   SessionPullRequest,
   SubagentActivity,
 } from '@/shared/index.js';
@@ -1318,20 +1326,160 @@ export async function extractSessionPullRequestsFromMessages(
     });
 }
 
+const MAX_LIVE_STATUS_PRS = 10;
+const MAX_CONCURRENT_STATUS_CHECKS = 4;
+
+function normalizeStatusLookupKey(url: string): string {
+  const parsed = parsePullRequestTargetUrl(url);
+  return (parsed?.url ?? url).trim().toLowerCase().replace(/\/+$/, '');
+}
+
+function parseTimestampMs(iso?: string | null): number {
+  if (!iso) return -Infinity;
+  const parsed = Date.parse(iso);
+  return Number.isFinite(parsed) ? parsed : -Infinity;
+}
+
+function pickFresherStatus(
+  cached: { status: PullRequestLiveStatus; title?: string } | null,
+  drive: PrAutoDriveState | undefined,
+): { status: PullRequestLiveStatus; title?: string } | null {
+  const driveStatus = drive?.lastSummary
+    ? buildLiveStatusFromDriveSummary(drive.lastSummary, drive.lastCheckedAt)
+    : null;
+  if (!cached && !driveStatus) {
+    return null;
+  }
+  if (!cached) {
+    return { status: driveStatus!, ...(drive?.title ? { title: drive.title } : {}) };
+  }
+  if (!driveStatus) {
+    return cached;
+  }
+  if (parseTimestampMs(driveStatus.checkedAt) > parseTimestampMs(cached.status.checkedAt)) {
+    return {
+      status: {
+        ...cached.status,
+        ...driveStatus,
+      },
+      ...(drive?.title || cached.title ? { title: drive?.title || cached.title } : {}),
+    };
+  }
+  return cached;
+}
+
+export async function enrichPullRequestsWithStatus(
+  pullRequests: SessionPullRequest[],
+  options: {
+    includeStatus?: boolean;
+    forceRefresh?: boolean;
+    cwd?: string;
+    drives?: PrAutoDriveState[];
+    inspectStatus?: (
+      prUrl: string,
+      opts: { cwd?: string; forceRefresh?: boolean },
+    ) => Promise<{ status: PullRequestLiveStatus; title?: string } | null>;
+  } = {},
+): Promise<SessionPullRequest[]> {
+  if (pullRequests.length === 0) {
+    return [];
+  }
+
+  const drivesByKey = new Map<string, PrAutoDriveState>();
+  for (const drive of options.drives ?? []) {
+    drivesByKey.set(normalizeStatusLookupKey(drive.prUrl), drive);
+  }
+
+  const inspectFn = options.inspectStatus
+    ?? ((prUrl: string, opts: { cwd?: string; forceRefresh?: boolean }) =>
+      inspectPullRequestStatus(prUrl, { cwd: opts.cwd, forceRefresh: opts.forceRefresh }));
+
+  const enriched = pullRequests.map((pr) => ({ ...pr }));
+  const indicesToInspect: number[] = [];
+
+  for (let i = 0; i < enriched.length; i += 1) {
+    const pr = enriched[i]!;
+    const drive = drivesByKey.get(normalizeStatusLookupKey(pr.url));
+    const cached = getCachedPullRequestStatus(pr.url, { allowStale: true });
+    const fallback = pickFresherStatus(
+      cached ? { status: cached.status, ...(cached.title ? { title: cached.title } : {}) } : null,
+      drive,
+    );
+    if (fallback) {
+      pr.status = fallback.status;
+      pr.isDraft = fallback.status.isDraft;
+      if (fallback.title && !pr.title) {
+        pr.title = fallback.title;
+      }
+    }
+
+    if (options.includeStatus && i < MAX_LIVE_STATUS_PRS) {
+      if (options.forceRefresh || !cached?.fresh) {
+        indicesToInspect.push(i);
+      }
+    }
+  }
+
+  if (indicesToInspect.length > 0) {
+    let cursor = 0;
+    const workerCount = Math.min(MAX_CONCURRENT_STATUS_CHECKS, indicesToInspect.length);
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (cursor < indicesToInspect.length) {
+          const idx = indicesToInspect[cursor]!;
+          cursor += 1;
+          const pr = enriched[idx]!;
+          try {
+            const live = await inspectFn(pr.url, {
+              cwd: options.cwd,
+              forceRefresh: options.forceRefresh,
+            });
+            if (live) {
+              pr.status = live.status;
+              pr.isDraft = live.status.isDraft;
+              if (live.title) {
+                pr.title = live.title;
+              }
+            }
+          } catch {
+            // Keep cached/drive fallback status if live inspection fails.
+          }
+        }
+      }),
+    );
+  }
+
+  return enriched;
+}
+
 /**
  * Used by `provider.routes.ts` to list GitHub and Azure DevOps pull requests created by a session.
  */
 export const sessionPullRequestsService = {
-  async listSessionPullRequests(sessionId: string): Promise<{ pullRequests: SessionPullRequest[] }> {
+  async listSessionPullRequests(
+    sessionId: string,
+    options: {
+      includeStatus?: boolean;
+      forceRefresh?: boolean;
+      drives?: PrAutoDriveState[];
+    } = {},
+  ): Promise<{ pullRequests: SessionPullRequest[] }> {
     const history = await sessionsService.fetchHistory(sessionId, { limit: null, offset: 0 });
     const session = sessionsDb.getSessionById(sessionId);
     const projectPath = session?.project_path?.trim() ?? '';
 
-    const pullRequests = await extractSessionPullRequestsFromMessages(history.messages, {
+    const extracted = await extractSessionPullRequestsFromMessages(history.messages, {
       getGitRemoteUrl: (commandCwd) => {
         const targetDir = resolveShellDirectory(projectPath, commandCwd);
         return targetDir ? resolveGitOriginRemote(targetDir) : null;
       },
+    });
+
+    const pullRequests = await enrichPullRequestsWithStatus(extracted, {
+      includeStatus: options.includeStatus,
+      forceRefresh: options.forceRefresh,
+      cwd: projectPath || undefined,
+      drives: options.drives,
     });
 
     return { pullRequests };

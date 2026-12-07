@@ -1,8 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { extractSessionPullRequestsFromMessages } from '@/modules/providers/services/session-pull-requests.service.js';
-import type { NormalizedMessage } from '@/shared/index.js';
+import {
+  clearPrInspectorCaches,
+  parsePullRequestTargetUrl,
+  recordPullRequestSnapshot,
+} from '@/modules/providers/services/pr-inspector.service.js';
+import {
+  enrichPullRequestsWithStatus,
+  extractSessionPullRequestsFromMessages,
+} from '@/modules/providers/services/session-pull-requests.service.js';
+import type { NormalizedMessage, PrAutoDriveState } from '@/shared/index.js';
 
 function makeMessage(fields: Partial<NormalizedMessage>): NormalizedMessage {
   return {
@@ -570,3 +578,118 @@ test('captures Chinese "开好了" PR announcement even after a long lead-in sen
     },
   ]);
 });
+
+test('enrichPullRequestsWithStatus attaches cached and drive statuses on fast path and inspects live when includeStatus is true', async () => {
+  clearPrInspectorCaches();
+  try {
+    const ghUrl = 'https://github.com/acme/codey/pull/201';
+    const adoUrl = 'https://dev.azure.com/contoso/Platform/_git/orchestrator/pullrequest/501';
+    const ghTarget = parsePullRequestTargetUrl(ghUrl)!;
+
+    recordPullRequestSnapshot(
+      {
+        target: ghTarget,
+        title: 'Cached GitHub PR',
+        prState: 'open',
+        isDraft: false,
+        headSha: 'abc',
+        hasConflicts: true,
+        checks: [{ name: 'ci', state: 'failed', isBlocking: true }],
+        unresolvedThreads: [],
+        approvalSatisfied: false,
+        approvalDetail: 'REVIEW_REQUIRED',
+        autoMergeEnabled: false,
+        canMergeNow: false,
+      },
+      '2026-12-07T10:00:00.000Z',
+    );
+
+    const drive: PrAutoDriveState = {
+      id: 'drive-501',
+      sessionId: 'sess-1',
+      prUrl: adoUrl,
+      platform: 'ado',
+      prNumber: 501,
+      status: 'merged',
+      config: { fixCi: true, addressComments: true, resolveConflicts: true, autoMerge: true },
+      wakeups: 1,
+      maxWakeups: 10,
+      lastCheckedAt: '2026-12-07T10:05:00.000Z',
+      lastWakeupAt: null,
+      lastSummary: {
+        prState: 'merged',
+        isDraft: false,
+        hasConflicts: false,
+        ciPending: 0,
+        ciFailed: 0,
+        ciPassed: 3,
+        unresolvedComments: 0,
+        approvalSatisfied: true,
+        autoMergeEnabled: true,
+        failingChecks: [],
+        pendingChecks: [],
+      },
+      lastError: null,
+      createdAt: '2026-12-07T09:00:00.000Z',
+      updatedAt: '2026-12-07T10:05:00.000Z',
+    };
+
+    let inspectedUrls: string[] = [];
+    const basePrs = [
+      { url: ghUrl, platform: 'github' as const, number: 201, isDraft: true },
+      { url: adoUrl, platform: 'ado' as const, number: 501, title: 'ADO PR', isDraft: false },
+    ];
+
+    // Fast path (includeStatus: false): uses cached + drive status with zero live calls.
+    const fast = await enrichPullRequestsWithStatus(basePrs, {
+      includeStatus: false,
+      drives: [drive],
+      inspectStatus: async (url) => {
+        inspectedUrls.push(url);
+        return null;
+      },
+    });
+    assert.deepEqual(inspectedUrls, []);
+    assert.equal(fast[0]?.status?.hasConflicts, true);
+    assert.equal(fast[0]?.isDraft, false);
+    assert.equal(fast[0]?.title, 'Cached GitHub PR');
+    assert.equal(fast[1]?.status?.state, 'merged');
+
+    // Live path (includeStatus: true, forceRefresh: true): inspects live and updates status.
+    inspectedUrls = [];
+    const live = await enrichPullRequestsWithStatus(basePrs, {
+      includeStatus: true,
+      forceRefresh: true,
+      drives: [drive],
+      inspectStatus: async (url) => {
+        inspectedUrls.push(url);
+        if (url === ghUrl) {
+          return {
+            title: 'Resolved GitHub PR',
+            status: {
+              state: 'merged',
+              isDraft: false,
+              hasConflicts: false,
+              ciPending: 0,
+              ciFailed: 0,
+              ciPassed: 2,
+              unresolvedComments: 0,
+              approvalSatisfied: true,
+              autoMergeEnabled: true,
+            },
+          };
+        }
+        throw new Error('transient ADO error');
+      },
+    });
+
+    assert.deepEqual(inspectedUrls, [ghUrl, adoUrl]);
+    assert.equal(live[0]?.status?.state, 'merged');
+    assert.equal(live[0]?.title, 'Resolved GitHub PR');
+    // Failed live inspection on ADO PR gracefully retains its drive fallback status.
+    assert.equal(live[1]?.status?.state, 'merged');
+  } finally {
+    clearPrInspectorCaches();
+  }
+});
+
