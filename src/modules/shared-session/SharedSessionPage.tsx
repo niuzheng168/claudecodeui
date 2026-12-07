@@ -13,6 +13,7 @@ import {
 } from '@/modules/chat';
 import { api, ApiRequestError, readPortalJson } from '@/shared/api';
 import { useUiPreferences } from '@/shared/context/UiPreferencesContext';
+import NewUiFloatingToggle from '@/shared/ui/NewUiFloatingToggle';
 import type {
   LLMProvider,
   PendingPermissionRequest,
@@ -472,6 +473,7 @@ export default function SharedSessionPage({ runtime }: { runtime: SharedSessionR
                 showRawParameters={showRawParameters}
                 showThinking={showThinking}
                 provider={session.provider}
+                isProcessing={Boolean(activity && !activity.background)}
               />
 
               {!transcript.isLoading && (
@@ -517,6 +519,7 @@ export default function SharedSessionPage({ runtime }: { runtime: SharedSessionR
               </div>
             </div>
           </div>
+          <NewUiFloatingToggle />
         </div>
       </PermissionContext.Provider>
     </TranscriptViewerContext.Provider>

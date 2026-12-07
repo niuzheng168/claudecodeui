@@ -46,8 +46,10 @@ export type ToolDisplayConfig = {
  * to summarize a tool this registry has no entry for.
  */
 const DESCRIPTIVE_INPUT_KEYS = [
-  'command', 'cmd', 'file_path', 'path', 'filePath', 'pattern', 'query', 'url',
-  'prompt', 'description', 'name', 'selector', 'text', 'skill', 'id',
+  'command', 'CommandLine', 'cmd', 'file_path', 'AbsolutePath', 'TargetFile',
+  'path', 'filePath', 'FilePath', 'DirectoryPath', 'SearchPath', 'pattern',
+  'query', 'Query', 'url', 'Url', 'prompt', 'description', 'Description',
+  'name', 'selector', 'text', 'skill', 'id',
 ] as const;
 
 /** Builds a one-line summary of an unmapped tool's input. */

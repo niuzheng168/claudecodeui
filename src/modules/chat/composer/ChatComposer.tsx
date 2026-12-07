@@ -19,6 +19,7 @@ import { useVoiceAvailable } from '@/modules/chat/hooks/useVoiceAvailable';
 import { useCodeyVoice } from '@/shared/hooks/useCodeyVoice';
 import { useDeviceSettings } from '@/shared/hooks/useDeviceSettings';
 import { useUiPreferences } from '@/shared/context/UiPreferencesContext';
+import { useNewUiMode } from '@/shared/newUiMode';
 import { isCodeyPortalSso, isComposerModeShortcut } from '@/shared/utils';
 import type { AttachmentRejection, PendingSteer, BackgroundSendChoice, BackgroundSendPrompt, SessionTakeOverPrompt, ChatMessage, VoiceDraftInsertion, QueuedDraft, ScheduledMessage, SlashCommand, SessionActivity, PendingPermissionRequest, PermissionMode, ProviderModelOption } from '@/shared/types';
 import { MCP_ELICITATION_TOOL_NAME } from '@/shared/constants';
@@ -292,8 +293,11 @@ export default function ChatComposer({
   detachDesktopError = null,
   onDetachDesktop,
 }: ChatComposerProps) {
-  const { t } = useTranslation('chat');
+  const { t, i18n } = useTranslation('chat');
   const { isMobile } = useDeviceSettings({ trackPWA: false });
+  const newUi = useNewUiMode();
+  const isZh = (i18n?.language || '').toLowerCase().startsWith('zh');
+  const [shelfCollapsedManual, setShelfCollapsedManual] = useState<boolean | null>(null);
   // Folding applies to the current focus request. A new transcript suggestion
   // reveals the draft directly, without an effect/state-update round trip.
   const [collapsedAtFocusRequest, setCollapsedAtFocusRequest] = useState<number | null>(null);
@@ -470,6 +474,47 @@ export default function ChatComposer({
         ? t('input.stop')
         : isRecording && rewriteConfigured ? t('voice.rewrite.stopPreview') : t('input.send');
   const hasAnyInput = Boolean(input.trim() || attachedFiles.length > 0 || quotedSnippet?.trim());
+  const visibleScheduled = useMemo(
+    () => scheduledMessages.filter((message) => message.status === 'pending' || message.status === 'failed'),
+    [scheduledMessages],
+  );
+  const hasShelfItems = visibleScheduled.length > 0 || queue.length > 0;
+  const useUnifiedShelf = Boolean(newUi && !hasQuestionPanel && !isComposerCollapsed && hasShelfItems);
+  const isShelfFolded = shelfCollapsedManual !== null ? shelfCollapsedManual : isMobile;
+  const shelfSummaryParts: string[] = [];
+  if (visibleScheduled.length > 0) {
+    shelfSummaryParts.push(isZh ? `定时 ${visibleScheduled.length}` : `Scheduled ${visibleScheduled.length}`);
+  }
+  if (queue.length > 0) {
+    shelfSummaryParts.push(isZh ? `排队 ${queue.length}` : `Queued ${queue.length}`);
+  }
+  const shelfPreviewText = visibleScheduled[0]?.content || queue[0]?.content || '';
+
+  const queuedCards = queue.length > 0 ? (
+    <div className={useUnifiedShelf ? 'max-h-44 overflow-y-auto' : 'max-h-60 overflow-y-auto'} data-slot="queued-messages">
+      {queue.map((draft, index) => (
+        <QueuedMessageCard
+          key={draft.id ?? index}
+          position={index + 1}
+          content={draft.content}
+          attachmentCount={
+            draft.uploadedAttachments?.length ?? draft.attachments.length
+          }
+          onEdit={() => {
+            setCollapsedAtFocusRequest(null);
+            onEditQueuedDraft(draft.id);
+          }}
+          onDelete={() => onDeleteQueuedDraft(draft.id)}
+          onSteer={isLoading && !isEditingSentMessage && onSteerQueued ? () => onSteerQueued(draft.id) : undefined}
+          canSteer={canSteer && !isSteering && voiceState === 'idle' && !rewrite.busy}
+          steerUnavailableReason={queuedSteerUnavailableReason}
+          isSteering={isSteering && (steeringMessageId ? draft.id === steeringMessageId : index === 0)}
+          steerError={!steeringMessageId || draft.id === steeringMessageId ? steerError : null}
+          held={draft.steerHold === 'unconfirmed'}
+        />
+      ))}
+    </div>
+  ) : null;
 
   return (
     <div className={`chat-composer-shell relative flex-shrink-0 ${compact ? 'px-2.5 pb-2.5 pt-0' : 'px-2 pb-2 pt-0 sm:px-4 sm:pb-4 md:px-4 md:pb-6'}`}>
@@ -495,10 +540,12 @@ export default function ChatComposer({
         </div>
       )}
 
-      <ScheduledMessageList
-        scheduledMessages={scheduledMessages}
-        onCancel={onCancelScheduledMessage}
-      />
+      {!useUnifiedShelf && (
+        <ScheduledMessageList
+          scheduledMessages={scheduledMessages}
+          onCancel={onCancelScheduledMessage}
+        />
+      )}
 
       {isDesktopOwned && onDetachDesktop && (
         <div
@@ -568,29 +615,7 @@ export default function ChatComposer({
         />
       )}
 
-      {queue.length > 0 && <div className="max-h-60 overflow-y-auto" data-slot="queued-messages">
-      {queue.map((draft, index) => (
-        <QueuedMessageCard
-          key={draft.id ?? index}
-          position={index + 1}
-          content={draft.content}
-          attachmentCount={
-            draft.uploadedAttachments?.length ?? draft.attachments.length
-          }
-          onEdit={() => {
-            setCollapsedAtFocusRequest(null);
-            onEditQueuedDraft(draft.id);
-          }}
-          onDelete={() => onDeleteQueuedDraft(draft.id)}
-          onSteer={isLoading && !isEditingSentMessage && onSteerQueued ? () => onSteerQueued(draft.id) : undefined}
-          canSteer={canSteer && !isSteering && voiceState === 'idle' && !rewrite.busy}
-          steerUnavailableReason={queuedSteerUnavailableReason}
-          isSteering={isSteering && (steeringMessageId ? draft.id === steeringMessageId : index === 0)}
-          steerError={!steeringMessageId || draft.id === steeringMessageId ? steerError : null}
-          held={draft.steerHold === 'unconfirmed'}
-        />
-      ))}
-      </div>}
+      {!useUnifiedShelf && queuedCards}
 
       {/* The question panel replaces the input, but how to answer often depends on
           how much context is left, so the token usage stays reachable below it. */}
@@ -668,6 +693,38 @@ export default function ChatComposer({
           frequentCommands={frequentCommands}
         />
 
+        {useUnifiedShelf && (
+          <div className="codey-composer-shelf" data-slot="composer-shelf" data-folded={isShelfFolded ? 'true' : 'false'}>
+            <button
+              type="button"
+              className="codey-shelf-bar"
+              aria-expanded={!isShelfFolded}
+              onClick={() => setShelfCollapsedManual(!isShelfFolded)}
+            >
+              <span className="codey-shelf-counts">{shelfSummaryParts.join(' · ')}</span>
+              {isShelfFolded && shelfPreviewText && (
+                <span className="codey-shelf-preview">{shelfPreviewText}</span>
+              )}
+              <span className="codey-shelf-chevron">
+                {isShelfFolded ? (
+                  <ChevronUpIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <ChevronDownIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+              </span>
+            </button>
+            {!isShelfFolded && (
+              <div className="codey-shelf-body">
+                <ScheduledMessageList
+                  scheduledMessages={scheduledMessages}
+                  onCancel={onCancelScheduledMessage}
+                />
+                {queuedCards}
+              </div>
+            )}
+          </div>
+        )}
+
         <PromptInput
           onSubmit={onSubmit as (event: FormEvent<HTMLFormElement>) => void}
           status={isLoading ? 'streaming' : 'ready'}
@@ -675,7 +732,8 @@ export default function ChatComposer({
             // Animating inherited visibility prevents the new mobile toggle from receiving focus.
             isMobile ? 'transition-[border-color,border-radius,box-shadow]' : '',
             isTextareaExpanded ? 'chat-input-expanded' : '',
-            hasActivityIndicator ? 'rounded-t-none' : '',
+            hasActivityIndicator && !useUnifiedShelf ? 'rounded-t-none' : '',
+            useUnifiedShelf ? 'codey-has-shelf' : '',
           ].filter(Boolean).join(' ')}
           {...getRootProps()}
         >

@@ -395,6 +395,7 @@ function ChatMessagesPane({
             onGrantToolPermission={onGrantToolPermission}
             showRawParameters={showRawParameters}
             showThinking={showThinking}
+            isProcessing={isProcessing}
             selectedProject={selectedProject}
             provider={provider}
             onEditMessage={onEditMessage}
