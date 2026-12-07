@@ -136,9 +136,23 @@ function getStepKindLabel(step: TraceStepSummary, isZh: boolean): string {
   }
 }
 
+function splitDisplayPath(displayPath: string): { name: string; dir: string } {
+  const normalized = displayPath.replace(/\\/g, '/').replace(/\/+$/, '');
+  const slashIndex = normalized.lastIndexOf('/');
+  if (slashIndex <= 0) {
+    return { name: normalized || displayPath, dir: '' };
+  }
+  return {
+    name: normalized.slice(slashIndex + 1),
+    dir: normalized.slice(0, slashIndex),
+  };
+}
+
 /**
- * Compact clickable changed-files bar attached beneath the turn's answer
+ * Collapsible changed-files bar attached beneath the turn's answer
  * (or beneath the work trace when a turn has no final prose reply).
+ * Defaults to a single compact summary line so multi-file turns never crowd
+ * the transcript, especially on mobile.
  */
 export const ChangedFilesStrip = memo(function ChangedFilesStrip({
   files,
@@ -147,44 +161,85 @@ export const ChangedFilesStrip = memo(function ChangedFilesStrip({
 }: ChangedFilesStripProps) {
   const { i18n } = useTranslation('chat');
   const isZh = (i18n?.language || '').toLowerCase().startsWith('zh');
+  const isExporting = useIsExportingTranscript();
+  const [manualOpen, setManualOpen] = useState(false);
+
+  const { totalAdded, totalRemoved } = useMemo(() => {
+    let added = 0;
+    let removed = 0;
+    for (const file of files) {
+      added += file.added;
+      removed += file.removed;
+    }
+    return { totalAdded: added, totalRemoved: removed };
+  }, [files]);
 
   if (files.length === 0) return null;
+
+  const isOpen = isExporting || manualOpen;
+  const labelText = isZh
+    ? `已改动 ${files.length} 个文件`
+    : `${files.length} ${files.length === 1 ? 'file' : 'files'} changed`;
 
   return (
     <div
       className={`codey-changed-files-strip ${className}`.trim()}
       data-slot="changed-files-strip"
+      data-open={isOpen ? 'true' : 'false'}
     >
-      <span className="codey-changed-files-label">
-        <FileCode2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        <span>
-          {isZh
-            ? `已改动 ${files.length} 个文件`
-            : `${files.length} ${files.length === 1 ? 'file' : 'files'} changed`}
+      <button
+        type="button"
+        className="codey-changed-files-toggle"
+        aria-expanded={isOpen}
+        onClick={() => setManualOpen((prev) => !prev)}
+      >
+        <ChevronRight
+          className={`codey-changed-files-chevron h-3.5 w-3.5 shrink-0 ${isOpen ? 'rotate-90' : ''}`}
+          aria-hidden="true"
+        />
+        <FileCode2 className="codey-changed-files-icon h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span className="codey-changed-files-label">{labelText}</span>
+        {(totalAdded > 0 || totalRemoved > 0) && (
+          <span className="codey-changed-file-diff codey-changed-files-totals">
+            {totalAdded > 0 && <span className="codey-diff-add">+{totalAdded}</span>}
+            {totalRemoved > 0 && <span className="codey-diff-del">-{totalRemoved}</span>}
+          </span>
+        )}
+        <span className="codey-changed-files-action">
+          {isOpen ? (isZh ? '收起' : 'Hide') : (isZh ? '展开' : 'Show')}
         </span>
-      </span>
-      <div className="codey-changed-files-list">
-        {files.map((file) => (
-          <button
-            key={file.path}
-            type="button"
-            className="codey-changed-file-chip"
-            title={file.path}
-            onClick={() => onFileOpen?.(file.path, file.diffInfo)}
-          >
-            <span className="codey-changed-file-name">{file.displayPath}</span>
-            {file.editCount > 1 && (
-              <span className="codey-changed-file-count">×{file.editCount}</span>
-            )}
-            {(file.added > 0 || file.removed > 0) && (
-              <span className="codey-changed-file-diff">
-                {file.added > 0 && <span className="codey-diff-add">+{file.added}</span>}
-                {file.removed > 0 && <span className="codey-diff-del">-{file.removed}</span>}
-              </span>
-            )}
-          </button>
-        ))}
-      </div>
+      </button>
+
+      {isOpen && (
+        <div className="codey-changed-files-list" data-slot="changed-files-list">
+          {files.map((file) => {
+            const { name, dir } = splitDisplayPath(file.displayPath);
+            return (
+              <button
+                key={file.path}
+                type="button"
+                className="codey-changed-file-chip"
+                title={file.path}
+                onClick={() => onFileOpen?.(file.path, file.diffInfo)}
+              >
+                <span className="codey-changed-file-name">{name}</span>
+                {dir && <span className="codey-changed-file-dir">{dir}</span>}
+                <span className="codey-changed-file-meta">
+                  {file.editCount > 1 && (
+                    <span className="codey-changed-file-count">×{file.editCount}</span>
+                  )}
+                  {(file.added > 0 || file.removed > 0) && (
+                    <span className="codey-changed-file-diff">
+                      {file.added > 0 && <span className="codey-diff-add">+{file.added}</span>}
+                      {file.removed > 0 && <span className="codey-diff-del">-{file.removed}</span>}
+                    </span>
+                  )}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 });
@@ -419,11 +474,13 @@ function TurnWorkTrace({
           </div>
 
           {showChangedFilesInline && trace.changedFiles.length > 0 && (
-            <ChangedFilesStrip
-              files={trace.changedFiles}
-              onFileOpen={onFileOpen}
-              className="mt-2 pt-2 border-t border-border/40"
-            />
+            <div className="mt-2 border-t border-border/40 pt-2">
+              <ChangedFilesStrip
+                files={trace.changedFiles}
+                onFileOpen={onFileOpen}
+                className="mt-0"
+              />
+            </div>
           )}
         </div>
       )}

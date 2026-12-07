@@ -517,7 +517,10 @@ export default function ChatComposer({
   ) : null;
 
   return (
-    <div className={`chat-composer-shell relative flex-shrink-0 ${compact ? 'px-2.5 pb-2.5 pt-0' : 'px-2 pb-2 pt-0 sm:px-4 sm:pb-4 md:px-4 md:pb-6'}`}>
+    <div
+      className={`chat-composer-shell relative flex-shrink-0 ${compact ? 'px-2.5 pb-2.5 pt-0' : 'px-2 pb-2 pt-0 sm:px-4 sm:pb-4 md:px-4 md:pb-6'}`}
+      data-has-shelf={useUnifiedShelf ? 'true' : undefined}
+    >
       {!hasPendingPermissions && (
         // The outer box is inset by the shell's horizontal padding so it matches the
         // shell's content box. The input below takes its percentage width from that
@@ -630,6 +633,7 @@ export default function ChatComposer({
           <button
             ref={composerToggleRef}
             type="button"
+            data-slot="composer-collapsed-bar"
             aria-expanded={false}
             aria-controls={composerContentId}
             disabled={voiceState !== 'idle' || rewrite.busy}

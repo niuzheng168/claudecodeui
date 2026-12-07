@@ -121,7 +121,7 @@ export default function ActivityIndicator({ activity, onAbort, isInputFocused = 
         isExiting ? 'chat-activity-exit' : 'chat-activity-enter'
       }`}
     >
-      <div className="flex items-end justify-between gap-2">
+      <div className="chat-activity-row flex items-end justify-between gap-2" data-slot="activity-indicator-row">
         <div className={`${tabSurfaceClassName} min-w-0 max-w-full gap-2`}>
           <span
             className={`h-1.5 w-1.5 shrink-0 animate-pulse rounded-full ${

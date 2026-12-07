@@ -629,65 +629,167 @@ html[data-codey-new-ui="1"] .codey-trace-step-detail {
   overflow-x: auto;
 }
 
-/* ---------- Changed Files Strip ---------- */
+/* ---------- Collapsible Changed Files Strip ---------- */
 
 html[data-codey-new-ui="1"] .codey-changed-files-strip {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 8px;
-  margin-top: 8px;
-  padding: 7px 10px;
-  border-radius: 12px;
+  display: inline-flex;
+  flex-direction: column;
+  max-width: 100%;
+  margin-top: 6px;
+  border-radius: 10px;
   border: 1px solid var(--codey-hairline);
+  background: var(--codey-trace-bg);
+  overflow: hidden;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+html[data-codey-new-ui="1"] .codey-changed-files-strip:hover {
+  border-color: var(--codey-hairline-strong);
+}
+
+html[data-codey-new-ui="1"] .codey-changed-files-strip[data-open="true"] {
+  display: flex;
+  width: 100%;
+  border-radius: 12px;
+  border-color: var(--codey-hairline-strong);
   background: var(--codey-recessed);
 }
 
-html[data-codey-new-ui="1"] .codey-changed-files-label {
+html[data-codey-new-ui="1"] .codey-changed-files-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 11.5px;
-  font-weight: 500;
+  gap: 6px;
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 10px 4px 8px;
+  border: 0;
+  background: transparent;
   color: var(--codey-ink-2);
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+html[data-codey-new-ui="1"] .codey-changed-files-toggle:hover,
+html[data-codey-new-ui="1"] .codey-changed-files-toggle:focus-visible {
+  background: var(--codey-recessed);
+  color: var(--codey-ink);
+  outline: none;
+}
+
+html[data-codey-new-ui="1"] .codey-changed-files-strip[data-open="true"] .codey-changed-files-toggle {
+  padding: 6px 11px 6px 9px;
+  color: var(--codey-ink);
+}
+
+html[data-codey-new-ui="1"] .codey-changed-files-strip[data-open="true"] .codey-changed-files-toggle:hover {
+  background: var(--codey-recessed-hover);
+}
+
+html[data-codey-new-ui="1"] .codey-changed-files-chevron {
+  color: var(--codey-ink-3);
+  transition: transform 150ms ease, color 140ms ease;
+}
+
+html[data-codey-new-ui="1"] .codey-changed-files-icon {
+  color: var(--codey-ink-3);
+}
+
+html[data-codey-new-ui="1"] .codey-changed-files-toggle:hover .codey-changed-files-chevron,
+html[data-codey-new-ui="1"] .codey-changed-files-toggle:hover .codey-changed-files-icon,
+html[data-codey-new-ui="1"] .codey-changed-files-strip[data-open="true"] .codey-changed-files-chevron,
+html[data-codey-new-ui="1"] .codey-changed-files-strip[data-open="true"] .codey-changed-files-icon {
+  color: var(--codey-ink-2);
+}
+
+html[data-codey-new-ui="1"] .codey-changed-files-label {
+  font-weight: 500;
+  white-space: nowrap;
   flex-shrink: 0;
+}
+
+html[data-codey-new-ui="1"] .codey-changed-files-totals {
+  flex-shrink: 0;
+}
+
+html[data-codey-new-ui="1"] .codey-changed-files-action {
+  margin-left: auto;
+  padding-left: 6px;
+  color: var(--codey-ink-3);
+  font-size: 11px;
+  flex-shrink: 0;
+  transition: color 140ms ease;
+}
+
+html[data-codey-new-ui="1"] .codey-changed-files-toggle:hover .codey-changed-files-action {
+  color: var(--codey-ink-2);
 }
 
 html[data-codey-new-ui="1"] .codey-changed-files-list {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px;
+  border-top: 1px solid var(--codey-hairline);
+  max-height: 224px;
+  overflow-y: auto;
 }
 
 html[data-codey-new-ui="1"] .codey-changed-file-chip {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 5px;
-  max-width: 100%;
-  padding: 2.5px 8px;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
   border-radius: 7px;
-  border: 1px solid var(--codey-hairline);
-  background: var(--codey-surface);
+  border: 0;
+  background: transparent;
   color: var(--codey-ink);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.35;
+  text-align: left;
   cursor: pointer;
-  transition: border-color 120ms ease, background-color 120ms ease;
+  transition: background-color 120ms ease;
 }
 
-html[data-codey-new-ui="1"] .codey-changed-file-chip:hover {
-  border-color: var(--codey-hairline-strong);
+html[data-codey-new-ui="1"] .codey-changed-file-chip:hover,
+html[data-codey-new-ui="1"] .codey-changed-file-chip:focus-visible {
   background: var(--codey-recessed-hover);
+  outline: none;
 }
 
 html[data-codey-new-ui="1"] .codey-changed-file-name {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--codey-ink);
+  white-space: nowrap;
+  flex-shrink: 0;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html[data-codey-new-ui="1"] .codey-changed-file-dir {
+  min-width: 0;
+  flex: 1 1 auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  color: var(--codey-ink-3);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 240px;
+}
+
+html[data-codey-new-ui="1"] .codey-changed-file-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex-shrink: 0;
 }
 
 html[data-codey-new-ui="1"] .codey-changed-file-count {
@@ -736,6 +838,14 @@ html[data-codey-new-ui="1"] .chat-composer-shell [data-slot="prompt-input"].code
   border-top-left-radius: 0;
   border-top-right-radius: 0;
   border-top-color: var(--codey-hairline);
+}
+
+html[data-codey-new-ui="1"] .chat-composer-shell [data-slot="composer-collapsed-bar"] {
+  border-radius: 18px;
+  border-color: var(--codey-hairline-strong);
+  background: var(--codey-surface);
+  color: var(--codey-ink-2);
+  box-shadow: var(--codey-composer-shadow);
 }
 
 /* Seamless Recessed Top Shelf Fused Directly onto Composer */
@@ -866,16 +976,44 @@ html[data-codey-new-ui="1"] .chat-composer-shell [data-slot="prompt-input-footer
   opacity: 0.88;
 }
 
-/* Activity Indicator Tab sits cleanly above rounded 20px composer / 18px shelf */
+/* Activity Indicator Tabs fused seamlessly into composer (or recessed shelf when docked) */
+html[data-codey-new-ui="1"] .chat-composer-shell .chat-activity-row {
+  padding-inline: 20px;
+}
+
 html[data-codey-new-ui="1"] .chat-activity-tab {
-  margin-left: 14px;
-  height: 28px;
+  position: relative;
+  height: 29px;
   border-radius: 10px 10px 0 0;
   border-color: var(--codey-hairline-strong);
-  background: var(--codey-recessed);
+  border-bottom: 0;
+  background: var(--codey-surface);
   box-shadow: none;
+  clip-path: none;
   font-size: 11.5px;
   color: var(--codey-ink-2);
+}
+
+/* Bridge strictly between the tab's left/right borders to erase any 1px or subpixel top-border seam */
+html[data-codey-new-ui="1"] .chat-activity-tab::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: inherit;
+  pointer-events: none;
+}
+
+html[data-codey-new-ui="1"] button.chat-activity-tab:hover {
+  background: var(--codey-surface);
+  color: var(--codey-err-ink);
+}
+
+html[data-codey-new-ui="1"] .chat-composer-shell[data-has-shelf="true"] .chat-activity-tab,
+html[data-codey-new-ui="1"] .chat-composer-shell[data-has-shelf="true"] button.chat-activity-tab:hover {
+  background: var(--codey-recessed);
 }
 
 /* ==========================================================================
@@ -953,11 +1091,15 @@ html[data-codey-new-ui="1"] .codey-qs-seg-btn.is-active {
     padding: 6px;
   }
 
-  html[data-codey-new-ui="1"] .codey-changed-file-name {
-    max-width: 170px;
+  html[data-codey-new-ui="1"] .codey-changed-files-list {
+    max-height: 184px;
   }
 
-  html[data-codey-new-ui="1"] .chat-activity-tab {
-    margin-left: 10px;
+  html[data-codey-new-ui="1"] .codey-changed-file-name {
+    max-width: 58%;
+  }
+
+  html[data-codey-new-ui="1"] .chat-composer-shell .chat-activity-row {
+    padding-inline: 18px;
   }
 }
