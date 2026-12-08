@@ -485,8 +485,10 @@ export function normalizeDesktopTranscriptRows(
       pendingTools.length = 0;
       const content = extractDesktopUserPromptText(typeof row.content === 'string' ? row.content : '');
       if (content) {
+        const messageId = `ag-step-${stepIndex}:user`;
         messages.push(createNormalizedMessage({
-          id: `ag-step-${stepIndex}:user`,
+          id: messageId,
+          forkAnchorId: messageId,
           provider: 'antigravity',
           sessionId,
           kind: 'text',
@@ -533,8 +535,10 @@ export function normalizeDesktopTranscriptRows(
 
       const content = typeof row.content === 'string' ? row.content : '';
       if (content.trim()) {
+        const messageId = `ag-step-${stepIndex}:assistant`;
         messages.push(createNormalizedMessage({
-          id: `ag-step-${stepIndex}:assistant`,
+          id: messageId,
+          forkAnchorId: messageId,
           provider: 'antigravity',
           sessionId,
           kind: 'text',
@@ -590,8 +594,10 @@ export function normalizeDesktopTranscriptRows(
       const content = typeof row.content === 'string' && row.content.trim()
         ? row.content.trim()
         : 'Context compacted.';
+      const messageId = `ag-step-${stepIndex}:compact`;
       messages.push(createNormalizedMessage({
-        id: `ag-step-${stepIndex}:compact`,
+        id: messageId,
+        forkAnchorId: messageId,
         provider: 'antigravity',
         sessionId,
         kind: 'text',
