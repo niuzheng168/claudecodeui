@@ -11,6 +11,57 @@ export type ProjectMemoryJob = {
   status: 'queued' | 'working' | 'retrying' | 'done' | 'cancelled' | 'failed';
   nextAt: number; attempts: number; lastError?: string;
 };
+export type ProjectMemoryMaintenanceJob = {
+  jobId: string; owner: string; project: string;
+  trigger: 'weekly' | 'manual';
+  deep?: boolean;
+  status: 'queued' | 'working' | 'retrying' | 'done' | 'cancelled' | 'failed';
+  nextAt: number; attempts: number; lastError?: string;
+  runId?: string;
+};
+export type MemoryStaleWarning = {
+  reason: string;
+  evidence?: string;
+  commit?: string;
+  detectedAt: number;
+};
+export type MaintenanceRunChange = {
+  memoryId: string;
+  action: 'merge' | 'rollup' | 'correct' | 'archive' | 'compact' | 'flag_stale' | 'promote_branch' | 'core_update' | 'create';
+  beforeVersion: number | null;
+  afterVersion: number | null;
+  beforeArchived: boolean | null;
+  afterArchived: boolean | null;
+  beforeStaleWarning?: MemoryStaleWarning | null;
+  afterStaleWarning?: MemoryStaleWarning | null;
+  beforeBranch?: string | null;
+  afterBranch?: string | null;
+  reason: string;
+  evidence?: Record<string, unknown> | null;
+};
+export type MaintenanceRunRecord = {
+  runId: string;
+  trigger: 'weekly' | 'manual';
+  status: 'running' | 'completed' | 'partial' | 'failed' | 'rolled_back';
+  codeNodeId?: string | null;
+  defaultBranch?: string | null;
+  verifiedCommit?: string | null;
+  summary: string;
+  stats: {
+    merged: number;
+    rolledUp: number;
+    corrected: number;
+    archived: number;
+    compacted: number;
+    flaggedManual: number;
+    promotedBranch: number;
+    pruned: number;
+    probed: number;
+  };
+  startedAt: number;
+  finishedAt?: number | null;
+  changes?: MaintenanceRunChange[];
+};
 
 //----------------- HTTP RESPONSE SHAPES ------------
 /**
