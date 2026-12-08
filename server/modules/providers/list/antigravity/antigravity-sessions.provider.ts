@@ -141,10 +141,25 @@ export async function resolveAntigravityTranscriptPath(
 }
 
 /**
- * Attaches standalone `tool_result` rows onto their matching `tool_use` rows
- * and runs the shared transcript pass (`prepareTranscriptMessages`) so
- * Antigravity pages never double-count tool calls/results, never split a call
- * from its result across page boundaries, and cap oversized tool outputs.
+ * Returns whether an Antigravity transcript message can serve as a fork point.
+ * User prompts, non-empty assistant replies, and compaction summaries map cleanly
+ * to trajectory steps; internal tool/thinking/error rows do not carry fork controls.
+ */
+function isAntigravityForkAnchorable(message: NormalizedMessage): boolean {
+  if (message.kind !== 'text' || typeof message.id !== 'string' || !message.id) return false;
+  if (message.role === 'user') return true;
+  if (message.role === 'assistant') {
+    return Boolean(message.isCompactSummary) || String(message.content ?? '').trim().length > 0;
+  }
+  return false;
+}
+
+/**
+ * Attaches standalone `tool_result` rows onto their matching `tool_use` rows,
+ * ensures anchorable messages carry `forkAnchorId`, and runs the shared transcript
+ * pass (`prepareTranscriptMessages`) so Antigravity pages never double-count tool
+ * calls/results, never split a call from its result across page boundaries, and cap
+ * oversized tool outputs.
  */
 function attachToolResultsAndPrepare(messages: NormalizedMessage[]): NormalizedMessage[] {
   const toolResultById = new Map<string, NormalizedMessage>();
@@ -176,7 +191,10 @@ function attachToolResultsAndPrepare(messages: NormalizedMessage[]): NormalizedM
         continue;
       }
     }
-    attached[i] = { ...message };
+    const forkAnchorId = message.forkAnchorId ?? (isAntigravityForkAnchorable(message) ? message.id : undefined);
+    attached[i] = forkAnchorId && forkAnchorId !== message.forkAnchorId
+      ? { ...message, forkAnchorId }
+      : { ...message };
   }
   return prepareTranscriptMessages(attached);
 }

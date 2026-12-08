@@ -460,7 +460,8 @@ export function createAntigravityRuntime(dependencies: {
           await antigravitySessionStore.setModel(nativeId, model);
           await record(createNormalizedMessage({
             kind: 'text', role: 'user', content: command,
-            id: `${turnId}:user`, clientMessageId: readOptionalString(options.clientUserMessageId),
+            id: `${turnId}:user`, forkAnchorId: `${turnId}:user`,
+            clientMessageId: readOptionalString(options.clientUserMessageId),
             provider, sessionId: key, images: options.images, files: options.files,
           }));
           await new AntigravitySessionSynchronizer().synchronizeFile(antigravitySessionStore.transcript(nativeId));
@@ -570,12 +571,14 @@ export function createAntigravityRuntime(dependencies: {
               if (!state.content) emit({ kind: 'stream_delta', content, model });
               emit({ kind: 'stream_end', model });
               await record(createNormalizedMessage({ kind: 'text', role: 'assistant',
-                id, content, model, provider, sessionId: key }));
+                id, forkAnchorId: id, content, model, provider, sessionId: key }));
             }
             recordedTexts.add(id);
           }
           if (step.type === 'COMPACTION' && step.status === 'DONE') {
-            await record(emit({ kind: 'text', role: 'assistant', content: String(step.content || 'Context compacted.'),
+            const compactId = `${id}:compact`;
+            await record(emit({ kind: 'text', role: 'assistant', id: compactId, forkAnchorId: compactId,
+              content: String(step.content || 'Context compacted.'),
               compact: { phase: 'done' }, isCompactSummary: true }));
           }
           if (step.status === 'ERROR' && step.error) await record(emit({ kind: 'error', content: String(step.error) }));

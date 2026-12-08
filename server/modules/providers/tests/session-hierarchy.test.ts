@@ -351,7 +351,8 @@ test('AntigravityForkProvider clones WAL SQLite trajectories, preserves sdkConve
     // Also create a usage log file keyed by sdkConversationId under sdk/app/brain/<id>/.system_generated/logs/
     const forkProvider = new AntigravityForkProvider();
 
-    // Anchor fork must be rejected cleanly with 409 FORK_ANCHOR_UNSUPPORTED.
+    // Non-anchorable synthetic messages (and DBs without trajectory step schema)
+    // must be rejected cleanly with 409 FORK_ANCHOR_UNSUPPORTED.
     await assert.rejects(
       () => forkProvider.forkSession({
         providerSessionId: parentNativeId,
