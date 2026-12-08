@@ -6,7 +6,8 @@ import { codeyInboundMessagesDb, sessionsDb } from '@/modules/database/index.js'
 import { applyClaudeArchiveChanges } from '@/modules/providers/index.js';
 import { abortSessionRun, answerSessionPermission, readSessionLive } from '@/modules/session-messages/services/session-live.service.js';
 import { deliverSessionMessage } from '@/modules/session-messages/services/session-message-delivery.service.js';
-import { continueSession, lastReply, startOptions, startSession } from '@/modules/session-messages/services/session-start.service.js';
+import { continueSession, lastReply, START_PROVIDERS, startOptions, startSession } from '@/modules/session-messages/services/session-start.service.js';
+import type { StartProvider } from '@/modules/session-messages/services/session-start.service.js';
 import type { SessionMessageResult } from '@/modules/session-messages/services/session-message-delivery.service.js';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
 import { AppError, asyncHandler, createApiSuccessResponse } from '@/shared/utils.js';
@@ -111,7 +112,10 @@ export function createCodeyV1Routes({ runtime, environment = process.env }: {
       }
       if (typeof body.startId !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(body.startId)) throw invalidStart('startId is invalid.');
       if (typeof body.path !== 'string' || !body.path.trim() || body.path.length > 1024) throw invalidStart('path is invalid.');
-      if (body.provider !== 'claude' && body.provider !== 'codex') throw invalidStart('provider must be claude or codex.');
+      if (typeof body.provider !== 'string' || !(START_PROVIDERS as readonly string[]).includes(body.provider)) {
+        throw invalidStart('provider must be claude, codex, or antigravity.');
+      }
+      const provider = body.provider as StartProvider;
       if (typeof body.text !== 'string' || !body.text.trim() || body.text.length > MAX_TEXT_CHARS) {
         throw invalidStart(`text must be 1–${MAX_TEXT_CHARS} characters.`);
       }
@@ -141,7 +145,7 @@ export function createCodeyV1Routes({ runtime, environment = process.env }: {
       let result;
       try {
         result = await startSession({
-          path: body.path, provider: body.provider, text: body.text,
+          path: body.path, provider, text: body.text,
           branch: typeof body.branch === 'string' && body.branch ? body.branch : null,
           workbenchProjectId: typeof body.workbenchProjectId === 'string' ? body.workbenchProjectId : null,
           model: typeof body.model === 'string' ? body.model : null,

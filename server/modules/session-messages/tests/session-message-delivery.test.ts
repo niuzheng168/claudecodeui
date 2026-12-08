@@ -350,6 +350,10 @@ test('a start may choose the model, effort and permission mode this machine offe
     const options = async () => ({
       claude: agent([{ value: 'claude-opus-5.5', efforts: ['low', 'high', 'max'] }, { value: 'claude-haiku-5.5', efforts: [] }], ['default', 'bypassPermissions', 'plan']),
       codex: agent([{ value: 'gpt-6.1-sol', efforts: ['low', 'max'] }], ['default', 'bypassPermissions', 'plan']),
+      antigravity: agent([
+        { value: 'gemini-4-carbon', efforts: ['low', 'medium', 'high', 'extra_high'] },
+        { value: 'gemini-4-neon', efforts: ['low', 'medium', 'high', 'extra_high'] },
+      ], ['default', 'acceptEdits', 'bypassPermissions', 'plan']),
     });
     const dependencies = {
       directory: async (requested: string) => requested, register: async () => {},
@@ -362,13 +366,37 @@ test('a start may choose the model, effort and permission mode this machine offe
     assert.deepEqual([chosen.model, chosen.effort], ['claude-opus-5.5', 'high'], 'the start says what its first turn runs with');
     await startSession({ ...base, provider: 'codex', effort: 'low' }, { userId, runtime: runtime(runs) }, dependencies);
     assert.equal(runs[1].options.effort, 'low', 'an effort alone is checked against the default model');
+    const agCarbon = await startSession(
+      { ...base, provider: 'antigravity', model: 'gemini-4-carbon', effort: 'extra_high', permissionMode: 'bypassPermissions' },
+      { userId, runtime: runtime(runs) },
+      dependencies,
+    );
+    assert.equal(runs[2].provider, 'antigravity');
+    assert.deepEqual([runs[2].options.model, runs[2].options.effort, runs[2].options.permissionMode], ['gemini-4-carbon', 'extra_high', 'bypassPermissions']);
+    assert.deepEqual([agCarbon.provider, agCarbon.model, agCarbon.effort], ['antigravity', 'gemini-4-carbon', 'extra_high']);
+    const agNeonDefault = await startSession(
+      { ...base, provider: 'antigravity' },
+      { userId, runtime: runtime(runs) },
+      { ...dependencies, options: async () => ({ ...(await options()), antigravity: agent([{ value: 'gemini-4-neon', efforts: ['high', 'extra_high'] }], ['default', 'bypassPermissions']) }) },
+    );
+    assert.equal(runs[3].options.model, 'gemini-4-neon', 'unspecified antigravity start resolves to the machine\'s Carbon/Neon default');
+    assert.equal(agNeonDefault.model, 'gemini-4-neon');
     for (const [bad, message] of [
       [{ model: 'gpt-6.1-sol' }, /no claude model/], [{ model: 'claude-haiku-5.5', effort: 'high' }, /effort high/],
       [{ permissionMode: 'auto' }, /permission mode auto/],
+      [{ provider: 'antigravity' as const, model: 'gemini-3.8-flash' }, /no antigravity model/],
     ] as const) {
       await assert.rejects(startSession({ ...base, ...bad }, { userId, runtime: runtime(runs) }, dependencies), { code: 'SESSION_START_INVALID', message });
     }
-    assert.equal(runs.length, 2, 'a refused choice starts nothing');
+    await assert.rejects(
+      startSession(
+        { ...base, provider: 'antigravity' },
+        { userId, runtime: runtime(runs) },
+        { ...dependencies, options: async () => ({ ...(await options()), antigravity: { available: true, defaultModel: null, permissionModes: ['default'], defaultPermissionMode: 'default', models: [] } }) },
+      ),
+      { code: 'SESSION_START_INVALID', message: /Carbon or Neon/ },
+    );
+    assert.equal(runs.length, 4, 'a refused choice starts nothing');
   });
 });
 
@@ -379,6 +407,11 @@ test('an idle session takes one more turn as typed, with a checked model; its la
       claude: { available: true, defaultModel: 'claude-opus-5.5', permissionModes: ['default', 'bypassPermissions', 'plan'], defaultPermissionMode: null,
         models: [{ value: 'claude-opus-5.5', label: 'Opus', description: '', efforts: ['high'], defaultEffort: 'high' }] },
       codex: { available: true, defaultModel: null, permissionModes: [], defaultPermissionMode: null, models: [] },
+      antigravity: { available: true, defaultModel: 'gemini-4-carbon', permissionModes: ['default', 'acceptEdits', 'bypassPermissions', 'plan'], defaultPermissionMode: 'default',
+        models: [
+          { value: 'gemini-4-carbon', label: 'Gemini 4 Carbon', description: '', efforts: ['high', 'extra_high'], defaultEffort: 'high' },
+          { value: 'gemini-4-neon', label: 'Gemini 4 Neon', description: '', efforts: ['high', 'extra_high'], defaultEffort: 'high' },
+        ] },
     });
     const runTurn = (await import('@/modules/websocket/index.js')).runDetachedChatTurn;
     const started = await startSession({ path: root, provider: 'claude', text: '诊断 #7', branch: null, workbenchProjectId: null },
@@ -395,6 +428,22 @@ test('an idle session takes one more turn as typed, with a checked model; its la
     await assert.rejects(continueSession({ sessionId: started.sessionId, text: 'x' }, { userId, runtime: runtime(runs, { busy: true }) }, { runTurn, options }),
       { code: 'SESSION_TURN_BUSY' });
     await assert.rejects(continueSession({ sessionId: 'nope', text: 'x' }, { userId, runtime: runtime(runs) }, { runTurn, options }), { code: 'SESSION_TURN_NO_SESSION' });
+
+    const agStarted = await startSession(
+      { path: root, provider: 'antigravity', text: '诊断 #8', branch: null, workbenchProjectId: null, model: 'gemini-4-carbon', effort: 'high', permissionMode: 'bypassPermissions' },
+      { userId, runtime: runtime(runs) },
+      { directory: async (value: string) => value, register: async () => {}, createWorktree: async () => { throw new Error('none'); }, runTurn, options },
+    );
+    chatRunRegistry.clearAll();
+    const agTurn = await continueSession(
+      { sessionId: agStarted.sessionId, text: '重新诊断 #8', model: 'gemini-4-neon', effort: 'extra_high', permissionMode: 'bypassPermissions' },
+      { userId, runtime: runtime(runs) },
+      { runTurn, options },
+    );
+    assert.deepEqual([agTurn.provider, agTurn.model, agTurn.effort], ['antigravity', 'gemini-4-neon', 'extra_high']);
+    chatRunRegistry.clearAll();
+    await assert.rejects(continueSession({ sessionId: agStarted.sessionId, text: 'x', model: 'gemini-3.8-flash' }, { userId, runtime: runtime(runs) }, { runTurn, options }),
+      { code: 'SESSION_START_INVALID' });
 
     const message = (role: 'user' | 'assistant', kind: string, content: string, timestamp: string, model?: string) =>
       ({ id: timestamp, sessionId: started.sessionId, provider: 'claude', role, kind, content, timestamp, ...(model ? { model } : {}) }) as never;
@@ -431,9 +480,35 @@ test('the turn and last-reply routes check their input; an unknown session is a 
   }, runs);
 });
 
-test('the session start route validates its input and lets a refused start be retried', async () => {
+test('the session start route validates its input, exposes antigravity Carbon/Neon start-options, and lets a refused start be retried', async (t) => {
   const runs: RunCall[] = [];
-  await withRoutes(async ({ postTo }) => {
+  await withRoutes(async ({ postTo, get }) => {
+    t.mock.method(providerModelsService, 'getProviderModels', async (provider: string) => {
+      if (provider === 'antigravity') {
+        return {
+          DEFAULT: 'gemini-3.8-flash',
+          OPTIONS: [
+            { value: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', description: '' },
+            { value: 'gemini-4-carbon', label: 'Gemini 4 Carbon', description: '', effort: { default: 'high', values: [{ value: 'high' }, { value: 'extra_high' }] } },
+            { value: 'gemini-4-neon', label: 'Gemini 4 Neon', description: '', effort: { default: 'high', values: [{ value: 'high' }, { value: 'extra_high' }] } },
+            { value: 'gemini-4-argon', label: 'Gemini 4 Argon', description: '' },
+          ],
+        };
+      }
+      return { DEFAULT: '', OPTIONS: [] };
+    });
+    const opts = await get('/sessions/start-options');
+    assert.equal(opts.status, 200);
+    assert.equal(opts.body.data.agents.antigravity?.available, true);
+    assert.equal(opts.body.data.agents.antigravity?.defaultPermissionMode, 'default');
+    assert.deepEqual(opts.body.data.agents.antigravity?.permissionModes, ['default', 'acceptEdits', 'bypassPermissions', 'plan']);
+    assert.deepEqual(
+      opts.body.data.agents.antigravity?.models.map((entry: { value: string }) => entry.value),
+      ['gemini-4-carbon', 'gemini-4-neon'],
+      'start-options excludes non-Carbon/Neon models such as argon and flash',
+    );
+    assert.equal(opts.body.data.agents.antigravity?.defaultModel, 'gemini-4-carbon');
+
     const start = { startId: 'start-0123456789', path: '/etc/codey', provider: 'claude', text: 'Fix it', branch: 'codey/wi-7' };
     for (const bad of [{ ...start, startId: 'x' }, { ...start, provider: 'cursor' }, { ...start, text: '' }, { ...start, extra: 1 },
       { ...start, workbenchProjectId: 'nope' }, { ...start, path: '' }, { ...start, model: '' }, { ...start, effort: 3 },
@@ -443,6 +518,8 @@ test('the session start route validates its input and lets a refused start be re
     const refused = await postTo('/sessions/start', start);
     assert.equal(refused.body.error.code, 'SESSION_START_INVALID_PATH');
     assert.equal((await postTo('/sessions/start', start)).body.error.code, 'SESSION_START_INVALID_PATH', 'not reported as in progress');
+    const agRefused = await postTo('/sessions/start', { ...start, startId: 'start-antigravity01', provider: 'antigravity' });
+    assert.equal(agRefused.body.error.code, 'SESSION_START_INVALID_PATH', 'antigravity passes provider validation');
     assert.equal(runs.length, 0);
   }, runs);
 });

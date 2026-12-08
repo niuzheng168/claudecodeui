@@ -23,8 +23,10 @@ import { AppError, normalizeProjectPath, validateWorkspacePath } from '@/shared/
  */
 
 const START_POLL_MS = 100;
-export const START_PROVIDERS = ['claude', 'codex'] as const;
+export const START_PROVIDERS = ['claude', 'codex', 'antigravity'] as const;
 export type StartProvider = typeof START_PROVIDERS[number];
+/** Antigravity models offered for Portal-started work item analysis and execution (Carbon and Neon only). */
+const ANTIGRAVITY_START_MODEL = /(?:^|[/-])(?:carbon|neon)(?:$|-)/i;
 
 /** One agent's choices on this machine. */
 export type StartAgentOptions = {
@@ -48,16 +50,24 @@ export async function startOptions(hasRuntime: (provider: string) => boolean = (
       // Listed without models: a start then runs the agent's default.
     }
     const capabilities = providerCapabilitiesService.getProviderCapabilities(provider);
+    const rawModels = (catalog?.OPTIONS ?? []).slice(0, 50);
+    const filtered = provider === 'antigravity'
+      ? rawModels.filter((option) => ANTIGRAVITY_START_MODEL.test(option.value))
+      : rawModels;
+    const models = filtered.map((option) => ({
+      value: option.value, label: option.label.slice(0, 200), description: (option.description ?? '').slice(0, 300),
+      efforts: (option.effort?.values ?? []).map((entry) => entry.value), defaultEffort: option.effort?.default ?? null,
+    }));
+    const defaultModel = provider === 'antigravity'
+      ? (catalog?.DEFAULT && models.some((option) => option.value === catalog.DEFAULT) ? catalog.DEFAULT : models[0]?.value ?? null)
+      : (catalog?.DEFAULT || null);
     agents[provider] = {
       available: hasRuntime(provider),
-      models: (catalog?.OPTIONS ?? []).slice(0, 50).map((option) => ({
-        value: option.value, label: option.label.slice(0, 200), description: (option.description ?? '').slice(0, 300),
-        efforts: (option.effort?.values ?? []).map((entry) => entry.value), defaultEffort: option.effort?.default ?? null,
-      })),
-      defaultModel: catalog?.DEFAULT || null,
+      models,
+      defaultModel,
       permissionModes: capabilities.permissionModes,
-      // Matches turnOptions: only a Claude turn is given a mode.
-      defaultPermissionMode: provider === 'claude' ? capabilities.defaultPermissionMode : null,
+      // Matches what an unspecified start runs with: Codex keeps the thread's configured permissions; Claude and Antigravity use their default mode.
+      defaultPermissionMode: provider === 'codex' ? null : capabilities.defaultPermissionMode,
     };
   }
   return agents;
@@ -124,19 +134,25 @@ async function register(projectPath: string): Promise<void> {
 type Choice = { provider: LLMProvider; model?: string | null; effort?: string | null; permissionMode?: string | null };
 
 /** The chosen model, effort and permission mode, checked against what this machine offers before anything is created. */
-async function chosenOptions(input: Choice, options: () => Promise<StartOptions>): Promise<Record<string, string>> {
-  if (!input.model && !input.effort && !input.permissionMode) return {};
+async function chosenOptions(
+  input: Choice,
+  options: () => Promise<StartOptions>,
+  { resolveDefaultModel = false }: { resolveDefaultModel?: boolean } = {},
+): Promise<Record<string, string>> {
+  const needDefault = resolveDefaultModel && input.provider === 'antigravity' && !input.model;
+  if (!needDefault && !input.model && !input.effort && !input.permissionMode) return {};
   const agent = (await options())[input.provider as StartProvider];
   const refuse = (message: string) => new AppError(message, { code: 'SESSION_START_INVALID', statusCode: 400 });
   const model = input.model ?? agent?.defaultModel ?? null;
   const entry = agent?.models.find((option) => option.value === model);
+  if (needDefault && !entry) throw refuse('This machine has no antigravity Carbon or Neon model.');
   if (input.model && !entry) throw refuse(`This machine has no ${input.provider} model ${input.model}.`);
   if (input.effort && !entry?.efforts.includes(input.effort)) throw refuse(`The model does not offer effort ${input.effort}.`);
   if (input.permissionMode && !agent?.permissionModes.includes(input.permissionMode)) {
     throw refuse(`${input.provider} has no permission mode ${input.permissionMode}.`);
   }
   return {
-    ...(input.model ? { model: input.model } : {}),
+    ...(input.model ? { model: input.model } : needDefault && entry ? { model: entry.value } : {}),
     ...(input.effort ? { effort: input.effort } : {}),
     ...(input.permissionMode ? { permissionMode: input.permissionMode } : {}),
   };
@@ -152,7 +168,7 @@ export async function startSession(
   if (!runtime.hasRuntime(input.provider)) {
     throw new AppError(`This machine cannot run ${input.provider} sessions.`, { code: 'SESSION_START_UNAVAILABLE', statusCode: 409 });
   }
-  const chosen = await chosenOptions(input, dependencies.options ?? startOptions);
+  const chosen = await chosenOptions(input, dependencies.options ?? startOptions, { resolveDefaultModel: true });
   const root = await dependencies.directory(input.path);
   let path = root;
   let branch: string | null = null;
