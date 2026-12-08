@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   buildClaudeContextLaunch,
   createCodeyClaudeGateway,
+  findManagedClaudeModel,
 } from '@/modules/providers/services/codey-claude-gateway.service.js';
 
 const managed = { CODEY_MANAGED: 'true', CODEY_MODEL_API_KEY: 'private-test-key' };
@@ -215,6 +216,24 @@ test('an explicit compaction window is never overridden', () => {
   const launch = buildClaudeContextLaunch('claude-opus-5.5', 1_000_000, { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '400000' });
   assert.equal(launch.model, 'claude-opus-5.5[1m]');
   assert.equal(launch.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, '400000');
+});
+
+test('Claude Code\'s spelling of a model id finds the catalog entry for it', () => {
+  const options = ['claude-opus-5.5', 'claude-haiku-4.5', 'claude-opus-5-5-preview']
+    .map(value => ({ value, label: value }));
+  const find = (model: string | null) => findManagedClaudeModel(options, model)?.value;
+  // Claude Desktop sessions record these ids in their transcripts.
+  assert.equal(find('claude-opus-5-5'), 'claude-opus-5.5');
+  assert.equal(find('claude-opus-5-5[1m]'), 'claude-opus-5.5');
+  assert.equal(find('claude-haiku-4-5-20251001'), 'claude-haiku-4.5');
+  assert.equal(find(' claude-opus-5.5 '), 'claude-opus-5.5');
+  assert.equal(find('claude-opus-5-5-preview'), 'claude-opus-5-5-preview');
+  // A different release or family is never substituted.
+  assert.equal(find('claude-opus-5'), undefined);
+  assert.equal(find('claude-sonnet-5-5'), undefined);
+  assert.equal(find('opus'), undefined);
+  assert.equal(find(''), undefined);
+  assert.equal(find(null), undefined);
 });
 
 test('no available Claude model never falls back to public Anthropic or GPT', async () => {

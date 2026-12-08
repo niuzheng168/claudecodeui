@@ -47,6 +47,28 @@ export function buildClaudeContextLaunch(
   };
 }
 
+/** Spelling-free form of a Claude model id, e.g. `claude-opus-5-5` for `claude-opus-5.5[1m]`. */
+function claudeModelKey(model: string): string {
+  return model.trim().toLowerCase().replace(/\[1m\]$/, '').replace(/-\d{8}$/, '').replace(/\./g, '-');
+}
+
+/**
+ * Used by the Claude runtime and model reader to map a model id recorded
+ * outside Codey onto the managed catalog. Claude Desktop and Claude Code write
+ * `claude-opus-5-5` (sometimes with `[1m]` or a date suffix) into transcripts,
+ * while the Codey gateway lists `claude-opus-5.5`. An exact id wins.
+ */
+export function findManagedClaudeModel(
+  options: readonly ProviderModelOption[],
+  model: string | null | undefined,
+): ProviderModelOption | undefined {
+  const requested = model?.trim();
+  if (!requested) return undefined;
+  const key = claudeModelKey(requested);
+  return options.find(({ value }) => value === requested)
+    ?? options.find(({ value }) => claudeModelKey(value) === key);
+}
+
 /**
  * Used by the Claude capabilities and runtime. Claude Code exits at startup,
  * printing only to stderr, when bypassPermissions is requested by root outside
