@@ -8,6 +8,8 @@ import { AppError } from '@/shared/index.js';
 import { ProjectMemoryService } from './project-memory.service.js';
 import { ArchiveMaterialService } from './archive-material.service.js';
 import { ArchiveJobsService } from './archive-jobs.service.js';
+import { CodeProbeService } from './code-probe.service.js';
+import { MaintenanceJobsService } from './maintenance-jobs.service.js';
 import { MemoryHooksService } from './memory-hooks.service.js';
 import { initializeSessionMemory, refreshSessionMemory } from './session-memory.service.js';
 
@@ -19,11 +21,16 @@ let nextIdentityCheck=0;
 export const projectMemoryStore=new ProjectMemoryService();
 /** Signed source routes and the outbox share the same content-bound material reader. */
 export const archiveMaterial=new ArchiveMaterialService();
-/** Main's asynchronous acceptance never blocks the hook or the Portal request on a model. */
-export const archiveJobs=new ArchiveJobsService(projectMemoryStore,(path,body) => {
+/** Read-only Git-ref code probe for dev/source nodes. */
+export const codeProbe=new CodeProbeService();
+const portalPost = (path:string,body:unknown) => {
   if (!request) throw new AppError('Codey Portal client unavailable.',{statusCode:503});
   return request('POST',path,{body});
-},()=>accountOwner);
+};
+/** Main's asynchronous acceptance never blocks the hook or the Portal request on a model. */
+export const archiveJobs=new ArchiveJobsService(projectMemoryStore,portalPost,()=>accountOwner);
+/** Main's automated weekly & manual memory maintenance worker. */
+export const maintenanceJobs=new MaintenanceJobsService(projectMemoryStore,portalPost,()=>accountOwner);
 const hooks=new MemoryHooksService();
 let timers: NodeJS.Timeout[]=[];
 let unsubscribe: (()=>void)|undefined;
@@ -105,9 +112,10 @@ export async function initializeProjectMemory(): Promise<void> {
     catch { integration={...integration,sessionBriefs:'offline-using-local-cache'}; }
   };
   timers=[setInterval(()=>safely(sourceTick),5000),setInterval(()=>safely(()=>archiveJobs.tick()),5000),
+    setInterval(()=>safely(()=>maintenanceJobs.tick()),15000),
     setInterval(()=>safely(refreshBriefs),5*60*1000)];
   timers.forEach(timer=>timer.unref());
-  safely(sourceTick);safely(()=>archiveJobs.tick());safely(refreshBriefs);
+  safely(sourceTick);safely(()=>archiveJobs.tick());safely(()=>maintenanceJobs.tick());safely(refreshBriefs);
 }
 /** The node entrypoint stops schedulers without deleting jobs or interrupting native agent sessions. */
 export function closeProjectMemory(): void {

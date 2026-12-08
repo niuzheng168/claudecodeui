@@ -4,7 +4,10 @@ export type { AuthenticatedWebSocketRequest } from './types.js';
 // Azure DevOps routes and their reader share a credential-free, validated target.
 export type { AzureDevOpsTarget } from './types.js';
 // Project-memory storage, source pagination and main workers share content-bound checkpoints.
-export type { MemoryCheckpoint, ProjectMemoryJob } from './types.js';
+export type {
+  MemoryCheckpoint, ProjectMemoryJob, ProjectMemoryMaintenanceJob,
+  MemoryStaleWarning, MaintenanceRunRecord, MaintenanceRunChange,
+} from './types.js';
 export { redactProjectMemoryText } from './utils.js';
 // Projects, Providers and Settings consume shared validation/error contracts through this barrel.
 export { AppError, normalizeProjectPath, validateWorkspacePath } from './utils.js';

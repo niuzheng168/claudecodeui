@@ -3,7 +3,9 @@ import express from 'express';
 import { isCodeyOwnerRequest, codeyOwnerAccountId } from '@/modules/auth/index.js';
 import { AppError, asyncHandler } from '@/shared/index.js';
 
-import { projectMemoryStore, archiveMaterial, archiveJobs, memoryIntegrationStatus } from './services/project-memory-runtime.service.js';
+import {
+  projectMemoryStore, archiveMaterial, archiveJobs, codeProbe, maintenanceJobs, memoryIntegrationStatus,
+} from './services/project-memory-runtime.service.js';
 
 /** Mounted by the node entrypoint; only an owner authenticated by the signed Portal SSO may use it. */
 export function createProjectMemoryRoutes(service = projectMemoryStore, isOwnerRequest = isCodeyOwnerRequest, accountId = codeyOwnerAccountId) {
@@ -15,7 +17,41 @@ export function createProjectMemoryRoutes(service = projectMemoryStore, isOwnerR
     }
     next();
   });
-  router.get('/info',(_req,res)=>res.json({contract:3,features:{noteDrafts:true,noteProposals:true,archiveWithoutMemory:true,sessionBriefs:true},integration:memoryIntegrationStatus()}));
+  router.get('/info',(_req,res)=>res.json({contract:3,features:{noteDrafts:true,noteProposals:true,archiveWithoutMemory:true,sessionBriefs:true,weeklyMaintenance:true,codeProbe:true},integration:memoryIntegrationStatus()}));
+  router.post('/code-probe', asyncHandler(async (req, res) => {
+    if (Buffer.byteLength(JSON.stringify(req.body ?? {})) > 32 * 1024) throw new AppError('Probe request too large.', { statusCode: 413 });
+    res.json(await codeProbe.probe(req.body));
+  }));
+  router.post('/projects/:project/maintenance', asyncHandler(async (req, res) => {
+    const owner = accountId(req), project = String(req.params.project);
+    if (!owner) throw new AppError('Verified account identity required.', { statusCode: 403 });
+    if (!/^p-[a-f0-9]{16}$/.test(project)) throw new AppError('Invalid project.', { statusCode: 400 });
+    if (Buffer.byteLength(JSON.stringify(req.body ?? {})) > 8192) throw new AppError('Request too large.', { statusCode: 413 });
+    res.status(202).json(await maintenanceJobs.enqueue(owner, project, req.body));
+  }));
+  router.get('/projects/:project/maintenance/jobs/:jobId', asyncHandler(async (req, res) => {
+    const owner = accountId(req), project = String(req.params.project), id = String(req.params.jobId);
+    if (!owner) throw new AppError('Verified account identity required.', { statusCode: 403 });
+    if (!/^p-[a-f0-9]{16}$/.test(project) || !/^[a-f0-9]{64}$/.test(id)) throw new AppError('Invalid maintenance job path.', { statusCode: 400 });
+    res.json(await maintenanceJobs.status(owner, project, id));
+  }));
+  router.get('/projects/:project/maintenance/runs', asyncHandler(async (req, res) => {
+    const owner = accountId(req), project = String(req.params.project);
+    if (!owner) throw new AppError('Verified account identity required.', { statusCode: 403 });
+    if (!/^p-[a-f0-9]{16}$/.test(project)) throw new AppError('Invalid project.', { statusCode: 400 });
+    const limit = req.query.limit === undefined ? 10 : Number(req.query.limit);
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 25) throw new AppError('Invalid limit.', { statusCode: 400 });
+    res.json(await service.listMaintenanceRuns(owner, project, limit));
+  }));
+  router.post('/projects/:project/maintenance/runs/:runId/rollback', asyncHandler(async (req, res) => {
+    const owner = accountId(req), project = String(req.params.project), runId = String(req.params.runId);
+    if (!owner) throw new AppError('Verified account identity required.', { statusCode: 403 });
+    if (!/^p-[a-f0-9]{16}$/.test(project) || !/^[a-z0-9-]{8,64}$/.test(runId)) throw new AppError('Invalid rollback path.', { statusCode: 400 });
+    if (Buffer.byteLength(JSON.stringify(req.body ?? {})) > 8192) throw new AppError('Request too large.', { statusCode: 413 });
+    const body = (req.body ?? {}) as { memoryIds?: unknown };
+    const memoryIds = Array.isArray(body.memoryIds) ? body.memoryIds.filter((id): id is string => typeof id === 'string' && /^m-[a-f0-9]{16}$/.test(id)) : undefined;
+    res.json(await service.rollbackMaintenanceRun(owner, project, runId, memoryIds));
+  }));
   router.post('/briefs', asyncHandler(async (req, res) => {
     const owner = accountId(req);
     if (!owner) throw new AppError('Verified account identity required.', {statusCode:403});
