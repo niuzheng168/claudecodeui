@@ -1434,6 +1434,17 @@ const DEFERRED_WORK_TOOLS = new Set(['Monitor', 'ScheduleWakeup', 'CronCreate', 
  * @returns {boolean} True when the message launches work that outlives the turn
  */
 export function startsBackgroundWork(sdkMessage: AnyRecord | null | undefined) {
+  // SendMessage reviving a completed subagent returns a tool_result with
+  // `resumedAgentId` / `revivedAgentId` and runs asynchronously like an Agent launch.
+  const toolUseResult = readObjectRecord(sdkMessage?.toolUseResult ?? sdkMessage?.tool_use_result);
+  if (
+    toolUseResult
+    && ((typeof toolUseResult.resumedAgentId === 'string' && toolUseResult.resumedAgentId.length > 0)
+      || (typeof toolUseResult.revivedAgentId === 'string' && toolUseResult.revivedAgentId.length > 0))
+  ) {
+    return true;
+  }
+
   const content = sdkMessage?.message?.content;
   if (!Array.isArray(content)) {
     return false;

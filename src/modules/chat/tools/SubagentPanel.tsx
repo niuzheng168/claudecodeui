@@ -100,8 +100,15 @@ export const SubagentPanel = memo(({
   // where the spinner went. Until the server reports one on `subagent` or the
   // live stream's task events say otherwise, an async launch is still
   // outstanding.
+  const launchResult = toolResult?.toolUseResult as {
+    isAsync?: boolean;
+    resumedAgentId?: unknown;
+    revivedAgentId?: unknown;
+  } | undefined;
   const isAsyncAgentLaunch = Boolean(
-    (toolResult?.toolUseResult as { isAsync?: boolean } | undefined)?.isAsync,
+    launchResult?.isAsync
+    || (typeof launchResult?.resumedAgentId === 'string' && launchResult.resumedAgentId)
+    || (typeof launchResult?.revivedAgentId === 'string' && launchResult.revivedAgentId),
   );
   const status = resolveBackgroundTaskStatus(subagent?.status, taskStatus?.status)
     ?? (toolResult && !isAsyncAgentLaunch ? 'completed' : 'running');
@@ -110,8 +117,8 @@ export const SubagentPanel = memo(({
   // neutral label carries and the assigned nickname shows alongside it.
   const label = subagent?.type ?? String(parsedInput.subagent_type ?? '');
   const nickname = subagent?.name && subagent.name !== subagent.type ? subagent.name : '';
-  const description = subagent?.description ?? String(parsedInput.description ?? '');
-  const prompt = String(parsedInput.prompt ?? '');
+  const description = subagent?.description ?? String(parsedInput.description ?? parsedInput.summary ?? '');
+  const prompt = String(parsedInput.prompt ?? parsedInput.message ?? parsedInput.content ?? '');
 
   return (
     <div className="my-1 border-l-2 border-l-purple-500 py-0.5 pl-3 dark:border-l-purple-400">

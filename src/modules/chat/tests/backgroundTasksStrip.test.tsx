@@ -519,6 +519,72 @@ describe('the background tasks strip, for tasks only the activity map has a word
 
     expect(screen.getByRole('button').textContent).toBe('Workflowaudit· 0/1 agent · only');
   });
+
+  it('hides the Stop button for foreign background tasks that CloudCLI cannot stop (desktop and mobile)', () => {
+    const sendMessage = vi.fn();
+    const foreignTask = {
+      taskId: 'accfe0fed22de1b11',
+      toolUseId: 'toolu_send_1',
+      taskType: 'local_agent',
+      description: 'Portal voice-files upload UI',
+      startedAt: 1,
+      canStop: false,
+    };
+    const loadedSendMessage = toolRow({
+      toolName: 'SendMessage',
+      toolId: 'toolu_send_1',
+      isSubagentContainer: true,
+      toolInput: JSON.stringify({ to: 'accfe0fed22de1b11', summary: 'Resume upload UI' }),
+      subagent: { id: 'accfe0fed22de1b11', description: 'Portal voice-files upload UI', status: 'running' },
+      toolResult: { content: '', isError: false, toolUseResult: { resumedAgentId: 'accfe0fed22de1b11', revivedAgentId: 'accfe0fed22de1b11' } },
+    });
+
+    // Desktop: loaded resumed-agent row paired with canStop: false task.
+    const { unmount } = render(
+      <BackgroundTasksStrip
+        sessionId="session-1"
+        sendMessage={sendMessage}
+        onReveal={() => {}}
+        onLoadAll={() => {}}
+        messages={[loadedSendMessage]}
+        tasks={[foreignTask]}
+      />,
+    );
+    expect(screen.getAllByRole('button').map((chip) => chip.textContent)).toEqual(['AgentPortal voice-files upload UI']);
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+    unmount();
+
+    // Desktop: off-page foreign task with canStop: false.
+    const offPage = render(
+      <BackgroundTasksStrip
+        sessionId="session-1"
+        sendMessage={sendMessage}
+        onReveal={() => {}}
+        onLoadAll={() => {}}
+        messages={[toolRow({ toolName: 'Read', toolId: 'toolu_read', toolInput: '{}' })]}
+        tasks={[foreignTask]}
+      />,
+    );
+    expect(screen.getAllByRole('button').map((chip) => chip.textContent)).toEqual(['AgentPortal voice-files upload UI']);
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+    offPage.unmount();
+
+    // Mobile: CompactTaskList shows the task in its dialog without a Stop button.
+    window.innerWidth = 390;
+    render(
+      <BackgroundTasksStrip
+        sessionId="session-1"
+        sendMessage={sendMessage}
+        onReveal={() => {}}
+        onLoadAll={() => {}}
+        messages={[loadedSendMessage]}
+        tasks={[foreignTask]}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Background tasks' }));
+    expect(screen.getByRole('dialog').textContent).toContain('Portal voice-files upload UI');
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+  });
 });
 
 describe('visibleCountToReveal', () => {

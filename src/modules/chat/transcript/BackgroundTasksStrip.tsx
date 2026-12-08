@@ -51,11 +51,14 @@ function readLaunchDescription(message: ChatMessage): string {
     return message.workflow.description;
   }
   const input = parseToolPayload(message.toolInput);
-  const { description, script } = input && typeof input === 'object'
-    ? (input as { description?: unknown; script?: unknown })
-    : { description: undefined, script: undefined };
+  const { description, summary, script } = input && typeof input === 'object'
+    ? (input as { description?: unknown; summary?: unknown; script?: unknown })
+    : { description: undefined, summary: undefined, script: undefined };
   if (typeof description === 'string' && description) {
     return description;
+  }
+  if (typeof summary === 'string' && summary) {
+    return summary;
   }
   // The CLI sets a workflow's description in the script's `meta` header, not
   // in the tool input, and reports it back as the run's first summary.
@@ -108,6 +111,8 @@ type StripTask = {
   /** The row's tool id, or the task id for a task with no loaded row. */
   key: string;
   taskId?: string;
+  /** False when the task lives in a foreign process (e.g. Claude Desktop) CloudCLI cannot stop. */
+  canStop: boolean;
   kind: string;
   name: string;
   progress: string;
@@ -145,14 +150,23 @@ export const BackgroundTasksStrip = memo(({ messages, tasks, sessionId, sendMess
   const settledToolIds = new Set(
     messages.filter((message) => readBackgroundTaskStatus(message) !== undefined).map((message) => message.toolId),
   );
+  const taskByToolUseId = new Map<string, BackgroundTaskSummary>();
+  const taskById = new Map<string, BackgroundTaskSummary>();
+  for (const task of tasks ?? []) {
+    if (task.toolUseId) taskByToolUseId.set(task.toolUseId, task);
+    if (task.taskId) taskById.set(task.taskId, task);
+  }
   const fromMap = ownBackgroundTasks(tasks ?? []).filter((task) => !settledToolIds.has(task.toolUseId));
 
   const listed: StripTask[] = [
     ...running.map((message) => {
       const { kind, name, progress } = describeTask(message, t);
+      const taskId = readBackgroundTaskId(message);
+      const matchedTask = taskByToolUseId.get(message.toolId) ?? (taskId ? taskById.get(taskId) : undefined);
       return {
         key: message.toolId,
-        taskId: readBackgroundTaskId(message),
+        taskId,
+        canStop: matchedTask?.canStop !== false,
         kind,
         name,
         progress,
@@ -167,6 +181,7 @@ export const BackgroundTasksStrip = memo(({ messages, tasks, sessionId, sendMess
       return {
         key: task.taskId,
         taskId: task.taskId,
+        canStop: task.canStop !== false,
         kind,
         name,
         progress: '',
@@ -234,7 +249,7 @@ export const BackgroundTasksStrip = memo(({ messages, tasks, sessionId, sendMess
                 {label}
               </span>
             )}
-            {stop && task.taskId && (
+            {stop && task.canStop && task.taskId && (
               <button
                 type="button"
                 onClick={() => stop(task.taskId!)}
@@ -362,7 +377,7 @@ function CompactTaskList({ tasks, stopping, onStop, onHide }: CompactTaskListPro
                   ) : (
                     <div title={task.title} className="min-w-0 flex-1 px-2 py-2">{text}</div>
                   )}
-                  {onStop && task.taskId && (
+                  {onStop && task.canStop && task.taskId && (
                     <button
                       type="button"
                       onClick={() => onStop(task.taskId!)}

@@ -33,6 +33,8 @@ type ForeignSessionProcess = {
   kind: string | null;
   /** The status registered when it was found; see readForeignSessionStatus. */
   status: ForeignSessionStatus;
+  /** Process start timestamp (epoch ms) as registered by Claude Code, or null if absent. */
+  startedAt: number | null;
 };
 
 /**
@@ -105,6 +107,9 @@ function readForeignRegistration(record: Record<string, unknown>): ForeignSessio
   if (entrypoint === CODEY_CLAUDE_ENTRYPOINT || !Number.isSafeInteger(pid) || pid <= 0) {
     return null;
   }
+  const startedAt = typeof record.startedAt === 'number' && Number.isFinite(record.startedAt)
+    ? record.startedAt
+    : null;
   return {
     pid,
     entrypoint,
@@ -113,6 +118,7 @@ function readForeignRegistration(record: Record<string, unknown>): ForeignSessio
     procStart: readString(record.procStart),
     kind: readString(record.kind),
     status: readRegisteredStatus(record),
+    startedAt,
   };
 }
 
@@ -354,7 +360,7 @@ export async function readLastPermissionMode(providerSessionId: string, cwd: str
  * else in whichever project folder has it (a session started in a directory
  * other than the project's, or one whose folder name Claude Code hashed).
  */
-async function locateTranscript(providerSessionId: string, cwd: string | null | undefined): Promise<string | null> {
+export async function locateForeignSessionTranscript(providerSessionId: string, cwd: string | null | undefined): Promise<string | null> {
   const expected = projectTranscriptPath(providerSessionId, cwd);
   if (expected && await stat(expected).then(() => true, () => false)) {
     return expected;
@@ -481,7 +487,7 @@ export async function followForeignTurn({
 
   const drain = async () => {
     if (!transcriptPath) {
-      transcriptPath = await locateTranscript(providerSessionId, cwd ?? owner.cwd);
+      transcriptPath = await locateForeignSessionTranscript(providerSessionId, cwd ?? owner.cwd);
       if (!transcriptPath) {
         return;
       }

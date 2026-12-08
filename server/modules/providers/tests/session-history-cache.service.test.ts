@@ -163,3 +163,44 @@ test('invalidating a session re-parses its unchanged transcript on the next read
     assert.equal(second?.messages[0]?.content, 'load-2');
   });
 });
+
+test('transcripts with running background subagents are not cached stale while unchanged on disk', async () => {
+  await withTranscriptFile(async (transcriptPath) => {
+    const cache = createSessionHistoryCache();
+    let loads = 0;
+    let status: 'running' | 'completed' = 'running';
+    const loadFull = async (): Promise<FetchHistoryResult> => {
+      loads += 1;
+      const message = {
+        id: `load-${loads}`,
+        sessionId: 's1',
+        timestamp: '2026-01-01T00:00:00.000Z',
+        provider: 'claude',
+        kind: 'tool_use',
+        role: 'assistant',
+        toolId: 'toolu_agent_1',
+        toolName: 'SendMessage',
+        subagent: { id: 'a1', status },
+      } as NormalizedMessage;
+      return { messages: [message], total: 1, hasMore: false, offset: 0, limit: null };
+    };
+
+    // While the subagent is still running, its separate subagent JSONL grows
+    // (or the owning foreign CLI exits) without touching the parent JSONL stat,
+    // so every read must re-load rather than serve a frozen snapshot.
+    const first = await cache.getFullHistory({ sessionId: 's1', transcriptPath, loadFull });
+    const second = await cache.getFullHistory({ sessionId: 's1', transcriptPath, loadFull });
+    assert.equal(loads, 2);
+    assert.equal(first?.messages[0]?.id, 'load-1');
+    assert.equal(second?.messages[0]?.id, 'load-2');
+
+    // Once the subagent settles, normal stat-keyed caching resumes.
+    status = 'completed';
+    const settled = await cache.getFullHistory({ sessionId: 's1', transcriptPath, loadFull });
+    const cached = await cache.getFullHistory({ sessionId: 's1', transcriptPath, loadFull });
+    assert.equal(loads, 3);
+    assert.equal(settled?.messages[0]?.subagent?.status, 'completed');
+    assert.equal(cached, settled);
+  });
+});
+

@@ -6,6 +6,7 @@ import readline from 'node:readline';
 import type { IProviderSessions } from '@/shared/interfaces.js';
 import type {
   AnyRecord,
+  BackgroundTaskSummary,
   FetchHistoryOptions,
   FetchHistoryResult,
   NormalizedMessage,
@@ -32,6 +33,7 @@ import {
 } from '@/shared/utils.js';
 import { sessionsDb } from '@/modules/database/index.js';
 import { getClaudeSDKSessionStartTime } from '@/modules/providers/list/claude/claude-runtime.provider.js';
+import { findForeignSessionProcess } from '@/modules/providers/list/claude/claude-session-owner.service.js';
 import {
   readClaudeSessionTokens,
   resolveClaudeContextWindow,
@@ -302,20 +304,57 @@ async function readWorkflowJournal(transcriptDir: string): Promise<WorkflowAgent
  *
  * All three answer the same way — a launch acknowledgement now, a
  * `<task-notification>` later — but each is recognised by its own key: an
- * `Agent` by the `agentId` of the transcript it writes, a `Workflow` by the
- * `async_launched` status it shares with an agent launch (it has no agent of
- * its own), and a backgrounded `Bash` by the `backgroundTaskId` the shell
- * reports. A synchronous `Agent` also carries `agentId` and is included here
- * because its card is built the same way; only `isAsync` says it launched.
+ * `Agent` by the `agentId` of the transcript it writes (or a `SendMessage`
+ * that revives a stopped agent by `resumedAgentId` / `revivedAgentId`), a
+ * `Workflow` by the `async_launched` status it shares with an agent launch (it
+ * has no agent of its own), and a backgrounded `Bash` by the `backgroundTaskId`
+ * the shell reports. A synchronous `Agent` also carries `agentId` and is
+ * included here because its card is built the same way; only `isAsync` (or a
+ * resumed-agent key) says it launched asynchronously.
  */
 type ClaudeBackgroundLaunch = 'agent' | 'workflow' | 'bash';
+
+function readLaunchAgentId(toolUseResult: unknown): string | null {
+  const result = readObjectRecord(toolUseResult);
+  if (!result) {
+    return null;
+  }
+  const rawId = result.agentId ?? result.resumedAgentId ?? result.revivedAgentId;
+  return typeof rawId === 'string' && rawId ? rawId : null;
+}
+
+function isResumedAgentLaunch(toolUseResult: unknown): boolean {
+  const result = readObjectRecord(toolUseResult);
+  if (!result) {
+    return false;
+  }
+  return (typeof result.resumedAgentId === 'string' && result.resumedAgentId.length > 0)
+    || (typeof result.revivedAgentId === 'string' && result.revivedAgentId.length > 0);
+}
+
+function readLaunchTaskId(launch: ClaudeBackgroundLaunch, toolUseResult: unknown): string | null {
+  const result = readObjectRecord(toolUseResult);
+  if (!result) {
+    return null;
+  }
+  if (launch === 'agent') {
+    return readLaunchAgentId(result);
+  }
+  if (launch === 'bash') {
+    return typeof result.backgroundTaskId === 'string' && result.backgroundTaskId
+      ? result.backgroundTaskId
+      : null;
+  }
+  const taskId = result.taskId ?? result.runId;
+  return typeof taskId === 'string' && taskId ? taskId : null;
+}
 
 function readBackgroundLaunch(toolUseResult: unknown): ClaudeBackgroundLaunch | null {
   const result = readObjectRecord(toolUseResult);
   if (!result) {
     return null;
   }
-  if (result.agentId) {
+  if (readLaunchAgentId(result)) {
     return 'agent';
   }
   if (result.status === 'async_launched') {
@@ -341,6 +380,26 @@ type ClaudeTaskNotification = {
   status: string;
   summary: string;
   result: string;
+};
+
+type TaskNotificationEvent = {
+  rowIndex: number;
+  sourceUuid: string | null;
+  toolUseId: string;
+  taskId: string;
+  status: string;
+  summary: string;
+  result: string;
+};
+
+type BackgroundLaunchRecord = {
+  rowIndex: number;
+  message: AnyRecord;
+  launch: ClaudeBackgroundLaunch;
+  toolUseId: string | null;
+  taskId: string | null;
+  isAsync: boolean;
+  isResumed: boolean;
 };
 
 function readTaggedValue(content: string, tagName: string): string {
@@ -387,35 +446,31 @@ function readTaskNotificationTexts(message: AnyRecord): string[] {
 }
 
 /**
- * Collects every `<task-notification>` keyed by the tool call that spawned the
- * agent it reports on.
- *
- * Only notifications that name a tool-use id are collected: without one there
- * is no card to fold them into, and they must keep rendering on their own.
+ * Collects every `<task-notification>` row in transcript order with both its
+ * `<tool-use-id>` and `<task-id>` so notifications can be matched to the exact
+ * launch window that produced them.
  */
-function collectTaskNotifications(messages: AnyRecord[]): Map<string, ClaudeTaskNotification> {
-  const notifications = new Map<string, ClaudeTaskNotification>();
+function collectTaskNotificationEvents(messages: AnyRecord[]): TaskNotificationEvent[] {
+  const events: TaskNotificationEvent[] = [];
 
-  for (const message of messages) {
+  for (let rowIndex = 0; rowIndex < messages.length; rowIndex++) {
+    const message = messages[rowIndex];
     for (const text of readTaskNotificationTexts(message)) {
       if (!text.trimStart().startsWith('<task-notification>')) {
         continue;
       }
 
       const toolUseId = readTaggedValue(text, 'tool-use-id');
-      if (!toolUseId) {
+      const taskId = readTaggedValue(text, 'task-id');
+      if (!toolUseId && !taskId) {
         continue;
       }
 
-      // A resumed agent notifies more than once; the last word wins, and the
-      // rows that carried the earlier words go with it.
-      const sourceUuids = notifications.get(toolUseId)?.sourceUuids ?? [];
-      if (typeof message.uuid === 'string' && message.uuid) {
-        sourceUuids.push(message.uuid);
-      }
-      notifications.set(toolUseId, {
-        sourceUuids,
+      events.push({
+        rowIndex,
+        sourceUuid: typeof message.uuid === 'string' && message.uuid ? message.uuid : null,
         toolUseId,
+        taskId,
         status: readTaggedValue(text, 'status') || 'completed',
         summary: readTaggedValue(text, 'summary'),
         result: readTaggedValue(text, 'result'),
@@ -423,7 +478,122 @@ function collectTaskNotifications(messages: AnyRecord[]): Map<string, ClaudeTask
     }
   }
 
-  return notifications;
+  return events;
+}
+
+/** Collects every background-capable launch row in transcript order. */
+function collectBackgroundLaunches(messages: AnyRecord[]): BackgroundLaunchRecord[] {
+  const launches: BackgroundLaunchRecord[] = [];
+  for (let rowIndex = 0; rowIndex < messages.length; rowIndex++) {
+    const message = messages[rowIndex];
+    const launch = readBackgroundLaunch(message.toolUseResult);
+    if (!launch) {
+      continue;
+    }
+    const isResumed = launch === 'agent' && isResumedAgentLaunch(message.toolUseResult);
+    const isAsync = launch !== 'agent' || message.toolUseResult?.isAsync === true || isResumed;
+    launches.push({
+      rowIndex,
+      message,
+      launch,
+      toolUseId: readLaunchToolUseId(message),
+      taskId: readLaunchTaskId(launch, message.toolUseResult),
+      isAsync,
+      isResumed,
+    });
+  }
+  return launches;
+}
+
+/**
+ * Matches each background launch row to the `<task-notification>` events that
+ * settled THAT launch, keyed by the launch's `rowIndex`.
+ *
+ * When a completed agent is later revived via `SendMessage` (`resumedAgentId` /
+ * `revivedAgentId`), the same `taskId` appears twice in one transcript. Pairing
+ * notifications chronologically within `(launch.rowIndex, nextSameTaskLaunch)`
+ * ensures:
+ * - the pre-resume notification stays on the original `Agent` card and never
+ *   falsely closes the resumed `SendMessage` launch;
+ * - a post-resume notification folds onto the resumed card whether the CLI
+ *   stamps the `SendMessage` tool-use id, reuses the original `Agent` tool-use
+ *   id, or names only `<task-id>`.
+ * - notifications that match no launch are left untouched so they still render
+ *   on their own.
+ */
+function matchLaunchNotifications(
+  launches: BackgroundLaunchRecord[],
+  events: TaskNotificationEvent[],
+): Map<number, ClaudeTaskNotification> {
+  const matched = new Map<number, ClaudeTaskNotification>();
+
+  for (let i = 0; i < launches.length; i++) {
+    const launch = launches[i];
+    if (!launch.isAsync) {
+      continue;
+    }
+
+    let windowEnd = Number.POSITIVE_INFINITY;
+    if (launch.taskId) {
+      for (let j = i + 1; j < launches.length; j++) {
+        if (launches[j].taskId === launch.taskId) {
+          windowEnd = launches[j].rowIndex;
+          break;
+        }
+      }
+    }
+
+    let latest: ClaudeTaskNotification | undefined;
+    for (const event of events) {
+      if (event.rowIndex <= launch.rowIndex || event.rowIndex >= windowEnd) {
+        continue;
+      }
+      const matchesToolUseId = launch.toolUseId !== null && event.toolUseId === launch.toolUseId;
+      const matchesTaskIdFallback = launch.taskId !== null
+        && event.taskId === launch.taskId
+        && (launch.isResumed || !event.toolUseId);
+      if (!matchesToolUseId && !matchesTaskIdFallback) {
+        continue;
+      }
+
+      const sourceUuids = latest?.sourceUuids ?? [];
+      if (event.sourceUuid) {
+        sourceUuids.push(event.sourceUuid);
+      }
+      latest = {
+        sourceUuids,
+        toolUseId: event.toolUseId || launch.toolUseId || '',
+        status: event.status,
+        summary: event.summary,
+        result: event.result,
+      };
+    }
+
+    if (latest) {
+      matched.set(launch.rowIndex, latest);
+    }
+  }
+
+  return matched;
+}
+
+/** Indexes each `tool_use` block's name and input by its `id` for fallback descriptions. */
+function indexToolUseBlocks(messages: AnyRecord[]): Map<string, { name: string; input: AnyRecord | null }> {
+  const byId = new Map<string, { name: string; input: AnyRecord | null }>();
+  for (const message of messages) {
+    if (message.message?.role !== 'assistant' || !Array.isArray(message.message?.content)) {
+      continue;
+    }
+    for (const part of message.message.content as AnyRecord[]) {
+      if (part?.type === 'tool_use' && typeof part.id === 'string' && part.id) {
+        byId.set(part.id, {
+          name: typeof part.name === 'string' ? part.name : '',
+          input: readObjectRecord(part.input),
+        });
+      }
+    }
+  }
+  return byId;
 }
 
 /** Reads the `tool_use_id` off the tool-result row that launched background work. */
@@ -685,7 +855,236 @@ function dropSupersededPromptBranches(rows: AnyRecord[]): AnyRecord[] {
 }
 
 /** When the CLI run behind a session started (epoch ms), or null when none is up. */
-type LiveRunStartTimeProbe = (sessionId: string) => number | null;
+type LiveRunStartTimeProbe = (sessionId: string) => number | null | Promise<number | null>;
+
+/**
+ * Resolves when the live Claude process owning a session started: Codey's own
+ * SDK runtime first, else a live busy/waiting foreign process (Claude Desktop
+ * or a terminal `claude` registered in `~/.claude/sessions/<pid>.json`).
+ *
+ * A foreign process whose status has returned to `idle` — or exited — returns
+ * null so unreported background launches drop cleanly to `stopped`.
+ */
+async function defaultLiveRunStartTime(sessionId: string): Promise<number | null> {
+  const sdkStartedAt = getClaudeSDKSessionStartTime(sessionId);
+  if (sdkStartedAt !== null) {
+    return sdkStartedAt;
+  }
+  const foreign = await findForeignSessionProcess(sessionId);
+  if (foreign && (foreign.status === 'busy' || foreign.status === 'waiting')) {
+    return foreign.startedAt;
+  }
+  return null;
+}
+
+async function resolveLiveRunStartTime(
+  probe: LiveRunStartTimeProbe,
+  sessionId: string,
+  providerSessionId: string,
+): Promise<number | null> {
+  const direct = await probe(sessionId);
+  if (direct !== null) {
+    return direct;
+  }
+  if (providerSessionId && providerSessionId !== sessionId) {
+    return await probe(providerSessionId);
+  }
+  return null;
+}
+
+function readToolUseFallbackDescription(
+  toolUse: { name: string; input: AnyRecord | null } | undefined,
+  launch: ClaudeBackgroundLaunch,
+  toolUseResult: AnyRecord | null,
+): string | undefined {
+  if (typeof toolUseResult?.description === 'string' && toolUseResult.description) {
+    return toolUseResult.description;
+  }
+  if (launch === 'workflow' && typeof toolUseResult?.summary === 'string' && toolUseResult.summary) {
+    return toolUseResult.summary;
+  }
+  const input = toolUse?.input;
+  if (!input) {
+    return undefined;
+  }
+  if (typeof input.description === 'string' && input.description) {
+    return input.description;
+  }
+  if (typeof input.summary === 'string' && input.summary) {
+    return input.summary;
+  }
+  if (launch === 'bash' && typeof input.command === 'string' && input.command) {
+    return input.command.split('\n', 1)[0].trim();
+  }
+  return undefined;
+}
+
+/**
+ * Whether the parent turn in a transcript has already finished after the last
+ * open background launch — e.g. Claude ended its assistant turn and wrote
+ * `stop_hook_summary` / `turn_duration` (or `assistant` with `end_turn`) while
+ * the background agent keeps running.
+ */
+function hasParentTurnEndedAfter(messages: AnyRecord[], afterRowIndex: number): boolean {
+  for (let i = messages.length - 1; i > afterRowIndex; i--) {
+    const row = messages[i];
+    if (row.type === 'system' && (row.subtype === 'stop_hook_summary' || row.subtype === 'turn_duration')) {
+      return true;
+    }
+    if (row.type === 'assistant') {
+      return row.message?.stop_reason === 'end_turn';
+    }
+    if (row.type === 'user') {
+      return false;
+    }
+  }
+  return false;
+}
+
+export type ForeignClaudeBackgroundWork = {
+  tasks: BackgroundTaskSummary[];
+  /** True when the parent turn ended after the last open launch and only background work remains. */
+  parentTurnEnded: boolean;
+};
+
+type CachedForeignBackgroundWork = {
+  mtimeMs: number;
+  size: number;
+  liveStartedAt: number;
+  result: ForeignClaudeBackgroundWork;
+};
+
+const MAX_FOREIGN_BG_CACHE_ENTRIES = 32;
+const foreignBackgroundWorkCache = new Map<string, CachedForeignBackgroundWork>();
+
+/**
+ * Inspects a live foreign Claude CLI session's transcript (stat-cached) for
+ * background launches started by that process that have not yet reported back.
+ *
+ * Used by `sessionsService.listRunningSessions()` so background agents,
+ * resumed agents (`SendMessage`), workflows, and backgrounded commands running
+ * inside Claude Desktop or a terminal `claude` appear in Codey's activity
+ * indicator, background tasks strip, and Workbench sidebar.
+ */
+export async function readForeignClaudeBackgroundWork(
+  jsonlPath: string,
+  providerSessionId: string,
+  liveStartedAt: number,
+): Promise<ForeignClaudeBackgroundWork> {
+  let stat;
+  try {
+    stat = await fsp.stat(jsonlPath);
+  } catch {
+    foreignBackgroundWorkCache.delete(jsonlPath);
+    return { tasks: [], parentTurnEnded: false };
+  }
+  if (!stat.isFile()) {
+    foreignBackgroundWorkCache.delete(jsonlPath);
+    return { tasks: [], parentTurnEnded: false };
+  }
+
+  const cached = foreignBackgroundWorkCache.get(jsonlPath);
+  if (
+    cached
+    && cached.mtimeMs === stat.mtimeMs
+    && cached.size === stat.size
+    && cached.liveStartedAt === liveStartedAt
+  ) {
+    foreignBackgroundWorkCache.delete(jsonlPath);
+    foreignBackgroundWorkCache.set(jsonlPath, cached);
+    return cached.result;
+  }
+
+  let messages: AnyRecord[];
+  try {
+    messages = dropSupersededPromptBranches(await readTranscriptRows(jsonlPath));
+  } catch {
+    return { tasks: [], parentTurnEnded: false };
+  }
+
+  const launches = collectBackgroundLaunches(messages);
+  const notificationEvents = collectTaskNotificationEvents(messages);
+  const notificationsByLaunchRow = matchLaunchNotifications(launches, notificationEvents);
+  const toolUseById = indexToolUseBlocks(messages);
+  const projectDir = path.dirname(jsonlPath);
+
+  const tasks: BackgroundTaskSummary[] = [];
+  let lastOpenLaunchRowIndex = -1;
+
+  for (const launchRecord of launches) {
+    if (!launchRecord.isAsync) {
+      continue;
+    }
+    if (notificationsByLaunchRow.has(launchRecord.rowIndex)) {
+      continue;
+    }
+    const launchedAt = Date.parse(String(launchRecord.message.timestamp ?? ''));
+    if (!Number.isFinite(launchedAt) || launchedAt < liveStartedAt) {
+      continue;
+    }
+
+    const toolUseResult = readObjectRecord(launchRecord.message.toolUseResult);
+    const taskId = launchRecord.taskId;
+    const toolUseId = launchRecord.toolUseId;
+    if (!taskId || !toolUseId) {
+      continue;
+    }
+
+    const toolUse = toolUseById.get(toolUseId);
+    let description = readToolUseFallbackDescription(toolUse, launchRecord.launch, toolUseResult) ?? '';
+    if (launchRecord.launch === 'agent') {
+      const located = await findClaudeSubagentTranscript(projectDir, providerSessionId, taskId);
+      if (located) {
+        const meta = await readClaudeSubagentMeta(located.metaPath);
+        if (meta.description) {
+          description = meta.description;
+        }
+      }
+    }
+
+    const taskType = launchRecord.launch === 'workflow'
+      ? 'local_workflow'
+      : launchRecord.launch === 'bash'
+        ? 'local_bash'
+        : 'local_agent';
+    const workflowName = launchRecord.launch === 'workflow' && typeof toolUseResult?.workflowName === 'string' && toolUseResult.workflowName
+      ? toolUseResult.workflowName
+      : undefined;
+
+    tasks.push({
+      taskId,
+      toolUseId,
+      taskType,
+      description,
+      ...(workflowName ? { workflowName } : {}),
+      startedAt: launchedAt,
+      canStop: false,
+    });
+    lastOpenLaunchRowIndex = launchRecord.rowIndex;
+  }
+
+  const result: ForeignClaudeBackgroundWork = {
+    tasks,
+    parentTurnEnded: tasks.length > 0 && hasParentTurnEndedAfter(messages, lastOpenLaunchRowIndex),
+  };
+
+  foreignBackgroundWorkCache.delete(jsonlPath);
+  foreignBackgroundWorkCache.set(jsonlPath, {
+    mtimeMs: stat.mtimeMs,
+    size: stat.size,
+    liveStartedAt,
+    result,
+  });
+  while (foreignBackgroundWorkCache.size > MAX_FOREIGN_BG_CACHE_ENTRIES) {
+    const oldestKey = foreignBackgroundWorkCache.keys().next().value;
+    if (oldestKey === undefined) {
+      break;
+    }
+    foreignBackgroundWorkCache.delete(oldestKey);
+  }
+
+  return result;
+}
 
 async function getSessionMessages(
   sessionId: string,
@@ -714,11 +1113,13 @@ async function getSessionMessages(
       await readTranscriptRows(jsonLPath),
     );
 
+    const launches = collectBackgroundLaunches(messages);
+    const toolUseById = indexToolUseBlocks(messages);
+
     const agentIds = new Set<string>();
-    for (const message of messages) {
-      const agentId = message.toolUseResult?.agentId;
-      if (agentId) {
-        agentIds.add(String(agentId));
+    for (const launchRecord of launches) {
+      if (launchRecord.launch === 'agent' && launchRecord.taskId) {
+        agentIds.add(launchRecord.taskId);
       }
     }
 
@@ -759,10 +1160,10 @@ async function getSessionMessages(
     // row names. The journal is the only thing that says which of a run's
     // agents are still going — see `readWorkflowJournal`.
     const workflowAgentsByDir = new Map<string, WorkflowAgentInfo[]>();
-    for (const message of messages) {
-      const transcriptDir = message.toolUseResult?.transcriptDir;
+    for (const launchRecord of launches) {
+      const transcriptDir = launchRecord.message.toolUseResult?.transcriptDir;
       if (
-        readBackgroundLaunch(message.toolUseResult) === 'workflow'
+        launchRecord.launch === 'workflow'
         && typeof transcriptDir === 'string'
         && transcriptDir
         && !workflowAgentsByDir.has(transcriptDir)
@@ -772,15 +1173,14 @@ async function getSessionMessages(
     }
 
     // A background launch's tool result is internal bookkeeping ("Async agent
-    // launched successfully…", "Workflow launched in background. Task ID: …",
-    // "Command running in background with ID: …"); its real answer arrives
-    // later as a separate `<task-notification>` turn. Folding the notification
-    // back onto the tool call that started the work keeps one card per launch
-    // instead of a card, an unrelated status line, and a stray markdown reply.
-    // Reading only rows with an `agentId` left a workflow's card on its launch
-    // acknowledgement forever, with its report rendering as a raw user bubble
-    // further down or, for a queue-operation record, nowhere at all.
-    const notificationsByToolUseId = collectTaskNotifications(messages);
+    // launched successfully…", "Resuming agent …", "Workflow launched in
+    // background. Task ID: …", "Command running in background with ID: …"); its
+    // real answer arrives later as a separate `<task-notification>` turn.
+    // Folding the notification back onto the tool call that started the work
+    // keeps one card per launch instead of a card, an unrelated status line,
+    // and a stray markdown reply.
+    const notificationEvents = collectTaskNotificationEvents(messages);
+    const notificationsByLaunchRow = matchLaunchNotifications(launches, notificationEvents);
     const foldedNotificationUuids = new Set<string>();
 
     // A background agent runs inside the CLI process that launched it, so once
@@ -788,23 +1188,16 @@ async function getSessionMessages(
     // later run of the same session is a new process, so a launch row older
     // than the live run belongs to a process that has already exited. The
     // runtime keys its process map by the app session id when the chat gateway
-    // starts a run and by the provider-native id when the agent API does, so
-    // both are asked.
-    const liveRunStartedAt = getLiveRunStartTime(sessionId) ?? getLiveRunStartTime(providerSessionId);
+    // starts a run and by the provider-native id when the agent API does (or
+    // when a foreign process like Claude Desktop owns the session), so both are
+    // asked.
+    const liveRunStartedAt = await resolveLiveRunStartTime(getLiveRunStartTime, sessionId, providerSessionId);
     const launchedByLiveRun = (message: AnyRecord): boolean =>
       liveRunStartedAt !== null && Date.parse(String(message.timestamp ?? '')) >= liveRunStartedAt;
 
-    for (const message of messages) {
-      const launch = readBackgroundLaunch(message.toolUseResult);
-      if (!launch) {
-        continue;
-      }
-
-      const toolUseId = readLaunchToolUseId(message);
-      const notification = toolUseId ? notificationsByToolUseId.get(toolUseId) : undefined;
-      // A workflow and a backgrounded shell command have no foreground form;
-      // only an agent can hand its answer back inline.
-      const isAsyncLaunch = launch !== 'agent' || message.toolUseResult?.isAsync === true;
+    for (const launchRecord of launches) {
+      const { message, launch, toolUseId, isAsync: isAsyncLaunch } = launchRecord;
+      const notification = notificationsByLaunchRow.get(launchRecord.rowIndex);
 
       // An async launch row never tells you it finished — only the later
       // notification does, so a missing notification means the outcome is
@@ -833,7 +1226,7 @@ async function getSessionMessages(
         : 'completed';
 
       if (launch === 'agent') {
-        const agentId = String(message.toolUseResult.agentId);
+        const agentId = launchRecord.taskId ?? String(message.toolUseResult.agentId);
         const subagent = subagentsById.get(agentId);
         const status: SubagentInfo['status'] = notification
           ? notification.status === 'completed' ? 'completed' : 'failed'
@@ -842,6 +1235,7 @@ async function getSessionMessages(
         if (subagent && subagent.activity.length > 0) {
           message.subagentTools = subagent.activity;
         }
+        const toolUse = toolUseId ? toolUseById.get(toolUseId) : undefined;
         // The agent's own transcript names its type, model and timeline, but
         // it is not what says whether the agent finished, and it can be
         // missing — a fork copies only the parent's `.jsonl`. The card reads
@@ -852,7 +1246,7 @@ async function getSessionMessages(
           id: agentId,
           ...subagent?.info,
           description: subagent?.info.description
-            ?? (typeof message.toolUseResult?.description === 'string' ? message.toolUseResult.description : undefined),
+            ?? readToolUseFallbackDescription(toolUse, 'agent', readObjectRecord(message.toolUseResult)),
           model: subagent?.info.model
             ?? (typeof message.toolUseResult?.resolvedModel === 'string' ? message.toolUseResult.resolvedModel : undefined),
           status,
@@ -1288,7 +1682,7 @@ type ClaudeSessionsProviderOptions = {
 export class ClaudeSessionsProvider implements IProviderSessions {
   private readonly getLiveRunStartTime: LiveRunStartTimeProbe;
 
-  constructor({ getLiveRunStartTime = getClaudeSDKSessionStartTime }: ClaudeSessionsProviderOptions = {}) {
+  constructor({ getLiveRunStartTime = defaultLiveRunStartTime }: ClaudeSessionsProviderOptions = {}) {
     this.getLiveRunStartTime = getLiveRunStartTime;
   }
 
@@ -1808,7 +2202,7 @@ export class ClaudeSessionsProvider implements IProviderSessions {
     if (journalAgent && journalAgent.status !== 'running') {
       status = journalAgent.status;
     } else {
-      const liveRunStartedAt = this.getLiveRunStartTime(sessionId) ?? this.getLiveRunStartTime(providerSessionId);
+      const liveRunStartedAt = await resolveLiveRunStartTime(this.getLiveRunStartTime, sessionId, providerSessionId);
       status = liveRunStartedAt !== null && Date.parse(transcript.startedAt ?? '') >= liveRunStartedAt
         ? 'running'
         : 'stopped';

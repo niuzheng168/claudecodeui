@@ -528,11 +528,19 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
           : toolResultSource;
         // A row is a subagent container when the backend attached agent
         // metadata to it. Both providers normalize to that, so no provider or
-        // tool-name special-casing is needed here; the name check only covers
-        // a live spawn whose metadata has not been indexed yet.
+        // tool-name special-casing is needed here; the name/result check only
+        // covers a live spawn or SendMessage revival before history re-indexes.
+        const toolUseResultRecord = tr?.toolUseResult && typeof tr.toolUseResult === 'object'
+          ? (tr.toolUseResult as { resumedAgentId?: unknown; revivedAgentId?: unknown })
+          : undefined;
+        const isResumedSubagent = Boolean(
+          (typeof toolUseResultRecord?.resumedAgentId === 'string' && toolUseResultRecord.resumedAgentId)
+          || (typeof toolUseResultRecord?.revivedAgentId === 'string' && toolUseResultRecord.revivedAgentId),
+        );
         const isSubagentContainer = Boolean(msg.subagent)
           || msg.toolName === 'Task'
-          || msg.toolName === 'Agent';
+          || msg.toolName === 'Agent'
+          || isResumedSubagent;
 
         const toolResult = tr
           ? {

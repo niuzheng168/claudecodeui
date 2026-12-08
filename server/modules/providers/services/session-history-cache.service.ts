@@ -56,6 +56,12 @@ type GetFullHistoryArgs = {
 const MAX_CACHED_TRANSCRIPT_FILE_BYTES = 256 * 1024 * 1024;
 const MAX_CACHE_ENTRIES = 8;
 
+function hasLiveBackgroundWork(full: FetchHistoryResult): boolean {
+  return full.messages.some(
+    (message) => message.subagent?.status === 'running' || message.workflow?.status === 'running',
+  );
+}
+
 export function createSessionHistoryCache(
   maxTotalFileBytes = MAX_CACHED_TRANSCRIPT_FILE_BYTES,
   maxEntries = MAX_CACHE_ENTRIES,
@@ -123,13 +129,19 @@ export function createSessionHistoryCache(
 
       const load = loadFull().then((full) => {
         entries.delete(sessionId);
-        entries.set(sessionId, {
-          transcriptPath,
-          mtimeMs: stat.mtimeMs,
-          size: stat.size,
-          full,
-        });
-        evictOverBudget();
+        // A running subagent or workflow writes into separate sidecar files
+        // under `subagents/` while the parent `.jsonl` stat stays unchanged,
+        // and its live process can exit at any moment. Keep those transcripts
+        // out of the long-lived cache until every background task settles.
+        if (!hasLiveBackgroundWork(full)) {
+          entries.set(sessionId, {
+            transcriptPath,
+            mtimeMs: stat.mtimeMs,
+            size: stat.size,
+            full,
+          });
+          evictOverBudget();
+        }
         return full;
       });
       pendingLoads.set(sessionId, load);

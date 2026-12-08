@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { closeConnection, initializeDatabase, projectsDb, sessionsDb } from '@/modules/database/index.js';
-import { ClaudeSessionsProvider } from '@/modules/providers/list/claude/claude-sessions.provider.js';
+import { ClaudeSessionsProvider, readForeignClaudeBackgroundWork } from '@/modules/providers/list/claude/claude-sessions.provider.js';
 import { ClaudeSessionSynchronizer } from '@/modules/providers/list/claude/claude-session-synchronizer.provider.js';
 import { buildLookupMap, extractFirstValidJsonlData } from '@/shared/utils.js';
 
@@ -615,6 +615,246 @@ test('Claude history reports a forked background agent stopped: no transcript, n
       // running", which is the spinner that never went away.
       assert.equal(agentRow?.subagent?.status, 'stopped');
     });
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+const SEND_MESSAGE_TOOL_USE_ID = 'toolu_send_1';
+
+/** Appends a SendMessage call reviving AGENT_ID after its initial completion. */
+async function appendResumedAgentSendMessage(parentPath: string): Promise<void> {
+  const resumedLines = [
+    {
+      type: 'assistant',
+      uuid: 'assistant-resume-1',
+      sessionId: SESSION_ID,
+      timestamp: '2026-08-21T10:10:00.000Z',
+      message: {
+        role: 'assistant',
+        content: [{
+          type: 'tool_use',
+          id: SEND_MESSAGE_TOOL_USE_ID,
+          name: 'SendMessage',
+          input: { to: AGENT_ID, summary: 'Continue UI', message: 'Finish upload UI' },
+        }],
+      },
+    },
+    {
+      type: 'user',
+      uuid: 'resume-ack-1',
+      sessionId: SESSION_ID,
+      timestamp: '2026-08-21T10:10:01.000Z',
+      message: {
+        role: 'user',
+        content: [{
+          type: 'tool_result',
+          tool_use_id: SEND_MESSAGE_TOOL_USE_ID,
+          content: `Resuming agent ${AGENT_ID}`,
+        }],
+      },
+      toolUseResult: {
+        success: true,
+        message: `Resuming agent ${AGENT_ID}`,
+        resumedAgentId: AGENT_ID,
+        revivedAgentId: AGENT_ID,
+      },
+    },
+  ];
+  await appendFile(parentPath, `${resumedLines.map((line) => JSON.stringify(line)).join('\n')}\n`, 'utf8');
+}
+
+test('Claude history tracks a SendMessage-resumed background agent across running, stopped, and post-resume notifications', { concurrency: false }, async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'claude-resumed-agent-'));
+
+  try {
+    const parentPath = await writeClaudeSubagentSession(tempRoot);
+    await appendResumedAgentSendMessage(parentPath);
+
+    await withIsolatedDatabase(async () => {
+      const now = new Date().toISOString();
+      sessionsDb.createSession(SESSION_ID, 'claude', tempRoot, 'Resumed subagent session', now, now, parentPath);
+
+      // 1. Live process still running: original Agent stays completed with its
+      // own answer while the SendMessage revival shows as running with timeline.
+      const liveStartedAt = Date.parse('2026-08-21T09:59:00.000Z');
+      const runningHistory = await new ClaudeSessionsProvider({ getLiveRunStartTime: () => liveStartedAt }).fetchHistory(SESSION_ID, {
+        providerSessionId: SESSION_ID,
+      });
+      const origAgent = runningHistory.messages.find((m) => m.kind === 'tool_use' && m.toolId === AGENT_TOOL_USE_ID);
+      const sendRow = runningHistory.messages.find((m) => m.kind === 'tool_use' && m.toolId === SEND_MESSAGE_TOOL_USE_ID);
+
+      assert.equal(origAgent?.subagent?.status, 'completed');
+      assert.equal(origAgent?.toolResult?.content, 'The repo has two packages.');
+      assert.ok(sendRow, 'the SendMessage revival must be present');
+      assert.equal(sendRow.subagent?.status, 'running');
+      assert.equal(sendRow.subagent?.id, AGENT_ID);
+      assert.equal(sendRow.subagent?.description, 'Survey the repo');
+      assert.equal(sendRow.subagentTools?.length, 2);
+      assert.equal(sendRow.toolResult?.content, '', 'launch acknowledgement must not leak as a result');
+
+      // 2. Process gone before a post-resume notification: SendMessage drops to stopped.
+      const stoppedHistory = await new ClaudeSessionsProvider({ getLiveRunStartTime: () => null }).fetchHistory(SESSION_ID, {
+        providerSessionId: SESSION_ID,
+      });
+      const stoppedSendRow = stoppedHistory.messages.find((m) => m.kind === 'tool_use' && m.toolId === SEND_MESSAGE_TOOL_USE_ID);
+      assert.equal(stoppedSendRow?.subagent?.status, 'stopped');
+      assert.equal(stoppedSendRow?.toolResult?.content, '');
+
+      // 3. Post-resume notifications settle SendMessage (leaving the original
+      // Agent card's answer intact) whether Claude reuses the original
+      // tool-use-id or omits tool-use-id and only reports task-id.
+      const baseSnapshot = await readFile(parentPath, 'utf8');
+      for (const variant of ['reused-tool-use-id', 'task-id-only'] as const) {
+        const notifLines = [
+          '<task-notification>',
+          `<task-id>${AGENT_ID}</task-id>`,
+          ...(variant === 'reused-tool-use-id' ? [`<tool-use-id>${AGENT_TOOL_USE_ID}</tool-use-id>`] : []),
+          '<status>completed</status>',
+          '<summary>Agent "Survey the repo" finished follow-up</summary>',
+          '<result>Upload UI finished.</result>',
+          '</task-notification>',
+        ];
+        const postNotification = {
+          type: 'user',
+          uuid: `notification-post-${variant}`,
+          sessionId: SESSION_ID,
+          timestamp: '2026-08-21T10:15:00.000Z',
+          message: { role: 'user', content: [{ type: 'text', text: notifLines.join('\n') }] },
+        };
+        await writeFile(parentPath, `${baseSnapshot}${JSON.stringify(postNotification)}\n`, 'utf8');
+
+        const settledHistory = await new ClaudeSessionsProvider({ getLiveRunStartTime: () => liveStartedAt }).fetchHistory(SESSION_ID, {
+          providerSessionId: SESSION_ID,
+        });
+        const settledOrig = settledHistory.messages.find((m) => m.kind === 'tool_use' && m.toolId === AGENT_TOOL_USE_ID);
+        const settledSend = settledHistory.messages.find((m) => m.kind === 'tool_use' && m.toolId === SEND_MESSAGE_TOOL_USE_ID);
+
+        assert.equal(settledOrig?.subagent?.status, 'completed', variant);
+        assert.equal(settledOrig?.toolResult?.content, 'The repo has two packages.', variant);
+        assert.equal(settledSend?.subagent?.status, 'completed', variant);
+        assert.equal(settledSend?.toolResult?.content, 'Upload UI finished.', variant);
+        assert.ok(
+          !settledHistory.messages.some((m) => typeof m.content === 'string' && m.content.includes('<task-notification>')),
+          `no stray task-notification should render (${variant})`,
+        );
+      }
+    });
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('Claude history default liveness probe recognizes a live foreign Claude Desktop process', { concurrency: false }, async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'claude-foreign-probe-'));
+  const fakeHome = await mkdtemp(path.join(os.tmpdir(), 'claude-foreign-home-'));
+  const restoreHome = patchHomeDir(fakeHome);
+
+  try {
+    const parentPath = await writeClaudeSubagentSession(tempRoot);
+    await appendResumedAgentSendMessage(parentPath);
+
+    const regDir = path.join(fakeHome, '.claude', 'sessions');
+    const regFile = path.join(regDir, `${process.pid}.json`);
+    await mkdir(regDir, { recursive: true });
+    await writeFile(
+      regFile,
+      JSON.stringify({
+        pid: process.pid,
+        sessionId: SESSION_ID,
+        entrypoint: 'claude-desktop-3p',
+        status: 'busy',
+        startedAt: Date.parse('2026-08-21T09:59:00.000Z'),
+      }),
+      'utf8',
+    );
+
+    await withIsolatedDatabase(async () => {
+      const now = new Date().toISOString();
+      sessionsDb.createSession(SESSION_ID, 'claude', tempRoot, 'Foreign desktop session', now, now, parentPath);
+
+      const provider = new ClaudeSessionsProvider();
+      const busyHistory = await provider.fetchHistory(SESSION_ID, { providerSessionId: SESSION_ID });
+      const busySend = busyHistory.messages.find((m) => m.kind === 'tool_use' && m.toolId === SEND_MESSAGE_TOOL_USE_ID);
+      assert.equal(busySend?.subagent?.status, 'running');
+
+      // Once the foreign process transitions to idle, the unreported launch settles to stopped.
+      await writeFile(
+        regFile,
+        JSON.stringify({
+          pid: process.pid,
+          sessionId: SESSION_ID,
+          entrypoint: 'claude-desktop-3p',
+          status: 'idle',
+          startedAt: Date.parse('2026-08-21T09:59:00.000Z'),
+        }),
+        'utf8',
+      );
+      const idleHistory = await provider.fetchHistory(SESSION_ID, { providerSessionId: SESSION_ID });
+      const idleSend = idleHistory.messages.find((m) => m.kind === 'tool_use' && m.toolId === SEND_MESSAGE_TOOL_USE_ID);
+      assert.equal(idleSend?.subagent?.status, 'stopped');
+
+      // Removing the registration file altogether also reports stopped.
+      await rm(regFile, { force: true });
+      const goneHistory = await provider.fetchHistory(SESSION_ID, { providerSessionId: SESSION_ID });
+      const goneSend = goneHistory.messages.find((m) => m.kind === 'tool_use' && m.toolId === SEND_MESSAGE_TOOL_USE_ID);
+      assert.equal(goneSend?.subagent?.status, 'stopped');
+    });
+  } finally {
+    restoreHome();
+    await rm(tempRoot, { recursive: true, force: true });
+    await rm(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test('readForeignClaudeBackgroundWork detects open resumed subagents and parent turn completion', { concurrency: false }, async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'claude-foreign-bg-work-'));
+
+  try {
+    const parentPath = await writeClaudeSubagentSession(tempRoot);
+    await appendResumedAgentSendMessage(parentPath);
+    await appendFile(
+      parentPath,
+      `${JSON.stringify({
+        type: 'system',
+        subtype: 'stop_hook_summary',
+        uuid: 'stop-hook-1',
+        sessionId: SESSION_ID,
+        timestamp: '2026-08-21T10:11:00.000Z',
+      })}\n`,
+      'utf8',
+    );
+
+    const liveStartedAt = Date.parse('2026-08-21T09:59:00.000Z');
+    const afterTurnEnd = await readForeignClaudeBackgroundWork(parentPath, SESSION_ID, liveStartedAt);
+    assert.equal(afterTurnEnd.parentTurnEnded, true);
+    assert.deepEqual(afterTurnEnd.tasks, [{
+      taskId: AGENT_ID,
+      toolUseId: SEND_MESSAGE_TOOL_USE_ID,
+      taskType: 'local_agent',
+      description: 'Survey the repo',
+      startedAt: Date.parse('2026-08-21T10:10:01.000Z'),
+      canStop: false,
+    }]);
+
+    // A new user prompt after stop_hook_summary means a foreground turn is
+    // active again, so parentTurnEnded becomes false while the open task stays.
+    await appendFile(
+      parentPath,
+      `${JSON.stringify({
+        type: 'user',
+        uuid: 'user-next-turn',
+        sessionId: SESSION_ID,
+        timestamp: '2026-08-21T10:12:00.000Z',
+        message: { role: 'user', content: 'Check status' },
+      })}\n`,
+      'utf8',
+    );
+    const duringNextTurn = await readForeignClaudeBackgroundWork(parentPath, SESSION_ID, liveStartedAt);
+    assert.equal(duringNextTurn.parentTurnEnded, false);
+    assert.equal(duringNextTurn.tasks.length, 1);
+    assert.equal(duringNextTurn.tasks[0]?.taskId, AGENT_ID);
+    assert.equal(duringNextTurn.tasks[0]?.canStop, false);
   } finally {
     await rm(tempRoot, { recursive: true, force: true });
   }

@@ -4,6 +4,8 @@ import { promises as fsPromises } from 'node:fs';
 
 import chokidar, { type FSWatcher } from 'chokidar';
 
+import { sessionsDb } from '@/modules/database/index.js';
+import { sessionHistoryCache } from '@/modules/providers/services/session-history-cache.service.js';
 import { sessionSynchronizerService } from '@/modules/providers/services/session-synchronizer.service.js';
 import {
   passOnClaudeDesktopArchive,
@@ -258,20 +260,58 @@ async function onUpdate(
   }
 }
 
+const claudeRegistrationSessionByFile = new Map<string, string>();
+
+function invalidateForeignClaudeHistory(providerSessionId: string): void {
+  sessionHistoryCache.invalidate(providerSessionId);
+  const appSession = sessionsDb.getSessionByProviderSessionId(providerSessionId);
+  if (appSession && appSession.session_id !== providerSessionId) {
+    sessionHistoryCache.invalidate(appSession.session_id);
+  }
+}
+
 /**
  * Handles a Claude Code process registration that was written or rewritten.
  * Claude Desktop and terminal processes rewrite theirs as they start, begin a
  * turn and end one, so the session is refreshed at once instead of on the
  * transcript poll: an open tab picks up the turn and follows it (the Claude
- * runtime's prepareObservation). An idle process Codey kept for the session is
- * retired, since the session now continues elsewhere.
+ * runtime's prepareObservation), and cached history re-evaluates whether any
+ * background agents are still running. An idle process Codey kept for the
+ * session is retired, since the session now continues elsewhere.
  */
 async function onClaudeRegistration(filePath: string): Promise<void> {
   const providerSessionId = await readForeignRegistrationSessionId(filePath);
+  const previousSessionId = claudeRegistrationSessionByFile.get(filePath);
+  if (!providerSessionId) {
+    if (previousSessionId) {
+      claudeRegistrationSessionByFile.delete(filePath);
+      invalidateForeignClaudeHistory(previousSessionId);
+      queuePendingWatcherUpdate('change', 'claude', previousSessionId);
+    }
+    return;
+  }
+  if (previousSessionId && previousSessionId !== providerSessionId) {
+    invalidateForeignClaudeHistory(previousSessionId);
+    queuePendingWatcherUpdate('change', 'claude', previousSessionId);
+  }
+  claudeRegistrationSessionByFile.set(filePath, providerSessionId);
+  invalidateForeignClaudeHistory(providerSessionId);
+  retireClaudeProcessesOpenedElsewhere(providerSessionId);
+  queuePendingWatcherUpdate('change', 'claude', providerSessionId);
+}
+
+/**
+ * Handles a removed Claude Code process registration (`<pid>.json` unlinked on
+ * exit). Invalidates the cached transcript so unreported background tasks drop
+ * from `running` to `stopped` immediately.
+ */
+function onClaudeRegistrationUnlink(filePath: string): void {
+  const providerSessionId = claudeRegistrationSessionByFile.get(filePath);
   if (!providerSessionId) {
     return;
   }
-  retireClaudeProcessesOpenedElsewhere(providerSessionId);
+  claudeRegistrationSessionByFile.delete(filePath);
+  invalidateForeignClaudeHistory(providerSessionId);
   queuePendingWatcherUpdate('change', 'claude', providerSessionId);
 }
 
@@ -305,6 +345,20 @@ async function watchClaudeRegistrations(): Promise<void> {
   const directory = path.join(os.homedir(), '.claude', 'sessions');
   try {
     await fsPromises.mkdir(directory, { recursive: true });
+    // Seed existing registrations quietly so a process that was already up
+    // before Codey started still invalidates history when it later exits.
+    try {
+      const existing = await fsPromises.readdir(directory);
+      await Promise.all(existing.map(async (name) => {
+        const filePath = path.join(directory, name);
+        const providerSessionId = await readForeignRegistrationSessionId(filePath);
+        if (providerSessionId) {
+          claudeRegistrationSessionByFile.set(filePath, providerSessionId);
+        }
+      }));
+    } catch {
+      // Best-effort initial seed.
+    }
     const watcher = chokidar.watch(directory, {
       persistent: true,
       ignoreInitial: true,
@@ -313,6 +367,7 @@ async function watchClaudeRegistrations(): Promise<void> {
     watcher
       .on('add', (filePath: string) => { void onClaudeRegistration(filePath); })
       .on('change', (filePath: string) => { void onClaudeRegistration(filePath); })
+      .on('unlink', (filePath: string) => { onClaudeRegistrationUnlink(filePath); })
       .on('error', (error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
         console.error('Claude registration watcher error', { error: message });
@@ -498,6 +553,7 @@ export async function closeSessionsWatcher(): Promise<void> {
     })
   );
   watchers.length = 0;
+  claudeRegistrationSessionByFile.clear();
   pendingWatcherUpdate = null;
   pendingWatcherUpdateStartedAt = null;
   watcherRefreshInFlight = false;

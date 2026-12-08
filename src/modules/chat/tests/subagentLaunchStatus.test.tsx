@@ -99,4 +99,23 @@ describe('a background agent card at the moment it launches', () => {
     expect(render(launch, undefined, { status: 'failed' })).toContain('failed');
     expect(render(launch, undefined, { status: 'stopped' })).toContain('no result');
   });
+
+  it('keeps a SendMessage-resumed agent running on acknowledgement and falls back to summary as description', () => {
+    const markup = renderToStaticMarkup(
+      React.createElement(SubagentPanel, {
+        toolInput: JSON.stringify({ to: 'a1', summary: 'Continue upload UI', message: 'Finish upload UI' }, null, 2),
+        toolResult: {
+          content: 'Resuming agent a1',
+          isError: false,
+          toolUseResult: { success: true, resumedAgentId: 'a1', revivedAgentId: 'a1' },
+        },
+        createDiff,
+      }),
+    );
+
+    expect(markup).toContain('running');
+    expect(markup).not.toContain('done');
+    expect(markup).toContain('Continue upload UI');
+  });
 });
+

@@ -23,6 +23,8 @@ import {
   resolveAntigravityTranscriptPath,
 } from '@/modules/providers/list/antigravity/antigravity-sessions.provider.js';
 import { listBusyClaudeCliSessions } from '@/modules/providers/services/claude-cli-liveness.service.js';
+import { readForeignClaudeBackgroundWork } from '@/modules/providers/list/claude/claude-sessions.provider.js';
+import { locateForeignSessionTranscript } from '@/modules/providers/list/claude/claude-session-owner.service.js';
 import { codexThreadStatus } from '@/modules/providers/list/codex/codex-thread-status.service.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import { sessionHistoryCache } from '@/modules/providers/services/session-history-cache.service.js';
@@ -468,15 +470,26 @@ export const sessionsService = {
         continue;
       }
 
+      const transcriptPath = session.jsonl_path
+        ?? await locateForeignSessionTranscript(live.providerSessionId, session.project_path);
+      const foreignBackground = transcriptPath
+        ? await readForeignClaudeBackgroundWork(transcriptPath, live.providerSessionId, live.startedAt)
+        : null;
+      const tasks = foreignBackground?.tasks ?? [];
+      const backgroundOnly = !live.waitingForUser && tasks.length > 0 && Boolean(foreignBackground?.parentTurnEnded);
+
       entries.push({
         sessionId: session.session_id,
         provider: session.provider as LLMProvider,
-        startedAt: live.startedAt,
+        startedAt: backgroundOnly ? Math.min(...tasks.map((task) => task.startedAt)) : live.startedAt,
         lastSeq: chatRunRegistry.getRun(session.session_id)?.lastSeq ?? 0,
         // There is no run here to abort: the turn belongs to a CLI process
         // CloudCLI does not own, so it can be reported but not interrupted.
         canInterrupt: false,
-        statusText: live.waitingForUser ? 'Waiting for input in the Claude CLI' : 'Running in the Claude CLI',
+        ...(backgroundOnly
+          ? { background: true as const }
+          : { statusText: live.waitingForUser ? 'Waiting for input in the Claude CLI' : 'Running in the Claude CLI' }),
+        ...(tasks.length > 0 ? { tasks } : {}),
         ...(live.waitingForUser ? { waitingForUser: true as const } : {}),
       });
       runningById.set(session.session_id, entries[entries.length - 1]);

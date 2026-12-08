@@ -73,6 +73,34 @@ test('a message carrying no tool calls does not', () => {
   assert.equal(startsBackgroundWork({}), false);
 });
 
+test('a SendMessage result that revives a completed subagent holds the process open', () => {
+  assert.equal(
+    startsBackgroundWork({
+      type: 'user',
+      toolUseResult: { success: true, resumedAgentId: 'a1' },
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_send_1', content: 'Resuming agent a1' }] },
+    }),
+    true,
+  );
+  assert.equal(
+    startsBackgroundWork({
+      type: 'user',
+      tool_use_result: { success: true, revivedAgentId: 'a2' },
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_send_2', content: 'Resuming agent a2' }] },
+    }),
+    true,
+  );
+  // A plain SendMessage result without resumed/revived agent ids does not hold.
+  assert.equal(
+    startsBackgroundWork({
+      type: 'user',
+      toolUseResult: { success: true, message: 'Message delivered' },
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_send_3', content: 'ok' }] },
+    }),
+    false,
+  );
+});
+
 // Once the turn's `result` is out, the tracker below is the only record of
 // what the held process is still running: the running-sessions list reads it
 // and a stop request is refused unless it names one of its tasks. The event

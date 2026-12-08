@@ -773,6 +773,12 @@ export type BackgroundTaskSummary = {
    * it can still be stopped; not counted as the session's own work.
    */
   nested?: boolean;
+  /**
+   * False when the task lives in a foreign process (Claude Desktop or a
+   * terminal CLI) that CloudCLI cannot stop via the SDK. Omitted for CloudCLI's
+   * own SDK-owned tasks, which are stoppable by default.
+   */
+  canStop?: boolean;
 };
 
 /**

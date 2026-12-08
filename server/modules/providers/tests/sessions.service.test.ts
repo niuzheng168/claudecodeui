@@ -639,3 +639,130 @@ test('an unreadable registry never fails the running-sessions poll', { concurren
     );
   });
 });
+
+test('a foreign Claude Desktop session whose parent turn ended with a resumed subagent reports as background work', { concurrency: false }, async () => {
+  const transcriptDirectory = await mkdtemp(path.join(os.tmpdir(), 'sessions-service-foreign-bg-'));
+  const providerSessionId = 'claude-native-desktop-bg';
+  const agentId = 'accfe0fed22de1b11';
+  const transcriptPath = path.join(transcriptDirectory, `${providerSessionId}.jsonl`);
+  const subagentDir = path.join(transcriptDirectory, providerSessionId, 'subagents');
+  const processStartedAt = Date.parse('2026-08-21T09:59:00.000Z');
+  const resumedAt = Date.parse('2026-08-21T10:10:01.000Z');
+
+  try {
+    await mkdir(subagentDir, { recursive: true });
+    await writeFile(
+      path.join(subagentDir, `agent-${agentId}.jsonl`),
+      `${JSON.stringify({ type: 'assistant', isSidechain: true, agentId, timestamp: '2026-08-21T10:10:05.000Z', message: { role: 'assistant', content: [{ type: 'text', text: 'Working' }] } })}\n`,
+      'utf8',
+    );
+    await writeFile(
+      path.join(subagentDir, `agent-${agentId}.meta.json`),
+      JSON.stringify({ agentType: 'general-purpose', description: 'Portal voice-files upload UI' }),
+      'utf8',
+    );
+    await writeFile(
+      transcriptPath,
+      [
+        {
+          type: 'assistant',
+          uuid: 'a-send',
+          sessionId: providerSessionId,
+          timestamp: '2026-08-21T10:10:00.000Z',
+          message: {
+            role: 'assistant',
+            content: [{ type: 'tool_use', id: 'toolu_send_1', name: 'SendMessage', input: { to: agentId, summary: 'Resume upload UI' } }],
+          },
+        },
+        {
+          type: 'user',
+          uuid: 'u-send',
+          sessionId: providerSessionId,
+          timestamp: '2026-08-21T10:10:01.000Z',
+          message: {
+            role: 'user',
+            content: [{ type: 'tool_result', tool_use_id: 'toolu_send_1', content: `Resuming agent ${agentId}` }],
+          },
+          toolUseResult: { success: true, resumedAgentId: agentId, revivedAgentId: agentId },
+        },
+        {
+          type: 'system',
+          subtype: 'stop_hook_summary',
+          uuid: 's-stop',
+          sessionId: providerSessionId,
+          timestamp: '2026-08-21T10:11:00.000Z',
+        },
+      ].map((row) => JSON.stringify(row)).join('\n') + '\n',
+      'utf8',
+    );
+
+    await withIsolatedDatabase(async () => {
+      sessionsDb.createSession(
+        'desktop-bg-session',
+        'claude',
+        '/tmp/running-project',
+        'Desktop background session',
+        '2026-08-21T09:59:00.000Z',
+        '2026-08-21T10:11:00.000Z',
+        transcriptPath,
+      );
+      sessionsDb.assignProviderSessionId('desktop-bg-session', providerSessionId);
+
+      await withClaudeCliRegistry(
+        [{ pid: process.pid, sessionId: providerSessionId, status: 'busy', entrypoint: 'claude-desktop-3p', startedAt: processStartedAt }],
+        async () => await withProviders(
+          { claude: { run: async () => undefined, abort: () => false } },
+          async () => {
+            assert.deepEqual(await sessionsService.listRunningSessions(), [{
+              sessionId: 'desktop-bg-session',
+              provider: 'claude',
+              startedAt: resumedAt,
+              lastSeq: 0,
+              background: true,
+              canInterrupt: false,
+              tasks: [{
+                taskId: agentId,
+                toolUseId: 'toolu_send_1',
+                taskType: 'local_agent',
+                description: 'Portal voice-files upload UI',
+                startedAt: resumedAt,
+                canStop: false,
+              }],
+            }]);
+          },
+        ),
+      );
+
+      // When the foreign CLI is waiting on user input, waitingForUser takes
+      // precedence over background-only while keeping the open tasks attached.
+      await withClaudeCliRegistry(
+        [{ pid: process.pid, sessionId: providerSessionId, status: 'waiting', entrypoint: 'claude-desktop-3p', startedAt: processStartedAt }],
+        async () => await withProviders(
+          { claude: { run: async () => undefined, abort: () => false } },
+          async () => {
+            assert.deepEqual(await sessionsService.listRunningSessions(), [{
+              sessionId: 'desktop-bg-session',
+              provider: 'claude',
+              startedAt: processStartedAt,
+              lastSeq: 0,
+              canInterrupt: false,
+              statusText: 'Waiting for input in the Claude CLI',
+              waitingForUser: true,
+              tasks: [{
+                taskId: agentId,
+                toolUseId: 'toolu_send_1',
+                taskType: 'local_agent',
+                description: 'Portal voice-files upload UI',
+                startedAt: resumedAt,
+                canStop: false,
+              }],
+            }]);
+          },
+        ),
+      );
+    });
+  } finally {
+    await rm(transcriptDirectory, { recursive: true, force: true });
+  }
+});
+
