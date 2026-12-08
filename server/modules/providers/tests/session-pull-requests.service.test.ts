@@ -693,3 +693,222 @@ test('enrichPullRequestsWithStatus attaches cached and drive statuses on fast pa
   }
 });
 
+test('extracts PRs from Antigravity JSON-wrapped run_command output, trailing stdout, and truncated JSON', async () => {
+  const seenCwds: Array<string | undefined> = [];
+  const messages = [
+    // 1. Custom PR script printing JSON followed by `git status --short`, wrapped in Antigravity `{"output":"..."}`.
+    makeMessage({
+      id: 'ag-1',
+      provider: 'antigravity',
+      timestamp: '2026-12-08T07:06:41.960Z',
+      kind: 'tool_use',
+      toolId: 'call-ag-1',
+      toolName: 'run_command',
+      toolInput: {
+        CommandLine: 'python3 /tmp/scratch/create_pr.py && git status --short',
+        Cwd: '/workspace/repos/foundry',
+      },
+    }),
+    makeMessage({
+      id: 'ag-1-res',
+      provider: 'antigravity',
+      timestamp: '2026-12-08T07:06:43.130Z',
+      kind: 'tool_result',
+      toolId: 'call-ag-1',
+      toolName: 'run_command',
+      content: JSON.stringify({
+        output: `${JSON.stringify({
+          pullRequestId: 2483870,
+          url: 'https://dev.azure.com/contoso/ProjectA/_git/web-app/pullrequest/2483870',
+          title: 'feat: add delegation drawer behind flight',
+        })}\r\n M app/src/auth.ts\r\n`,
+      }),
+      isError: false,
+    }),
+    // 2. Plain `gh pr create` URL wrapped in `{"output":"https://...\r\n"}`.
+    makeMessage({
+      id: 'ag-2',
+      provider: 'antigravity',
+      timestamp: '2026-12-08T07:07:00.000Z',
+      kind: 'tool_use',
+      toolId: 'call-ag-2',
+      toolName: 'run_command',
+      toolInput: {
+        CommandLine: 'gh pr create --title "Wrapped GitHub PR"',
+      },
+      toolResult: {
+        content: JSON.stringify({ output: 'https://github.com/acme/sdk/pull/321\r\n' }),
+        isError: false,
+      },
+    }),
+    // 3. `az repos pr create --query pullRequestId -o tsv` using Antigravity `Cwd` and `{"output":"48469\r\n"}`.
+    makeMessage({
+      id: 'ag-3',
+      provider: 'antigravity',
+      timestamp: '2026-12-08T07:08:00.000Z',
+      kind: 'tool_use',
+      toolId: 'call-ag-3',
+      toolName: 'run_command',
+      toolInput: {
+        CommandLine: 'az repos pr create --title "Cwd remote PR" --query pullRequestId -o tsv',
+        Cwd: '/workspace/repos/other-repo',
+      },
+      toolResult: {
+        content: JSON.stringify({ output: '48469\r\n' }),
+        isError: false,
+      },
+    }),
+    // 4. Truncated outer JSON envelope where URL is immediately followed by `\"` in raw text.
+    makeMessage({
+      id: 'ag-4',
+      provider: 'antigravity',
+      timestamp: '2026-12-08T07:09:00.000Z',
+      kind: 'tool_use',
+      toolId: 'call-ag-4',
+      toolName: 'run_command',
+      toolInput: {
+        CommandLine: 'python3 /tmp/create_pr.py',
+      },
+      toolResult: {
+        content: '{"output":"{\\"url\\":\\"https://dev.azure.com/contoso/ProjectA/_git/web-app/pullrequest/2483871\\",\\"truncated',
+        isError: false,
+      },
+    }),
+  ];
+
+  const prs = await extractSessionPullRequestsFromMessages(messages, {
+    getGitRemoteUrl: (cwd) => {
+      seenCwds.push(cwd);
+      if (cwd === '/workspace/repos/other-repo') {
+        return 'https://dev.azure.com/contoso/Core/_git/backend';
+      }
+      return 'https://dev.azure.com/other/Wrong/_git/wrong';
+    },
+  });
+
+  assert.deepEqual(seenCwds, ['/workspace/repos/other-repo']);
+  assert.deepEqual(prs, [
+    {
+      url: 'https://dev.azure.com/contoso/ProjectA/_git/web-app/pullrequest/2483871',
+      platform: 'ado',
+      number: 2483871,
+      repository: 'ProjectA/web-app',
+      createdAt: '2026-12-08T07:09:00.000Z',
+    },
+    {
+      url: 'https://dev.azure.com/contoso/Core/_git/backend/pullrequest/48469',
+      platform: 'ado',
+      number: 48469,
+      title: 'Cwd remote PR',
+      repository: 'Core/backend',
+      createdAt: '2026-12-08T07:08:00.000Z',
+    },
+    {
+      url: 'https://github.com/acme/sdk/pull/321',
+      platform: 'github',
+      number: 321,
+      title: 'Wrapped GitHub PR',
+      repository: 'acme/sdk',
+      createdAt: '2026-12-08T07:07:00.000Z',
+    },
+    {
+      url: 'https://dev.azure.com/contoso/ProjectA/_git/web-app/pullrequest/2483870',
+      platform: 'ado',
+      number: 2483870,
+      title: 'feat: add delegation drawer behind flight',
+      repository: 'ProjectA/web-app',
+      createdAt: '2026-12-08T07:06:41.960Z',
+    },
+  ]);
+});
+
+test('handles actionable .url.json PR artifacts while excluding read-only and passive bookmarks', async () => {
+  const messages = [
+    // Read-only wrapped PR view should still exclude PR #900 even if bookmarked later.
+    makeMessage({
+      id: 'ro-1',
+      provider: 'antigravity',
+      kind: 'tool_use',
+      toolName: 'run_command',
+      toolInput: { CommandLine: 'gh pr view 900' },
+      toolResult: {
+        content: JSON.stringify({ output: 'url: https://github.com/acme/repo/pull/900\r\n' }),
+        isError: false,
+      },
+    }),
+    // Actionable bookmark for read-only PR #900 must remain excluded.
+    makeMessage({
+      id: 'art-excluded',
+      provider: 'antigravity',
+      kind: 'tool_use',
+      toolName: 'create_file',
+      toolInput: {
+        TargetFile: '/brain/PR 900.url.json',
+        Description: 'Bookmark created PR #900',
+        ArtifactMetadata: { UserFacing: true, Summary: 'PR #900' },
+        CodeContent: JSON.stringify({
+          url: 'https://github.com/acme/repo/pull/900',
+          title: 'PR #900: Existing PR',
+        }),
+      },
+      toolResult: { content: 'ok', isError: false },
+    }),
+    // Passive bookmark (`UserFacing: false`) must be ignored.
+    makeMessage({
+      id: 'art-passive',
+      provider: 'antigravity',
+      kind: 'tool_use',
+      toolName: 'write_to_file',
+      toolInput: {
+        TargetFile: '/brain/Ref PR 901.url.json',
+        Description: 'Reference PR created earlier',
+        ArtifactMetadata: { UserFacing: false, Summary: 'Reference PR #901' },
+        CodeContent: JSON.stringify({
+          url: 'https://github.com/acme/repo/pull/901',
+          title: 'PR #901: Reference only',
+        }),
+      },
+      toolResult: { content: 'ok', isError: false },
+    }),
+    // Actionable bookmark (`UserFacing: true`) for a PR announced only by number in assistant prose.
+    makeMessage({
+      id: 'art-created',
+      provider: 'antigravity',
+      timestamp: '2026-12-08T07:06:59.247Z',
+      kind: 'tool_use',
+      toolName: 'create_file',
+      toolInput: {
+        TargetFile: '/brain/PR 2483870.url.json',
+        Description: 'Bookmark ADO PR #2483870 for review',
+        ArtifactMetadata: { UserFacing: true, Summary: 'ADO PR #2483870' },
+        CodeContent: JSON.stringify({
+          url: 'https://dev.azure.com/contoso/ProjectA/_git/web-app/pullrequest/2483870',
+          title: 'PR #2483870: feat(demo-feature): add delegation drawer',
+        }),
+      },
+      toolResult: { content: 'Create PR URL artifact', isError: false },
+    }),
+    makeMessage({
+      id: 'asst-1',
+      provider: 'antigravity',
+      timestamp: '2026-12-08T07:07:25.620Z',
+      kind: 'text',
+      role: 'assistant',
+      content: '已经全部完成，并已 commit、push 且创建好 PR **#2483870**（已通过上方卡片附带 PR 链接）。',
+    }),
+  ];
+
+  const prs = await extractSessionPullRequestsFromMessages(messages);
+  assert.deepEqual(prs, [
+    {
+      url: 'https://dev.azure.com/contoso/ProjectA/_git/web-app/pullrequest/2483870',
+      platform: 'ado',
+      number: 2483870,
+      title: 'feat(demo-feature): add delegation drawer',
+      repository: 'ProjectA/web-app',
+      createdAt: '2026-12-08T07:06:59.247Z',
+    },
+  ]);
+});
+
+

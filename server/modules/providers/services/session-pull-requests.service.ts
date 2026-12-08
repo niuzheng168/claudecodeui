@@ -65,16 +65,18 @@ const ASSISTANT_CREATION_SIGNAL = new RegExp(
   'i',
 );
 
-const GITHUB_PR_URL_RE = /\b(https?):\/\/([A-Za-z0-9.-]+(?::\d+)?)\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/pull\/([1-9]\d*)(?:\/(?:files|commits|checks|changes))?(?:[?#][^\s)"'<>]*)?(?=$|[\s)"'<>.,;:\]])/gi;
-const GITHUB_API_PR_URL_RE = /\b(https?):\/\/([A-Za-z0-9.-]+(?::\d+)?)(?:\/api\/v3)?\/repos\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/pulls\/([1-9]\d*)(?:[/?#][^\s)"'<>]*)?(?=$|[\s)"'<>.,;:\]])/gi;
+const GITHUB_PR_URL_RE = /\b(https?):\/\/([A-Za-z0-9.-]+(?::\d+)?)\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/pull\/([1-9]\d*)(?:\/(?:files|commits|checks|changes))?(?:[?#][^\s)"'<>\\]*)?(?=$|[\s)"'<>.,;:\]\\])/gi;
+const GITHUB_API_PR_URL_RE = /\b(https?):\/\/([A-Za-z0-9.-]+(?::\d+)?)(?:\/api\/v3)?\/repos\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/pulls\/([1-9]\d*)(?:[/?#][^\s)"'<>\\]*)?(?=$|[\s)"'<>.,;:\]\\])/gi;
 
-const ADO_DEV_URL_RE = /\b(https?):\/\/(dev\.azure\.com)\/([^/\s?#"'<>]+)(?:\/([^/\s?#"'<>]+))?\/_git\/([^/\s?#"'<>]+)\/pullrequest\/([1-9]\d*)(?:[/?#][^\s)"'<>]*)?(?=$|[\s)"'<>.,;:\]])/gi;
-const ADO_VSTS_URL_RE = /\b(https?):\/\/([A-Za-z0-9-]+)\.visualstudio\.com(?:\/DefaultCollection)?(?:\/([^/\s?#"'<>]+))?\/_git\/([^/\s?#"'<>]+)\/pullrequest\/([1-9]\d*)(?:[/?#][^\s)"'<>]*)?(?=$|[\s)"'<>.,;:\]])/gi;
-const ADO_GENERIC_URL_RE = /\b(https?):\/\/([A-Za-z0-9.-]+(?::\d+)?)\/([^/\s?#"'<>]+)\/([^/\s?#"'<>]+)\/_git\/([^/\s?#"'<>]+)\/pullrequest\/([1-9]\d*)(?:[/?#][^\s)"'<>]*)?(?=$|[\s)"'<>.,;:\]])/gi;
-const ADO_API_PR_URL_RE = /\b(https?:\/\/(?:dev\.azure\.com\/[^/\s?#"'<>]+|[A-Za-z0-9-]+\.visualstudio\.com))(?:\/([^/\s?#"'<>]+))?\/_apis\/git\/repositories\/([^/\s?#"'<>]+)\/pullrequests\/([1-9]\d*)(?:[/?#][^\s)"'<>]*)?(?=$|[\s)"'<>.,;:\]])/gi;
+const ADO_DEV_URL_RE = /\b(https?):\/\/(dev\.azure\.com)\/([^/\s?#"'<>\\]+)(?:\/([^/\s?#"'<>\\]+))?\/_git\/([^/\s?#"'<>\\]+)\/pullrequest\/([1-9]\d*)(?:[/?#][^\s)"'<>\\]*)?(?=$|[\s)"'<>.,;:\]\\])/gi;
+const ADO_VSTS_URL_RE = /\b(https?):\/\/([A-Za-z0-9-]+)\.visualstudio\.com(?:\/DefaultCollection)?(?:\/([^/\s?#"'<>\\]+))?\/_git\/([^/\s?#"'<>\\]+)\/pullrequest\/([1-9]\d*)(?:[/?#][^\s)"'<>\\]*)?(?=$|[\s)"'<>.,;:\]\\])/gi;
+const ADO_GENERIC_URL_RE = /\b(https?):\/\/([A-Za-z0-9.-]+(?::\d+)?)\/([^/\s?#"'<>\\]+)\/([^/\s?#"'<>\\]+)\/_git\/([^/\s?#"'<>\\]+)\/pullrequest\/([1-9]\d*)(?:[/?#][^\s)"'<>\\]*)?(?=$|[\s)"'<>.,;:\]\\])/gi;
+const ADO_API_PR_URL_RE = /\b(https?:\/\/(?:dev\.azure\.com\/[^/\s?#"'<>\\]+|[A-Za-z0-9-]+\.visualstudio\.com))(?:\/([^/\s?#"'<>\\]+))?\/_apis\/git\/repositories\/([^/\s?#"'<>\\]+)\/pullrequests\/([1-9]\d*)(?:[/?#][^\s)"'<>\\]*)?(?=$|[\s)"'<>.,;:\]\\])/gi;
 const ADO_API_PR_SINGLE_RE = /^(https?:\/\/(?:dev\.azure\.com\/[^/\s]+|[a-z0-9-]+\.visualstudio\.com))(?:\/([^/\s]+))?\/_apis\/git\/repositories\/([^/\s]+)\/pullrequests\/([1-9]\d*)(?:[/?#].*)?$/i;
 
 const MARKDOWN_LINK_RE = /\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]+)\)/g;
+const URL_ARTIFACT_TOOL_NAMES = new Set(['create_file', 'write_to_file']);
+const TOOL_OUTPUT_TEXT_KEYS = ['output', 'stdout', 'stderr', 'text', 'content', 'result', 'message'] as const;
 
 type ToolCreationKind = 'github' | 'ado' | 'generic' | null;
 
@@ -621,14 +623,13 @@ function extractPrsFromStructuredObject(
     }
   }
 
-  // Recurse into common wrapper fields (MCP `{ content: [...] }`, `{ pull_request: {...} }`, `{ data: {...} }`).
-  for (const key of ['pull_request', 'pullRequest', 'data', 'result', 'content', 'stdout']) {
+  // Recurse into common wrapper fields (Antigravity `{ output: "..." }`, MCP `{ content: [{ text: "..." }] }`, `{ pull_request: {...} }`, `{ data: {...} }`).
+  for (const key of ['pull_request', 'pullRequest', 'data', 'result', 'content', 'stdout', 'output', 'text']) {
     const nested = record[key];
     if (nested && typeof nested === 'object') {
       results.push(...extractPrsFromStructuredObject(nested, hint, options, depth + 1));
-    } else if (typeof nested === 'string' && nested.trim().startsWith('{')) {
-      const parsedJson = tryParseJson(nested);
-      if (parsedJson) {
+    } else if (typeof nested === 'string' && nested.includes('{')) {
+      for (const parsedJson of tryParseEmbeddedJson(nested)) {
         results.push(...extractPrsFromStructuredObject(parsedJson, hint, options, depth + 1));
       }
     }
@@ -662,6 +663,18 @@ function tryParseEmbeddedJson(text: string): unknown[] {
     const slice = tryParseJson(text.slice(firstBrace, lastBrace + 1));
     if (slice !== null) {
       parsed.push(slice);
+    }
+  }
+
+  if (parsed.length === 0) {
+    for (const line of text.split(/\r?\n/)) {
+      const trimmedLine = line.trim();
+      if (trimmedLine.startsWith('{') && trimmedLine.endsWith('}')) {
+        const lineObj = tryParseJson(trimmedLine);
+        if (lineObj !== null) {
+          parsed.push(lineObj);
+        }
+      }
     }
   }
   return parsed;
@@ -775,16 +788,36 @@ function readShellCdDirectory(command: string): string | undefined {
   return raw;
 }
 
+function readShellToolCwd(toolInput: unknown): string | undefined {
+  const record = typeof toolInput === 'string' ? tryParseJson(toolInput) : toolInput;
+  if (!record || typeof record !== 'object' || Array.isArray(record)) {
+    return undefined;
+  }
+  const obj = record as Record<string, unknown>;
+  for (const key of ['Cwd', 'cwd', 'workdir', 'workingDirectory', 'working_directory']) {
+    const value = obj[key];
+    if (typeof value === 'string' && value.trim()) {
+      return value.trim();
+    }
+  }
+  return undefined;
+}
+
 function extractToolHint(toolName: string, toolInput: unknown): ToolHint {
   if (SHELL_TOOL_NAMES.has(toolName.toLowerCase())) {
     const command = readShellCommand(toolInput);
+    const cdDir = readShellCdDirectory(command);
+    const toolCwd = readShellToolCwd(toolInput);
+    const commandCwd = cdDir
+      ? (toolCwd ? resolveShellDirectory(toolCwd, cdDir) : cdDir)
+      : toolCwd;
     return {
       title: readCliFlagValue(command, ['--title', '-t']),
       isDraft: readCliDraftFlag(command),
       adoOrg: readCliFlagValue(command, ['--organization', '--org']),
       adoProject: readCliFlagValue(command, ['--project', '-p']),
       adoRepo: readCliFlagValue(command, ['--repository', '-r']),
-      commandCwd: readShellCdDirectory(command),
+      commandCwd,
     };
   }
 
@@ -1086,6 +1119,135 @@ function extractAssistantCreatedPrs(
   return results;
 }
 
+type UrlArtifactPrCandidate = {
+  pr: ParsedPullRequest;
+  hasCreationSignal: boolean;
+};
+
+function collectStringsFromPayload(value: unknown, out: string[], depth = 0): void {
+  if (depth > 4 || !value || typeof value !== 'object') {
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      if (typeof entry === 'string' && entry.trim()) {
+        out.push(entry);
+      } else {
+        collectStringsFromPayload(entry, out, depth + 1);
+      }
+    }
+    return;
+  }
+  const record = value as Record<string, unknown>;
+  for (const key of TOOL_OUTPUT_TEXT_KEYS) {
+    const nested = record[key];
+    if (typeof nested === 'string' && nested.trim()) {
+      out.push(nested);
+    } else if (nested && typeof nested === 'object') {
+      collectStringsFromPayload(nested, out, depth + 1);
+    }
+  }
+}
+
+function extractUnwrappedToolResultTexts(resultContent: string, resultPayload: unknown): string[] {
+  const texts: string[] = [];
+  if (resultPayload && typeof resultPayload === 'object') {
+    collectStringsFromPayload(resultPayload, texts);
+  }
+  const parsedContent = tryParseJson(resultContent);
+  if (parsedContent && typeof parsedContent === 'object') {
+    collectStringsFromPayload(parsedContent, texts);
+  }
+  return texts;
+}
+
+function extractUrlArtifactPrCandidate(invocation: ToolInvocation): UrlArtifactPrCandidate | null {
+  if (!URL_ARTIFACT_TOOL_NAMES.has(invocation.toolName.toLowerCase())) {
+    return null;
+  }
+  const record = typeof invocation.toolInput === 'string' ? tryParseJson(invocation.toolInput) : invocation.toolInput;
+  if (!record || typeof record !== 'object' || Array.isArray(record)) {
+    return null;
+  }
+  const obj = record as Record<string, unknown>;
+  const targetFile = typeof obj.TargetFile === 'string'
+    ? obj.TargetFile
+    : typeof obj.target_file === 'string'
+      ? obj.target_file
+      : typeof obj.path === 'string'
+        ? obj.path
+        : '';
+  if (!/\.url\.json$/i.test(targetFile.trim())) {
+    return null;
+  }
+
+  const metadata = obj.ArtifactMetadata && typeof obj.ArtifactMetadata === 'object' && !Array.isArray(obj.ArtifactMetadata)
+    ? obj.ArtifactMetadata as Record<string, unknown>
+    : null;
+  // Passive/reference bookmarks set UserFacing: false; only actionable bookmarks represent created/updated deliverables.
+  if (metadata?.UserFacing !== true) {
+    return null;
+  }
+
+  const codeContent = typeof obj.CodeContent === 'string'
+    ? obj.CodeContent
+    : typeof obj.content === 'string'
+      ? obj.content
+      : '';
+  const payload = tryParseJson(codeContent);
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return null;
+  }
+  const payloadObj = payload as Record<string, unknown>;
+  if (typeof payloadObj.url !== 'string') {
+    return null;
+  }
+  const parsed = parseSinglePrUrl(payloadObj.url, { createdAt: invocation.timestamp });
+  if (!parsed) {
+    return null;
+  }
+
+  const rawTitle = readCleanTitle(payloadObj.title);
+  const strippedTitle = rawTitle?.replace(/^(?:PR|Pull\s*Request)\s*#?\d+\s*[:\-–—]\s*/i, '').trim();
+  const title = strippedTitle && !/^(?:pr\s*)?#?\d+$/i.test(strippedTitle)
+    ? readCleanTitle(strippedTitle)
+    : undefined;
+  const contextText = [
+    typeof obj.Description === 'string' ? obj.Description : '',
+    typeof metadata.Summary === 'string' ? metadata.Summary : '',
+    typeof payloadObj.title === 'string' ? payloadObj.title : '',
+    typeof payloadObj.description === 'string' ? payloadObj.description : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  return {
+    pr: {
+      ...parsed,
+      ...(title ? { title } : {}),
+    },
+    hasCreationSignal: ASSISTANT_CREATION_SIGNAL.test(contextText),
+  };
+}
+
+function assistantMentionsCreatedPrNumber(
+  assistantTexts: Array<{ text: string; timestamp?: string }>,
+  prNumber: number,
+): boolean {
+  const numberRe = new RegExp(`(?:#|\\bpr\\s*#?|\\bpull\\s*request\\s*#?)${prNumber}(?!\\d)`, 'gi');
+  for (const { text } of assistantTexts) {
+    for (const match of text.matchAll(numberRe)) {
+      const idx = match.index ?? 0;
+      const start = Math.max(0, idx - 200);
+      const end = Math.min(text.length, idx + match[0].length + 120);
+      if (ASSISTANT_CREATION_SIGNAL.test(text.slice(start, end))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function resolveShellDirectory(basePath: string, commandCwd?: string): string {
   const candidate = commandCwd?.trim() ?? '';
   if (!candidate) {
@@ -1169,6 +1331,8 @@ export async function extractSessionPullRequestsFromMessages(
     byKey.set(merged.dedupeKey, merged);
   };
 
+  const urlArtifactCandidates: UrlArtifactPrCandidate[] = [];
+
   // Pass 1: Direct PR creation tool calls and read-only PR tool exclusions.
   for (const invocation of invocations) {
     if (!invocation.hasResult || invocation.isError) {
@@ -1176,7 +1340,12 @@ export async function extractSessionPullRequestsFromMessages(
     }
 
     const creationKind = classifyToolCreation(invocation.toolName, invocation.toolInput);
-    const combinedText = [invocation.resultContent, stringifyPayloadText(invocation.resultPayload)]
+    const unwrappedTexts = extractUnwrappedToolResultTexts(invocation.resultContent, invocation.resultPayload);
+    const combinedText = [
+      ...unwrappedTexts,
+      invocation.resultContent,
+      stringifyPayloadText(invocation.resultPayload),
+    ]
       .filter(Boolean)
       .join('\n');
 
@@ -1186,9 +1355,16 @@ export async function extractSessionPullRequestsFromMessages(
           excludedKeys.add(pr.dedupeKey);
         }
       }
+      const urlArtifactCandidate = extractUrlArtifactPrCandidate(invocation);
+      if (urlArtifactCandidate) {
+        urlArtifactCandidates.push(urlArtifactCandidate);
+      }
       // Subagent tool results may report a PR created inside a provider that did not inline subagentTools.
-      if (SUBAGENT_TOOL_NAMES.has(invocation.toolName.toLowerCase()) && invocation.resultContent.trim()) {
-        assistantTexts.push({ text: invocation.resultContent, timestamp: invocation.timestamp });
+      if (SUBAGENT_TOOL_NAMES.has(invocation.toolName.toLowerCase())) {
+        const subagentText = unwrappedTexts.length > 0 ? unwrappedTexts.join('\n') : invocation.resultContent;
+        if (subagentText.trim()) {
+          assistantTexts.push({ text: subagentText, timestamp: invocation.timestamp });
+        }
       }
       continue;
     }
@@ -1256,9 +1432,10 @@ export async function extractSessionPullRequestsFromMessages(
 
       // Fallback for `az repos pr create --query pullRequestId -o tsv` printing only the numeric PR ID.
       if (extractedCount === 0 && creationKind === 'ado') {
-        const trimmedOutput = invocation.resultContent.trim();
-        const bareIdMatch = trimmedOutput.match(/^([1-9]\d*)$/);
-        if (bareIdMatch) {
+        const bareIdCandidate = [...unwrappedTexts, invocation.resultContent]
+          .map((text) => text.trim().match(/^([1-9]\d*)$/)?.[1])
+          .find((value): value is string => Boolean(value));
+        if (bareIdCandidate) {
           const repoName = hint.adoRepo && !isGuid(hint.adoRepo)
             ? hint.adoRepo
             : fallbackRemoteBase?.repo ?? hint.adoRepo;
@@ -1268,7 +1445,7 @@ export async function extractSessionPullRequestsFromMessages(
             repoName,
           ) ?? fallbackRemoteBase;
           if (adoBase) {
-            const prId = Number(bareIdMatch[1]);
+            const prId = Number(bareIdCandidate);
             recordPr(
               normalizeAdoPr(
                 `${adoBase.baseWebUrl}/pullrequest/${prId}`,
@@ -1306,6 +1483,25 @@ export async function extractSessionPullRequestsFromMessages(
     }
 
     for (const pr of extractAssistantCreatedPrs(text, excludedKeys, timestamp)) {
+      recordPr(pr);
+    }
+  }
+
+  // Pass 2b: Actionable URL bookmark artifacts (e.g. Antigravity `.url.json` with `UserFacing: true`)
+  // when the assistant announces a created PR via card instead of repeating the raw URL in prose.
+  for (const candidate of urlArtifactCandidates) {
+    const { pr, hasCreationSignal } = candidate;
+    if (pr.platform === 'ado' && pr.adoRepo && !isGuid(pr.adoRepo)) {
+      const matchedKey = findMatchingAdoKey(byKey, pr);
+      if (matchedKey) {
+        recordPr(pr);
+        continue;
+      }
+    }
+    if (excludedKeys.has(pr.dedupeKey)) {
+      continue;
+    }
+    if (hasCreationSignal || assistantMentionsCreatedPrNumber(assistantTexts, pr.number)) {
       recordPr(pr);
     }
   }
