@@ -222,11 +222,11 @@ export function createAntigravityRuntime(dependencies: {
         });
         if (created?.id) {
           const desktopTranscript = desktopTranscriptPath(created.id, dependencies.desktopHome);
-          writer.setSessionId?.(created.id);
-          emit({ kind: 'session_created', newSessionId: created.id });
           if (appId) {
             sessionsDb.updateSessionTranscriptPath(appId, desktopTranscript);
           }
+          writer.setSessionId?.(created.id);
+          emit({ kind: 'session_created', newSessionId: created.id });
           const controller = new AbortController();
           desktopObservers.set(key, controller);
           try {

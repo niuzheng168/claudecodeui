@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { Dirent } from 'node:fs';
 import { appendFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -84,8 +85,16 @@ export const antigravitySessionStore = {
     const metadata = await this.read(id);
     if (!metadata || metadata.model === model) return;
     const target = path.join(directory(id), 'metadata.json');
-    const temporary = `${target}.tmp`;
+    const temporary = `${target}.${randomUUID()}.tmp`;
     await writeFile(temporary, JSON.stringify({ ...metadata, model }) + '\n', { mode: 0o600 });
+    await rename(temporary, target);
+  },
+  async setTitle(id: string, title: string): Promise<void> {
+    const metadata = await this.read(id);
+    if (!metadata || metadata.title === title) return;
+    const target = path.join(directory(id), 'metadata.json');
+    const temporary = `${target}.${randomUUID()}.tmp`;
+    await writeFile(temporary, JSON.stringify({ ...metadata, title }) + '\n', { mode: 0o600 });
     await rename(temporary, target);
   },
   async messages(id: string): Promise<NormalizedMessage[]> {

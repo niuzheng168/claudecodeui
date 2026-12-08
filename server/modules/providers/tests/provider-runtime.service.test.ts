@@ -181,6 +181,25 @@ test('new Claude sessions are named only on managed gateway nodes, by the Claude
   }
 });
 
+test('new Antigravity sessions schedule one title through the Antigravity namer', async () => {
+  const scheduled: Array<[NewSessionTitleRequest, LLMProvider]> = [];
+  const writer: ProviderRuntimeWriter = { send() {}, setSessionId() {} };
+  const runtime = createRuntime({
+    async run(_command, _options, output) {
+      output.setSessionId?.('native-antigravity');
+      output.send({ kind: 'session_created', newSessionId: 'native-antigravity', provider: 'antigravity' });
+    },
+  });
+  const service = createService([createProvider('antigravity', runtime)], {
+    resolveProviderSessionId: () => null,
+    scheduleTitle: async (input, provider) => { scheduled.push([input, provider]); },
+  });
+  await service.run('antigravity', 'Summarize the Antigravity title', { sessionId: 'app' }, writer);
+  assert.deepEqual(scheduled, [[{
+    sessionId: 'app', providerSessionId: 'native-antigravity', initialMessage: 'Summarize the Antigravity title',
+  }, 'antigravity']]);
+});
+
 test('title scheduler exceptions cannot turn a successful user conversation into an error', async () => {
   for (const asynchronous of [false, true]) {
     const runtime = createRuntime({
