@@ -19,6 +19,7 @@ import {
   closePrAutoDriveMonitor,
   pollSinglePrAutoDrive,
   prAutoDriveService,
+  resolveDriveTurnOptions,
 } from '@/modules/providers/services/pr-auto-drive.service.js';
 import { chatRunRegistry, connectedClients } from '@/modules/websocket/index.js';
 
@@ -467,4 +468,65 @@ test('inspectPullRequestStatus caches live status with TTL, respects forceRefres
     clearPrInspectorCaches();
   }
 });
+
+test('resolveDriveTurnOptions enables bypassPermissions for all supporting providers and honors Claude root guard', async () => {
+  await withIsolatedDatabase(async () => {
+    for (const provider of ['antigravity', 'claude', 'codex', 'opencode'] as const) {
+      const options = await resolveDriveTurnOptions(provider, SESSION_ID, {}, 1000);
+      assert.equal(options.permissionMode, 'bypassPermissions', `${provider} should run auto-drive in bypassPermissions`);
+    }
+
+    const cursorOptions = await resolveDriveTurnOptions('cursor', SESSION_ID, {}, 1000);
+    assert.equal(cursorOptions.permissionMode, 'bypassPermissions');
+    assert.equal(cursorOptions.skipPermissions, true);
+
+    const claudeRootOptions = await resolveDriveTurnOptions('claude', SESSION_ID, {}, 0);
+    assert.equal(claudeRootOptions.permissionMode, 'default');
+
+    const claudeRootSandboxedOptions = await resolveDriveTurnOptions('claude', SESSION_ID, { IS_SANDBOX: '1' }, 0);
+    assert.equal(claudeRootSandboxedOptions.permissionMode, 'bypassPermissions');
+  });
+});
+
+test('prAutoDriveService wakes Antigravity sessions with bypassPermissions', async () => {
+  await withIsolatedDatabase(async (userId) => {
+    const antigravitySessionId = 'pr-auto-drive-antigravity-session';
+    sessionsDb.createAppSession(antigravitySessionId, 'antigravity', tmpdir(), 'Antigravity PR drive session');
+
+    const target = parsePullRequestTargetUrl('https://dev.azure.com/contoso/Platform/_git/orchestrator/pullrequest/48501')!;
+    const launchedTurns: Array<{ sessionId: string; options?: Record<string, unknown> }> = [];
+
+    const started = await prAutoDriveService.startDrive(
+      { userId, sessionId: antigravitySessionId, prUrl: target.url, title: 'Fix ADO PR' },
+      {
+        runtime: makeFakeRuntime(false),
+        inspectPr: async () => ({
+          target,
+          title: 'Fix ADO PR',
+          prState: 'open',
+          isDraft: false,
+          headSha: 'sha-ag-1',
+          hasConflicts: false,
+          checks: [{ name: 'ci', state: 'failed', isBlocking: true }],
+          unresolvedThreads: [],
+          approvalSatisfied: false,
+          autoMergeEnabled: false,
+          canMergeNow: false,
+        }),
+        triggerAutoMerge: async () => ({ enabled: false, merged: false, detail: 'noop' }),
+        runTurn: async (input: { sessionId: string; options?: Record<string, unknown> }) => {
+          launchedTurns.push({ sessionId: input.sessionId, options: input.options });
+          return { started: true as const, error: null };
+        },
+        now: () => Date.parse('2026-12-08T07:46:24.000Z'),
+      },
+    );
+
+    assert.equal(started.wakeups, 1);
+    assert.equal(launchedTurns.length, 1);
+    assert.equal(launchedTurns[0]?.sessionId, antigravitySessionId);
+    assert.equal(launchedTurns[0]?.options?.permissionMode, 'bypassPermissions');
+  });
+});
+
 

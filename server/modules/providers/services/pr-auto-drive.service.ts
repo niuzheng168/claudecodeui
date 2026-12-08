@@ -1,5 +1,6 @@
 import { prAutoDrivesDb, sessionsDb } from '@/modules/database/index.js';
 import type { PrAutoDriveRow } from '@/modules/database/index.js';
+import { claudeCodeRefusesBypassPermissions } from '@/modules/providers/services/codey-claude-gateway.service.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import { providerModelsService } from '@/modules/providers/services/provider-models.service.js';
 import {
@@ -127,7 +128,19 @@ export function announcePrAutoDriveChanged(sessionId: string): void {
   });
 }
 
-async function resolveDriveTurnOptions(provider: LLMProvider, sessionId: string): Promise<Record<string, unknown>> {
+/**
+ * Resolves the turn options for a detached PR Auto-Drive wakeup.
+ *
+ * PR Auto-Drive runs autonomously without an interactive user watching every tool call,
+ * so it uses `bypassPermissions` whenever the provider supports it (except Claude under
+ * root outside a sandbox, where the Claude CLI refuses bypass mode on launch).
+ */
+export async function resolveDriveTurnOptions(
+  provider: LLMProvider,
+  sessionId: string,
+  env: NodeJS.ProcessEnv = process.env,
+  uid: number | undefined = process.getuid?.(),
+): Promise<Record<string, unknown>> {
   const options: Record<string, unknown> = {};
   try {
     const selection = await providerModelsService.resolveSessionModel(provider, { sessionId });
@@ -136,8 +149,19 @@ async function resolveDriveTurnOptions(provider: LLMProvider, sessionId: string)
   } catch {
     // Let the provider use its configured default when model lookup fails.
   }
-  if (provider === 'claude') {
-    options.permissionMode = providerCapabilitiesService.getProviderCapabilities('claude').defaultPermissionMode;
+
+  const capabilities = providerCapabilitiesService.getProviderCapabilities(provider);
+  const canBypass = capabilities.permissionModes.includes('bypassPermissions')
+    && !(provider === 'claude' && claudeCodeRefusesBypassPermissions(env, uid));
+  if (canBypass) {
+    options.permissionMode = 'bypassPermissions';
+    if (provider === 'cursor') {
+      options.skipPermissions = true;
+    }
+  } else if (capabilities.defaultPermissionMode && capabilities.defaultPermissionMode !== 'bypassPermissions') {
+    options.permissionMode = capabilities.defaultPermissionMode;
+  } else {
+    options.permissionMode = 'default';
   }
   return options;
 }
