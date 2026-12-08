@@ -4,6 +4,7 @@ import { providerModelsService } from '@/modules/providers/services/provider-mod
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import { codexSessionTitleService } from '@/modules/providers/list/codex/codex-session-title.service.js';
 import { claudeSessionTitleService } from '@/modules/providers/list/claude/claude-session-title.service.js';
+import { antigravitySessionTitleService } from '@/modules/providers/list/antigravity/antigravity-session-title.service.js';
 import { codeyClaudeGateway } from '@/modules/providers/services/codey-claude-gateway.service.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
 import { AppError, readObjectRecord } from '@/shared/index.js';
@@ -57,9 +58,15 @@ const defaultDependencies: ProviderRuntimeServiceDependencies = {
     providerModelsService.resolveResumeModel(provider, sessionId, requestedModel),
   getProviderModels: (provider) => providerModelsService.getProviderModels(provider),
   // Claude titles need the managed gateway; other installs keep the first-message name.
-  namesNewSessions: provider => provider === 'codex' || (provider === 'claude' && codeyClaudeGateway.isManaged()),
+  namesNewSessions: provider => provider === 'codex'
+    || provider === 'antigravity'
+    || (provider === 'claude' && codeyClaudeGateway.isManaged()),
   scheduleTitle: (input, provider) => (
-    provider === 'claude' ? claudeSessionTitleService : codexSessionTitleService
+    provider === 'claude'
+      ? claudeSessionTitleService
+      : provider === 'antigravity'
+        ? antigravitySessionTitleService
+        : codexSessionTitleService
   ).schedule(input),
   startFollowUpRun: (provider, sessionId, providerSessionId, userId) => chatRunRegistry.startFollowUpRun({
     appSessionId: sessionId, provider, providerSessionId, userId,

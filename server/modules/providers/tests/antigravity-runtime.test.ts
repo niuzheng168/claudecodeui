@@ -53,6 +53,7 @@ async function setup(mode: string, run: (fixture: {
       isManaged: () => true,
       getModels: async () => ({ OPTIONS: [], DEFAULT: '' }),
       getContextWindow: async () => 1_000_000,
+      chatCompletionsRequest: () => null,
       open: async () => ({ credentials: { apiKey: 'per-turn-token', baseUrl: 'http://127.0.0.1:12345', vertex: false }, close: async () => {} }),
     } } : {}),
     createBridge: (workspace, environment) => spawn(process.execPath, ['--import', loader, fixture], {

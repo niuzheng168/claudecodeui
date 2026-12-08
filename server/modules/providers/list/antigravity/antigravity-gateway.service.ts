@@ -85,6 +85,20 @@ export function createAntigravityGateway(dependencies: {
       }
       return contextWindows.get(model);
     },
+    /**
+     * Used by Antigravity automatic session titles for one direct Chat Completions
+     * request with the same validated endpoint and key the managed bridge gets.
+     * Null on unmanaged nodes, so ambient Google credentials are never used here;
+     * throws like `getModels` when the gateway is misconfigured.
+     */
+    chatCompletionsRequest(): { url: string; headers: Record<string, string> } | null {
+      if (environment().CODEY_MANAGED !== 'true') return null;
+      const { key, baseUrl } = readCodeyModelApiConfiguration(environment());
+      return {
+        url: `${baseUrl}/chat/completions`,
+        headers: { Authorization: `Bearer ${key}` },
+      };
+    },
     async open(model: string, effort?: string) {
       const option = (await getModels()).OPTIONS.find(item => item.value === model);
       if (!option) throw new Error(`The Copilot proxy does not offer ${model}. Check Copilot model access and proxy discovery; Google login is not required.`);

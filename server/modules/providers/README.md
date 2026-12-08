@@ -1,4 +1,4 @@
-﻿# Providers Module Guide
+# Providers Module Guide
 
 This file documents the current provider contract in `server/modules/providers`.
 Keep it current whenever provider wiring, skill discovery, or session sync
@@ -338,6 +338,17 @@ database as `auto` only; nothing is written into Claude's transcript, so a later
 native `/rename` replaces it. Unmanaged installs keep the first-message name.
 A Claude synchronizer pass without a native title passes no name, so the
 newest `last-prompt` only names a session that has none.
+
+A new Codey Antigravity SDK session gets the same kind of background title:
+on managed nodes (`CODEY_MANAGED=true`), one non-streaming request goes to the
+managed model gateway's `/chat/completions` with the session's Gemini model,
+the shared title instructions, low `reasoning_effort`, a 512-token budget, a
+64 KiB response limit, and the same 30-second deadline and queue bounds (on
+unmanaged nodes with a direct Gemini API key, one `:generateContent` request
+is used instead; Vertex/OAuth installs skip naming). The title is cached as
+`auto` in Codey's database, mirrored into the SDK session's `metadata.json`,
+and broadcast to clients; Antigravity Desktop-owned sessions keep Desktop's
+own titles.
 
 Before this distinction existed, title provenance was not recorded. The upgrade
 retains old Codex labels in `sessions.legacy_custom_name` and treats their effective

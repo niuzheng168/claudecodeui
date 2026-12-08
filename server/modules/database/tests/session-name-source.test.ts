@@ -56,6 +56,22 @@ test('Claude app-created names follow native and generated titles until the user
   });
 });
 
+test('Antigravity app-created names accept generated titles until the user renames, without letting disk sync clobber them', async () => {
+  await withDatabase(() => {
+    sessionsDb.createAppSession('app-id', 'antigravity', '/workspace/demo', 'First prompt');
+    sessionsDb.assignProviderSessionId('app-id', 'native-id');
+    assert.equal(sessionsDb.updateSessionSyncedName('app-id', 'Generated title', 'native-id'), true);
+    assert.equal(sessionsDb.getSessionById('app-id')?.custom_name, 'Generated title');
+    assert.equal(sessionsDb.getSessionById('app-id')?.custom_name_source, 'auto');
+    // Subsequent SDK disk syncs keep the generated title instead of reverting to raw first line.
+    sessionsDb.createSession('native-id', 'antigravity', '/workspace/demo', 'First prompt');
+    assert.equal(sessionsDb.getSessionById('app-id')?.custom_name, 'Generated title');
+    sessionsDb.updateSessionCustomName('app-id', 'Manual title');
+    assert.equal(sessionsDb.updateSessionSyncedName('app-id', 'Late generated title', 'native-id'), false);
+    assert.equal(sessionsDb.getSessionById('app-id')?.custom_name, 'Manual title');
+  });
+});
+
 test('other providers keep their app-created name when the transcript is indexed', async () => {
   await withDatabase(() => {
     sessionsDb.createAppSession('app-id', 'cursor', '/workspace/demo', 'First prompt');
