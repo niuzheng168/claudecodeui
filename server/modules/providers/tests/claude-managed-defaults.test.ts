@@ -49,8 +49,11 @@ after(() => retireIdleClaudeProcesses());
 const MANAGED = { CODEY_MANAGED: 'true', CODEY_MODEL_API_KEY: 'private-test-key' };
 
 async function run(prompt: string, sessionId: string, options: AnyRecord, {
-  env = {}, uid = null, onSend,
-}: { env?: Record<string, string>; uid?: number | null; onSend?: (message: AnyRecord) => void } = {}) {
+  env = {}, uid = null, onSend, resumeModel = 'fake-model', catalog = CATALOG,
+}: {
+  env?: Record<string, string>; uid?: number | null; onSend?: (message: AnyRecord) => void;
+  resumeModel?: string; catalog?: ProviderModelsDefinition;
+} = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'claude-defaults-'));
   const sent: AnyRecord[] = [];
   try {
@@ -58,8 +61,8 @@ async function run(prompt: string, sessionId: string, options: AnyRecord, {
       const sessions = new ClaudeSessionsProvider();
       const context: ProviderRuntimeContext = {
         resolveProviderSessionId: () => null,
-        resolveResumeModel: async () => 'fake-model',
-        getProviderModels: async () => CATALOG,
+        resolveResumeModel: async () => resumeModel,
+        getProviderModels: async () => catalog,
         normalizeMessage: (raw, id) => sessions.normalizeMessage(raw, id),
         isProviderInstalled: async () => true,
       };
@@ -120,6 +123,25 @@ test('a managed run without an effort choice launches at the catalog default', {
   // Other installs keep leaving the default to Claude Code itself.
   const unmanaged = await run('ECHO_FLAGS', 'effort-unmanaged-default', { effort: 'default' });
   assert.match(unmanaged.texts[0], /^effort=none /);
+});
+
+test('a Claude Desktop session runs on the catalog id for the model its transcript names', { concurrency: false }, async () => {
+  const catalog: ProviderModelsDefinition = {
+    DEFAULT: 'claude-opus-5.5',
+    OPTIONS: [{ value: 'claude-opus-5.5', label: 'Claude Opus 5.5' }],
+  };
+  // Desktop writes Claude Code's spelling, which the session row then records.
+  const desktop = await run('ECHO_FLAGS', 'desktop-model-spelling', { model: 'claude-opus-5-5' }, {
+    env: MANAGED, resumeModel: 'claude-opus-5-5', catalog,
+  });
+  assert.deepEqual(desktop.errors, []);
+  assert.match(desktop.texts[0], / model=claude-opus-5\.5 /);
+
+  const other = await run('ECHO_FLAGS', 'desktop-model-missing', { model: 'claude-opus-5' }, {
+    env: MANAGED, resumeModel: 'claude-opus-5', catalog,
+  });
+  assert.deepEqual(other.texts, []);
+  assert.match(other.errors[0], /not available through the Codey Messages API/);
 });
 
 test('full access launches in bypassPermissions without the switch-later flag', { concurrency: false }, async () => {

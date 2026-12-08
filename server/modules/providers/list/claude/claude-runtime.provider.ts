@@ -23,7 +23,8 @@ import type { ElicitationRequest, ElicitationResult, SDKUserMessage } from '@ant
 import {
   buildClaudeContextLaunch,
   claudeCodeRefusesBypassPermissions,
-  codeyClaudeGateway
+  codeyClaudeGateway,
+  findManagedClaudeModel
 } from '@/modules/providers/services/codey-claude-gateway.service.js';
 import { stripHostSessionLineageEnv } from '@/modules/providers/services/session-lineage.service.js';
 import {
@@ -2668,8 +2669,10 @@ export async function queryClaudeSDK(
       console.warn('[Claude SDK] Unable to load provider models for effort validation:', error);
     }
 
+    // A session started in Claude Desktop records Claude Code's spelling of
+    // the model, which the managed catalog lists under its own id.
     const managedModel = codeyClaudeGateway.isManaged()
-      ? effortModels.OPTIONS.find(({ value }) => value === (resolvedModel || options.model))
+      ? findManagedClaudeModel(effortModels.OPTIONS, resolvedModel || options.model)
       : null;
     if (codeyClaudeGateway.isManaged() && !managedModel) {
       throw new Error('This Claude model is not available through the Codey Messages API.');
@@ -2694,7 +2697,7 @@ export async function queryClaudeSDK(
       ...options,
       permissionMode: effectivePermissionMode,
       providerSessionId,
-      model: resolvedModel || options.model,
+      model: managedModel?.value ?? (resolvedModel || options.model),
       effortModels,
       contextWindow,
     });

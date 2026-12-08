@@ -10,7 +10,7 @@
 // SLOW_TOOL (5s tool call only an interrupt ends), WAIT_TEXT (final text,
 // then waits for input), ECHO_UUID (answers with the uuid the prompt carried,
 // which the real CLI keeps as the transcript row's uuid), ECHO_FLAGS (answers
-// with the effort and permission flags it was launched with), ASK_USER (an
+// with the effort, model and permission flags it was launched with), ASK_USER (an
 // AskUserQuestion call; like the real CLI it asks the host through
 // `can_use_tool` even in bypassPermissions mode, then answers with the
 // decision it got). `/context` and
@@ -152,7 +152,7 @@ async function runTurn(first) {
     assistant([{ type: 'text', text: `uuid: ${first.uuid ?? 'none'}` }]);
   } else if (prompt.includes('ECHO_FLAGS')) {
     const allowFlag = process.argv.includes('--allow-dangerously-skip-permissions');
-    assistant([{ type: 'text', text: `effort=${flag('--effort')} permission-mode=${flag('--permission-mode')} allow-dangerously-skip=${allowFlag}` }]);
+    assistant([{ type: 'text', text: `effort=${flag('--effort')} model=${flag('--model')} permission-mode=${flag('--permission-mode')} allow-dangerously-skip=${allowFlag}` }]);
   } else if (prompt.includes('ASK_USER')) {
     const input = { questions: [{ question: 'Pick a color', header: 'Color', options: [{ label: 'red' }, { label: 'blue' }], multiSelect: false }] };
     assistant([{ type: 'tool_use', id: 'toolu_ask', name: 'AskUserQuestion', input }]);

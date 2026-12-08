@@ -1,7 +1,10 @@
 import { readFile } from 'node:fs/promises';
 
 import { sessionsDb } from '@/modules/database/index.js';
-import { codeyClaudeGateway } from '@/modules/providers/services/codey-claude-gateway.service.js';
+import {
+  codeyClaudeGateway,
+  findManagedClaudeModel,
+} from '@/modules/providers/services/codey-claude-gateway.service.js';
 import type { IProviderModels } from '@/shared/interfaces.js';
 import type {
   ProviderCurrentActiveModel,
@@ -429,6 +432,15 @@ export class ClaudeProviderModels implements IProviderModels {
         ? await readClaudeSessionModelFromJsonl(sessionId, jsonlPath)
         : null;
       if (activeModel?.model) {
+        // Claude Desktop sessions record `claude-opus-5-5`; a managed composer
+        // has to offer the catalog's id for the same model.
+        if (codeyClaudeGateway.isManaged()) {
+          const catalogModel = await codeyClaudeGateway.getModels().then(
+            ({ OPTIONS }) => findManagedClaudeModel(OPTIONS, activeModel.model),
+            () => undefined,
+          );
+          if (catalogModel) return { ...activeModel, model: catalogModel.value };
+        }
         return activeModel;
       }
     } catch {

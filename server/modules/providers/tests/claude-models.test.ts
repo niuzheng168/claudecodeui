@@ -1,9 +1,16 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
+import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
 import {
   CLAUDE_PREDEFINED_MODELS,
   CLAUDE_ULTRACODE_EFFORT,
+  ClaudeProviderModels,
   extractClaudeEventModel,
   findClaudeModelOption,
 } from '@/modules/providers/list/claude/claude-models.provider.js';
@@ -152,4 +159,50 @@ test('falls back to the message model when every content hit is a placeholder', 
     ),
     'claude-sonnet-5',
   );
+});
+
+test('a managed composer offers the catalog id for the model a Claude Desktop transcript names', { concurrency: false }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'claude-desktop-model-'));
+  // The node's model API, listing Opus 5.5 under the gateway's id.
+  const server = http.createServer((request, response) => {
+    response.setHeader('content-type', 'application/json');
+    response.end(JSON.stringify({ data: [{ id: 'claude-opus-5.5', supported_endpoints: ['/v1/messages'] }] }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const names = ['DATABASE_PATH', 'CODEY_MANAGED', 'CODEY_MODEL_API_KEY', 'CODEY_MODEL_BASE_URL'] as const;
+  const previous = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+  closeConnection();
+  process.env.DATABASE_PATH = path.join(root, 'auth.db');
+  await initializeDatabase();
+  try {
+    const transcript = path.join(root, 'desktop.jsonl');
+    await writeFile(transcript, `${JSON.stringify({
+      type: 'assistant', sessionId: 'desktop', entrypoint: 'claude-desktop-3p',
+      message: { role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'Done.' }] },
+    })}\n`);
+    const now = new Date().toISOString();
+    sessionsDb.createSession('desktop', 'claude', root, 'Desktop session', now, now, transcript);
+    const models = new ClaudeProviderModels();
+
+    assert.equal((await models.getCurrentActiveModel('desktop')).model, 'claude-opus-5-5', 'unmanaged nodes keep the id');
+
+    Object.assign(process.env, {
+      CODEY_MANAGED: 'true',
+      CODEY_MODEL_API_KEY: 'private-test-key',
+      CODEY_MODEL_BASE_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    });
+    assert.equal((await models.getCurrentActiveModel('desktop')).model, 'claude-opus-5.5');
+
+    // With the model API down the transcript's own id still answers.
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    assert.equal((await models.getCurrentActiveModel('desktop')).model, 'claude-opus-5-5');
+  } finally {
+    server.close();
+    closeConnection();
+    for (const name of names) {
+      if (previous[name] === undefined) delete process.env[name];
+      else process.env[name] = previous[name];
+    }
+    await rm(root, { recursive: true, force: true });
+  }
 });
