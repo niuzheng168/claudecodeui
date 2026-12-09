@@ -682,7 +682,7 @@ test('extracts PRs from REST creation scripts that print only "PR <id>" and from
   ]);
 });
 
-test('captures Chinese "已经发出" PR announcement', async () => {
+test('captures Chinese "已经发出" PR announcements but not 发出 meaning "emit"', async () => {
   const messages = [
     makeMessage({
       id: 'a1',
@@ -690,6 +690,13 @@ test('captures Chinese "已经发出" PR announcement', async () => {
       kind: 'text',
       role: 'assistant',
       content: 'PR 已经发出：[PR 49392](https://dev.azure.com/contoso/Speech/_git/TtsServer/pullrequest/49392)，还在等 CI。',
+    }),
+    makeMessage({
+      id: 'a2',
+      timestamp: '2026-12-09T02:00:00.000Z',
+      kind: 'text',
+      role: 'assistant',
+      content: '失败的测试收到了别的测试发出的指标，和这次改动无关，PR 描述里已写明。\n- **PR：** https://dev.azure.com/contoso/Speech/_git/TtsServer/pullrequest/50001',
     }),
   ];
 

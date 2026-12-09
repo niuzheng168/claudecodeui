@@ -62,7 +62,8 @@ const ASSISTANT_CREATION_SIGNAL = new RegExp(
   [
     '\\b(?:creat(?:ed|ing)|open(?:ed|ing)|submitt(?:ed|ing)|rais(?:ed|ing)|filed|published)\\b[\\s\\S]{0,80}\\b(?:pull\\s*request|pr)\\b',
     '\\b(?:pull\\s*request|pr)\\b[\\s\\S]{0,60}\\b(?:created|opened|submitted|is\\s+up|is\\s+live|has\\s+been\\s+created)\\b',
-    '(?:已|已经|成功)?(?:创建|提交|新建|发起|开了|开好|发出)(?:了)?[\\s\\S]{0,40}(?:PR|Pull\\s*Request|合并请求|拉取请求)',
+    // A bare 发出 also means "emit" ("测试发出的指标"), so it counts only as 已发出 / 发出了.
+    '(?:(?:已|已经|成功)?(?:创建|提交|新建|发起|开了|开好)|(?:已|已经)发出|发出了)(?:了)?[\\s\\S]{0,40}(?:PR|Pull\\s*Request|合并请求|拉取请求)',
     '(?:PR|Pull\\s*Request|合并请求|拉取请求)[\\s\\S]{0,30}(?:已创建|创建成功|已提交|已新建|已开启|已开好|已经开好|开好了|已开|已经开了|已提|已经提了|已发出|已经发出|发出了)',
   ].join('|'),
   'i',
