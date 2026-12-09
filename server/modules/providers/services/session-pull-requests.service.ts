@@ -734,10 +734,13 @@ function extractTruncatedAdoJsonPr(
  * Reads the new PR's number from creation output without a URL or PR JSON:
  * a bare ID (`--query pullRequestId -o tsv`) or a line such as `PR 49418 created`.
  */
-function readCreatedPrNumber(texts: string[]): number | null {
-  const prId = texts.map((text) => text.trim().match(/^([1-9]\d*)$/)?.[1]).find(Boolean)
-    ?? texts.map((text) => text.match(CREATED_PR_NUMBER_RE)?.[1]).find(Boolean);
-  return prId ? Number(prId) : null;
+function readCreatedPrNumber(texts: string[]): { prId: number; bare: boolean } | null {
+  const bareId = texts.map((text) => text.trim().match(/^([1-9]\d*)$/)?.[1]).find(Boolean);
+  if (bareId) {
+    return { prId: Number(bareId), bare: true };
+  }
+  const labelledId = texts.map((text) => text.match(CREATED_PR_NUMBER_RE)?.[1]).find(Boolean);
+  return labelledId ? { prId: Number(labelledId), bare: false } : null;
 }
 
 /** Builds the PR from the REST endpoint the command posted to, e.g. a script POSTing to `.../_apis/git/repositories/<repo>/pullrequests`. */
@@ -1462,10 +1465,11 @@ export async function extractSessionPullRequestsFromMessages(
 
     // Output with only the PR number: take the repository from the REST endpoint in the command,
     // else (ADO) from the CLI flags or git remote, else wait for the assistant to cite the URL.
-    const prId = readCreatedPrNumber([...unwrappedTexts, invocation.resultContent]);
-    if (!prId) {
+    const created = readCreatedPrNumber([...unwrappedTexts, invocation.resultContent]);
+    if (!created) {
       continue;
     }
+    const { prId } = created;
     const endpointPr = parseCreationEndpointPr(readShellCommand(invocation.toolInput), prId, {
       allowAnyGitHubHost,
       createdAt: invocation.timestamp,
@@ -1479,7 +1483,9 @@ export async function extractSessionPullRequestsFromMessages(
       });
       continue;
     }
-    if (creationKind === 'ado') {
+    // A labelled number can come from a call that only updates a PR (a PATCH script printing
+    // `Merged PR 49392: ...`), and the git remote is the session's repository, not the PR's.
+    if (creationKind === 'ado' && created.bare) {
       const repoName = hint.adoRepo && !isGuid(hint.adoRepo)
         ? hint.adoRepo
         : fallbackRemoteBase?.repo ?? hint.adoRepo;

@@ -602,6 +602,24 @@ test('extracts PRs from REST creation scripts that print only "PR <id>" and from
       toolResult: { content: 'PR 49392 created: active | draft: False\nsource commit: 1a893ba39c48', isError: false },
     }),
     makeMessage({
+      id: 'm1b',
+      timestamp: '2026-12-09T01:32:15.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      // Only sets auto-complete; `rm -f` and `/pullrequests/{PR}` still make it look like a creation.
+      toolInput: {
+        command: [
+          'cat > "$TMPFILE" <<\'EOF\'',
+          'PR = 49392',
+          'URL = f"https://dev.azure.com/contoso/Speech/_apis/git/repositories/TtsServer/pullrequests/{PR}?api-version=7.1"',
+          'call(URL, "PATCH", {"completionOptions": {"mergeCommitMessage": f"Merged PR {PR}: Feature"}})',
+          'EOF',
+          'python3 -I "$TMPFILE"; rm -f "$TMPFILE"',
+        ].join('\n'),
+      },
+      toolResult: { content: "options: {'mergeCommitMessage': 'Merged PR 49392: Feature'}\nmergeStatus: succeeded", isError: false },
+    }),
+    makeMessage({
       id: 'a1',
       timestamp: '2026-12-09T01:33:00.000Z',
       kind: 'text',
