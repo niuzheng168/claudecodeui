@@ -54,13 +54,16 @@ const HTTP_POST_FLAG = /(?:-X\s*['"]?POST['"]?|--request(?:=|\s+)['"]?POST['"]?|
 const GH_API_PULLS_PATH = /\/repos\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/pulls\b|createPullRequest/i;
 const ADO_API_PULLS_PATH = /_apis\/git\/repositories\/[^/\s'"]+\/pullrequests\b/i;
 const CUSTOM_PR_CREATE_CMD = /\b(?:create|open|new|submit)[_-]?pr\b|\bpr[_-]?create\b|createPullRequest|create_pull_request/i;
+const ADO_API_PULLS_ENDPOINT_RE = /\bhttps?:\/\/(?:dev\.azure\.com\/[^/\s'"{}$<>?#]+|[A-Za-z0-9-]+\.visualstudio\.com)(?:\/[^/\s'"{}$<>?#]+)?\/_apis\/git\/repositories\/[^/\s'"{}$<>?#]+\/pullrequests(?![\w/])/i;
+const GITHUB_API_PULLS_ENDPOINT_RE = /\bhttps?:\/\/[A-Za-z0-9.-]+(?::\d+)?(?:\/api\/v3)?\/repos\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/pulls(?![\w/])/i;
+const CREATED_PR_NUMBER_RE = /\b(?:pull[\s_-]*request(?:[\s_-]*id)?|pr)\b["']?\s*(?:id|number)?\s*[:=]?\s*[#!]?([1-9]\d*)\b/i;
 
 const ASSISTANT_CREATION_SIGNAL = new RegExp(
   [
     '\\b(?:creat(?:ed|ing)|open(?:ed|ing)|submitt(?:ed|ing)|rais(?:ed|ing)|filed|published)\\b[\\s\\S]{0,80}\\b(?:pull\\s*request|pr)\\b',
     '\\b(?:pull\\s*request|pr)\\b[\\s\\S]{0,60}\\b(?:created|opened|submitted|is\\s+up|is\\s+live|has\\s+been\\s+created)\\b',
-    '(?:已|已经|成功)?(?:创建|提交|新建|发起|开了|开好)(?:了)?[\\s\\S]{0,40}(?:PR|Pull\\s*Request|合并请求|拉取请求)',
-    '(?:PR|Pull\\s*Request|合并请求|拉取请求)[\\s\\S]{0,30}(?:已创建|创建成功|已提交|已新建|已开启|已开好|已经开好|开好了|已开|已经开了|已提|已经提了)',
+    '(?:已|已经|成功)?(?:创建|提交|新建|发起|开了|开好|发出)(?:了)?[\\s\\S]{0,40}(?:PR|Pull\\s*Request|合并请求|拉取请求)',
+    '(?:PR|Pull\\s*Request|合并请求|拉取请求)[\\s\\S]{0,30}(?:已创建|创建成功|已提交|已新建|已开启|已开好|已经开好|开好了|已开|已经开了|已提|已经提了|已发出|已经发出|发出了)',
   ].join('|'),
   'i',
 );
@@ -727,6 +730,26 @@ function extractTruncatedAdoJsonPr(
   );
 }
 
+/**
+ * Reads the new PR's number from creation output without a URL or PR JSON:
+ * a bare ID (`--query pullRequestId -o tsv`) or a line such as `PR 49418 created`.
+ */
+function readCreatedPrNumber(texts: string[]): number | null {
+  const prId = texts.map((text) => text.trim().match(/^([1-9]\d*)$/)?.[1]).find(Boolean)
+    ?? texts.map((text) => text.match(CREATED_PR_NUMBER_RE)?.[1]).find(Boolean);
+  return prId ? Number(prId) : null;
+}
+
+/** Builds the PR from the REST endpoint the command posted to, e.g. a script POSTing to `.../_apis/git/repositories/<repo>/pullrequests`. */
+function parseCreationEndpointPr(
+  command: string,
+  prId: number,
+  options: { allowAnyGitHubHost?: boolean; createdAt?: string; remoteBase?: AdoBaseInfo | null },
+): ParsedPullRequest | null {
+  const endpoint = command.match(ADO_API_PULLS_ENDPOINT_RE)?.[0] ?? command.match(GITHUB_API_PULLS_ENDPOINT_RE)?.[0];
+  return endpoint ? parseSinglePrUrl(`${endpoint}/${prId}`, options) : null;
+}
+
 function readShellCommand(toolInput: unknown): string {
   if (typeof toolInput === 'string') {
     const parsed = tryParseJson(toolInput);
@@ -1332,6 +1355,8 @@ export async function extractSessionPullRequestsFromMessages(
   };
 
   const urlArtifactCandidates: UrlArtifactPrCandidate[] = [];
+  // Creations that printed a PR number but nothing that names the repository.
+  const unresolvedCreatedPrs = new Map<number, { creationKind: ToolCreationKind; createdAt?: string }>();
 
   // Pass 1: Direct PR creation tool calls and read-only PR tool exclusions.
   for (const invocation of invocations) {
@@ -1417,55 +1442,79 @@ export async function extractSessionPullRequestsFromMessages(
       extractedCount += 1;
     }
 
-    if (extractedCount === 0 && (creationKind === 'ado' || creationKind === 'generic')) {
-      const fallbackRemoteBase = remoteBase
-        ?? (creationKind === 'ado' ? await getRemoteBase(hint.commandCwd) ?? await getRemoteBase() : null);
+    if (extractedCount > 0) {
+      continue;
+    }
 
+    const fallbackRemoteBase = remoteBase
+      ?? (creationKind === 'ado' ? await getRemoteBase(hint.commandCwd) ?? await getRemoteBase() : null);
+
+    if (creationKind === 'ado' || creationKind === 'generic') {
       const truncatedAdo = extractTruncatedAdoJsonPr(combinedText, hint, {
         createdAt: invocation.timestamp,
         remoteBase: fallbackRemoteBase,
       });
       if (truncatedAdo) {
         recordPr(truncatedAdo);
-        extractedCount += 1;
-      }
-
-      // Fallback for `az repos pr create --query pullRequestId -o tsv` printing only the numeric PR ID.
-      if (extractedCount === 0 && creationKind === 'ado') {
-        const bareIdCandidate = [...unwrappedTexts, invocation.resultContent]
-          .map((text) => text.trim().match(/^([1-9]\d*)$/)?.[1])
-          .find((value): value is string => Boolean(value));
-        if (bareIdCandidate) {
-          const repoName = hint.adoRepo && !isGuid(hint.adoRepo)
-            ? hint.adoRepo
-            : fallbackRemoteBase?.repo ?? hint.adoRepo;
-          const adoBase = buildAdoBaseFromFlags(
-            hint.adoOrg,
-            hint.adoProject ?? fallbackRemoteBase?.project,
-            repoName,
-          ) ?? fallbackRemoteBase;
-          if (adoBase) {
-            const prId = Number(bareIdCandidate);
-            recordPr(
-              normalizeAdoPr(
-                `${adoBase.baseWebUrl}/pullrequest/${prId}`,
-                adoBase.org,
-                adoBase.project,
-                adoBase.repo,
-                prId,
-                { title: hint.title, isDraft: hint.isDraft, createdAt: invocation.timestamp },
-              ),
-            );
-          }
-        }
+        continue;
       }
     }
+
+    // Output with only the PR number: take the repository from the REST endpoint in the command,
+    // else (ADO) from the CLI flags or git remote, else wait for the assistant to cite the URL.
+    const prId = readCreatedPrNumber([...unwrappedTexts, invocation.resultContent]);
+    if (!prId) {
+      continue;
+    }
+    const endpointPr = parseCreationEndpointPr(readShellCommand(invocation.toolInput), prId, {
+      allowAnyGitHubHost,
+      createdAt: invocation.timestamp,
+      remoteBase: fallbackRemoteBase,
+    });
+    if (endpointPr) {
+      recordPr({
+        ...endpointPr,
+        ...(hint.title ? { title: hint.title } : {}),
+        ...(hint.isDraft !== undefined ? { isDraft: hint.isDraft } : {}),
+      });
+      continue;
+    }
+    if (creationKind === 'ado') {
+      const repoName = hint.adoRepo && !isGuid(hint.adoRepo)
+        ? hint.adoRepo
+        : fallbackRemoteBase?.repo ?? hint.adoRepo;
+      const adoBase = buildAdoBaseFromFlags(
+        hint.adoOrg,
+        hint.adoProject ?? fallbackRemoteBase?.project,
+        repoName,
+      ) ?? fallbackRemoteBase;
+      if (adoBase) {
+        recordPr(
+          normalizeAdoPr(
+            `${adoBase.baseWebUrl}/pullrequest/${prId}`,
+            adoBase.org,
+            adoBase.project,
+            adoBase.repo,
+            prId,
+            { title: hint.title, isDraft: hint.isDraft, createdAt: invocation.timestamp },
+          ),
+        );
+        continue;
+      }
+    }
+    unresolvedCreatedPrs.set(prId, { creationKind, createdAt: invocation.timestamp });
   }
 
   // Pass 2: Assistant/subagent fallback for custom scripts or unexpanded subagents, plus title/URL enrichment.
   for (const { text, timestamp } of assistantTexts) {
     // Upgrade GUID-based ADO PRs discovered in Pass 1 whenever the assistant cites the human-readable web URL.
     for (const mentioned of extractPrUrlsFromText(text, { createdAt: timestamp })) {
+      // A creation in Pass 1 printed this number; the assistant's URL names the repository.
+      const unresolved = unresolvedCreatedPrs.get(mentioned.number);
+      if (unresolved && (unresolved.creationKind === 'generic' || unresolved.creationKind === mentioned.platform)) {
+        recordPr({ ...mentioned, ...(unresolved.createdAt ? { createdAt: unresolved.createdAt } : {}) });
+        continue;
+      }
       if (mentioned.platform === 'ado' && mentioned.adoRepo && !isGuid(mentioned.adoRepo)) {
         const matchedKey = findMatchingAdoKey(byKey, mentioned);
         if (matchedKey) {

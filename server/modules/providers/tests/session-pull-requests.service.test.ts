@@ -579,6 +579,106 @@ test('captures Chinese "开好了" PR announcement even after a long lead-in sen
   ]);
 });
 
+test('extracts PRs from REST creation scripts that print only "PR <id>" and from the URL the assistant cites later', async () => {
+  const adoScript = (endpoint: string) => [
+    'TMPFILE=$(mktemp /tmp/work/create_pr.XXXXXX.py) && cat > "$TMPFILE" <<\'EOF\'',
+    'import json, os, urllib.request',
+    `URL = "${endpoint}?api-version=7.1"`,
+    'body = json.dumps({"sourceRefName": "refs/heads/feat/x", "targetRefName": "refs/heads/master", "title": "Feature"}).encode("utf-8")',
+    'req = urllib.request.Request(URL, data=body, method="POST", headers={"Content-Type": "application/json"})',
+    'with urllib.request.urlopen(req) as resp:',
+    '    pr = json.loads(resp.read())',
+    'print("PR", pr["pullRequestId"], pr["status"], "draft:", pr.get("isDraft"))',
+    'EOF',
+    'python3 -I "$TMPFILE"; rm -f "$TMPFILE"',
+  ].join('\n');
+  const messages = [
+    makeMessage({
+      id: 'm1',
+      timestamp: '2026-12-09T01:32:00.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: { command: adoScript('https://dev.azure.com/contoso/Speech/_apis/git/repositories/TtsServer/pullrequests') },
+      toolResult: { content: 'PR 49392 created: active | draft: False\nsource commit: 1a893ba39c48', isError: false },
+    }),
+    makeMessage({
+      id: 'a1',
+      timestamp: '2026-12-09T01:33:00.000Z',
+      kind: 'text',
+      role: 'assistant',
+      content: 'PR 已经发出：[PR 49392](https://dev.azure.com/contoso/Speech/_git/TtsServer/pullrequest/49392)，还在等 CI。',
+    }),
+    makeMessage({
+      id: 'm2',
+      timestamp: '2026-12-09T03:50:00.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: { command: adoScript('https://dev.azure.com/contoso/Speech/_apis/git/repositories/TtsServer/pullrequests') },
+      toolResult: { content: 'PR 49418 active draft: False\nreviewers: [\'Speech Reviewers\']', isError: false },
+    }),
+    makeMessage({
+      id: 'm3',
+      timestamp: '2026-12-09T04:00:00.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: { command: 'python3 scripts/create_pr.py --branch feat/y' },
+      toolResult: { content: 'Created pull request #77 for feat/y', isError: false },
+    }),
+    makeMessage({
+      id: 'a2',
+      timestamp: '2026-12-09T04:01:00.000Z',
+      kind: 'text',
+      role: 'assistant',
+      content: 'Here is the follow-up: [Add retries](https://github.com/acme/app/pull/77). It depends on https://github.com/acme/app/pull/70.',
+    }),
+  ];
+
+  // The session runs in another repository; its remote must not replace the endpoint's.
+  const prs = await extractSessionPullRequestsFromMessages(messages, {
+    getGitRemoteUrl: () => 'https://dev.azure.com/otherorg/Other/_git/other-repo',
+  });
+
+  assert.deepEqual(prs, [
+    {
+      url: 'https://github.com/acme/app/pull/77',
+      platform: 'github',
+      number: 77,
+      title: 'Add retries',
+      repository: 'acme/app',
+      createdAt: '2026-12-09T04:00:00.000Z',
+    },
+    {
+      url: 'https://dev.azure.com/contoso/Speech/_git/TtsServer/pullrequest/49418',
+      platform: 'ado',
+      number: 49418,
+      repository: 'Speech/TtsServer',
+      createdAt: '2026-12-09T03:50:00.000Z',
+    },
+    {
+      url: 'https://dev.azure.com/contoso/Speech/_git/TtsServer/pullrequest/49392',
+      platform: 'ado',
+      number: 49392,
+      repository: 'Speech/TtsServer',
+      createdAt: '2026-12-09T01:32:00.000Z',
+    },
+  ]);
+});
+
+test('captures Chinese "已经发出" PR announcement', async () => {
+  const messages = [
+    makeMessage({
+      id: 'a1',
+      timestamp: '2026-12-09T01:33:00.000Z',
+      kind: 'text',
+      role: 'assistant',
+      content: 'PR 已经发出：[PR 49392](https://dev.azure.com/contoso/Speech/_git/TtsServer/pullrequest/49392)，还在等 CI。',
+    }),
+  ];
+
+  const prs = await extractSessionPullRequestsFromMessages(messages);
+  assert.deepEqual(prs.map((pr) => pr.url), ['https://dev.azure.com/contoso/Speech/_git/TtsServer/pullrequest/49392']);
+});
+
 test('enrichPullRequestsWithStatus attaches cached and drive statuses on fast path and inspects live when includeStatus is true', async () => {
   clearPrInspectorCaches();
   try {
