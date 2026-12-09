@@ -682,6 +682,108 @@ test('extracts PRs from REST creation scripts that print only "PR <id>" and from
   ]);
 });
 
+test('extracts PRs from a PR helper script run with source and target branches and from az tsv projections', async () => {
+  const helper = 'cd /tmp/work/scripts && python3 ado_pr.py --org contoso --project Speech --project-id 572154e8-ff1c-44fb-8c60-84df4ad5399c --repo-id d6992413-0c36-4a74-b711-2be5d8e97bce';
+  const helperOutput = (id: number, repo: string, isDraft: boolean) => JSON.stringify({
+    id,
+    url: `https://dev.azure.com/contoso/Speech/_git/${repo}/pullrequest/${id}`,
+    status: 'active',
+    isDraft,
+    descriptionLength: 3102,
+  }, null, 2);
+  const messages = [
+    makeMessage({
+      id: 'm1',
+      timestamp: '2026-12-09T08:03:58.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: { command: `${helper} --source zhn/allowlist --target main --title "Trust the hub identities" --description-file /tmp/work/pr.md --work-item 38442 2>&1 | grep -v -i token` },
+      toolResult: { content: `${helperOutput(49453, 'orchestrator', false)}\nShell cwd was reset to /home/user/repo`, isError: false },
+    }),
+    makeMessage({
+      id: 'm2',
+      timestamp: '2026-12-09T08:06:23.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      // Edits the helper; its text mentions flags but the command does not run a creation.
+      toolInput: { command: 'cd /tmp/work/scripts && python3 - <<\'EOF\'\nfrom pathlib import Path\np = Path("ado_pr.py")\ns = p.read_text().replace(\'--work-item\', \'--draft\')\nEOF\ngit log --oneline -1' },
+      toolResult: { content: '41:    parser.add_argument("--draft", action="store_true")\n2f9460c6f Enforce caller authentication', isError: false },
+    }),
+    makeMessage({
+      id: 'm3',
+      timestamp: '2026-12-09T08:07:01.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: { command: `wc -m /tmp/work/pr-enforce.md; ${helper} --source zhn/euap-enforce --target main --title "Enforce caller authentication" --description-file /tmp/work/pr-enforce.md --work-item 38442 --draft 2>&1` },
+      toolResult: { content: `3125 /tmp/work/pr-enforce.md\n${helperOutput(49455, 'orchestrator', true)}`, isError: false },
+    }),
+    makeMessage({
+      id: 'm4',
+      timestamp: '2026-12-09T08:10:00.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      // Updates a PR this session did not create.
+      toolInput: { command: `${helper} --source zhn/other --target main --title "Other" --description-file /tmp/work/other.md --update-pr 46000` },
+      toolResult: { content: helperOutput(46000, 'orchestrator', false), isError: false },
+    }),
+    makeMessage({
+      id: 'm5',
+      timestamp: '2026-11-26T05:44:12.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: {
+        command: 'az repos pr create --org https://dev.azure.com/contoso --project Speech --repository orchestrator --source-branch zhn/design --target-branch main --title "Media Gateway design" --description "$(cat /tmp/work/design.md)" --work-items 38442 -o tsv --query "[pullRequestId,status,isDraft]" 2>&1',
+      },
+      toolResult: { content: '47976\nactive\nfalse\nShell cwd was reset to /home/user/repo', isError: false },
+    }),
+    makeMessage({
+      id: 'm6',
+      timestamp: '2026-11-23T06:47:27.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      // The first line is the description length, not the PR number.
+      toolInput: {
+        command: 'python3 - <<\'EOF\'\nprint(len(body))\nEOF\ncurl -s -X POST -H "Content-Type: application/json" -d @/tmp/work/pr3.json "https://dev.azure.com/contoso/Speech/_apis/git/repositories/orchestrator/pullrequests?api-version=7.1" | python3 -c "import json,sys;d=json.load(sys.stdin);print(d[\'pullRequestId\'], d[\'status\'])"',
+      },
+      toolResult: { content: '1621\n47584 active', isError: false },
+    }),
+  ];
+
+  // The session runs in another repository; its remote must not be used for any of these.
+  const prs = await extractSessionPullRequestsFromMessages(messages, {
+    getGitRemoteUrl: () => 'https://dev.azure.com/otherorg/Other/_git/other-repo',
+  });
+
+  assert.deepEqual(prs, [
+    {
+      url: 'https://dev.azure.com/contoso/Speech/_git/orchestrator/pullrequest/47976',
+      platform: 'ado',
+      number: 47976,
+      title: 'Media Gateway design',
+      repository: 'Speech/orchestrator',
+      createdAt: '2026-11-26T05:44:12.000Z',
+    },
+    {
+      url: 'https://dev.azure.com/contoso/Speech/_git/orchestrator/pullrequest/49455',
+      platform: 'ado',
+      number: 49455,
+      title: 'Enforce caller authentication',
+      repository: 'Speech/orchestrator',
+      isDraft: true,
+      createdAt: '2026-12-09T08:07:01.000Z',
+    },
+    {
+      url: 'https://dev.azure.com/contoso/Speech/_git/orchestrator/pullrequest/49453',
+      platform: 'ado',
+      number: 49453,
+      title: 'Trust the hub identities',
+      repository: 'Speech/orchestrator',
+      isDraft: false,
+      createdAt: '2026-12-09T08:03:58.000Z',
+    },
+  ]);
+});
+
 test('captures Chinese "已经发出" PR announcements but not 发出 meaning "emit"', async () => {
   const messages = [
     makeMessage({

@@ -54,8 +54,16 @@ const HTTP_POST_FLAG = /(?:-X\s*['"]?POST['"]?|--request(?:=|\s+)['"]?POST['"]?|
 const GH_API_PULLS_PATH = /\/repos\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/pulls\b|createPullRequest/i;
 const ADO_API_PULLS_PATH = /_apis\/git\/repositories\/[^/\s'"]+\/pullrequests\b/i;
 const CUSTOM_PR_CREATE_CMD = /\b(?:create|open|new|submit)[_-]?pr\b|\bpr[_-]?create\b|createPullRequest|create_pull_request/i;
+// A PR helper script (`ado_pr.py`, `create-pr.sh`) run with a source and a target branch creates a PR,
+// unless it is told which existing PR to change (`--update-pr 47502`).
+const PR_SCRIPT_NAME = /(?:^|[\s/'"=;&|(])(?:[\w.-]*[_-])?(?:pr|pull[_-]?request)(?:[_-][\w.-]*)?\.(?:py|sh|mjs|cjs|js|ts|ps1|rb)\b/i;
+const SOURCE_BRANCH_FLAG = /(?:^|\s)--(?:source|source-branch|src|head)(?:=|\s)/;
+const TARGET_BRANCH_FLAG = /(?:^|\s)--(?:target|target-branch|dest|base)(?:=|\s)/;
+const EXISTING_PR_FLAG = /(?:^|\s)--(?:update|update[_-]?pr|pr[_-]?id|pull[_-]?request[_-]?id|id|number)(?:=|\s)/i;
 const ADO_API_PULLS_ENDPOINT_RE = /\bhttps?:\/\/(?:dev\.azure\.com\/[^/\s'"{}$<>?#]+|[A-Za-z0-9-]+\.visualstudio\.com)(?:\/[^/\s'"{}$<>?#]+)?\/_apis\/git\/repositories\/[^/\s'"{}$<>?#]+\/pullrequests(?![\w/])/i;
 const GITHUB_API_PULLS_ENDPOINT_RE = /\bhttps?:\/\/[A-Za-z0-9.-]+(?::\d+)?(?:\/api\/v3)?\/repos\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/pulls(?![\w/])/i;
+const AZ_TSV_ID_FIRST = /--query(?:=|\s+)["']?\[?\s*pullRequestId\b/i;
+const TSV_OUTPUT_FLAG = /(?:^|\s)(?:-o|--output)(?:=|\s+)tsv\b/;
 const CREATED_PR_NUMBER_RE = /\b(?:pull[\s_-]*request(?:[\s_-]*id)?|pr)\b["']?\s*(?:id|number)?\s*[:=]?\s*[#!]?([1-9]\d*)\b/i;
 
 const ASSISTANT_CREATION_SIGNAL = new RegExp(
@@ -733,10 +741,13 @@ function extractTruncatedAdoJsonPr(
 
 /**
  * Reads the new PR's number from creation output without a URL or PR JSON:
- * a bare ID (`--query pullRequestId -o tsv`) or a line such as `PR 49418 created`.
+ * a bare ID (`--query pullRequestId -o tsv`), the first value of a tsv projection that starts
+ * with the ID (`--query "[pullRequestId,status,isDraft]"` prints `47976`, `active`, `false`),
+ * or a line such as `PR 49418 created`.
  */
-function readCreatedPrNumber(texts: string[]): { prId: number; bare: boolean } | null {
-  const bareId = texts.map((text) => text.trim().match(/^([1-9]\d*)$/)?.[1]).find(Boolean);
+function readCreatedPrNumber(texts: string[], idFirstTsv: boolean): { prId: number; bare: boolean } | null {
+  const bareId = texts.map((text) => text.trim().match(idFirstTsv ? /^([1-9]\d*)(?:\s*\n|\t|$)/ : /^([1-9]\d*)$/)?.[1])
+    .find(Boolean);
   if (bareId) {
     return { prId: Number(bareId), bare: true };
   }
@@ -889,6 +900,14 @@ function classifyToolCreation(toolName: string, toolInput: unknown): ToolCreatio
       }
     }
     if (!READ_ONLY_SHELL_PR_CMD.test(command) && CUSTOM_PR_CREATE_CMD.test(command)) {
+      return 'generic';
+    }
+    if (
+      PR_SCRIPT_NAME.test(command)
+      && SOURCE_BRANCH_FLAG.test(command)
+      && TARGET_BRANCH_FLAG.test(command)
+      && !EXISTING_PR_FLAG.test(command)
+    ) {
       return 'generic';
     }
     return null;
@@ -1466,12 +1485,16 @@ export async function extractSessionPullRequestsFromMessages(
 
     // Output with only the PR number: take the repository from the REST endpoint in the command,
     // else (ADO) from the CLI flags or git remote, else wait for the assistant to cite the URL.
-    const created = readCreatedPrNumber([...unwrappedTexts, invocation.resultContent]);
+    const command = readShellCommand(invocation.toolInput);
+    const created = readCreatedPrNumber(
+      [...unwrappedTexts, invocation.resultContent],
+      AZ_PR_CREATE_CMD.test(command) && AZ_TSV_ID_FIRST.test(command) && TSV_OUTPUT_FLAG.test(command),
+    );
     if (!created) {
       continue;
     }
     const { prId } = created;
-    const endpointPr = parseCreationEndpointPr(readShellCommand(invocation.toolInput), prId, {
+    const endpointPr = parseCreationEndpointPr(command, prId, {
       allowAnyGitHubHost,
       createdAt: invocation.timestamp,
       remoteBase: fallbackRemoteBase,
