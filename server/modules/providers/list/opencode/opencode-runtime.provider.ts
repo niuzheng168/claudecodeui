@@ -65,6 +65,7 @@ import {
   createCompleteMessage,
   createNormalizedMessage,
   getOpenCodeDatabasePath,
+  isServerInternalEnvKey,
   readObjectRecord,
   SIDE_CONVERSATION_DEVELOPER_INSTRUCTIONS,
   SIDE_QUESTION_ANSWER_SEPARATOR,
@@ -678,6 +679,11 @@ async function startOpenCodeServer(
     OPENCODE_SERVER_USERNAME: 'opencode',
     [OWNER_PID_ENV]: String(process.pid),
   };
+  for (const name of Object.keys(process.env)) {
+    if (isServerInternalEnvKey(name)) {
+      childEnv[name] = undefined;
+    }
+  }
   if (process.env.OPENCODE_ENABLE_QUESTION_TOOL === undefined) {
     childEnv.OPENCODE_ENABLE_QUESTION_TOOL = 'true';
   }

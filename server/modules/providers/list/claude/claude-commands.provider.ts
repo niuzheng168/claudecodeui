@@ -5,6 +5,7 @@ import type { SDKUserMessage, SlashCommand } from '@anthropic-ai/claude-agent-sd
 
 import { resolveClaudeExecutableOption } from '@/modules/providers/list/claude/claude-runtime.provider.js';
 import { codeyClaudeGateway } from '@/modules/providers/services/codey-claude-gateway.service.js';
+import { stripServerInternalEnv } from '@/shared/index.js';
 
 /** A Claude Code command Codey offers in a Claude chat's slash menu. */
 type ClaudeNativeCommand = {
@@ -83,7 +84,7 @@ export async function discoverClaudeSlashCommands(timeoutMs = DISCOVERY_TIMEOUT_
     prompt: input,
     options: {
       cwd: os.tmpdir(),
-      env: codeyClaudeGateway.buildEnvironment(),
+      env: stripServerInternalEnv(codeyClaudeGateway.buildEnvironment()),
       settingSources: [],
       ...(executable ? { pathToClaudeCodeExecutable: executable } : {}),
     },

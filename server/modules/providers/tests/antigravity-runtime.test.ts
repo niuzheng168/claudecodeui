@@ -24,6 +24,7 @@ async function setup(mode: string, run: (fixture: {
   cwd: string;
   capture: string;
   events: NormalizedMessage[];
+  bridgeEnvs: NodeJS.ProcessEnv[];
   writer: { send(event: unknown): void; setSessionId(id: string): void };
 }) => Promise<void>) {
   const previous = { ...process.env };
@@ -36,18 +37,25 @@ async function setup(mode: string, run: (fixture: {
   process.env.CODEY_ANTIGRAVITY_DESKTOP_HOME = path.join(root, 'google-desktop');
   process.env.CODEY_ANTIGRAVITY_CONFIG = path.join(root, 'config.json');
   process.env.CODEY_ANTIGRAVITY_HOOKS = path.join(root, 'hooks.json');
+  delete process.env.CODEY_MANAGED;
   delete process.env.GOOGLE_GENAI_USE_VERTEXAI;
   delete process.env.GEMINI_API_KEY;
   await writeFile(process.env.CODEY_ANTIGRAVITY_CONFIG, '{"apiKey":"test-credential"}');
   if (mode === 'managed') {
+    process.env.CODEY_MANAGED = 'true';
     process.env.CODEY_MODEL_API_KEY = 'private-managed-proxy-key';
     process.env.GEMINI_API_KEY = 'unused-private-google-key';
+    process.env.CODEY_PORTAL_SSO_KEY = 'private-portal-sso-key';
+    process.env.COPILOT_API_CODEY_SIGNING_KEY_FILE = '/etc/codey/signing.key';
+    process.env.SERVER_PORT = '18443';
+    process.env.JWT_SECRET = 'private-jwt-secret';
     await writeFile(process.env.CODEY_ANTIGRAVITY_CONFIG, 'invalid direct Google config');
   }
   closeConnection();
   await initializeDatabase();
   sessionsDb.createAppSession('app-google', 'antigravity', cwd, 'Test');
   const capture = path.join(root, 'request.json');
+  const bridgeEnvs: NodeJS.ProcessEnv[] = [];
   const runtime = createAntigravityRuntime({
     ...(mode === 'managed' ? { gateway: {
       isManaged: () => true,
@@ -56,11 +64,14 @@ async function setup(mode: string, run: (fixture: {
       chatCompletionsRequest: () => null,
       open: async () => ({ credentials: { apiKey: 'per-turn-token', baseUrl: 'http://127.0.0.1:12345', vertex: false }, close: async () => {} }),
     } } : {}),
-    createBridge: (workspace, environment) => spawn(process.execPath, ['--import', loader, fixture], {
-      cwd: workspace, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32',
-      env: { ...environment, TSX_TSCONFIG_PATH: fileURLToPath(new URL('../../../tsconfig.json', import.meta.url)),
-        FAKE_ANTIGRAVITY_MODE: mode, FAKE_ANTIGRAVITY_CAPTURE: capture },
-    }),
+    createBridge: (workspace, environment) => {
+      bridgeEnvs.push({ ...environment });
+      return spawn(process.execPath, ['--import', loader, fixture], {
+        cwd: workspace, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32',
+        env: { ...environment, TSX_TSCONFIG_PATH: fileURLToPath(new URL('../../../tsconfig.json', import.meta.url)),
+          FAKE_ANTIGRAVITY_MODE: mode, FAKE_ANTIGRAVITY_CAPTURE: capture },
+      });
+    },
     startupTimeoutMs: mode === 'startup-hang' ? 100 : 5_000,
     approvalTimeoutMs: mode === 'timeout' ? 20 : 2_000,
   });
@@ -75,7 +86,7 @@ async function setup(mode: string, run: (fixture: {
     normalizeMessage: () => [],
   };
   try {
-    await run({ runtime, root, cwd, capture, events, context, writer: {
+    await run({ runtime, root, cwd, capture, events, bridgeEnvs, context, writer: {
       send: event => { events.push(event as NormalizedMessage); },
       setSessionId: id => {
         nativeId = id;
@@ -92,12 +103,19 @@ async function setup(mode: string, run: (fixture: {
 }
 
 test('managed SDK receives only its per-turn credential, not Google or node proxy secrets', async () => {
-  await setup('managed', async ({ runtime, context, cwd, capture, writer }) => {
+  await setup('managed', async ({ runtime, context, cwd, capture, bridgeEnvs, writer }) => {
     await runtime.run('Through Copilot', { sessionId: 'app-google', cwd, model: 'gemini-4-carbon' }, writer, context);
     const body = await readFile(capture, 'utf8');
     assert.equal(JSON.parse(body).credentials.apiKey, 'per-turn-token');
     assert.equal(JSON.parse(body).managed, true);
     assert.doesNotMatch(body, /private-managed-proxy-key|unused-private-google-key/);
+    assert.equal(bridgeEnvs.length, 1);
+    assert.equal('DATABASE_PATH' in bridgeEnvs[0], false);
+    assert.equal('CODEY_MANAGED' in bridgeEnvs[0], false);
+    assert.equal('CODEY_PORTAL_SSO_KEY' in bridgeEnvs[0], false);
+    assert.equal('COPILOT_API_CODEY_SIGNING_KEY_FILE' in bridgeEnvs[0], false);
+    assert.equal('SERVER_PORT' in bridgeEnvs[0], false);
+    assert.equal('JWT_SECRET' in bridgeEnvs[0], false);
   });
 });
 

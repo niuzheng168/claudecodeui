@@ -23,19 +23,20 @@ import {
 } from '@/shared/index.js';
 import { notifyRunFailed, notifyRunStopped } from '@/modules/notifications/index.js';
 import { providerTokenUsageService } from '@/modules/providers/services/provider-token-usage.service.js';
+import { stripHostSessionLineageEnv } from '@/modules/providers/services/session-lineage.service.js';
 import type { AnyRecord, ProviderRuntimeContext, ProviderRuntimeWriter } from '@/shared/index.js';
 // Not re-exported through the `@/shared/index.js` barrel yet (same seam the
 // Claude side-question provider already uses), so imported directly.
 import type { SideQuestionOutcome, SideQuestionRequest, SideQuestionSink } from '@/shared/types.js';
-
-import { CodexSkillsProvider } from './codex-skills.provider.js';
-import { codexAppServer } from './codex-app-server.client.js';
-import { createCodexProcessEnv, resolveCodexCli } from './codex-cli.js';
 import {
   extractInvokedSkillTokens,
   isPathInsideAnyRoot,
   resolveExistingExtraClaudeSkillRoots,
 } from '@/modules/providers/shared/skills/shared-skill-roots.js';
+
+import { CodexSkillsProvider } from './codex-skills.provider.js';
+import { codexAppServer } from './codex-app-server.client.js';
+import { createCodexChildEnv, createCodexProcessEnv, resolveCodexCli } from './codex-cli.js';
 
 type ActiveCodexSession = {
   thread: Thread;
@@ -304,16 +305,17 @@ async function queryCodex(
   const sessionKey = () => sessionId || capturedSessionId || null;
 
   try {
+    const baseEnv = stripHostSessionLineageEnv(process.env);
     const configuredCodex = process.env.CODEY_CODEX_EXECUTABLE;
     if (configuredCodex) {
-      codex = new Codex({ codexPathOverride: configuredCodex });
+      codex = new Codex({ codexPathOverride: configuredCodex, env: createCodexChildEnv(baseEnv) });
     } else {
       // The SDK finds the bundled CLI by itself; the user's own Codex is handed
       // over with the PATH helpers the SDK would otherwise add for the bundle.
       const cli = resolveCodexCli();
       codex = cli?.source === 'user'
-        ? new Codex({ codexPathOverride: cli.executablePath, env: createCodexProcessEnv(cli) })
-        : new Codex();
+        ? new Codex({ codexPathOverride: cli.executablePath, env: createCodexProcessEnv(cli, baseEnv) })
+        : new Codex({ env: createCodexChildEnv(baseEnv) });
     }
 
     const threadOptions: ThreadOptions = {

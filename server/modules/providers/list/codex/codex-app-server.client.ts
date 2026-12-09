@@ -7,7 +7,7 @@ import { createCodexProcessEnv, resolveCodexCli } from '@/modules/providers/list
 import { connectCodexNativeClient } from '@/modules/providers/list/codex/codex-native-client.service.js';
 import { readCodexHistoryMode } from '@/modules/providers/list/codex/codex-thread-storage.repository.js';
 import type { AnyRecord, CodexHistoryPageRequest, ICodexRpcClient, NativeTranscriptPosition } from '@/shared/index.js';
-import { AppError, SIDE_CONVERSATION_BOUNDARY_PROMPT, SIDE_CONVERSATION_DEVELOPER_INSTRUCTIONS, SIDE_QUESTION_ANSWER_SEPARATOR, readObjectRecord, resolveCodexHomeDirectory } from '@/shared/index.js';
+import { AppError, SIDE_CONVERSATION_BOUNDARY_PROMPT, SIDE_CONVERSATION_DEVELOPER_INSTRUCTIONS, SIDE_QUESTION_ANSWER_SEPARATOR, readObjectRecord, resolveCodexHomeDirectory, stripServerInternalEnv } from '@/shared/index.js';
 
 /**
  * Minimal JSON-RPC client for `codex app-server`.
@@ -127,7 +127,7 @@ async function withAppServer<T>(
     ? {
         command: mode.executable,
         args: ['app-server', '--stdio'],
-        env: { ...process.env, CODEX_HOME: mode.home },
+        env: { ...stripServerInternalEnv(process.env), CODEX_HOME: mode.home },
       }
     : (() => {
         const resolved = codexAppServer.resolveCommand();
@@ -631,7 +631,7 @@ export const codexAppServer = {
   resolveCommand(): { command: string; args: string[]; env: NodeJS.ProcessEnv } {
     const configured = process.env.CODEY_CODEX_EXECUTABLE;
     if (configured && path.isAbsolute(configured)) {
-      return { command: configured, args: [], env: process.env };
+      return { command: configured, args: [], env: stripServerInternalEnv(process.env) };
     }
     const cli = resolveCodexCli();
     if (!cli) {

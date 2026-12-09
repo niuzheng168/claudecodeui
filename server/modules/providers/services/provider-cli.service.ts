@@ -6,7 +6,7 @@ import { sessionsService } from '@/modules/providers/services/sessions.service.j
 import { resolveClaudeCodeExecutablePath } from '@/shared/claude-cli-path.js';
 import type { IProvider } from '@/shared/interfaces.js';
 import type { CliVersionProbe, LLMProvider } from '@/shared/types.js';
-import { AppError, IS_PLATFORM, isNewerVersion, isReleaseVersion, stripAnsiSequences } from '@/shared/utils.js';
+import { AppError, IS_PLATFORM, isNewerVersion, isReleaseVersion, stripAnsiSequences, stripServerInternalEnv } from '@/shared/utils.js';
 
 /** How long the registry's answer is reused before it is asked again. */
 const LATEST_VERSION_TTL_MS = 60 * 60 * 1000;
@@ -241,7 +241,7 @@ function runUpdater(command: string, args: string[], options: RunUpdaterOptions)
     };
 
     const child = spawn(command, args, {
-      env: { ...process.env, NO_COLOR: '1' },
+      env: { ...stripServerInternalEnv(process.env), NO_COLOR: '1' },
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: process.platform !== 'win32',
       windowsHide: true,

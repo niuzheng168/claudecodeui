@@ -1,7 +1,8 @@
 import { query } from '@anthropic-ai/claude-agent-sdk';
 
+import { stripHostSessionLineageEnv } from '@/modules/providers/services/session-lineage.service.js';
 import { resolveClaudeCodeExecutablePath } from '@/shared/claude-cli-path.js';
-import { errorMessage, SIDE_QUESTION_ANSWER_SEPARATOR } from '@/shared/utils.js';
+import { errorMessage, SIDE_QUESTION_ANSWER_SEPARATOR, stripServerInternalEnv } from '@/shared/utils.js';
 import type {
   AnyRecord,
   BackgroundTaskSummary,
@@ -111,6 +112,7 @@ async function runSideQuestionQuery(
     maxTurns: 4,
     includePartialMessages: true,
     cwd: request.projectPath ?? undefined,
+    env: stripServerInternalEnv(stripHostSessionLineageEnv(process.env)),
     abortController,
     pathToClaudeCodeExecutable: resolveClaudeCodeExecutablePath(process.env.CLAUDE_CLI_PATH),
     systemPrompt: { type: 'preset', preset: 'claude_code', append: SIDE_QUESTION_SYSTEM_PROMPT_APPEND },

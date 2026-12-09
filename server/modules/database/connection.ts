@@ -89,35 +89,55 @@ function migrateLegacyDatabase(targetPath: string): void {
 }
 
 
+function normalizeConnectionKey(dbPath: string): string {
+  return dbPath === ':memory:' ? dbPath : path.resolve(dbPath);
+}
+
+
 // ---------------------------------------------------------------------------
 // Singleton connection
 // ---------------------------------------------------------------------------
 
 let instance: Database.Database | null = null;
+let instancePath: string | null = null;
 
 /**
- * Returns the shared database connection, creating it on first call.
+ * Returns the shared database connection, creating it on first call or
+ * reopening it if `DATABASE_PATH` now resolves to a different database.
  *
- * The first invocation:
+ * When opening a connection:
  *   1. Resolves the target database path
- *   2. Ensures the parent directory exists
+ *   2. Ensures the parent directory exists (skipped for `:memory:`)
  *   3. Migrates from the legacy install-directory path if needed
  *   4. Opens the SQLite connection
- *   5. Eagerly creates the app_config table (auth reads JWT secret at import time)
- *   6. Logs the database location
+ *   5. Eagerly creates the app_config table so auth can read/create the JWT
+ *      secret on first use even before initializeDatabase() runs
  */
 export function getConnection(): Database.Database {
-  if (instance) return instance;
-
   const dbPath = resolveDatabasePath();
+  const connectionKey = normalizeConnectionKey(dbPath);
 
-  ensureDatabaseDirectory(dbPath);
-  migrateLegacyDatabase(dbPath);
+  if (instance) {
+    if (instance.open && instancePath === connectionKey) {
+      return instance;
+    }
+    if (instance.open) {
+      instance.close();
+    }
+    instance = null;
+    instancePath = null;
+  }
+
+  if (dbPath !== ':memory:') {
+    ensureDatabaseDirectory(dbPath);
+    migrateLegacyDatabase(dbPath);
+  }
 
   instance = new Database(dbPath);
+  instancePath = connectionKey;
 
-  // app_config must exist immediately — the auth middleware reads
-  // the JWT secret at module-load time, before initializeDatabase() runs.
+  // app_config must exist immediately so auth middleware can read/create the
+  // JWT secret on first use before initializeDatabase() runs.
   instance.exec(APP_CONFIG_TABLE_SCHEMA_SQL);
 
   return instance;
@@ -137,8 +157,11 @@ export function getDatabasePath(): string {
  */
 export function closeConnection(): void {
   if (instance) {
-    instance.close();
+    if (instance.open) {
+      instance.close();
+    }
     instance = null;
+    instancePath = null;
     console.log('Database connection closed');
   }
 }

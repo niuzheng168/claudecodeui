@@ -466,3 +466,35 @@ test('a createQuery that throws resolves to an error outcome instead of rejectin
   });
   assert.equal(settled.status, 'error');
 });
+
+test('side-question query strips server-internal and session-lineage env vars', { timeout: 5000 }, async () => {
+  const previous = {
+    DATABASE_PATH: process.env.DATABASE_PATH,
+    CODEY_PORTAL_SSO_KEY: process.env.CODEY_PORTAL_SSO_KEY,
+    CODEY_SESSION_ID: process.env.CODEY_SESSION_ID,
+  };
+  process.env.DATABASE_PATH = '/prod/auth.db';
+  process.env.CODEY_PORTAL_SSO_KEY = 'secret-sso-key';
+  process.env.CODEY_SESSION_ID = 'host-session';
+
+  try {
+    const { script, outcome } = startFork();
+    await waitFor(() => script.calls.length === 1);
+    const childEnv = script.calls[0]!.options.env as NodeJS.ProcessEnv;
+    assert.equal('DATABASE_PATH' in childEnv, false);
+    assert.equal('CODEY_PORTAL_SSO_KEY' in childEnv, false);
+    assert.equal('CODEY_SESSION_ID' in childEnv, false);
+    assert.equal(childEnv.PATH, process.env.PATH);
+
+    script.emit(streamText('ok'));
+    script.emit(assistantText('ok'));
+    script.emit(result('success', 'ok'));
+    const settled = await outcome;
+    assert.equal(settled.status, 'done');
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});

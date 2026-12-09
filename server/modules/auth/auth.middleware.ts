@@ -1,13 +1,29 @@
 // @ts-nocheck -- JWT request augmentation is narrowed by Auth route contracts.
 import jwt from 'jsonwebtoken';
 
-import { userDb, appConfigDb } from '@/modules/database/index.js';
+import { appConfigDb, getConnection, userDb } from '@/modules/database/index.js';
 import { IS_PLATFORM, secretsMatch } from '@/shared/utils.js';
 
 import { portalSso } from './portal-sso.module.js';
 
-// Use env var if set, otherwise auto-generate a unique secret per installation
-const JWT_SECRET = portalSso.enabled ? '' : process.env.JWT_SECRET || appConfigDb.getOrCreateJwtSecret();
+// Use env var if set, otherwise lazily load or generate a unique secret per installation.
+// Resolved on first use rather than at module import time so importing auth or downstream
+// modules never opens the SQLite database before DATABASE_PATH is configured.
+let cachedJwtSecretDb = null;
+let cachedJwtSecret = null;
+
+function resolveJwtSecret() {
+  if (portalSso.enabled) return '';
+  if (process.env.JWT_SECRET) return process.env.JWT_SECRET;
+  const db = getConnection();
+  if (cachedJwtSecret && cachedJwtSecretDb === db) {
+    return cachedJwtSecret;
+  }
+  const secret = appConfigDb.getOrCreateJwtSecret();
+  cachedJwtSecretDb = db;
+  cachedJwtSecret = secret;
+  return secret;
+}
 
 // Optional API key middleware
 export const validateApiKey = (req, res, next) => {
@@ -63,7 +79,7 @@ export const authenticateToken = async (req, res, next) => {
   }
 
   try {
-    const decoded = jwt.verify(token, JWT_SECRET);
+    const decoded = jwt.verify(token, resolveJwtSecret());
 
     // Verify user still exists and is active
     const user = userDb.getUserById(decoded.userId);
@@ -116,7 +132,7 @@ export const generateToken = (user) => {
       userId: user.id,
       username: user.username
     },
-    JWT_SECRET,
+    resolveJwtSecret(),
     { expiresIn: '7d' }
   );
 };
@@ -144,7 +160,7 @@ export const authenticateWebSocket = (token) => {
   }
 
   try {
-    const decoded = jwt.verify(token, JWT_SECRET);
+    const decoded = jwt.verify(token, resolveJwtSecret());
     // Verify user actually exists in database (matches REST authenticateToken behavior)
     const user = userDb.getUserById(decoded.userId);
     if (!user) {

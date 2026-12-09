@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import {
+  createCodexChildEnv,
   createCodexProcessEnv,
   findUserCodexCli,
   resolveCodexCli,
@@ -159,4 +160,42 @@ test('an npm install runs its launcher through Node and hands the SDK the native
     assert.equal(findUserCodexCli({ PATH: path.join(dir, 'bin') }), null);
     assert.equal(resolveCodexCli({ PATH: path.join(dir, 'bin') })?.source, 'bundled');
   });
+});
+
+test('createCodexChildEnv and createCodexProcessEnv strip server-internal env vars', () => {
+  const baseEnv: NodeJS.ProcessEnv = {
+    PATH: '/usr/bin',
+    HOME: '/home/someone',
+    CODEX_HOME: '/home/someone/.codex',
+    CODEY_MODEL_API_KEY: 'model-key',
+    DATABASE_PATH: '/prod/auth.db',
+    SERVER_PORT: '18443',
+    JWT_SECRET: 'jwt-secret',
+    CODEY_PORTAL_SSO_KEY: 'portal-secret',
+    CODEY_CODEX_EXECUTABLE: '/usr/local/bin/codex',
+    CLAUDE_CLI_PATH: '/usr/local/bin/claude',
+    COPILOT_API_CODEY_SIGNING_KEY_FILE: '/etc/codey/signing.key',
+    UNSET: undefined,
+  };
+
+  const childEnv = createCodexChildEnv(baseEnv);
+  assert.equal(childEnv.PATH, '/usr/bin');
+  assert.equal(childEnv.HOME, '/home/someone');
+  assert.equal(childEnv.CODEX_HOME, '/home/someone/.codex');
+  assert.equal(childEnv.CODEY_MODEL_API_KEY, 'model-key');
+  assert.equal('DATABASE_PATH' in childEnv, false);
+  assert.equal('SERVER_PORT' in childEnv, false);
+  assert.equal('JWT_SECRET' in childEnv, false);
+  assert.equal('CODEY_PORTAL_SSO_KEY' in childEnv, false);
+  assert.equal('CODEY_CODEX_EXECUTABLE' in childEnv, false);
+  assert.equal('CLAUDE_CLI_PATH' in childEnv, false);
+  assert.equal('COPILOT_API_CODEY_SIGNING_KEY_FILE' in childEnv, false);
+  assert.equal('UNSET' in childEnv, false);
+
+  const cli = resolveCodexCli({ PATH: '' })!;
+  const processEnv = createCodexProcessEnv(cli, baseEnv);
+  assert.equal('DATABASE_PATH' in processEnv, false);
+  assert.equal('CODEY_PORTAL_SSO_KEY' in processEnv, false);
+  assert.equal('CODEY_CODEX_EXECUTABLE' in processEnv, false);
+  assert.equal(processEnv.CODEY_MODEL_API_KEY, 'model-key');
 });

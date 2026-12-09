@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 
 import {
-  AppError, readObjectRecord, resolveCodexHomeDirectory,
+  AppError, isServerInternalEnvKey, readObjectRecord, resolveCodexHomeDirectory,
 } from '@/shared/index.js';
 import type {
   AnyRecord, CodexRpcRequestId, CodexRpcServerReply, ICodexRpcClient,
@@ -129,7 +129,7 @@ export class CodexStdioClient implements ICodexRpcClient {
       'CODEY_PARENT_SESSION_ID',
     ]);
     const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
-      !stripped.has(name.toUpperCase())));
+      !stripped.has(name.toUpperCase()) && !isServerInternalEnvKey(name)));
     const child = spawn(executable, [...(options.launcherArgs ?? []), 'app-server', '--stdio'], {
       cwd: home, env: { ...env, CODEX_HOME: home }, windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],

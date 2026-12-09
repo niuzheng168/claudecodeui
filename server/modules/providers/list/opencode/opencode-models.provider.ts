@@ -23,6 +23,7 @@ import {
   getOpenCodeDatabasePath,
   readObjectRecord,
   readOptionalString,
+  stripServerInternalEnv,
 } from '@/shared/utils.js';
 
 /**
@@ -370,6 +371,7 @@ const readInstalledOpenCodeModels = async (): Promise<string[]> => {
     let child: ChildProcess;
     try {
       child = spawn('opencode', ['models'], {
+        env: stripServerInternalEnv(process.env),
         stdio: ['ignore', output, 'ignore'],
         shell: false,
       });

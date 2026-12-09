@@ -115,3 +115,10 @@ export type {
   PullRequestPlatform,
   SessionPullRequest,
 } from './types.js';
+// Provider runtimes and PTY shells strip CloudCLI/Codey server-internal env vars before spawning children.
+export {
+  SERVER_INTERNAL_ENV_KEYS,
+  SERVER_INTERNAL_ENV_PREFIXES,
+  isServerInternalEnvKey,
+  stripServerInternalEnv,
+} from './utils.js';

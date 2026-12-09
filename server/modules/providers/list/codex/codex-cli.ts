@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 
 import type { CliVersionProbe } from '@/shared/types.js';
-import { isNewerVersion, probeCliVersion } from '@/shared/utils.js';
+import { isNewerVersion, probeCliVersion, stripServerInternalEnv } from '@/shared/utils.js';
 
 /**
  * Which Codex CLI CloudCLI runs.
@@ -263,18 +263,28 @@ export function resolveCodexCli(env: NodeJS.ProcessEnv = process.env): CodexCli 
 }
 
 /**
- * Used by the SDK runtime and the app-server client: the server's environment
- * with the install's helper directories first on PATH, which the SDK does
- * itself only for the bundled package. Windows has one PATH under any casing,
- * so duplicate keys are dropped rather than handed to the child.
+ * Builds a defined-string child environment map with CloudCLI/Codey
+ * server-internal variables stripped so spawned Codex processes never inherit
+ * `DATABASE_PATH`, `CODEY_PORTAL_*`, etc.
  */
-export function createCodexProcessEnv(cli: CodexCli, baseEnv: NodeJS.ProcessEnv = process.env): Record<string, string> {
+export function createCodexChildEnv(baseEnv: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(baseEnv)) {
+  for (const [key, value] of Object.entries(stripServerInternalEnv(baseEnv))) {
     if (value !== undefined) {
       env[key] = value;
     }
   }
+  return env;
+}
+
+/**
+ * Used by the SDK runtime and the app-server client: the sanitized server
+ * environment with the install's helper directories first on PATH, which the
+ * SDK does itself only for the bundled package. Windows has one PATH under any
+ * casing, so duplicate keys are dropped rather than handed to the child.
+ */
+export function createCodexProcessEnv(cli: CodexCli, baseEnv: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const env = createCodexChildEnv(baseEnv);
   if (cli.pathDirs.length === 0) {
     return env;
   }

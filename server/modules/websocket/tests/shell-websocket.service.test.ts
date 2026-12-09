@@ -813,3 +813,45 @@ test('other shells and initial commands only get the COLORFGBG hint', () => {
     );
   });
 });
+
+test('interactive PTY shells strip CloudCLI and Codey server-internal env vars', () => {
+  withClaudeConfig(({ projectPath }) => {
+    const previous = {
+      DATABASE_PATH: process.env.DATABASE_PATH,
+      SERVER_PORT: process.env.SERVER_PORT,
+      JWT_SECRET: process.env.JWT_SECRET,
+      CODEY_MANAGED: process.env.CODEY_MANAGED,
+      CODEY_PORTAL_SSO_KEY: process.env.CODEY_PORTAL_SSO_KEY,
+      COPILOT_API_CODEY_SIGNING_KEY_FILE: process.env.COPILOT_API_CODEY_SIGNING_KEY_FILE,
+      CODEY_MODEL_API_KEY: process.env.CODEY_MODEL_API_KEY,
+    };
+    process.env.DATABASE_PATH = '/prod/cloudcli/auth.db';
+    process.env.SERVER_PORT = '18443';
+    process.env.JWT_SECRET = 'jwt-secret';
+    process.env.CODEY_MANAGED = 'true';
+    process.env.CODEY_PORTAL_SSO_KEY = 'portal-sso-secret';
+    process.env.COPILOT_API_CODEY_SIGNING_KEY_FILE = '/etc/codey/signing.key';
+    process.env.CODEY_MODEL_API_KEY = 'model-api-key';
+
+    try {
+      const { calls, dependencies } = spawnRecorder();
+      launch(dependencies, { provider: 'plain-shell', isPlainShell: true }, projectPath);
+
+      assert.equal(calls.length, 1);
+      const childEnv = calls[0].env;
+      assert.equal('DATABASE_PATH' in childEnv, false);
+      assert.equal('SERVER_PORT' in childEnv, false);
+      assert.equal('JWT_SECRET' in childEnv, false);
+      assert.equal('CODEY_MANAGED' in childEnv, false);
+      assert.equal('CODEY_PORTAL_SSO_KEY' in childEnv, false);
+      assert.equal('COPILOT_API_CODEY_SIGNING_KEY_FILE' in childEnv, false);
+      assert.equal(childEnv.CODEY_MODEL_API_KEY, 'model-api-key');
+      assert.equal(childEnv.TERM, 'xterm-256color');
+    } finally {
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+});

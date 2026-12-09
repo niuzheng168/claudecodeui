@@ -1989,4 +1989,74 @@ export function readCodeyModelApiConfiguration(env: NodeJS.ProcessEnv = process.
   }
   return { key, baseUrl: url.toString().replace(/\/$/, '') };
 }
+
+// ---------------------------
+//----------------- CHILD PROCESS ENVIRONMENT SANITIZATION ------------
+/**
+ * Exact environment variable names belonging strictly to the CloudCLI / Codey
+ * server process itself (its SQLite database path, HTTP port, JWT signing
+ * secret, managed-mode switch, provider executable/transport overrides, node
+ * version, and portal update bridge).
+ *
+ * Agent runtimes and interactive shells must strip these before spawning
+ * children so child processes and any scripts they invoke cannot accidentally
+ * open the live server's database, read server-only credentials, or inherit
+ * host binary/transport overrides into nested dev or test runs.
+ *
+ * Provider/model runtime variables legitimately consumed by child CLIs or
+ * hooks (`CODEY_MODEL_API_KEY`, `CODEY_MODEL_BASE_URL`, `CODEX_HOME`,
+ * `CODEY_SESSION_ID`, `CODEY_MEMORY_LAUNCH_ID`, `CODEY_ANTIGRAVITY_*`,
+ * `NODE_USE_SYSTEM_CA`) are intentionally excluded.
+ */
+export const SERVER_INTERNAL_ENV_KEYS = [
+  'DATABASE_PATH',
+  'SERVER_PORT',
+  'JWT_SECRET',
+  'CODEY_MANAGED',
+  'CODEY_MACHINE_UPDATE_MODULE',
+  'CODEY_NODE_VERSION',
+  'CLAUDE_CLI_PATH',
+  'CODEY_CODEX_EXECUTABLE',
+  'CODEY_CODEX_DAEMON_SOCKET',
+  'CODEY_CODEX_RUNTIME_TRANSPORT',
+] as const;
+
+/**
+ * Prefixes whose environment variables belong strictly to the Codey node/portal
+ * daemon (`CODEY_PORTAL_*` SSO/TLS/node identity and `COPILOT_API_CODEY_*`
+ * local proxy signing/TLS wiring).
+ */
+export const SERVER_INTERNAL_ENV_PREFIXES = [
+  'CODEY_PORTAL_',
+  'COPILOT_API_CODEY_',
+] as const;
+
+const SERVER_INTERNAL_ENV_KEY_SET = new Set<string>(SERVER_INTERNAL_ENV_KEYS);
+
+/**
+ * True when an environment variable name is a CloudCLI/Codey server-internal
+ * variable that must not be inherited by spawned agents, CLI helpers, or shells.
+ * Matched case-insensitively to cover Windows environment blocks.
+ */
+export function isServerInternalEnvKey(name: string): boolean {
+  const normalized = name.toUpperCase();
+  if (SERVER_INTERNAL_ENV_KEY_SET.has(normalized)) {
+    return true;
+  }
+  return SERVER_INTERNAL_ENV_PREFIXES.some((prefix) => normalized.startsWith(prefix));
+}
+
+/**
+ * Returns a shallow copy of `env` with CloudCLI/Codey server-internal variables
+ * removed (matched case-insensitively). Does not mutate the input object.
+ */
+export function stripServerInternalEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const cleaned: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (!isServerInternalEnvKey(key)) {
+      cleaned[key] = value;
+    }
+  }
+  return cleaned;
+}
 // ---------------------------

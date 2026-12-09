@@ -41,6 +41,7 @@ import { stripHostSessionLineageEnv } from '@/modules/providers/services/session
 import {
   AppError, createCompleteMessage, createNormalizedMessage, readObjectRecord, readOptionalString,
   normalizeAttachmentDescriptors, resolveImageAbsolutePath, isAllowedImageSourcePath,
+  stripServerInternalEnv,
 } from '@/shared/index.js';
 import type {
   AnyRecord, IProviderRuntime, NormalizedMessage, ProviderPermissionDecision,
@@ -349,7 +350,8 @@ export function createAntigravityRuntime(dependencies: {
         return canonical;
       }));
       const baseEnvironment: NodeJS.ProcessEnv = {
-        ...stripHostSessionLineageEnv(process.env), PYTHONUTF8: '1', PYTHONUNBUFFERED: '1',
+        ...stripServerInternalEnv(stripHostSessionLineageEnv(process.env)),
+        PYTHONUTF8: '1', PYTHONUNBUFFERED: '1',
         CODEY_ANTIGRAVITY_SESSION_ID: nativeId,
       };
       if (managed) {

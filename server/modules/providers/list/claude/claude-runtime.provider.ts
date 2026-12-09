@@ -37,6 +37,7 @@ import {
   normalizeImageDescriptors,
   readObjectRecord,
   resolveClaudeCodeExecutablePath,
+  stripServerInternalEnv,
 } from '@/shared/index.js';
 import {
   CLAUDE_PREDEFINED_MODELS,
@@ -474,7 +475,7 @@ export function buildClaudeSdkEnv(hostEnv: NodeJS.ProcessEnv = process.env): Nod
   return {
     CLAUDE_CODE_ARTIFACT: '1',
     CLAUDE_CODE_ENTRYPOINT: 'claudecodeui',
-    ...stripHostSessionLineageEnv(hostEnv),
+    ...stripServerInternalEnv(stripHostSessionLineageEnv(hostEnv)),
     CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: String(BG_WAIT_CEILING_MS),
   };
 }
