@@ -40,6 +40,18 @@ describe('the background-work send dialog', () => {
     expect(onResolve.mock.calls).toEqual([['cancel'], ['cancel']]);
   });
 
+  it('after a refusal, offers only Send anyway and Cancel and says why', () => {
+    const onResolve = vi.fn();
+    render(<BackgroundSendDialog prompt={{ ...PROMPT, refused: true }} supportsSideQuestions onResolve={onResolve} />);
+
+    expect(screen.queryByRole('button', { name: 'Queue' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Side question' })).toBeNull();
+    expect(screen.getByText(/needs a new Claude Code process/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Send anyway' }));
+
+    expect(onResolve.mock.calls).toEqual([['send']]);
+  });
+
   it('renders nothing while no prompt is open', () => {
     render(<BackgroundSendDialog prompt={null} onResolve={() => {}} />);
 

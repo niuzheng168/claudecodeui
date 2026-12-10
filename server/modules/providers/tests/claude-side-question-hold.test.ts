@@ -406,9 +406,10 @@ test('a superseded run\'s late task-stopped notification does not release the ru
     await settle();
     assert.equal(first.script.released(), false, 'the first process is held for its agent');
 
-    // A new turn supersedes the held one directly: its process is let go at
-    // once, and the map entry under the session key now belongs to it.
-    const secondRun = queryClaudeSDK('continue', { sessionId: SESSION_ID, cwd }, writer as never, makeContext(second.createQuery));
+    // A new turn, sent to stop the work, supersedes the held one directly: its
+    // process is let go at once, and the map entry under the session key now
+    // belongs to it.
+    const secondRun = queryClaudeSDK('continue', { sessionId: SESSION_ID, cwd, stopBackgroundWork: true }, writer as never, makeContext(second.createQuery));
     await waitFor(() => first.script.released());
     assert.equal(first.script.released(), true, 'the superseded process is let go');
 

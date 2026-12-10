@@ -107,6 +107,15 @@ test('the next turn of a session runs in the process that served the last one', 
   assert.equal(await claudeRuntime.abort('resident-a'), false);
 });
 
+test('a new session\'s first turn, which alone carries a memory launch ticket, leaves its process to the next turn', { concurrency: false }, async () => {
+  // The ticket is read once, by the SessionStart hook of the process it
+  // starts; any background work that first turn launched lives in that process.
+  const first = await turn('resident-m', 'ECHO_PID first', { memoryLaunchId: 'launch-1' });
+  const second = await turn('resident-m', 'ECHO_PID second');
+  assert.ok(first.pid() > 0);
+  assert.equal(second.pid(), first.pid());
+});
+
 test('a turn launched differently, or an edit, gets a new process and the old one exits', { concurrency: false }, async () => {
   const first = await turn('resident-b', 'ECHO_PID first');
   const otherModel = await turn('resident-b', 'ECHO_PID other model', { model: 'other-model' });

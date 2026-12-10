@@ -573,6 +573,33 @@ test('the composer settings it was scheduled with travel with it', async () => {
   });
 });
 
+test('a scheduled message may stop background work it cannot run next to, as it interrupts a running turn', async () => {
+  await withIsolatedDatabase(async (userId) => {
+    scheduledMessagesService.schedule({
+      userId,
+      sessionId: SESSION_ID,
+      content: 'at nine',
+      options: { model: 'claude-opus-5' },
+      scheduledFor: new Date(Date.now() - 1_000).toISOString(),
+    });
+    sessionDraftsDb.saveDraft(userId, SESSION_ID, {
+      text: '',
+      queuedMessage: { content: 'after this turn', options: {}, attachments: [] },
+    });
+
+    const runs: RunCall[] = [];
+    await dispatchDueScheduledMessages(createRuntime(runs));
+    await dispatchQueuedMessages(createRuntime(runs));
+
+    const scheduled = runs.find((run) => run.command === 'at nine');
+    const queued = runs.find((run) => run.command === 'after this turn');
+    assert.ok(scheduled && queued);
+    assert.equal(scheduled.options.stopBackgroundWork, true);
+    // A queued message never may: it waits for the work instead.
+    assert.equal(queued.options.stopBackgroundWork, undefined);
+  });
+});
+
 test('a provider failure is recorded on the message instead of vanishing', async () => {
   await withIsolatedDatabase(async (userId) => {
     scheduledMessagesService.schedule({

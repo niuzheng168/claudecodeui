@@ -11,12 +11,16 @@ import type { BackgroundSendChoice, PermissionMode, Project, ProjectSession, Ses
 
 /**
  * A session whose turn has ended with background work still running keeps
- * its composer usable — but a new turn replaces the CLI process that work
- * runs under, so the work is stopped or finishes where nothing listens. The
- * composer says so and asks before sending: send anyway, queue the message
- * until the work finishes (the server holds it while the work runs), or
- * cancel. Queueing adds one card to the end of the session's FIFO queue, the
- * same as queueing during a turn.
+ * its composer usable. On a node with supportsSendingOverBackgroundWork, a
+ * Claude session's process takes the new turn and the CLI keeps its tasks,
+ * so the message goes straight out; the node refuses a send that would need a
+ * new process, and the composer then offers to send it anyway.
+ *
+ * Where the send would stop the work — on an older node, for an edit, or for
+ * work another process runs — the composer says so and asks before sending:
+ * send anyway, queue the message until the work finishes (the server holds
+ * it while the work runs), or cancel. Queueing adds one card to the end of
+ * the session's FIFO queue, the same as queueing during a turn.
  */
 
 const { enqueueQueuedMessage } = vi.hoisted(() => ({ enqueueQueuedMessage: vi.fn() }));
@@ -53,8 +57,8 @@ const backgroundOnly: SessionActivityMap = new Map([[
 
 const uploads = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes('/api/assets/files'));
 
-const render = (processingSessions: SessionActivityMap) => {
-  const sent: Array<{ type: string }> = [];
+const render = (processingSessions: SessionActivityMap, { supportsSendingOverBackgroundWork = false } = {}) => {
+  const sent: Array<{ type: string; clientMessageId?: string; content?: string; options?: Record<string, unknown> }> = [];
   const view = renderHook(() =>
     useChatComposerState({
       selectedProject: PROJECT,
@@ -70,14 +74,15 @@ const render = (processingSessions: SessionActivityMap) => {
       processingSessions,
       canAbortSession: false,
       tokenBudget: null,
-      sendMessage: (message) => { sent.push(message as { type: string }); },
+      sendMessage: (message) => { sent.push(message as (typeof sent)[number]); },
+      supportsSendingOverBackgroundWork,
       scrollToBottom: () => undefined,
       addMessage: () => undefined,
       setIsUserScrolledUp: () => undefined,
       setPendingPermissionRequests: () => undefined,
     }),
   );
-  const sends = () => sent.filter((message) => message.type === 'chat.send');
+  const sends = () => sent.filter((message) => message.type === 'chat.send' || message.type === 'chat.edit-send');
   return { view, sends };
 };
 
@@ -174,13 +179,14 @@ test('queue persists the message behind the work with its uploaded files, sends 
   assert.equal(view.result.current.attachedFiles.length, 0);
 });
 
-test('send anyway sends the message', async () => {
+test('send anyway sends the message as one that may stop the work', async () => {
   const { view, sends } = render(backgroundOnly);
   await act(async () => { view.result.current.setInput('hello'); });
 
   await submitAndAnswer(view, 'send');
 
   assert.equal(sends().length, 1);
+  assert.equal(sends()[0]?.options?.stopBackgroundWork, true);
   assert.equal(enqueueQueuedMessage.mock.calls.length, 0);
 });
 
@@ -232,4 +238,99 @@ test('a session that only has tasks it scheduled sends without asking: they outl
 
   assert.equal(view.result.current.backgroundSendPrompt, null);
   assert.equal(sends().length, 1);
+});
+
+test('where the node keeps the work running, a send over the session\'s own work goes straight out', async () => {
+  const { view, sends } = render(backgroundOnly, { supportsSendingOverBackgroundWork: true });
+  await act(async () => { view.result.current.setInput('hello'); });
+  await act(async () => { await view.result.current.handleSubmit({ preventDefault: () => undefined } as never); });
+
+  assert.equal(view.result.current.backgroundSendPrompt, null, 'nothing to ask: the work keeps running');
+  assert.equal(sends().length, 1);
+  assert.equal(sends()[0]?.content, 'hello');
+  assert.equal(sends()[0]?.options?.stopBackgroundWork, undefined, 'and the send may not stop it');
+  assert.equal(enqueueQueuedMessage.mock.calls.length, 0);
+  assert.equal(view.result.current.input, '');
+});
+
+test('work another process runs still asks: taking the session over ends that process', async () => {
+  const foreign: SessionActivityMap = new Map([[
+    'session-1',
+    {
+      statusText: null,
+      canInterrupt: false,
+      startedAt: 1,
+      background: true,
+      tasks: [{ taskId: 'a1', toolUseId: 'toolu_agent', taskType: 'local_agent', description: 'Survey the repo', startedAt: 1, canStop: false }],
+    },
+  ]]);
+  const { view, sends } = render(foreign, { supportsSendingOverBackgroundWork: true });
+  await act(async () => { view.result.current.setInput('hello'); });
+
+  await submitAndAnswer(view, 'send');
+
+  assert.equal(sends().length, 1);
+  assert.equal(sends()[0]?.options?.stopBackgroundWork, true);
+});
+
+test('an edit still asks: it always needs a new process', async () => {
+  const { view, sends } = render(backgroundOnly, { supportsSendingOverBackgroundWork: true });
+  await act(async () => {
+    view.result.current.beginEditMessage({ type: 'user', content: 'hello', transcriptAnchorId: 'anchor-1', timestamp: new Date() });
+  });
+  await act(async () => { view.result.current.setInput('hello again'); });
+
+  const pending = startSubmit(view);
+  await waitFor(() => assert.notEqual(view.result.current.backgroundSendPrompt, null));
+  assert.equal(sends().length, 0);
+  await act(async () => {
+    view.result.current.resolveBackgroundSendPrompt('send');
+    await pending;
+  });
+
+  assert.equal(sends().length, 1);
+  assert.equal(sends()[0]?.type, 'chat.edit-send');
+  assert.equal(sends()[0]?.options?.stopBackgroundWork, true);
+});
+
+test('a send the node refused over the work asks again, and sending anyway resends it as one that may stop the work', async () => {
+  const { view, sends } = render(backgroundOnly, { supportsSendingOverBackgroundWork: true });
+  await act(async () => { view.result.current.setInput('hello'); });
+  await act(async () => { await view.result.current.handleSubmit({ preventDefault: () => undefined } as never); });
+  const [first] = sends();
+
+  // A refusal of some other send (another tab's) is only shown, not asked about.
+  act(() => { view.result.current.askAfterBackgroundWorkRefusal('session-1', 'another-tab'); });
+  assert.equal(view.result.current.backgroundSendPrompt, null);
+
+  act(() => { view.result.current.askAfterBackgroundWorkRefusal('session-1', String(first?.clientMessageId)); });
+  assert.deepEqual(view.result.current.backgroundSendPrompt, {
+    work: ['Workflow frontend-architecture-audit', 'Agent Survey the repo'],
+    refused: true,
+  });
+
+  await act(async () => { view.result.current.resolveBackgroundSendPrompt('send'); });
+  assert.equal(view.result.current.backgroundSendPrompt, null);
+  assert.equal(sends().length, 2);
+  const resent = sends()[1];
+  assert.equal(resent?.clientMessageId, first?.clientMessageId, 'the same message, not a second one');
+  assert.equal(resent?.content, 'hello');
+  assert.equal(resent?.options?.stopBackgroundWork, true);
+
+  // Answered once: the same refusal replayed later does not ask again.
+  act(() => { view.result.current.askAfterBackgroundWorkRefusal('session-1', String(first?.clientMessageId)); });
+  assert.equal(view.result.current.backgroundSendPrompt, null);
+});
+
+test('cancelling the prompt after a refusal sends nothing more', async () => {
+  const { view, sends } = render(backgroundOnly, { supportsSendingOverBackgroundWork: true });
+  await act(async () => { view.result.current.setInput('hello'); });
+  await act(async () => { await view.result.current.handleSubmit({ preventDefault: () => undefined } as never); });
+
+  act(() => { view.result.current.askAfterBackgroundWorkRefusal('session-1', String(sends()[0]?.clientMessageId)); });
+  await act(async () => { view.result.current.resolveBackgroundSendPrompt('cancel'); });
+
+  assert.equal(view.result.current.backgroundSendPrompt, null);
+  assert.equal(sends().length, 1);
+  assert.equal(enqueueQueuedMessage.mock.calls.length, 0);
 });

@@ -610,6 +610,7 @@
       "prompt": {
         "title": "This session still has background work running",
         "description": "A new message starts a new turn, which stops that work; anything it has not reported yet is lost. Queue the message to send it when the work finishes.",
+        "descriptionNewProcess": "This message needs a new Claude Code process, because it uses a different model, effort, permission mode or tools than the process running that work. Starting one stops the work; anything it has not reported yet is lost. Your message was not sent.",
         "cancel": "Cancel",
         "queue": "Queue",
         "sendAnyway": "Send anyway",

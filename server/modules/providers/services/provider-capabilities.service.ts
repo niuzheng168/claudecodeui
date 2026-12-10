@@ -59,6 +59,14 @@ type ProviderCapabilities = {
    */
   supportsSteering: boolean;
   /**
+   * Whether a message sent while only the session's background work runs (a
+   * backgrounded command, agent or workflow) starts its turn without stopping
+   * that work. The node refuses a turn that would stop it, with
+   * CLAUDE_BACKGROUND_WORK_RUNNING, unless the send carries
+   * `stopBackgroundWork: true`. Without this, sending over the work stops it.
+   */
+  supportsSendingOverBackgroundWork: boolean;
+  /**
    * Whether a session's context can be cleared: the next message starts a new
    * provider session while the earlier conversation stays readable as history.
    * Requires a history reader that can read a transcript the session row no
@@ -89,6 +97,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     supportsSessionForking: true,
     supportsSideQuestions: false,
     supportsSteering: false,
+    supportsSendingOverBackgroundWork: false,
     supportsContextClearing: false,
   },
   claude: {
@@ -110,6 +119,9 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     // Streaming input stays open for the whole run, and a user message written
     // to it with priority `next` joins the running turn.
     supportsSteering: true,
+    // The session's resident process takes the next turn over the same input,
+    // and the CLI keeps its background tasks across turns.
+    supportsSendingOverBackgroundWork: true,
     supportsContextClearing: true,
   },
   cursor: {
@@ -127,6 +139,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     supportsSessionForking: false,
     supportsSideQuestions: false,
     supportsSteering: false,
+    supportsSendingOverBackgroundWork: false,
     supportsContextClearing: false,
   },
   codex: {
@@ -148,6 +161,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     supportsSessionForking: true,
     supportsSideQuestions: true,
     supportsSteering: true,
+    supportsSendingOverBackgroundWork: false,
     supportsContextClearing: false,
   },
   opencode: {
@@ -172,6 +186,7 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     supportsSessionForking: false,
     supportsSideQuestions: true,
     supportsSteering: false,
+    supportsSendingOverBackgroundWork: false,
     supportsContextClearing: false,
   },
 };

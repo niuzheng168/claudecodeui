@@ -656,6 +656,24 @@ function sessionOpenElsewhereError(owner: ForeignSessionProcess, reason: 'confir
 }
 
 /**
+ * Refusal for a turn that cannot run in the session's process while that
+ * process still has background work going: the turn is launched differently
+ * (another model, effort, permission mode or tools), edits an earlier message,
+ * or follows a transcript another process continued. A new process means
+ * retiring this one, which stops the work. The client may resend the turn
+ * with `stopBackgroundWork: true` once its user agrees.
+ * @returns {AppError}
+ */
+function backgroundWorkRunningError() {
+  return new AppError('This message needs a new Claude Code process: it runs with a different model, effort, '
+    + 'permission mode or tools than the process running this session\'s background work, or it edits an earlier message. '
+    + 'Starting a new process stops that work. Your message was not sent.', {
+    code: 'CLAUDE_BACKGROUND_WORK_RUNNING',
+    statusCode: 409,
+  });
+}
+
+/**
  * Sends one transcript row another Claude Code process wrote to a Codey client.
  * @param {Object} row - Transcript row
  * @param {Object} writer - The run's writer
@@ -1800,8 +1818,10 @@ async function loadMcpConfig(cwd: string | undefined): Promise<AnyRecord | null>
 function launchSignature(sdkOptions: AnyRecord) {
   const { resume, resumeSessionAt, hooks, canUseTool, ...launch } = sdkOptions;
   // The SDK stamps its version into the server's own environment on first use,
-  // which the next turn's copy then carries.
-  const { CLAUDE_AGENT_SDK_VERSION, ...env } = launch.env || {};
+  // which the next turn's copy then carries. The memory launch ticket is only
+  // read by the SessionStart hook of a new session's first process, and only
+  // that turn has one, so counting it kept the next turn out of that process.
+  const { CLAUDE_AGENT_SDK_VERSION, CODEY_MEMORY_LAUNCH_ID, ...env } = launch.env || {};
   return crypto.createHash('sha256').update(JSON.stringify({ ...launch, env })).digest('hex');
 }
 
@@ -2475,10 +2495,14 @@ export async function queryClaudeSDK(
     // second terminal complete.
     // A session open in a terminal names the process, and the send it refused,
     // so the client that sent it can offer to take the session over and resend.
-    const takeOver = error instanceof AppError && error.code === 'CLAUDE_SESSION_OPEN_ELSEWHERE'
+    // A send refused over background work names itself the same way, so its
+    // client can offer to resend it as one that stops the work.
+    const refusal = error instanceof AppError && error.code === 'CLAUDE_SESSION_OPEN_ELSEWHERE'
       ? { code: error.code, takeOver: { ...readObjectRecord(error.details), messageId: options.clientMessageId ?? null } }
-      : {};
-    ws.send(createNormalizedMessage({ kind: 'error', content: errorContent, ...takeOver, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
+      : error instanceof AppError && error.code === 'CLAUDE_BACKGROUND_WORK_RUNNING'
+        ? { code: error.code, backgroundWork: { messageId: options.clientMessageId ?? null } }
+        : {};
+    ws.send(createNormalizedMessage({ kind: 'error', content: errorContent, ...refusal, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
     if (!turnCompleteSent) {
       ws.send(createCompleteMessage({ provider: 'claude', sessionId: capturedSessionId || sessionId || null, exitCode: 1 }));
     }
@@ -2780,6 +2804,13 @@ export async function queryClaudeSDK(
     // while the resident process sat idle with the conversation as it was.
     if (reusable && await isTranscriptContinuedElsewhere(providerSessionId!, options.cwd)) {
       reusable = false;
+    }
+    // The CLI keeps its background tasks across the turns it takes on the
+    // same input, so a turn the session's process can take never stops them.
+    // One that needs a new process would, so it only goes when the user said so.
+    if (!reusable && resident && resident.status !== 'active'
+      && hasOutstandingBackgroundWork(resident) && options.stopBackgroundWork !== true) {
+      throw backgroundWorkRunningError();
     }
 
     if (reusable && resident && resident.push(promptMessage)) {

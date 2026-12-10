@@ -58,6 +58,8 @@ type UseChatRealtimeHandlersArgs = {
   sessionStore: SessionStore;
   /** A Claude turn was refused because `claude` in a terminal has the session open; the composer may offer to take it over. */
   onSessionOpenElsewhere?: (sessionId: string, holder: SessionOpenElsewhere) => void;
+  /** A Claude turn was refused because it needs a new process, which would stop the session's background work; the composer may offer to send it anyway. `messageId` names the refused send. */
+  onBackgroundWorkRefusal?: (sessionId: string, messageId: string | null) => void;
   /**
    * Reports what became of a message sent into a running turn, so the
    * composer can settle its card: the server's acceptance or refusal, and —
@@ -113,6 +115,7 @@ export function useChatRealtimeHandlers({
   requestLatestMessages,
   sessionStore,
   onSessionOpenElsewhere,
+  onBackgroundWorkRefusal,
   onSteerOutcome,
   scopedToViewedSession = false,
   excludedSessionId = null,
@@ -587,6 +590,10 @@ export function useChatRealtimeHandlers({
               messageId: typeof takeOver.messageId === 'string' ? takeOver.messageId : null,
             });
           }
+          const backgroundWork = msg.backgroundWork as Record<string, unknown> | undefined;
+          if (sid && msg.code === 'CLAUDE_BACKGROUND_WORK_RUNNING') {
+            onBackgroundWorkRefusal?.(sid, typeof backgroundWork?.messageId === 'string' ? backgroundWork.messageId : null);
+          }
           break;
         }
 
@@ -619,6 +626,7 @@ export function useChatRealtimeHandlers({
     requestLatestMessages,
     sessionStore,
     onSessionOpenElsewhere,
+    onBackgroundWorkRefusal,
     onSteerOutcome,
     scopedToViewedSession,
   ]);

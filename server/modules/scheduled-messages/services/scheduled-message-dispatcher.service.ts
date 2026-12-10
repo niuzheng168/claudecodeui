@@ -78,9 +78,11 @@ async function sendClaimedQueuedMessage(
  *
  * A turn that ends with background work still going (a backgrounded command,
  * agent or workflow) is marked completed, but its CLI process stays open so
- * that work can report back. A new turn replaces that process and stops the
- * work, which is why the composer asks before an interactive send. A queued
- * turn was promised to go "when this finishes", so it waits for that work too.
+ * that work can report back. A new turn usually runs in that process and
+ * leaves the work alone, but one launched differently (another model, effort
+ * or permission mode) needs a new process, and the Claude runtime refuses it
+ * rather than stop the work. The dispatcher cannot tell the two apart before
+ * it sends, so a queued turn waits for the work.
  */
 function isSessionBusy(sessionId: string, runtime: ProviderRuntimeGateway): boolean {
   // sessionsSending too: a scheduled turn can complete before its send settles,
@@ -134,10 +136,11 @@ async function sendClaimedMessage(
         sessionId: row.session_id,
         userId: row.user_id,
         content: row.content,
-        options: readOptions(row.options),
         // The user picked this time on purpose; a run that happens to be going
         // is aborted so the scheduled message lands when it was due, instead
-        // of being recorded as "not sent — session was busy".
+        // of being recorded as "not sent — session was busy". Background work
+        // that the turn cannot run next to is stopped for the same reason.
+        options: { ...readOptions(row.options), stopBackgroundWork: true },
         interruptActiveRun: true,
       },
       { runtime },

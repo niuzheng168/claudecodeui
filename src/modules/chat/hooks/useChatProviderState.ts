@@ -92,6 +92,7 @@ type ProviderCapabilities = {
   supportsSessionForking?: boolean;
   supportsSideQuestions?: boolean;
   supportsSteering?: boolean;
+  supportsSendingOverBackgroundWork?: boolean;
   supportsContextClearing?: boolean;
 };
 
@@ -588,6 +589,8 @@ export function useChatProviderState({
   // field can only steer Codex.
   const supportsSteering = providerCapabilities?.[provider]?.supportsSteering ?? provider === 'codex';
   const supportsSideQuestions = Boolean(providerCapabilities?.[provider]?.supportsSideQuestions);
+  // False for a node that predates the field: there, a new turn stops the work.
+  const supportsSendingOverBackgroundWork = Boolean(providerCapabilities?.[provider]?.supportsSendingOverBackgroundWork);
   const supportsContextClearing = Boolean(providerCapabilities?.[provider]?.supportsContextClearing);
 
   const resolvePermissionModeForProvider = useCallback((
@@ -1376,6 +1379,7 @@ export function useChatProviderState({
     supportsSessionForking,
     supportsSideQuestions,
     supportsSteering,
+    supportsSendingOverBackgroundWork,
     supportsContextClearing,
   };
 }

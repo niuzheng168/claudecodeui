@@ -73,6 +73,8 @@ type UseChatComposerStateArgs = {
   sendByCtrlEnter?: boolean;
   /** From the capability matrix, like `supportsSideQuestions`: whether the provider can take a message into a running turn (`chat.steer`). Gates the send menu's Steer choice. */
   supportsSteering?: boolean;
+  /** From the capability matrix: whether a send over the session's background work leaves that work running. Without it every such send asks first. */
+  supportsSendingOverBackgroundWork?: boolean;
   onSessionProcessing?: MarkSessionProcessing;
   /**
    * Invoked with the freshly allocated session id when the user sends the
@@ -294,6 +296,7 @@ export function useChatComposerState({
   supportsSideQuestions = false,
   sendByCtrlEnter,
   supportsSteering = false,
+  supportsSendingOverBackgroundWork = false,
   onSessionProcessing,
   onSessionEstablished,
   prepareNewSessionProject,
@@ -870,11 +873,11 @@ export function useChatComposerState({
   const backgroundSendResolverRef = useRef<((choice: BackgroundSendChoice) => void) | null>(null);
 
   const askBeforeSendingOverBackgroundWork = useCallback(
-    (work: string[]) => new Promise<BackgroundSendChoice>((resolve) => {
+    (work: string[], refused = false) => new Promise<BackgroundSendChoice>((resolve) => {
       // Only one prompt at a time: a stale one is answered "cancel".
       backgroundSendResolverRef.current?.('cancel');
       backgroundSendResolverRef.current = resolve;
-      setBackgroundSendPrompt({ work });
+      setBackgroundSendPrompt(refused ? { work, refused } : { work });
     }),
     [],
   );
@@ -893,8 +896,9 @@ export function useChatComposerState({
   }, []);
 
   // The last turn this composer sent to each session, so a Claude turn the
-  // node refused because `claude` in a terminal has the session open can be
-  // resent once the user agrees to end that process.
+  // node refused because `claude` in a terminal has the session open, or
+  // because it would stop the session's background work, can be resent once
+  // the user agrees to end that process or that work.
   const lastSentTurnsRef = useRef(new Map<string, { clientMessageId?: string; options: Record<string, unknown> }>());
   const [takeOverPrompt, setTakeOverPrompt] = useState<SessionTakeOverPrompt | null>(null);
   const takeOverPromptRef = useRef<SessionTakeOverPrompt | null>(null);
@@ -983,6 +987,33 @@ export function useChatComposerState({
     takeOverPromptRef.current = prompt;
     setTakeOverPrompt(prompt);
   }, []);
+
+  // A send the node refused because it needs a new Claude Code process (a
+  // different model, effort, permission mode or tools), which would stop the
+  // session's background work. Only this composer's own last send is asked
+  // about, as for a take-over; sending anyway resends it with the same
+  // identity as one that may stop the work. There is no Queue here: the
+  // refused message is already on screen as sent.
+  const askAfterBackgroundWorkRefusal = useCallback((sessionId: string, messageId: string | null) => {
+    const turn = lastSentTurnsRef.current.get(sessionId);
+    if (!turn || !messageId || turn.clientMessageId !== messageId) {
+      return;
+    }
+    const tasks = processingSessionsRef.current?.get(sessionId)?.tasks ?? [];
+    const work = ownBackgroundTasks(tasks).map((task) => describeBackgroundTask(task, t));
+    void askBeforeSendingOverBackgroundWork(work, true).then((choice) => {
+      // A later send from this composer replaced the refused one meanwhile.
+      if (lastSentTurnsRef.current.get(sessionId) !== turn) {
+        return;
+      }
+      lastSentTurnsRef.current.delete(sessionId);
+      if (choice !== 'send') {
+        return;
+      }
+      onSessionProcessing?.(sessionId, { statusText: null, canInterrupt: true });
+      sendMessage({ ...turn, options: { ...turn.options, stopBackgroundWork: true } });
+    });
+  }, [askBeforeSendingOverBackgroundWork, onSessionProcessing, sendMessage, t]);
 
   // Confirming resends the refused turn, with the same identity, as one that
   // may end the terminal's process; the bubble already on screen stays its own.
@@ -1646,16 +1677,26 @@ export function useChatComposerState({
         });
       }
 
-      // A new turn replaces the CLI process a session's background work runs
-      // under: the agents, workflows and commands it still has going are
-      // stopped, or finish where nothing is listening. Sending is the user's
-      // call, but not one to make for them — and queueing behind the work,
-      // which the server holds until it finishes, is the safe alternative.
-      // Tasks the session scheduled are no reason to ask: Claude Code takes
-      // them over when it resumes the session for the new turn.
+      // A Claude session's process takes the next turn over the input it
+      // already reads, and the CLI keeps its background tasks across turns, so
+      // on a node that says so (supportsSendingOverBackgroundWork) the message
+      // goes straight out and the work keeps running. A send that needs a new
+      // process is refused by the node instead (askAfterBackgroundWorkRefusal).
+      // Asked up front, because the work would stop: an edit, which always
+      // needs a new process; work another process runs (Claude Desktop or a
+      // terminal, whose tasks cannot be stopped from here), which ends when
+      // the session is taken over; and any send on an older node. Sending then
+      // is the user's call, not one to make for them — and queueing behind the
+      // work, which the server holds until it finishes, is the safe
+      // alternative. Tasks the session scheduled are no reason to ask: Claude
+      // Code takes them over when it resumes the session for the new turn.
       const backgroundActivity = processingSessionsRef.current?.get(targetSessionId);
-      if (backgroundActivity?.background && (backgroundActivity.tasks?.length ?? 0) > 0) {
-        const work = ownBackgroundTasks(backgroundActivity.tasks ?? [])
+      const backgroundTasks = backgroundActivity?.background ? backgroundActivity.tasks ?? [] : [];
+      const workOutlivesSend = supportsSendingOverBackgroundWork && !editingAnchorId
+        && backgroundTasks.every((task) => task.canStop !== false);
+      let stopBackgroundWork = false;
+      if (backgroundTasks.length > 0 && !workOutlivesSend) {
+        const work = ownBackgroundTasks(backgroundTasks)
           .map((task) => describeBackgroundTask(task, t));
         const choice = submitOptions?.presetBackgroundChoice ?? await askBeforeSendingOverBackgroundWork(work);
         if (choice === 'cancel') {
@@ -1684,6 +1725,7 @@ export function useChatComposerState({
           }, targetSessionId);
           return;
         }
+        stopBackgroundWork = true;
       }
 
       const attachmentRecords = uploadedAttachments as ChatAttachment[];
@@ -1738,6 +1780,7 @@ export function useChatComposerState({
           ...sendOptions,
           ...nativeSendOptions,
           attachments: uploadedAttachments,
+          ...(stopBackgroundWork ? { stopBackgroundWork: true } : {}),
         },
       };
       // An edit has already rewound the conversation when it is refused, so
@@ -1824,6 +1867,7 @@ export function useChatComposerState({
       slashCommands,
       steerMessage,
       steerIntoRunningTurn,
+      supportsSendingOverBackgroundWork,
       supportsSteering,
       t,
     ],
@@ -2377,6 +2421,7 @@ export function useChatComposerState({
     resolveBackgroundSendPrompt,
     takeOverPrompt,
     askToTakeOverSession,
+    askAfterBackgroundWorkRefusal,
     resolveTakeOverPrompt,
     queuedDraft,
     queuedDrafts,

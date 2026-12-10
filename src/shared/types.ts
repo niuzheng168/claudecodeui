@@ -1176,6 +1176,8 @@ export type BackgroundSendChoice = 'send' | 'queue' | 'sideQuestion' | 'cancel';
 /** An open background-work send prompt, listing the session's own background tasks as display strings. */
 export type BackgroundSendPrompt = {
   work: string[];
+  /** Asked after the node refused the send because it needs a new Claude Code process, rather than before sending; only Send anyway and Cancel apply. */
+  refused?: boolean;
 };
 
 /**
