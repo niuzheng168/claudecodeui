@@ -863,6 +863,166 @@ test('captures Chinese "已经发出" PR announcements but not 发出 meaning "e
   assert.deepEqual(prs.map((pr) => pr.url), ['https://dev.azure.com/contoso/Speech/_git/TtsServer/pullrequest/49392']);
 });
 
+test('lists PRs from a PR script "create" subcommand with positional arguments', async () => {
+  const messages = [
+    makeMessage({
+      id: 'm1',
+      timestamp: '2026-11-05T08:55:45.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: {
+        command: 'wc -c vienna-description.md; python3 ~/g/tools/ado_pr.py create msdata Vienna vienna zhn/greeting master "feat(voice): greeting" vienna-description.md',
+      },
+      toolResult: {
+        content: '3185 vienna-description.md\n2410154 https://dev.azure.com/msdata/Vienna/_git/vienna/pullrequest/2410154',
+        isError: false,
+      },
+    }),
+    makeMessage({
+      id: 'm2',
+      timestamp: '2026-11-05T09:10:00.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: { command: 'python3 ~/g/tools/ado_pr.py create-thread 2410160 "Addressed"' },
+      toolResult: { content: 'thread 7 on https://dev.azure.com/msdata/Vienna/_git/vienna/pullrequest/2410160', isError: false },
+    }),
+  ];
+
+  const prs = await extractSessionPullRequestsFromMessages(messages);
+  assert.deepEqual(prs.map((pr) => pr.url), ['https://dev.azure.com/msdata/Vienna/_git/vienna/pullrequest/2410154']);
+});
+
+test('keeps an announced PR whose link the user pastes or a read-only command prints only afterwards', async () => {
+  const messages = [
+    makeMessage({
+      id: 'a1',
+      timestamp: '2026-12-08T08:33:24.000Z',
+      kind: 'text',
+      role: 'assistant',
+      content: 'PR 已发出：[PR 49327](https://speedme.visualstudio.com/TextToSpeech/_git/voice-agent-orchestrator/pullrequest/49327)，merge 检查已通过。',
+    }),
+    makeMessage({
+      id: 'u1',
+      timestamp: '2026-12-08T09:47:45.000Z',
+      kind: 'text',
+      role: 'user',
+      content: '看下这个comment https://speedme.visualstudio.com/TextToSpeech/_git/voice-agent-orchestrator/pullRequest/49327?discussionId=477842',
+    }),
+    makeMessage({
+      id: 'a2',
+      timestamp: '2026-12-08T10:00:00.000Z',
+      kind: 'text',
+      role: 'assistant',
+      content: 'SkymanDocker 的 PR 已经建好了：[PR 2440358](https://dev.azure.com/msdata/Vienna/_git/SkymanDocker/pullrequest/2440358)。',
+    }),
+    makeMessage({
+      id: 'm1',
+      timestamp: '2026-12-08T11:00:00.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: { command: 'az repos pr show --id 46358 --org https://dev.azure.com/speedme --query description -o tsv' },
+      toolResult: {
+        content: 'Depends on [PR 2440358](https://dev.azure.com/msdata/Vienna/_git/SkymanDocker/pullrequest/2440358).',
+        isError: false,
+      },
+    }),
+    // Pasted before the announcement: an existing PR.
+    makeMessage({
+      id: 'u2',
+      timestamp: '2026-12-08T12:00:00.000Z',
+      kind: 'text',
+      role: 'user',
+      content: 'Please fix https://github.com/acme/specs/pull/48100',
+    }),
+    makeMessage({
+      id: 'a3',
+      timestamp: '2026-12-08T12:30:00.000Z',
+      kind: 'text',
+      role: 'assistant',
+      content: '已创建 PR 的修复：[acme/specs#48100](https://github.com/acme/specs/pull/48100)',
+    }),
+    // Pasted afterwards, but the claim in the reply is about another PR.
+    makeMessage({
+      id: 'a4',
+      timestamp: '2026-12-08T13:00:00.000Z',
+      kind: 'text',
+      role: 'assistant',
+      content: '三件事都处理了：PR 48213 已更新，Vienna 的 PR 已开出来，demo portal 也能测 WebRTC，只是本地的 checkout 需要先 pull。\n\n'
+        + '## 1. acme/specs#48213\n已用 `niuzheng168` 更新了 [PR 48213](https://github.com/acme/specs/pull/48213)：标题和描述都改了。',
+    }),
+    makeMessage({
+      id: 'u3',
+      timestamp: '2026-12-08T13:30:00.000Z',
+      kind: 'text',
+      role: 'user',
+      content: 'https://github.com/acme/specs/pull/48213 的描述再改一下',
+    }),
+  ];
+
+  const prs = await extractSessionPullRequestsFromMessages(messages);
+  assert.deepEqual(prs.map((pr) => pr.url), [
+    'https://dev.azure.com/msdata/Vienna/_git/SkymanDocker/pullrequest/2440358',
+    'https://speedme.visualstudio.com/TextToSpeech/_git/voice-agent-orchestrator/pullrequest/49327',
+  ]);
+});
+
+test('does not take 还没提交 ("not committed yet") as a PR announcement', async () => {
+  const messages = [
+    makeMessage({
+      id: 'a1',
+      kind: 'text',
+      role: 'assistant',
+      content: 'Vienna 的改动在这个 worktree 里，测试都通过了，还没提交。\n\n## PR [acme/app#901](https://github.com/acme/app/pull/901)',
+    }),
+  ];
+
+  assert.deepEqual(await extractSessionPullRequestsFromMessages(messages), []);
+});
+
+test('treats POSTs to the pulls collection as creations, not POSTs that comment on an existing PR', async () => {
+  const messages = [
+    makeMessage({
+      id: 'm1',
+      timestamp: '2026-11-10T04:02:39.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: {
+        command: 'gh api -X POST repos/acme/docs/pulls -f title="Add article" -f head="me:article" -f base=main --jq \'{number,html_url}\'',
+      },
+      toolResult: { content: '{"html_url":"https://github.com/acme/docs/pull/15398","number":15398}', isError: false },
+    }),
+    makeMessage({
+      id: 'm2',
+      timestamp: '2026-11-10T05:00:00.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: { command: 'gh api -X POST /repos/acme/docs/pulls/15000/comments -f body="nit"' },
+      toolResult: {
+        content: '{"html_url":"https://github.com/acme/docs/pull/15000#discussion_r1","pull_request_url":"https://api.github.com/repos/acme/docs/pulls/15000"}',
+        isError: false,
+      },
+    }),
+    makeMessage({
+      id: 'm3',
+      timestamp: '2026-11-10T06:00:00.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: {
+        command: 'az rest --method post --uri "https://dev.azure.com/acme/proj/_apis/git/repositories/repo/pullrequests/901/threads?api-version=7.1" --body @thread.json',
+      },
+      toolResult: {
+        content: '{"id": 5, "_links": {"self": {"href": "https://dev.azure.com/acme/proj/_apis/git/repositories/repo/pullRequests/901/threads/5"}}}',
+        isError: false,
+      },
+    }),
+  ];
+
+  const prs = await extractSessionPullRequestsFromMessages(messages, {
+    getGitRemoteUrl: () => 'https://dev.azure.com/acme/proj/_git/repo',
+  });
+  assert.deepEqual(prs.map((pr) => pr.url), ['https://github.com/acme/docs/pull/15398']);
+});
+
 test('enrichPullRequestsWithStatus attaches cached and drive statuses on fast path and inspects live when includeStatus is true', async () => {
   clearPrInspectorCaches();
   try {

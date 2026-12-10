@@ -51,12 +51,16 @@ const GH_PR_CREATE_CMD = /\bgh\s+pr\s+create\b/i;
 const AZ_PR_CREATE_CMD = /\baz\s+repos\s+pr\s+create\b/i;
 const HTTP_CLIENT_CMD = /\b(?:gh\s+api|az\s+devops\s+invoke|curl|http|fetch|invoke-restmethod|irm|python3?|node|pwsh)\b/i;
 const HTTP_POST_FLAG = /(?:-X\s*['"]?POST['"]?|--request(?:=|\s+)['"]?POST['"]?|--method(?:=|\s+)['"]?POST['"]?|--http-method(?:=|\s+)['"]?POST['"]?|-Method\s+Post\b|\s-d\b|--data(?:-[a-z]+)?(?:=|\s+)|\s-[fF]\b|--input\b|--in-file\b|\bmethod\s*[:=]\s*['"]POST['"])/i;
-const GH_API_PULLS_PATH = /\/repos\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/pulls\b|createPullRequest/i;
-const ADO_API_PULLS_PATH = /_apis\/git\/repositories\/[^/\s'"]+\/pullrequests\b/i;
+// The collection endpoint only (`gh api -X POST repos/o/r/pulls`); `pulls/123/comments` and `pullrequests/123/threads`
+// add to an existing PR.
+const GH_API_PULLS_PATH = /(?:^|[\s'"/])repos\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/pulls(?![\w/])|createPullRequest/i;
+const ADO_API_PULLS_PATH = /_apis\/git\/repositories\/[^/\s'"]+\/pullrequests(?![\w/])/i;
 const CUSTOM_PR_CREATE_CMD = /\b(?:create|open|new|submit)[_-]?pr\b|\bpr[_-]?create\b|createPullRequest|create_pull_request/i;
 // A PR helper script (`ado_pr.py`, `create-pr.sh`) run with a source and a target branch creates a PR,
 // unless it is told which existing PR to change (`--update-pr 47502`).
 const PR_SCRIPT_NAME = /(?:^|[\s/'"=;&|(])(?:[\w.-]*[_-])?(?:pr|pull[_-]?request)(?:[_-][\w.-]*)?\.(?:py|sh|mjs|cjs|js|ts|ps1|rb)\b/i;
+// The same script with a `create` subcommand and positional arguments (`ado_pr.py create msdata Vienna vienna <src> <dst>`).
+const PR_SCRIPT_CREATE_SUBCOMMAND = new RegExp(`${PR_SCRIPT_NAME.source}\\s+(?:create|new|open|submit)(?=\\s|$)`, 'i');
 const SOURCE_BRANCH_FLAG = /(?:^|\s)--(?:source|source-branch|src|head)(?:=|\s)/;
 const TARGET_BRANCH_FLAG = /(?:^|\s)--(?:target|target-branch|dest|base)(?:=|\s)/;
 const EXISTING_PR_FLAG = /(?:^|\s)--(?:update|update[_-]?pr|pr[_-]?id|pull[_-]?request[_-]?id|id|number)(?:=|\s)/i;
@@ -71,8 +75,9 @@ const ASSISTANT_CREATION_SIGNAL = new RegExp(
     '\\b(?:creat(?:ed|ing)|open(?:ed|ing)|submitt(?:ed|ing)|rais(?:ed|ing)|filed|published)\\b[\\s\\S]{0,80}\\b(?:pull\\s*request|pr)\\b',
     '\\b(?:pull\\s*request|pr)\\b[\\s\\S]{0,60}\\b(?:created|opened|submitted|is\\s+up|is\\s+live|has\\s+been\\s+created)\\b',
     // A bare 发出 also means "emit" ("测试发出的指标"), so it counts only as 已发出 / 发出了.
-    '(?:(?:已|已经|成功)?(?:创建|提交|新建|发起|开了|开好)|(?:已|已经)发出|发出了)(?:了)?[\\s\\S]{0,40}(?:PR|Pull\\s*Request|合并请求|拉取请求)',
-    '(?:PR|Pull\\s*Request|合并请求|拉取请求)[\\s\\S]{0,30}(?:已创建|创建成功|已提交|已新建|已开启|已开好|已经开好|开好了|已开|已经开了|已提|已经提了|已发出|已经发出|发出了)',
+    // 还没提交 / 未创建 say the opposite.
+    '(?<!没|未|不|没有)(?:(?:已|已经|成功)?(?:创建|提交|新建|发起|开了|开好)|(?:已|已经)发出|发出了)(?:了)?[\\s\\S]{0,40}(?:PR|Pull\\s*Request|合并请求|拉取请求)',
+    '(?:PR|Pull\\s*Request|合并请求|拉取请求)[\\s\\S]{0,30}(?:已创建|创建成功|已提交|已新建|已开启|已开好|已经开好|开好了|已开|已经开了|已提|已经提了|已发出|已经发出|发出了|已建好|已经建好|建好了)',
   ].join('|'),
   'i',
 );
@@ -903,9 +908,10 @@ function classifyToolCreation(toolName: string, toolInput: unknown): ToolCreatio
       return 'generic';
     }
     if (
-      PR_SCRIPT_NAME.test(command)
-      && SOURCE_BRANCH_FLAG.test(command)
-      && TARGET_BRANCH_FLAG.test(command)
+      (
+        PR_SCRIPT_CREATE_SUBCOMMAND.test(command)
+        || (PR_SCRIPT_NAME.test(command) && SOURCE_BRANCH_FLAG.test(command) && TARGET_BRANCH_FLAG.test(command))
+      )
       && !EXISTING_PR_FLAG.test(command)
     ) {
       return 'generic';
@@ -951,7 +957,7 @@ function stringifyPayloadText(payload: unknown): string {
 
 function collectToolInvocations(messages: NormalizedMessage[]): {
   invocations: ToolInvocation[];
-  userTexts: string[];
+  userTexts: Array<{ text: string; timestamp?: string }>;
   assistantTexts: Array<{ text: string; timestamp?: string }>;
 } {
   const toolResultsById = new Map<string, { content: string; payload: unknown; isError: boolean }>();
@@ -970,13 +976,13 @@ function collectToolInvocations(messages: NormalizedMessage[]): {
   }
 
   const invocations: ToolInvocation[] = [];
-  const userTexts: string[] = [];
+  const userTexts: Array<{ text: string; timestamp?: string }> = [];
   const assistantTexts: Array<{ text: string; timestamp?: string }> = [];
 
   for (const message of messages) {
     if (message.kind === 'text' && typeof message.content === 'string' && message.content.trim()) {
       if (message.role === 'user') {
-        userTexts.push(message.content);
+        userTexts.push({ text: message.content, timestamp: message.timestamp });
       } else if (message.role === 'assistant') {
         assistantTexts.push({ text: message.content, timestamp: message.timestamp });
       }
@@ -1123,9 +1129,38 @@ function extractMarkdownTitles(text: string): Map<string, string> {
   return titles;
 }
 
+/** PR URLs the user pasted or a read-only PR command printed, with the earliest time each was seen. */
+type ExcludedPrKeys = Map<string, string | undefined>;
+
+function excludePrKey(excluded: ExcludedPrKeys, key: string, timestamp?: string): void {
+  if (!excluded.has(key)) {
+    excluded.set(key, timestamp);
+    return;
+  }
+  const current = excluded.get(key);
+  // An exclusion without a time counts as the earliest.
+  if (current !== undefined && (!timestamp || Date.parse(timestamp) < Date.parse(current))) {
+    excluded.set(key, timestamp);
+  }
+}
+
+/**
+ * A PR the user pasted or a read-only command printed before the assistant announced it already existed.
+ * One pasted or printed only afterwards (a link to a review comment, another PR's description that links it)
+ * does not undo the announcement.
+ */
+function isExcludedAt(excluded: ExcludedPrKeys, key: string, timestamp?: string): boolean {
+  if (!excluded.has(key)) {
+    return false;
+  }
+  const excludedMs = Date.parse(excluded.get(key) ?? '');
+  const claimMs = Date.parse(timestamp ?? '');
+  return Number.isNaN(excludedMs) || Number.isNaN(claimMs) || excludedMs <= claimMs;
+}
+
 function extractAssistantCreatedPrs(
   text: string,
-  excludedKeys: Set<string>,
+  excludedKeys: ExcludedPrKeys,
   timestamp?: string,
 ): ParsedPullRequest[] {
   const results: ParsedPullRequest[] = [];
@@ -1143,7 +1178,7 @@ function extractAssistantCreatedPrs(
       const rawUrl = match[0];
       const index = match.index ?? 0;
       const parsed = parseSinglePrUrl(rawUrl, { createdAt: timestamp });
-      if (!parsed || excludedKeys.has(parsed.dedupeKey)) {
+      if (!parsed || isExcludedAt(excludedKeys, parsed.dedupeKey, timestamp)) {
         continue;
       }
 
@@ -1152,6 +1187,17 @@ function extractAssistantCreatedPrs(
       const surrounding = text.slice(windowStart, windowEnd);
       if (!ASSISTANT_CREATION_SIGNAL.test(surrounding)) {
         continue;
+      }
+      // Pasted or printed only later: the claim must sit right next to the link (`PR 已发出：[PR 49327](…)`),
+      // not elsewhere in a long reply that also mentions another PR.
+      if (excludedKeys.has(parsed.dedupeKey)) {
+        const labelStart = text.lastIndexOf('[', index);
+        const linkStart = text.slice(index - 2, index) === '](' && labelStart >= 0 && index - labelStart <= 200
+          ? labelStart
+          : index;
+        if (!ASSISTANT_CREATION_SIGNAL.test(text.slice(Math.max(0, linkStart - 40), index + rawUrl.length + 40))) {
+          continue;
+        }
       }
 
       const title = markdownTitles.get(parsed.dedupeKey);
@@ -1337,10 +1383,10 @@ export async function extractSessionPullRequestsFromMessages(
 ): Promise<SessionPullRequest[]> {
   const { invocations, userTexts, assistantTexts } = collectToolInvocations(messages);
 
-  const excludedKeys = new Set<string>();
-  for (const userText of userTexts) {
-    for (const pr of extractPrUrlsFromText(userText)) {
-      excludedKeys.add(pr.dedupeKey);
+  const excludedKeys: ExcludedPrKeys = new Map();
+  for (const { text, timestamp } of userTexts) {
+    for (const pr of extractPrUrlsFromText(text)) {
+      excludePrKey(excludedKeys, pr.dedupeKey, timestamp);
     }
   }
 
@@ -1400,7 +1446,7 @@ export async function extractSessionPullRequestsFromMessages(
     if (creationKind === null) {
       if (isReadOnlyPrTool(invocation.toolName, invocation.toolInput)) {
         for (const pr of extractPrUrlsFromText(combinedText)) {
-          excludedKeys.add(pr.dedupeKey);
+          excludePrKey(excludedKeys, pr.dedupeKey, invocation.timestamp);
         }
       }
       const urlArtifactCandidate = extractUrlArtifactPrCandidate(invocation);
@@ -1585,7 +1631,7 @@ export async function extractSessionPullRequestsFromMessages(
         continue;
       }
     }
-    if (excludedKeys.has(pr.dedupeKey)) {
+    if (isExcludedAt(excludedKeys, pr.dedupeKey, pr.createdAt)) {
       continue;
     }
     if (hasCreationSignal || assistantMentionsCreatedPrNumber(assistantTexts, pr.number)) {
