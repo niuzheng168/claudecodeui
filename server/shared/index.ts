@@ -60,6 +60,7 @@ export type { IProviderSessions, IProviderSessionSynchronizer, IProviderFork } f
 export type {
   BackgroundTaskSummary, ClearedContextSegment, CodexHistoryPageRequest, FetchHistoryOptions, FetchHistoryResult, MemoryCitation,
   NormalizedMessage, ScheduledTaskSummary, SessionForkAncestor, SessionPinRecord, SubagentActivity, SubagentInfo, WorkflowAgentActivity,
+  BackgroundTaskOutput, SubagentTranscript, SubagentTranscriptPageRequest, SubagentTranscriptStatus,
 } from './types.js';
 export type {
   CustomProviderModelEffort, CustomProviderModelInput, McpTransport, ProviderSkillCreateFile, ProviderSkillCreateInput,
@@ -67,7 +68,8 @@ export type {
 export {
   buildLookupMap, extractFirstValidJsonlData, findFilesRecursivelyCreatedAfter,
   normalizeSessionName, readFileTimestamps, SIDE_QUESTION_ID_PATTERN, sliceTailPage,
-  truncateSubagentActivity,
+  truncateSubagentActivity, normalizedMessagesToSubagentActivity, pageSubagentTranscript,
+  DEFAULT_SUBAGENT_TRANSCRIPT_PAGE, MAX_SUBAGENT_TRANSCRIPT_PAGE,
 } from './utils.js';
 export { parseFilesInputTag, toImageAttachments } from './image-attachments.js';
 export { prepareTranscriptMessages } from './message-unification.js';
@@ -111,6 +113,12 @@ export type {
   PrAutoDriveState,
   PrAutoDriveStatus,
   PrAutoDriveSummary,
+  PrDeployE2eState,
+  PrDeployReport,
+  PrDeployStage,
+  PrDeployStageState,
+  PrDeployState,
+  PrDeployStatus,
   PullRequestLiveStatus,
   PullRequestPlatform,
   SessionPullRequest,

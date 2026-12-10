@@ -9,6 +9,8 @@ import { useWebSocket } from '@/shared/context/WebSocketContext';
 import PermissionContext from '@/modules/chat/context/PermissionContext';
 import { TranscriptFollowupContext } from '@/modules/chat/context/TranscriptFollowupContext';
 import { TranscriptSessionContext } from '@/modules/chat/context/TranscriptSessionContext';
+import { SubagentViewerContext, type SubagentViewerTarget } from '@/modules/chat/context/SubagentViewerContext';
+import { SubagentTranscriptDrawer } from '@/modules/chat/tools/SubagentTranscriptDrawer';
 import { api } from '@/shared/api';
 import type {
   ChatMessage,
@@ -736,6 +738,17 @@ function ChatInterface({
   const transcriptSessionId = currentSessionId || selectedSession?.id || null;
   const transcriptSessionValue = useMemo(() => ({ sessionId: transcriptSessionId }), [transcriptSessionId]);
 
+  // The viewer an agent card, a command row or a background-task chip opens
+  // to show an agent's whole transcript or a command's output. What it shows
+  // belongs to the session it was opened from, so a switch closes it.
+  const [subagentViewer, setSubagentViewer] = useState<{ sessionId: string | null; target: SubagentViewerTarget } | null>(null);
+  const subagentViewerTarget = subagentViewer?.sessionId === transcriptSessionId ? subagentViewer.target : null;
+  const openSubagentViewer = useCallback(
+    (target: SubagentViewerTarget) => setSubagentViewer({ sessionId: transcriptSessionId, target }),
+    [transcriptSessionId],
+  );
+  const closeSubagentViewer = useCallback(() => setSubagentViewer(null), []);
+
   // A composer pick becomes the default for new chats and, when a session is
   // open, is recorded against that session so reopening it restores this model.
   // The empty state picks for any provider, the composer for its own. Either
@@ -813,71 +826,81 @@ function ChatInterface({
           />
         )}
         <TranscriptSessionContext.Provider value={transcriptSessionValue}>
-          <ChatMessagesPane
-            scrollContainerRef={scrollContainerRef}
-            // Not redundant with the `scroll` listener. A first page is 20 rows,
-            // tool results fold into their calls, and the "load earlier" link is
-            // hidden while more pages exist — so a short transcript is often not
-            // scrollable at all and never emits `scroll`. Wheel and touch are
-            // then the only way to reach the top pager or the "load all" overlay.
-            onWheel={handleHistoryScrollIntent}
-            onTouchMove={handleHistoryScrollIntent}
-            isLoadingSessionMessages={isLoadingSessionMessages}
-            isRefreshingSessionMessages={isRefreshingSessionMessages}
-            isProcessing={isProcessing}
-            hasActivityIndicator={hasActivityIndicator}
-            chatMessages={chatMessages}
-            selectedSession={selectedSession}
-            currentSessionId={currentSessionId}
-            provider={provider}
-            setProvider={setProvider}
-            textareaRef={textareaRef}
-            providerModels={providerModels}
-            setProviderModel={pickProviderModel}
-            providerModelCatalog={providerModelCatalog}
-            providerModelActions={providerModelActions}
-            providerModelsLoading={providerModelsLoading}
-            tasksEnabled={tasksEnabled}
-            isTaskMasterInstalled={isTaskMasterInstalled}
-            onShowAllTasks={onShowAllTasks}
-            setInput={setInput}
-            newSessionWorktree={newSessionWorktree}
-            isLoadingMoreMessages={isLoadingMoreMessages}
-            historyError={historyError}
-            hasMoreMessages={hasMoreMessages}
-            totalMessages={totalMessages}
-            totalIsExact={sessionStore.getSessionSlot(selectedSession?.id || currentSessionId || '')?.totalIsExact}
-            sessionMessagesCount={chatMessages.length}
-            visibleMessageCount={visibleMessageCount}
-            visibleMessages={visibleMessages}
-            loadEarlierMessages={loadEarlierMessages}
-            revealMessage={revealMessage}
-            backgroundTasks={sessionActivity?.tasks}
-            sendMessage={sendMessage}
-            loadAllMessages={loadAllMessages}
-            allMessagesLoaded={allMessagesLoaded}
-            isLoadingAllMessages={isLoadingAllMessages}
-            loadAllJustFinished={loadAllJustFinished}
-            showLoadAllOverlay={showLoadAllOverlay}
-            createDiff={createDiff}
-            onFileOpen={onFileOpen}
-            onShowSettings={onShowSettings}
-            onGrantToolPermission={handleGrantToolPermission}
-            showRawParameters={showRawParameters}
-            showThinking={showThinking}
-            selectedProject={selectedProject}
-            // Editing replaces the turn and everything after it, so it is only
-            // offered when the session is idle — a half-truncated transcript with
-            // a live stream writing into it is not recoverable.
-            onEditMessage={supportsMessageEditing && !isProcessing ? beginEditMessage : undefined}
-            onForkFromMessage={!isSideVariant && supportsSessionForking ? handleForkFromMessage : undefined}
-            onLoadFullTranscript={isSideVariant ? undefined : loadFullTranscript}
-            variant={variant}
-            inheritedCutoff={isSideVariant ? inheritedCutoff : null}
-            onAskSelectionInSideChat={
-              !isSideVariant && supportsSessionForking ? onAskSelectionInSideChat : undefined
-            }
-          />
+          <SubagentViewerContext.Provider value={transcriptSessionId ? openSubagentViewer : null}>
+            <ChatMessagesPane
+              scrollContainerRef={scrollContainerRef}
+              // Not redundant with the `scroll` listener. A first page is 20 rows,
+              // tool results fold into their calls, and the "load earlier" link is
+              // hidden while more pages exist — so a short transcript is often not
+              // scrollable at all and never emits `scroll`. Wheel and touch are
+              // then the only way to reach the top pager or the "load all" overlay.
+              onWheel={handleHistoryScrollIntent}
+              onTouchMove={handleHistoryScrollIntent}
+              isLoadingSessionMessages={isLoadingSessionMessages}
+              isRefreshingSessionMessages={isRefreshingSessionMessages}
+              isProcessing={isProcessing}
+              hasActivityIndicator={hasActivityIndicator}
+              chatMessages={chatMessages}
+              selectedSession={selectedSession}
+              currentSessionId={currentSessionId}
+              provider={provider}
+              setProvider={setProvider}
+              textareaRef={textareaRef}
+              providerModels={providerModels}
+              setProviderModel={pickProviderModel}
+              providerModelCatalog={providerModelCatalog}
+              providerModelActions={providerModelActions}
+              providerModelsLoading={providerModelsLoading}
+              tasksEnabled={tasksEnabled}
+              isTaskMasterInstalled={isTaskMasterInstalled}
+              onShowAllTasks={onShowAllTasks}
+              setInput={setInput}
+              newSessionWorktree={newSessionWorktree}
+              isLoadingMoreMessages={isLoadingMoreMessages}
+              historyError={historyError}
+              hasMoreMessages={hasMoreMessages}
+              totalMessages={totalMessages}
+              totalIsExact={sessionStore.getSessionSlot(selectedSession?.id || currentSessionId || '')?.totalIsExact}
+              sessionMessagesCount={chatMessages.length}
+              visibleMessageCount={visibleMessageCount}
+              visibleMessages={visibleMessages}
+              loadEarlierMessages={loadEarlierMessages}
+              revealMessage={revealMessage}
+              backgroundTasks={sessionActivity?.tasks}
+              sendMessage={sendMessage}
+              loadAllMessages={loadAllMessages}
+              allMessagesLoaded={allMessagesLoaded}
+              isLoadingAllMessages={isLoadingAllMessages}
+              loadAllJustFinished={loadAllJustFinished}
+              showLoadAllOverlay={showLoadAllOverlay}
+              createDiff={createDiff}
+              onFileOpen={onFileOpen}
+              onShowSettings={onShowSettings}
+              onGrantToolPermission={handleGrantToolPermission}
+              showRawParameters={showRawParameters}
+              showThinking={showThinking}
+              selectedProject={selectedProject}
+              // Editing replaces the turn and everything after it, so it is only
+              // offered when the session is idle — a half-truncated transcript with
+              // a live stream writing into it is not recoverable.
+              onEditMessage={supportsMessageEditing && !isProcessing ? beginEditMessage : undefined}
+              onForkFromMessage={!isSideVariant && supportsSessionForking ? handleForkFromMessage : undefined}
+              onLoadFullTranscript={isSideVariant ? undefined : loadFullTranscript}
+              variant={variant}
+              inheritedCutoff={isSideVariant ? inheritedCutoff : null}
+              onAskSelectionInSideChat={
+                !isSideVariant && supportsSessionForking ? onAskSelectionInSideChat : undefined
+              }
+            />
+            <SubagentTranscriptDrawer
+              target={subagentViewerTarget}
+              sessionId={transcriptSessionId}
+              onClose={closeSubagentViewer}
+              onFileOpen={onFileOpen}
+              createDiff={createDiff}
+              selectedProject={selectedProject}
+            />
+          </SubagentViewerContext.Provider>
         </TranscriptSessionContext.Provider>
 
         <div className="relative flex-shrink-0">

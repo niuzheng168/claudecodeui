@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 import { test } from 'vitest';
 
-import { stripProposedPlanEnvelope } from '@/modules/chat/utils/chatFormatting';
+import { fenceWorkerStatusBlocks, stripProposedPlanEnvelope } from '@/modules/chat/utils/chatFormatting';
 
 test('stripProposedPlanEnvelope removes a complete outer plan envelope', () => {
   assert.equal(
@@ -26,4 +26,33 @@ test('stripProposedPlanEnvelope preserves tags that are not the outer envelope',
 test('stripProposedPlanEnvelope preserves an unmatched terminal closing tag', () => {
   const content = 'Ordinary text that mentions a terminal tag.\n</proposed_plan>';
   assert.equal(stripProposedPlanEnvelope(content), content);
+});
+
+test('fenceWorkerStatusBlocks shows a background worker\'s status blocks as code instead of run-on prose', () => {
+  const reply = [
+    'TIP passed; Canary is rolling out.',
+    '<codey-deploy-status>',
+    '{"state":"tracking","stages":[]}',
+    '</codey-deploy-status>',
+  ].join('\n');
+  assert.equal(fenceWorkerStatusBlocks(reply), [
+    'TIP passed; Canary is rolling out.',
+    '',
+    '```text',
+    '<codey-deploy-status>\n{"state":"tracking","stages":[]}\n</codey-deploy-status>',
+    '```',
+    '',
+  ].join('\n'));
+  assert.equal(
+    fenceWorkerStatusBlocks('Pushed.\n<codey-pr-status state="pushed">fixed lint</codey-pr-status>'),
+    'Pushed.\n\n```text\n<codey-pr-status state="pushed">fixed lint</codey-pr-status>\n```\n',
+  );
+});
+
+test('fenceWorkerStatusBlocks leaves fenced blocks, inline mentions and other text alone', () => {
+  const fenced = '```\n<codey-pr-status state="waiting">ci</codey-pr-status>\n```';
+  assert.equal(fenceWorkerStatusBlocks(fenced), fenced);
+  const inline = 'End with a <codey-pr-status state="pushed">…</codey-pr-status> line.';
+  assert.equal(fenceWorkerStatusBlocks(inline), inline);
+  assert.equal(fenceWorkerStatusBlocks('plain reply'), 'plain reply');
 });

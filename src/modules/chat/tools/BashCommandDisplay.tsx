@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronRight, Copy, Check } from 'lucide-react';
+import { ChevronRight, Copy, Check, TerminalSquare } from 'lucide-react';
 
 import { cn,copyTextToClipboard } from '@/shared/utils';
 import { ToolStatusBadge } from '@/modules/chat/tools/ToolStatusBadge';
@@ -15,6 +15,12 @@ type BashCommandDisplayProps = {
   isError?: boolean;
   status?: ToolStatus;
   defaultOpen?: boolean;
+  /**
+   * Opens the output viewer for a backgrounded command. Its row only ever
+   * holds the launch acknowledgement and, later, the final result; the
+   * viewer follows the output file itself.
+   */
+  onViewOutput?: () => void;
 };
 
 /**
@@ -33,6 +39,7 @@ export const BashCommandDisplay: React.FC<BashCommandDisplayProps> = ({
   isError = false,
   status,
   defaultOpen = false,
+  onViewOutput,
 }) => {
   const { t } = useTranslation();
   const trimmedOutput = (output || '').replace(/\s+$/, '');
@@ -131,6 +138,22 @@ export const BashCommandDisplay: React.FC<BashCommandDisplayProps> = ({
           </span>
         )}
 
+        {onViewOutput && (
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              onViewOutput();
+            }}
+            onKeyDown={(event) => event.stopPropagation()}
+            className="flex flex-shrink-0 items-center gap-1 rounded px-1 py-0.5 text-[11px] text-muted-foreground hover:bg-foreground/10 hover:text-foreground"
+            title={t('subagent.viewOutput', 'View output')}
+            aria-label={t('subagent.viewOutput', 'View output')}
+          >
+            <TerminalSquare className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">{t('subagent.viewOutput', 'View output')}</span>
+          </button>
+        )}
         <button
           onClick={handleCopy}
           onKeyDown={(event) => event.stopPropagation()}

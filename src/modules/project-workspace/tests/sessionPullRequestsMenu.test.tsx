@@ -72,9 +72,10 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-function renderHeader(selectedSession: ProjectSession | null) {
+function renderHeader(selectedSession: ProjectSession | null, onOpenSession?: (sessionId: string) => void) {
   return render(
     <WorkspaceHeader
+      onOpenSession={onOpenSession}
       activeTab="chat"
       setActiveTab={() => undefined}
       selectedProject={PROJECT}
@@ -442,3 +443,112 @@ test('Chinese locales use official party/government terminology instead of 上�
   assert.doesNotMatch(JSON.stringify(zhTW.sessionPullRequests), /上岸|護送|清障/);
 });
 
+
+function driveFixture(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'drive-9',
+    sessionId: SESSION.id,
+    prUrl: 'https://dev.azure.com/contoso/Platform/_git/svc/pullrequest/950',
+    platform: 'ado',
+    prNumber: 950,
+    status: 'merged',
+    config: { fixCi: true, addressComments: true, resolveConflicts: true, autoMerge: true, trackDeployment: true },
+    wakeups: 1,
+    maxWakeups: 10,
+    lastCheckedAt: '2026-12-10T08:00:00.000Z',
+    lastWakeupAt: '2026-12-10T08:00:00.000Z',
+    lastSummary: null,
+    lastError: null,
+    workerSessionId: 'worker-950',
+    workerBusy: false,
+    deploy: {
+      status: 'tracking',
+      mergeCommitSha: 'abc1234',
+      startedAt: '2026-12-10T08:00:00.000Z',
+      nextCheckAt: '2026-12-10T09:00:00.000Z',
+      checks: 1,
+      report: {
+        state: 'tracking',
+        summary: 'TIP verified, Canary rolling out',
+        reportedAt: '2026-12-10T08:05:00.000Z',
+        stages: [
+          { name: 'TIP', state: 'succeeded', e2e: 'passed', detail: '24/24 passed', url: 'https://dev.azure.com/contoso/_build/results?buildId=1' },
+          { name: 'Canary', state: 'in_progress', e2e: 'pending' },
+          { name: 'Prod', state: 'pending' },
+        ],
+      },
+    },
+    createdAt: '2026-12-10T07:00:00.000Z',
+    updatedAt: '2026-12-10T08:05:00.000Z',
+    ...overrides,
+  };
+}
+
+test('offers 深化落实 only on nodes that follow deployments, and starts it with trackDeployment', async () => {
+  const prUrl = 'https://github.com/acme/service/pull/12';
+  let features: string[] | undefined;
+  sessionPullRequestsMock.mockImplementation(async () =>
+    jsonResponse({
+      success: true,
+      data: {
+        pullRequests: [{ url: prUrl, platform: 'github', number: 12, title: 'Add retries' }],
+        drives: [],
+        ...(features ? { driveFeatures: features } : {}),
+      },
+    }),
+  );
+  startPrAutoDriveMock.mockResolvedValue(jsonResponse({ success: true, data: { drive: null } }));
+
+  // An older node announces no features: only the plain Auto-Land button.
+  const older = renderHeader(SESSION);
+  fireEvent.click(await screen.findByRole('button', { name: /Pull requests created in this session \(1\)/i }));
+  await screen.findByRole('button', { name: /^Auto-Land$/i });
+  assert.equal(screen.queryByRole('button', { name: /Land & verify rollout/i }), null);
+  older.unmount();
+
+  features = ['background-worker', 'deploy-tracking'];
+  renderHeader(SESSION);
+  fireEvent.click(await screen.findByRole('button', { name: /Pull requests created in this session \(1\)/i }));
+  fireEvent.click(await screen.findByRole('button', { name: /Land & verify rollout/i }));
+  await waitFor(() => assert.equal(startPrAutoDriveMock.mock.calls.length, 1));
+  const [, body] = startPrAutoDriveMock.mock.calls[0] as [string, { prUrl: string; config?: { trackDeployment?: boolean } }];
+  assert.equal(body.prUrl, prUrl);
+  assert.equal(body.config?.trackDeployment, true);
+});
+
+test('shows the rollout rings of a merged PR and opens its background session', async () => {
+  const drive = driveFixture();
+  sessionPullRequestsMock.mockImplementation(async () =>
+    jsonResponse({
+      success: true,
+      data: {
+        pullRequests: [{ url: drive.prUrl, platform: 'ado', number: 950, title: 'Retry queue' }],
+        drives: [drive],
+        driveFeatures: ['background-worker', 'deploy-tracking'],
+      },
+    }),
+  );
+  stopPrAutoDriveMock.mockResolvedValue(jsonResponse({
+    success: true,
+    data: { drives: [driveFixture({ deploy: { ...drive.deploy, status: 'stopped', nextCheckAt: null } })] },
+  }));
+  const opened: string[] = [];
+
+  renderHeader(SESSION, (id) => opened.push(id));
+  fireEvent.click(await screen.findByRole('button', { name: /Pull requests created in this session \(1\)/i }));
+
+  await screen.findByText('Following rollout');
+  screen.getByText('TIP verified, Canary rolling out');
+  const rings = screen.getByRole('list', { name: 'Deployment rings' });
+  assert.match(rings.textContent ?? '', /TIP.*verified.*E2E passed/);
+  assert.match(rings.textContent ?? '', /Canary.*rolling out/);
+  assert.match(rings.textContent ?? '', /Prod.*not yet/);
+  screen.getByRole('link', { name: 'Open TIP' });
+
+  fireEvent.click(screen.getByRole('button', { name: /Stop verifying/i }));
+  await screen.findByText('Paused');
+  assert.equal(stopPrAutoDriveMock.mock.calls.length, 1);
+
+  fireEvent.click(await screen.findByRole('button', { name: /Background session/i }));
+  assert.deepEqual(opened, ['worker-950']);
+});

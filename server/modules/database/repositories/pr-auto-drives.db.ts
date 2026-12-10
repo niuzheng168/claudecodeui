@@ -1,7 +1,17 @@
 import { randomUUID } from 'node:crypto';
 
 import { getConnection } from '@/modules/database/connection.js';
-import type { PrAutoDriveConfig, PrAutoDriveStatus, PrAutoDriveSummary, PullRequestPlatform } from '@/shared/index.js';
+import type {
+  PrAutoDriveConfig,
+  PrAutoDriveStatus,
+  PrAutoDriveSummary,
+  PrDeployReport,
+  PrDeployStatus,
+  PullRequestPlatform,
+} from '@/shared/index.js';
+
+/** Which kind of turn the drive's background worker session is running: fixing the PR or checking the rollout. */
+export type PrAutoDriveWorkerTurn = 'pr' | 'deploy';
 
 export type PrAutoDriveRow = {
   id: string;
@@ -22,6 +32,16 @@ export type PrAutoDriveRow = {
   last_wakeup_at: string | null;
   last_summary_json: string | null;
   last_error: string | null;
+  worker_session_id: string | null;
+  worker_turn: PrAutoDriveWorkerTurn | null;
+  worker_turn_at: string | null;
+  merge_commit_sha: string | null;
+  deploy_status: PrDeployStatus | null;
+  deploy_report_json: string | null;
+  deploy_wakeups: number;
+  deploy_failures: number;
+  deploy_started_at: string | null;
+  deploy_next_check_at: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -45,9 +65,22 @@ const COLUMNS = [
   'last_wakeup_at',
   'last_summary_json',
   'last_error',
+  'worker_session_id',
+  'worker_turn',
+  'worker_turn_at',
+  'merge_commit_sha',
+  'deploy_status',
+  'deploy_report_json',
+  'deploy_wakeups',
+  'deploy_failures',
+  'deploy_started_at',
+  'deploy_next_check_at',
   'created_at',
   'updated_at',
 ].join(', ');
+
+/** Rows the poller still works on: an unfinished PR, or a merged one whose rollout it is following. */
+const ACTIVE_WHERE = `(status IN ('watching', 'driving', 'waiting_approval') OR deploy_status = 'tracking')`;
 
 export const ACTIVE_PR_AUTO_DRIVE_STATUSES: readonly PrAutoDriveStatus[] = [
   'watching',
@@ -73,6 +106,8 @@ export const prAutoDrivesDb = {
       .get(input.sessionId, input.prUrl) as PrAutoDriveRow | undefined;
 
     if (existing) {
+      // A restart keeps the worker session, so the same conversation carries on.
+      // Asking for deployment tracking again starts it over once the PR is merged.
       db.prepare(
         `UPDATE pr_auto_drives
          SET user_id = ?,
@@ -86,6 +121,10 @@ export const prAutoDrivesDb = {
              max_wakeups = ?,
              last_fingerprint = NULL,
              last_error = NULL,
+             deploy_status = CASE WHEN ? THEN NULL ELSE deploy_status END,
+             deploy_wakeups = CASE WHEN ? THEN 0 ELSE deploy_wakeups END,
+             deploy_failures = CASE WHEN ? THEN 0 ELSE deploy_failures END,
+             deploy_next_check_at = CASE WHEN ? THEN NULL ELSE deploy_next_check_at END,
              updated_at = CURRENT_TIMESTAMP
          WHERE id = ?`,
       ).run(
@@ -96,6 +135,7 @@ export const prAutoDrivesDb = {
         input.title ?? null,
         JSON.stringify(input.config),
         input.maxWakeups,
+        ...Array(4).fill(input.config.trackDeployment ? 1 : 0),
         existing.id,
       );
       return db.prepare(`SELECT ${COLUMNS} FROM pr_auto_drives WHERE id = ?`).get(existing.id) as PrAutoDriveRow;
@@ -152,12 +192,43 @@ export const prAutoDrivesDb = {
     return getConnection()
       .prepare(
         `SELECT ${COLUMNS} FROM pr_auto_drives
-         WHERE status IN ('watching', 'driving', 'waiting_approval')
+         WHERE ${ACTIVE_WHERE}
          ORDER BY COALESCE(last_checked_at, '') ASC, updated_at ASC`,
       )
       .all() as PrAutoDriveRow[];
   },
 
+  /** The drive whose background worker is this session, if any. */
+  getByWorkerSessionId(workerSessionId: string): PrAutoDriveRow | null {
+    return (
+      getConnection()
+        .prepare(`SELECT ${COLUMNS} FROM pr_auto_drives WHERE worker_session_id = ? ORDER BY updated_at DESC LIMIT 1`)
+        .get(workerSessionId) as PrAutoDriveRow | undefined
+    ) ?? null;
+  },
+
+  /** The most recent deployment map a worker wrote for this repository, for its next deployment check. */
+  findLatestDeployMap(repository: string, excludeId: string): string | null {
+    const rows = getConnection()
+      .prepare(
+        `SELECT deploy_report_json FROM pr_auto_drives
+         WHERE repository = ? AND id != ? AND deploy_report_json IS NOT NULL
+         ORDER BY updated_at DESC
+         LIMIT 10`,
+      )
+      .all(repository, excludeId) as Array<{ deploy_report_json: string }>;
+    for (const row of rows) {
+      try {
+        const map = (JSON.parse(row.deploy_report_json) as Partial<PrDeployReport>).map;
+        if (typeof map === 'string' && map.trim()) return map;
+      } catch {
+        // A damaged report has no map to offer.
+      }
+    }
+    return null;
+  },
+
+  /** Stops PR driving and rollout tracking; a merged PR stays merged. */
   stop(sessionId: string, prUrl?: string): PrAutoDriveRow[] {
     const db = getConnection();
     const matches = prUrl
@@ -167,7 +238,7 @@ export const prAutoDrivesDb = {
       : (db
         .prepare(
           `SELECT ${COLUMNS} FROM pr_auto_drives
-           WHERE session_id = ? AND status IN ('watching', 'driving', 'waiting_approval')`,
+           WHERE session_id = ? AND ${ACTIVE_WHERE}`,
         )
         .all(sessionId) as PrAutoDriveRow[]);
 
@@ -177,7 +248,9 @@ export const prAutoDrivesDb = {
 
     const update = db.prepare(
       `UPDATE pr_auto_drives
-       SET status = 'stopped',
+       SET status = CASE WHEN status IN ('merged', 'closed') THEN status ELSE 'stopped' END,
+           deploy_status = CASE WHEN deploy_status = 'tracking' THEN 'stopped' ELSE deploy_status END,
+           worker_turn = NULL,
            last_error = NULL,
            updated_at = CURRENT_TIMESTAMP
        WHERE id = ?`,
@@ -205,55 +278,50 @@ export const prAutoDrivesDb = {
       incrementWakeups?: boolean;
       lastSummary?: PrAutoDriveSummary | null;
       lastError?: string | null;
+      workerSessionId?: string | null;
+      workerTurn?: PrAutoDriveWorkerTurn | null;
+      workerTurnAt?: string | null;
+      mergeCommitSha?: string | null;
+      deployStatus?: PrDeployStatus | null;
+      deployReport?: PrDeployReport | null;
+      incrementDeployWakeups?: boolean;
+      deployFailures?: number;
+      deployStartedAt?: string | null;
+      deployNextCheckAt?: string | null;
     },
   ): PrAutoDriveRow | null {
     const db = getConnection();
-    const current = db.prepare(`SELECT ${COLUMNS} FROM pr_auto_drives WHERE id = ?`).get(id) as PrAutoDriveRow | undefined;
-    if (!current) {
-      return null;
-    }
+    const assignments: string[] = [];
+    const values: unknown[] = [];
+    const set = (column: string, value: unknown) => {
+      if (value === undefined) return;
+      assignments.push(`${column} = ?`);
+      values.push(value);
+    };
 
-    const nextStatus = patch.status ?? current.status;
-    const nextTitle = patch.title !== undefined ? patch.title : current.title;
-    const nextRepo = patch.repository !== undefined ? patch.repository : current.repository;
-    const nextHeadSha = patch.lastHeadSha !== undefined ? patch.lastHeadSha : current.last_head_sha;
-    const nextFingerprint = patch.lastFingerprint !== undefined ? patch.lastFingerprint : current.last_fingerprint;
-    const nextCheckedAt = patch.lastCheckedAt ?? current.last_checked_at;
-    const nextWakeupAt = patch.lastWakeupAt ?? current.last_wakeup_at;
-    const nextWakeups = patch.incrementWakeups ? current.wakeups + 1 : current.wakeups;
-    const nextSummaryJson = patch.lastSummary !== undefined
-      ? (patch.lastSummary ? JSON.stringify(patch.lastSummary) : null)
-      : current.last_summary_json;
-    const nextError = patch.lastError !== undefined ? patch.lastError : current.last_error;
+    set('status', patch.status);
+    set('title', patch.title);
+    set('repository', patch.repository);
+    set('last_head_sha', patch.lastHeadSha);
+    set('last_fingerprint', patch.lastFingerprint);
+    set('last_checked_at', patch.lastCheckedAt);
+    set('last_wakeup_at', patch.lastWakeupAt);
+    if (patch.incrementWakeups) assignments.push('wakeups = wakeups + 1');
+    set('last_summary_json', patch.lastSummary === undefined ? undefined : (patch.lastSummary ? JSON.stringify(patch.lastSummary) : null));
+    set('last_error', patch.lastError);
+    set('worker_session_id', patch.workerSessionId);
+    set('worker_turn', patch.workerTurn);
+    set('worker_turn_at', patch.workerTurnAt);
+    set('merge_commit_sha', patch.mergeCommitSha);
+    set('deploy_status', patch.deployStatus);
+    set('deploy_report_json', patch.deployReport === undefined ? undefined : (patch.deployReport ? JSON.stringify(patch.deployReport) : null));
+    if (patch.incrementDeployWakeups) assignments.push('deploy_wakeups = deploy_wakeups + 1');
+    set('deploy_failures', patch.deployFailures);
+    set('deploy_started_at', patch.deployStartedAt);
+    set('deploy_next_check_at', patch.deployNextCheckAt);
+    assignments.push('updated_at = CURRENT_TIMESTAMP');
 
-    db.prepare(
-      `UPDATE pr_auto_drives
-       SET status = ?,
-           title = ?,
-           repository = ?,
-           last_head_sha = ?,
-           last_fingerprint = ?,
-           last_checked_at = ?,
-           last_wakeup_at = ?,
-           wakeups = ?,
-           last_summary_json = ?,
-           last_error = ?,
-           updated_at = CURRENT_TIMESTAMP
-       WHERE id = ?`,
-    ).run(
-      nextStatus,
-      nextTitle,
-      nextRepo,
-      nextHeadSha,
-      nextFingerprint,
-      nextCheckedAt,
-      nextWakeupAt,
-      nextWakeups,
-      nextSummaryJson,
-      nextError,
-      id,
-    );
-
+    db.prepare(`UPDATE pr_auto_drives SET ${assignments.join(', ')} WHERE id = ?`).run(...values, id);
     return (db.prepare(`SELECT ${COLUMNS} FROM pr_auto_drives WHERE id = ?`).get(id) as PrAutoDriveRow | undefined) ?? null;
   },
 };

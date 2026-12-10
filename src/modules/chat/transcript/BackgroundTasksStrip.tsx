@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import { ChevronDown, Square, X } from 'lucide-react';
+import { ChevronDown, LocateFixed, Square, X } from 'lucide-react';
 
 import type { BackgroundTaskSummary, ChatMessage } from '@/shared/types';
 import { useDeviceSettings } from '@/shared/hooks/useDeviceSettings';
@@ -20,6 +20,7 @@ import {
 } from '@/modules/chat/utils/backgroundTaskStops';
 import { parseToolPayload } from '@/modules/chat/utils/messageTransforms';
 import { parseWorkflowMeta } from '@/modules/chat/utils/workflowScriptMeta';
+import { useOpenSubagentViewer, type SubagentViewerTarget } from '@/modules/chat/context/SubagentViewerContext';
 
 type BackgroundTasksStripProps = {
   /** Every loaded row of the session, not the visible window: a task launched pages ago is still running. */
@@ -117,9 +118,50 @@ type StripTask = {
   name: string;
   progress: string;
   title: string;
-  /** What tapping it does: scroll to its card, or load the transcript to reach it. None for a nested task. */
+  /** Scrolls to its card, or loads the transcript to reach it. None for a nested task. */
   open?: () => void;
+  /** Opens the task in the transcript viewer: an agent's transcript, a command's output. */
+  view?: () => void;
 };
+
+/**
+ * What the viewer shows for a running launch row: an agent's transcript (with
+ * the card's own timeline to fall back on), a backgrounded command's output,
+ * or nothing — a workflow's agents are opened from its card.
+ */
+function readRowViewTarget(message: ChatMessage, title: string): SubagentViewerTarget | null {
+  if (message.toolName === 'Workflow' || message.toolName === 'Monitor') {
+    return null;
+  }
+  const taskId = readBackgroundTaskId(message);
+  if (message.toolName === 'Bash') {
+    return taskId
+      ? { kind: 'output', taskId, title, fallbackOutput: typeof message.toolResult?.content === 'string' ? message.toolResult.content : undefined }
+      : null;
+  }
+  const agentId = message.subagent?.id ?? taskId;
+  return agentId
+    ? {
+      kind: 'agent',
+      agentId,
+      title,
+      fallback: {
+        activity: message.subagentActivity,
+        activityCount: message.subagent?.activityCount,
+        status: message.subagent?.status,
+        model: message.subagent?.model,
+      },
+    }
+    : null;
+}
+
+/** What the viewer shows for a task known only from the activity map. */
+function readTaskViewTarget(task: BackgroundTaskSummary, title: string): SubagentViewerTarget | null {
+  if (task.taskType === 'local_bash') {
+    return { kind: 'output', taskId: task.taskId, title };
+  }
+  return task.taskType === 'local_agent' ? { kind: 'agent', agentId: task.taskId, title } : null;
+}
 
 function taskKind(taskType: string | undefined, t: TFunction): string {
   return taskType === 'local_workflow'
@@ -140,6 +182,8 @@ const pulse = <span className="h-1.5 w-1.5 flex-shrink-0 animate-pulse rounded-f
  */
 export const BackgroundTasksStrip = memo(({ messages, tasks, sessionId, sendMessage, onReveal, onLoadAll }: BackgroundTasksStripProps) => {
   const { t } = useTranslation();
+  const openViewer = useOpenSubagentViewer();
+  const viewWith = (target: SubagentViewerTarget | null) => (openViewer && sessionId && target ? () => openViewer(target) : undefined);
   const { isMobile } = useDeviceSettings({ trackPWA: false });
   const stops = useBackgroundTaskStops(sessionId);
   const running = listRunningBackgroundLaunches(messages);
@@ -172,6 +216,7 @@ export const BackgroundTasksStrip = memo(({ messages, tasks, sessionId, sendMess
         progress,
         title: [kind, name, progress].filter(Boolean).join(' · '),
         open: () => onReveal(message),
+        view: viewWith(readRowViewTarget(message, [kind, name].filter(Boolean).join(' · '))),
       };
     }),
     ...fromMap.map((task) => {
@@ -191,6 +236,8 @@ export const BackgroundTasksStrip = memo(({ messages, tasks, sessionId, sendMess
           ? `${label} · ${t('workflow.taskOfAgent', 'Launched by one of this session\'s agents')}`
           : `${label} · ${t('workflow.taskRowNotLoaded', 'Launched earlier in this conversation; click to load it')}`,
         open: task.nested ? undefined : onLoadAll,
+        // A nested task has no card here, but its transcript or output is still on the node.
+        view: viewWith(readTaskViewTarget(task, label)),
       };
     }),
   ];
@@ -235,11 +282,12 @@ export const BackgroundTasksStrip = memo(({ messages, tasks, sessionId, sendMess
         const isStopping = Boolean(task.taskId && stops.stopping.has(task.taskId));
         return (
           <span key={task.key} className="flex min-w-0 max-w-full items-center">
-            {task.open ? (
+            {task.view ?? task.open ? (
               <button
                 type="button"
-                onClick={task.open}
-                title={task.title}
+                // The viewer shows what the task is doing; its card is one more click away.
+                onClick={task.view ?? task.open}
+                title={task.view ? `${task.title} · ${t('workflow.openTaskViewer', 'Click to see what it is doing')}` : task.title}
                 className="flex min-w-0 max-w-xs items-center gap-1.5 rounded px-1.5 py-0.5 hover:bg-muted hover:text-foreground"
               >
                 {label}
@@ -248,6 +296,17 @@ export const BackgroundTasksStrip = memo(({ messages, tasks, sessionId, sendMess
               <span title={task.title} className="flex min-w-0 max-w-xs items-center gap-1.5 rounded px-1.5 py-0.5">
                 {label}
               </span>
+            )}
+            {task.view && task.open && (
+              <button
+                type="button"
+                onClick={task.open}
+                aria-label={t('workflow.revealTask', 'Show in conversation')}
+                title={t('workflow.revealTask', 'Show in conversation')}
+                className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded text-muted-foreground/60 hover:bg-muted hover:text-foreground"
+              >
+                <LocateFixed className="h-3 w-3" />
+              </button>
             )}
             {stop && task.canStop && task.taskId && (
               <button
@@ -362,12 +421,12 @@ function CompactTaskList({ tasks, stopping, onStop, onHide }: CompactTaskListPro
               );
               return (
                 <li key={task.key} className="flex items-center gap-2 px-1">
-                  {task.open ? (
+                  {task.view ?? task.open ? (
                     <button
                       type="button"
                       onClick={() => {
                         setOpen(false);
-                        task.open?.();
+                        (task.view ?? task.open)?.();
                       }}
                       title={task.title}
                       className="min-w-0 flex-1 rounded-md px-2 py-2 text-left hover:bg-muted"
@@ -376,6 +435,19 @@ function CompactTaskList({ tasks, stopping, onStop, onHide }: CompactTaskListPro
                     </button>
                   ) : (
                     <div title={task.title} className="min-w-0 flex-1 px-2 py-2">{text}</div>
+                  )}
+                  {task.view && task.open && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpen(false);
+                        task.open?.();
+                      }}
+                      aria-label={t('workflow.revealTask', 'Show in conversation')}
+                      className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                      <LocateFixed className="h-3.5 w-3.5" />
+                    </button>
                   )}
                   {onStop && task.canStop && task.taskId && (
                     <button

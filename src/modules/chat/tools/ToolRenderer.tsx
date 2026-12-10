@@ -18,6 +18,9 @@ import { ToolStatusBadge } from '@/modules/chat/tools/ToolStatusBadge';
 import { DiffStatsBadge } from '@/modules/chat/tools/DiffStatsBadge';
 import { parseToolPayload, summarizeDiff } from '@/modules/chat/utils/messageTransforms';
 import { PluginToolRenderer, findToolRendererPlugin, useOptionalPlugins } from '@/modules/plugins';
+import { useOpenSubagentViewer } from '@/modules/chat/context/SubagentViewerContext';
+import { useTranscriptSessionId } from '@/modules/chat/context/TranscriptSessionContext';
+import { useIsExportingTranscript } from '@/modules/chat/context/TranscriptRenderContext';
 
 type ToolRendererProps = {
   toolName: string;
@@ -111,6 +114,9 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
   );
 
   const plugins = useOptionalPlugins();
+  const openViewer = useOpenSubagentViewer();
+  const sessionId = useTranscriptSessionId();
+  const isExporting = useIsExportingTranscript();
   const rendererPlugin = useMemo(
     () => (disablePluginRenderer ? null : findToolRendererPlugin(plugins, toolName)),
     [disablePluginRenderer, plugins, toolName],
@@ -172,6 +178,12 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
       : toolResult?.content != null
         ? String(toolResult.content)
         : '';
+    // A backgrounded command's acknowledgement names its task; the viewer
+    // reads that task's output file from the node.
+    const backgroundTaskId = (toolResult?.toolUseResult as { backgroundTaskId?: unknown } | undefined)?.backgroundTaskId;
+    const onViewOutput = openViewer && sessionId && !isExporting && typeof backgroundTaskId === 'string' && backgroundTaskId
+      ? () => openViewer({ kind: 'output', taskId: backgroundTaskId, title: command, fallbackOutput: output })
+      : undefined;
     return (
       <>
         <BashCommandDisplay
@@ -183,6 +195,7 @@ export const ToolRenderer: React.FC<ToolRendererProps> = memo(({
           // Commands stay collapsed by default — including failures; the status
           // badge marks errors and the output expands via the chevron.
           defaultOpen={false}
+          onViewOutput={onViewOutput}
         />
         <BashEditDiff
           toolUseResult={toolResult?.toolUseResult}

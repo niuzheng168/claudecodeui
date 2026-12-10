@@ -29,6 +29,8 @@ type WorkspaceHeaderProps = {
   isSideChatOpen?: boolean;
   /** Toggles the Side Chat drawer open/closed. */
   onToggleSideChat?: () => void;
+  /** Opens another session, e.g. the background session a PR drive works in. */
+  onOpenSession?: (sessionId: string) => void;
 };
 
 /** Rendered by WorkspaceMain to show the workspace title and chat connection status alongside the scrollable tab bar. */
@@ -46,6 +48,7 @@ export default function WorkspaceHeader({
   canOpenSideChat = false,
   isSideChatOpen = false,
   onToggleSideChat,
+  onOpenSession,
 }: WorkspaceHeaderProps) {
   const { t } = useTranslation();
   const { t: tChat } = useTranslation('chat');
@@ -199,7 +202,7 @@ export default function WorkspaceHeader({
                   </span>
                 </button>
               )}
-              <SessionPullRequestsMenu sessionId={selectedSession.id} />
+              <SessionPullRequestsMenu sessionId={selectedSession.id} onOpenSession={onOpenSession} />
             </div>
           )}
         </div>

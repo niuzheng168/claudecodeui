@@ -7,6 +7,12 @@ import type {
   PrAutoDriveState,
   PrAutoDriveStatus,
   PrAutoDriveSummary,
+  PrDeployE2eState,
+  PrDeployReport,
+  PrDeployStage,
+  PrDeployStageState,
+  PrDeployState,
+  PrDeployStatus,
   PullRequestLiveStatus,
   SessionPullRequest,
 } from '@/shared/types';
@@ -20,6 +26,8 @@ type PullRequestsSnapshot = {
   sessionId: string;
   pullRequests: SessionPullRequest[];
   drives: PrAutoDriveState[];
+  /** Drive features the node announced; older nodes announce none. */
+  driveFeatures: string[];
   loading: boolean;
   statusLoading: boolean;
   error: boolean;
@@ -45,6 +53,15 @@ export const ACTIVE_DRIVE_STATUSES = new Set<PrAutoDriveStatus>([
   'driving',
   'waiting_approval',
 ]);
+
+const DEPLOY_STATUSES = new Set<PrDeployStatus>(['tracking', 'succeeded', 'failed', 'needs_human', 'stopped', 'error']);
+const DEPLOY_STAGE_STATES = new Set<PrDeployStageState>(['pending', 'in_progress', 'blocked', 'deployed', 'succeeded', 'failed', 'skipped']);
+const DEPLOY_E2E_STATES = new Set<PrDeployE2eState>(['pending', 'running', 'passed', 'failed', 'skipped', 'n/a']);
+
+/** A drive that still has work: the PR isn't landed yet, or its rollout is being followed. */
+export function isDriveActive(drive: PrAutoDriveState): boolean {
+  return ACTIVE_DRIVE_STATUSES.has(drive.status) || drive.deploy?.status === 'tracking';
+}
 
 function isSafeHttpUrl(value: unknown): value is string {
   if (typeof value !== 'string') return false;
@@ -132,6 +149,48 @@ function parseSummary(value: unknown): PrAutoDriveSummary | null {
   };
 }
 
+function parseDeployStage(value: unknown): PrDeployStage | null {
+  if (!value || typeof value !== 'object') return null;
+  const r = value as Record<string, unknown>;
+  if (typeof r.name !== 'string' || !r.name.trim()) return null;
+  return {
+    name: r.name,
+    state: DEPLOY_STAGE_STATES.has(r.state as PrDeployStageState) ? r.state as PrDeployStageState : 'pending',
+    ...(DEPLOY_E2E_STATES.has(r.e2e as PrDeployE2eState) ? { e2e: r.e2e as PrDeployE2eState } : {}),
+    ...(typeof r.detail === 'string' && r.detail.trim() ? { detail: r.detail } : {}),
+    ...(isSafeHttpUrl(r.url) ? { url: r.url } : {}),
+  };
+}
+
+function parseDeployReport(value: unknown): PrDeployReport | null {
+  if (!value || typeof value !== 'object') return null;
+  const r = value as Record<string, unknown>;
+  const state = r.state === 'succeeded' || r.state === 'failed' || r.state === 'needs_human' ? r.state : 'tracking';
+  return {
+    state,
+    ...(typeof r.summary === 'string' && r.summary.trim() ? { summary: r.summary } : {}),
+    stages: Array.isArray(r.stages)
+      ? r.stages.map(parseDeployStage).filter((stage): stage is PrDeployStage => Boolean(stage))
+      : [],
+    ...(typeof r.nextCheckMinutes === 'number' ? { nextCheckMinutes: r.nextCheckMinutes } : {}),
+    reportedAt: typeof r.reportedAt === 'string' ? r.reportedAt : '',
+  };
+}
+
+function parseDeploy(value: unknown): PrDeployState | null {
+  if (!value || typeof value !== 'object') return null;
+  const r = value as Record<string, unknown>;
+  if (!DEPLOY_STATUSES.has(r.status as PrDeployStatus)) return null;
+  return {
+    status: r.status as PrDeployStatus,
+    report: parseDeployReport(r.report),
+    mergeCommitSha: typeof r.mergeCommitSha === 'string' ? r.mergeCommitSha : null,
+    startedAt: typeof r.startedAt === 'string' ? r.startedAt : null,
+    nextCheckAt: typeof r.nextCheckAt === 'string' ? r.nextCheckAt : null,
+    checks: typeof r.checks === 'number' ? r.checks : 0,
+  };
+}
+
 function parseDrive(value: unknown): PrAutoDriveState | null {
   if (!value || typeof value !== 'object') return null;
   const r = value as Record<string, unknown>;
@@ -161,6 +220,7 @@ function parseDrive(value: unknown): PrAutoDriveState | null {
       addressComments: cfg.addressComments !== false,
       resolveConflicts: cfg.resolveConflicts !== false,
       autoMerge: cfg.autoMerge !== false,
+      trackDeployment: cfg.trackDeployment === true,
     },
     wakeups: typeof r.wakeups === 'number' ? r.wakeups : 0,
     maxWakeups: typeof r.maxWakeups === 'number' ? r.maxWakeups : 10,
@@ -168,6 +228,9 @@ function parseDrive(value: unknown): PrAutoDriveState | null {
     lastWakeupAt: typeof r.lastWakeupAt === 'string' ? r.lastWakeupAt : null,
     lastSummary: parseSummary(r.lastSummary),
     lastError: typeof r.lastError === 'string' && r.lastError.trim() ? r.lastError : null,
+    workerSessionId: typeof r.workerSessionId === 'string' && r.workerSessionId.trim() ? r.workerSessionId : null,
+    workerBusy: r.workerBusy === true,
+    deploy: parseDeploy(r.deploy),
     createdAt: typeof r.createdAt === 'string' ? r.createdAt : '',
     updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : '',
   };
@@ -222,6 +285,7 @@ export function useSessionPullRequests(sessionId: string | null) {
         sessionId: targetSessionId,
         pullRequests: previous?.sessionId === targetSessionId ? previous.pullRequests : [],
         drives: previous?.sessionId === targetSessionId ? previous.drives : [],
+        driveFeatures: previous?.sessionId === targetSessionId ? previous.driveFeatures : [],
         loading: true,
         statusLoading: options.includeStatus,
         error: false,
@@ -247,6 +311,7 @@ export function useSessionPullRequests(sessionId: string | null) {
               sessionId: targetSessionId,
               pullRequests: [],
               drives: [],
+              driveFeatures: [],
               loading: false,
               statusLoading: false,
               error: false,
@@ -258,6 +323,10 @@ export function useSessionPullRequests(sessionId: string | null) {
 
         const fetchedPullRequests = parsePullRequests(payload?.data?.pullRequests ?? payload?.pullRequests);
         const drives = parseDrives(payload?.data?.drives ?? payload?.drives);
+        const rawFeatures = payload?.data?.driveFeatures ?? payload?.driveFeatures;
+        const driveFeatures = Array.isArray(rawFeatures)
+          ? rawFeatures.filter((feature: unknown): feature is string => typeof feature === 'string')
+          : [];
         setSnapshot((previous) => {
           const previousStatusByKey = new Map<string, PullRequestLiveStatus>();
           if (previous?.sessionId === targetSessionId) {
@@ -276,6 +345,7 @@ export function useSessionPullRequests(sessionId: string | null) {
             sessionId: targetSessionId,
             pullRequests,
             drives,
+            driveFeatures,
             loading: false,
             statusLoading: false,
             error: false,
@@ -287,6 +357,7 @@ export function useSessionPullRequests(sessionId: string | null) {
           sessionId: targetSessionId,
           pullRequests: previous?.sessionId === targetSessionId ? previous.pullRequests : [],
           drives: previous?.sessionId === targetSessionId ? previous.drives : [],
+          driveFeatures: previous?.sessionId === targetSessionId ? previous.driveFeatures : [],
           loading: false,
           statusLoading: false,
           error: true,
@@ -471,6 +542,8 @@ export function useSessionPullRequests(sessionId: string | null) {
   return {
     pullRequests: current?.pullRequests ?? [],
     drives: current?.drives ?? [],
+    /** 深化落实 needs a node that follows deployments; older nodes would silently ignore the flag. */
+    canTrackDeployment: Boolean(current?.driveFeatures.includes('deploy-tracking')),
     loading: current?.loading ?? false,
     statusLoading: current?.statusLoading ?? false,
     error: current?.error ?? false,

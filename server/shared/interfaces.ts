@@ -1,5 +1,6 @@
 import type {
   AnyRecord,
+  BackgroundTaskOutput,
   BackgroundTaskSummary,
   CodexRpcRequestId,
   CodexRpcServerReply,
@@ -28,6 +29,8 @@ import type {
   SideQuestionOutcome,
   SideQuestionRequest,
   SideQuestionSink,
+  SubagentTranscript,
+  SubagentTranscriptPageRequest,
   UpsertProviderMcpServerInput,
   WorkflowAgentActivity,
 } from '@/shared/types.js';
@@ -332,6 +335,37 @@ export interface IProviderSessions {
     runId: string,
     agentId: string,
   ): Promise<WorkflowAgentActivity | null>;
+
+  /**
+   * Reads one page of everything a subagent the session spawned did — its
+   * task, the follow-ups it was sent, its prose, reasoning and tool calls with
+   * their results — from wherever the provider keeps that agent's own
+   * transcript, with the agent's status. `agentId` is the id the session's
+   * history put on the spawning call (`subagent.id`) or on a nested spawn
+   * inside another agent's timeline (`agentId`). Returns `null` when the
+   * session has no such agent.
+   *
+   * Implemented by providers whose agents keep a transcript of their own; its
+   * absence is what limits the viewer to the preview history attached.
+   */
+  readSubagentTranscript?(
+    sessionId: string,
+    agentId: string,
+    page: SubagentTranscriptPageRequest,
+  ): Promise<SubagentTranscript | null>;
+
+  /**
+   * Reads the tail of a backgrounded command's output file. The file is the
+   * one the session's own transcript names for `taskId` — never a path the
+   * caller supplies — and only under the provider's task output directory.
+   * Returns `null` when the session launched no such command or names no
+   * readable output for it.
+   */
+  readBackgroundTaskOutput?(
+    sessionId: string,
+    taskId: string,
+    options: { tailBytes: number },
+  ): Promise<BackgroundTaskOutput | null>;
 }
 
 // ---------------------------

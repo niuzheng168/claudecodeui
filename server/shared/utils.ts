@@ -597,12 +597,12 @@ export function createCompleteMessage(opts: {
  */
 const MAX_SUBAGENT_ACTIVITY_CONTENT = 4000;
 
-function truncateForPreview(value: string | undefined): string | undefined {
-  if (typeof value !== 'string' || value.length <= MAX_SUBAGENT_ACTIVITY_CONTENT) {
+function truncateForPreview(value: string | undefined, maxChars = MAX_SUBAGENT_ACTIVITY_CONTENT): string | undefined {
+  if (typeof value !== 'string' || value.length <= maxChars) {
     return value;
   }
-  const omitted = value.length - MAX_SUBAGENT_ACTIVITY_CONTENT;
-  return `${value.slice(0, MAX_SUBAGENT_ACTIVITY_CONTENT)}\n… ${omitted} more characters`;
+  const omitted = value.length - maxChars;
+  return `${value.slice(0, maxChars)}\n… ${omitted} more characters`;
 }
 
 /**
@@ -622,6 +622,127 @@ export function truncateSubagentActivity(activity: SubagentActivity): SubagentAc
   }
 
   return { ...activity, content: truncatedContent, toolResult: truncatedResult };
+}
+
+/**
+ * Longest text kept on one entry of a full subagent transcript. The viewer is
+ * where an agent's output is read, so the cap sits far above the preview's —
+ * it only stops one runaway command from making a page megabytes long.
+ */
+const MAX_SUBAGENT_TRANSCRIPT_CONTENT = 20_000;
+
+/** How many entries one page of a full subagent transcript holds by default, and at most. */
+export const DEFAULT_SUBAGENT_TRANSCRIPT_PAGE = 500;
+export const MAX_SUBAGENT_TRANSCRIPT_PAGE = 1000;
+
+/** Caps the strings of a tool input, one level deep: a Write's file body is a field, not the input. */
+function truncateToolInputForTranscript(input: unknown): unknown {
+  if (typeof input === 'string') {
+    return truncateForPreview(input, MAX_SUBAGENT_TRANSCRIPT_CONTENT);
+  }
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return input;
+  }
+  let changed = false;
+  const capped: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
+    const next = typeof value === 'string' ? truncateForPreview(value, MAX_SUBAGENT_TRANSCRIPT_CONTENT) : value;
+    changed ||= next !== value;
+    capped[key] = next;
+  }
+  return changed ? capped : input;
+}
+
+/**
+ * Cuts one page out of an agent's full timeline for the transcript viewer.
+ *
+ * `tail` reads the newest entries — what a running agent's inline card wants —
+ * and otherwise the page starts at `offset`, oldest first. Every provider's
+ * reader pages through here so the viewer's paging and caps are the same for
+ * all of them.
+ */
+export function pageSubagentTranscript(
+  activity: SubagentActivity[],
+  page: { offset: number; limit: number; tail?: number },
+): { activity: SubagentActivity[]; total: number; offset: number; nextOffset: number | null } {
+  const total = activity.length;
+  const limit = Math.max(1, Math.min(page.limit, MAX_SUBAGENT_TRANSCRIPT_PAGE));
+  const offset = page.tail !== undefined
+    ? Math.max(0, total - Math.min(page.tail, MAX_SUBAGENT_TRANSCRIPT_PAGE))
+    : Math.min(Math.max(0, page.offset), total);
+  const end = Math.min(total, offset + (page.tail !== undefined ? MAX_SUBAGENT_TRANSCRIPT_PAGE : limit));
+
+  return {
+    activity: activity.slice(offset, end).map((entry) => {
+      const content = truncateForPreview(entry.content, MAX_SUBAGENT_TRANSCRIPT_CONTENT);
+      const toolResult = entry.toolResult
+        ? { ...entry.toolResult, content: truncateForPreview(entry.toolResult.content, MAX_SUBAGENT_TRANSCRIPT_CONTENT) }
+        : entry.toolResult;
+      const toolInput = truncateToolInputForTranscript(entry.toolInput);
+      return { ...entry, content, toolResult, toolInput };
+    }),
+    total,
+    offset,
+    nextOffset: end < total ? end : null,
+  };
+}
+
+/**
+ * Flattens a provider's normalized messages into an agent timeline: tool
+ * calls with their results, assistant prose, reasoning and the turns the agent
+ * was sent. Used where an agent's transcript is read through the same
+ * normalizer as a main conversation (Codex's native threads, Antigravity's
+ * trajectories), so its steps render exactly like the session's own.
+ */
+export function normalizedMessagesToSubagentActivity(messages: NormalizedMessage[]): SubagentActivity[] {
+  const activity: SubagentActivity[] = [];
+  const toolsById = new Map<string, SubagentActivity>();
+
+  for (const message of messages) {
+    const timestamp = typeof message.timestamp === 'string' ? message.timestamp : undefined;
+    if (message.kind === 'tool_use') {
+      const tool: SubagentActivity = {
+        kind: 'tool',
+        toolId: message.toolId,
+        toolName: message.toolName || 'Tool',
+        toolInput: message.toolInput,
+        timestamp,
+        ...(message.subagent?.id ? { agentId: message.subagent.id } : {}),
+      };
+      if (message.toolResult) {
+        tool.toolResult = {
+          content: typeof message.toolResult.content === 'string' ? message.toolResult.content : JSON.stringify(message.toolResult.content ?? ''),
+          isError: Boolean(message.toolResult.isError),
+        };
+      }
+      activity.push(tool);
+      if (tool.toolId) {
+        toolsById.set(tool.toolId, tool);
+      }
+      continue;
+    }
+    if (message.kind === 'tool_result') {
+      const tool = message.toolId ? toolsById.get(message.toolId) : undefined;
+      if (tool) {
+        tool.toolResult = {
+          content: typeof message.content === 'string' ? message.content : JSON.stringify(message.content ?? ''),
+          isError: Boolean(message.isError),
+        };
+      }
+      continue;
+    }
+    const content = typeof message.content === 'string' ? message.content : '';
+    if (!content.trim()) {
+      continue;
+    }
+    if (message.kind === 'thinking') {
+      activity.push({ kind: 'thinking', content, timestamp });
+    } else if (message.kind === 'text') {
+      activity.push({ kind: message.role === 'user' ? 'user' : 'text', content, timestamp });
+    }
+  }
+
+  return activity;
 }
 
 // ---------------------------

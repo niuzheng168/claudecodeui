@@ -1,17 +1,22 @@
 import {
   AlertCircle,
+  ArrowUpRight,
   Check,
   CheckCircle2,
   ChevronDown,
+  CircleDashed,
   Clock,
   Copy,
   ExternalLink,
   GitMerge,
   GitPullRequest,
+  Hourglass,
   Loader2,
   MessageSquare,
+  MinusCircle,
   Play,
   RefreshCw,
+  Rocket,
   Square,
   XCircle,
 } from 'lucide-react';
@@ -19,13 +24,26 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
-import { ACTIVE_DRIVE_STATUSES, useSessionPullRequests } from '@/modules/project-workspace/hooks/useSessionPullRequests';
-import type { PrAutoDriveState, PullRequestLiveStatus, PullRequestPlatform, SessionPullRequest } from '@/shared/types';
+import {
+  ACTIVE_DRIVE_STATUSES,
+  isDriveActive as driveHasWork,
+  useSessionPullRequests,
+} from '@/modules/project-workspace/hooks/useSessionPullRequests';
+import type {
+  PrAutoDriveState,
+  PrDeployStage,
+  PrDeployState,
+  PullRequestLiveStatus,
+  PullRequestPlatform,
+  SessionPullRequest,
+} from '@/shared/types';
 import { Tooltip } from '@/shared/ui';
 import { cn } from '@/shared/utils';
 
 type SessionPullRequestsMenuProps = {
   sessionId: string;
+  /** Opens a drive's background worker session, so its full work can be followed. */
+  onOpenSession?: (sessionId: string) => void;
 };
 
 type PopoverCoords = {
@@ -72,11 +90,12 @@ function normalizeDriveKey(url: string): string {
 }
 
 /** Rendered by WorkspaceHeader to the right of Source Control to list GitHub and Azure DevOps PRs created by the active session and drive them to merge. */
-export default function SessionPullRequestsMenu({ sessionId }: SessionPullRequestsMenuProps) {
+export default function SessionPullRequestsMenu({ sessionId, onOpenSession }: SessionPullRequestsMenuProps) {
   const { t } = useTranslation();
   const {
     pullRequests,
     drives,
+    canTrackDeployment,
     loading,
     statusLoading,
     error,
@@ -109,12 +128,12 @@ export default function SessionPullRequestsMenu({ sessionId }: SessionPullReques
   }, [drives]);
 
   const activeDriveCount = useMemo(
-    () => drives.filter((drive) => ACTIVE_DRIVE_STATUSES.has(drive.status)).length,
+    () => drives.filter(driveHasWork).length,
     [drives],
   );
 
   const isDrivingNow = useMemo(
-    () => drives.some((drive) => drive.status === 'driving'),
+    () => drives.some((drive) => drive.status === 'driving' || drive.workerBusy),
     [drives],
   );
 
@@ -298,6 +317,125 @@ export default function SessionPullRequestsMenu({ sessionId }: SessionPullReques
     return null;
   };
 
+  const renderDeployStatusBadge = (deploy: PrDeployState) => {
+    const label = t(`sessionPullRequests.deploy.status.${deploy.status === 'needs_human' ? 'needsHuman' : deploy.status}`, {
+      defaultValue: {
+        tracking: 'Following rollout',
+        succeeded: 'Rolled out',
+        failed: 'Rollout failed',
+        needs_human: 'Needs you',
+        stopped: 'Paused',
+        error: 'Needs attention',
+      }[deploy.status],
+    });
+    const tone = deploy.status === 'tracking'
+      ? 'bg-primary/15 text-primary'
+      : deploy.status === 'succeeded'
+        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+        : deploy.status === 'stopped'
+          ? 'bg-muted text-muted-foreground'
+          : deploy.status === 'needs_human'
+            ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+            : 'bg-destructive/15 text-destructive';
+    return (
+      <span className={cn('inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium leading-none', tone)}>
+        {deploy.status === 'tracking' && <Rocket className="h-2.5 w-2.5" aria-hidden="true" />}
+        <span>{label}</span>
+      </span>
+    );
+  };
+
+  const renderStageIcon = (stage: PrDeployStage) => {
+    switch (stage.state) {
+      case 'succeeded':
+        return <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />;
+      case 'deployed':
+        return <CheckCircle2 className="h-3 w-3 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden="true" />;
+      case 'in_progress':
+        return <Loader2 className="h-3 w-3 shrink-0 animate-spin text-primary" aria-hidden="true" />;
+      case 'blocked':
+        return <Hourglass className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />;
+      case 'failed':
+        return <XCircle className="h-3 w-3 shrink-0 text-destructive" aria-hidden="true" />;
+      case 'skipped':
+        return <MinusCircle className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden="true" />;
+      case 'pending':
+      default:
+        return <CircleDashed className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden="true" />;
+    }
+  };
+
+  const renderDeployPanel = (deploy: PrDeployState) => {
+    const stages = deploy.report?.stages ?? [];
+    const nextCheck = deploy.status === 'tracking' ? formatCreatedTime(deploy.nextCheckAt) : '';
+    return (
+      <div className="rounded-md border border-border/60 bg-muted/30 px-2 py-1.5">
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <Rocket className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
+          <span className="font-medium text-foreground">{t('sessionPullRequests.deploy.title', { defaultValue: 'Rollout' })}</span>
+          {renderDeployStatusBadge(deploy)}
+          <span className="ml-auto text-muted-foreground">
+            {nextCheck
+              ? t('sessionPullRequests.deploy.nextCheck', { time: nextCheck, defaultValue: `Next check ${nextCheck}` })
+              : deploy.checks > 0
+                ? t('sessionPullRequests.deploy.checks', { count: deploy.checks, defaultValue: `${deploy.checks} checks` })
+                : null}
+          </span>
+        </div>
+        {deploy.report?.summary && (
+          <p className="mt-1 line-clamp-2 text-[11px] leading-snug text-muted-foreground">{deploy.report.summary}</p>
+        )}
+        {stages.length > 0 ? (
+          <ol className="mt-1 space-y-0.5" aria-label={t('sessionPullRequests.deploy.stages', { defaultValue: 'Deployment rings' })}>
+            {stages.map((stage, index) => (
+              <li key={`${stage.name}-${index}`} className="text-[11px]">
+                <div className="flex items-center gap-1.5">
+                  {renderStageIcon(stage)}
+                  <span className="font-medium text-foreground">{stage.name}</span>
+                  <span className="text-muted-foreground">
+                    {t(`sessionPullRequests.deploy.stage.${stage.state}`, { defaultValue: stage.state.replace('_', ' ') })}
+                  </span>
+                  {stage.e2e && stage.e2e !== 'n/a' && (
+                    <span
+                      className={cn(
+                        'rounded px-1 py-px text-[10px] font-medium leading-none',
+                        stage.e2e === 'passed'
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                          : stage.e2e === 'failed'
+                            ? 'bg-destructive/15 text-destructive'
+                            : 'bg-muted text-muted-foreground',
+                      )}
+                    >
+                      {t(`sessionPullRequests.deploy.e2e.${stage.e2e}`, { defaultValue: `E2E ${stage.e2e}` })}
+                    </span>
+                  )}
+                  {stage.url && (
+                    <a
+                      href={stage.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={t('sessionPullRequests.deploy.openStage', { name: stage.name, defaultValue: `Open ${stage.name}` })}
+                      className="ml-auto text-muted-foreground hover:text-foreground"
+                    >
+                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                    </a>
+                  )}
+                </div>
+                {stage.detail && (
+                  <p className="ml-[18px] line-clamp-1 text-[10px] text-muted-foreground" title={stage.detail}>{stage.detail}</p>
+                )}
+              </li>
+            ))}
+          </ol>
+        ) : deploy.status === 'tracking' ? (
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            {t('sessionPullRequests.deploy.firstCheck', { defaultValue: 'The background worker is mapping how this repository deploys…' })}
+          </p>
+        ) : null}
+      </div>
+    );
+  };
+
   const count = pullRequests.length;
   const triggerAriaLabel = count > 0
     ? t('sessionPullRequests.ariaLabelWithCount', { count, defaultValue: `Pull requests created in this session (${count})` })
@@ -316,6 +454,9 @@ export default function SessionPullRequestsMenu({ sessionId }: SessionPullReques
     const isCopied = copiedUrl === pr.url;
     const drive = drivesByKey.get(normalizeDriveKey(pr.url)) ?? null;
     const isDriveActive = Boolean(drive && ACTIVE_DRIVE_STATUSES.has(drive.status));
+    const deploy = drive?.deploy ?? null;
+    const isTrackingDeploy = deploy?.status === 'tracking';
+    const workerSessionId = drive?.workerSessionId ?? null;
     const isBusy = busyPrUrl === pr.url;
     const driveSummary = drive?.lastSummary ?? null;
     const effectiveStatus: PullRequestLiveStatus | null = pr.status ?? (driveSummary
@@ -364,10 +505,15 @@ export default function SessionPullRequestsMenu({ sessionId }: SessionPullReques
       || (!isMergedOrClosed && (isChangesRequested || isExplicitlyApproved || showApprovalPending))
       || showAutoMerge
       || showRounds;
+    const isMerged = prState === 'merged' || drive?.status === 'merged';
+    const canVerifyMerged = isMerged && canTrackDeployment && !isTrackingDeploy;
     const hasFooterSection = hasTelemetry
       || Boolean(drive?.lastError)
       || Boolean(!drive?.lastError && drive?.lastSummary?.detail)
-      || !isMergedOrClosed;
+      || !isMergedOrClosed
+      || Boolean(deploy)
+      || canVerifyMerged
+      || Boolean(onOpenSession && workerSessionId);
 
     return (
       <li key={pr.url} className="group px-3 py-2.5 transition-colors hover:bg-accent/40">
@@ -507,20 +653,66 @@ export default function SessionPullRequestsMenu({ sessionId }: SessionPullReques
               </div>
             )}
 
+            {deploy && renderDeployPanel(deploy)}
+
             {drive?.lastError && (
               <p className="line-clamp-2 text-[11px] leading-snug text-destructive">
                 {drive.lastError}
               </p>
             )}
-            {!drive?.lastError && drive?.lastSummary?.detail && (
+            {!drive?.lastError && !deploy && drive?.lastSummary?.detail && (
               <p className="line-clamp-2 text-[11px] leading-snug text-muted-foreground">
                 {drive.lastSummary.detail}
               </p>
             )}
 
-            {!isMergedOrClosed && (
-              <div className="flex items-center gap-1.5">
-                {isDriveActive ? (
+            {(!isMergedOrClosed || isTrackingDeploy || canVerifyMerged || (onOpenSession && workerSessionId)) && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {isMerged ? (
+                  isTrackingDeploy ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => { void checkAutoDriveNow(pr.url); }}
+                        className="inline-flex h-6 items-center gap-1 rounded-md border border-border/80 bg-background px-2 text-[11px] font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50"
+                      >
+                        {isBusy
+                          ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                          : <RefreshCw className="h-3 w-3" aria-hidden="true" />}
+                        <span>{t('sessionPullRequests.autoDrive.checkNow', { defaultValue: 'Check now' })}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => { void stopAutoDrive(pr.url); }}
+                        className="inline-flex h-6 items-center gap-1 rounded-md border border-destructive/30 bg-destructive/10 px-2 text-[11px] font-medium text-destructive transition-colors hover:bg-destructive/15 disabled:opacity-50"
+                      >
+                        <Square className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
+                        <span>{t('sessionPullRequests.deploy.stop', { defaultValue: 'Stop verifying' })}</span>
+                      </button>
+                    </>
+                  ) : canVerifyMerged ? (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      title={t('sessionPullRequests.deploy.hint', {
+                        defaultValue: 'Follow the rollout (for example TIP → Canary → Prod) in a background session and run E2E checks in each ring',
+                      })}
+                      onClick={() => { void startAutoDrive(pr, { trackDeployment: true }); }}
+                      className="inline-flex h-6 items-center gap-1 rounded-md border border-primary/35 bg-primary/10 px-2 text-[11px] font-medium text-primary transition-colors hover:bg-primary/15 disabled:opacity-50"
+                    >
+                      {isBusy
+                        ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                        : <Rocket className="h-3 w-3" aria-hidden="true" />}
+                      <span>
+                        {deploy
+                          ? t('sessionPullRequests.deploy.restart', { defaultValue: 'Verify rollout again' })
+                          : t('sessionPullRequests.deploy.start', { defaultValue: 'Verify rollout' })}
+                      </span>
+                    </button>
+                  ) : null
+                ) : isMergedOrClosed ? null : isDriveActive ? (
                   <>
                     <button
                       type="button"
@@ -542,21 +734,73 @@ export default function SessionPullRequestsMenu({ sessionId }: SessionPullReques
                       <Square className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
                       <span>{t('sessionPullRequests.autoDrive.stop', { defaultValue: 'Stop Auto-Land' })}</span>
                     </button>
+                    {canTrackDeployment && drive && !drive.config.trackDeployment && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        title={t('sessionPullRequests.deploy.hint', {
+                          defaultValue: 'Follow the rollout (for example TIP → Canary → Prod) in a background session and run E2E checks in each ring',
+                        })}
+                        onClick={() => { void startAutoDrive(pr, { ...drive.config, trackDeployment: true }); }}
+                        className="inline-flex h-6 items-center gap-1 rounded-md border border-primary/35 bg-primary/10 px-2 text-[11px] font-medium text-primary transition-colors hover:bg-primary/15 disabled:opacity-50"
+                      >
+                        <Rocket className="h-3 w-3" aria-hidden="true" />
+                        <span>{t('sessionPullRequests.deploy.add', { defaultValue: '+ Verify rollout' })}</span>
+                      </button>
+                    )}
                   </>
                 ) : (
+                  <>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => { void startAutoDrive(pr); }}
+                      className="inline-flex h-6 items-center gap-1 rounded-md border border-primary/35 bg-primary/10 px-2 text-[11px] font-medium text-primary transition-colors hover:bg-primary/15 disabled:opacity-50"
+                    >
+                      {isBusy
+                        ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                        : <Play className="h-2.5 w-2.5 fill-current" aria-hidden="true" />}
+                      <span>
+                        {drive?.status === 'error' || drive?.status === 'stopped'
+                          ? t('sessionPullRequests.autoDrive.resume', { defaultValue: 'Resume Auto-Land' })
+                          : t('sessionPullRequests.autoDrive.start', { defaultValue: 'Auto-Land' })}
+                      </span>
+                    </button>
+                    {canTrackDeployment && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        title={t('sessionPullRequests.deploy.hint', {
+                          defaultValue: 'Follow the rollout (for example TIP → Canary → Prod) in a background session and run E2E checks in each ring',
+                        })}
+                        onClick={() => { void startAutoDrive(pr, { trackDeployment: true }); }}
+                        className="inline-flex h-6 items-center gap-1 rounded-md border border-primary/35 bg-primary/10 px-2 text-[11px] font-medium text-primary transition-colors hover:bg-primary/15 disabled:opacity-50"
+                      >
+                        <Rocket className="h-3 w-3" aria-hidden="true" />
+                        <span>{t('sessionPullRequests.autoDrive.startWithDeploy', { defaultValue: 'Land & verify rollout' })}</span>
+                      </button>
+                    )}
+                  </>
+                )}
+                {onOpenSession && workerSessionId && (
                   <button
                     type="button"
-                    disabled={isBusy}
-                    onClick={() => { void startAutoDrive(pr); }}
-                    className="inline-flex h-6 items-center gap-1 rounded-md border border-primary/35 bg-primary/10 px-2 text-[11px] font-medium text-primary transition-colors hover:bg-primary/15 disabled:opacity-50"
+                    onClick={() => {
+                      closeMenu(false);
+                      onOpenSession(workerSessionId);
+                    }}
+                    title={t('sessionPullRequests.autoDrive.openWorkerHint', {
+                      defaultValue: 'The background session does the fixing and the rollout checks; open it to see everything it did',
+                    })}
+                    className="ml-auto inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                   >
-                    {isBusy
-                      ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-                      : <Play className="h-2.5 w-2.5 fill-current" aria-hidden="true" />}
+                    {drive?.workerBusy
+                      ? <Loader2 className="h-3 w-3 animate-spin text-primary" aria-hidden="true" />
+                      : <ArrowUpRight className="h-3 w-3" aria-hidden="true" />}
                     <span>
-                      {drive?.status === 'error' || drive?.status === 'stopped'
-                        ? t('sessionPullRequests.autoDrive.resume', { defaultValue: 'Resume Auto-Land' })
-                        : t('sessionPullRequests.autoDrive.start', { defaultValue: 'Auto-Land' })}
+                      {drive?.workerBusy
+                        ? t('sessionPullRequests.autoDrive.workerBusy', { defaultValue: 'Working in background' })
+                        : t('sessionPullRequests.autoDrive.openWorker', { defaultValue: 'Background session' })}
                     </span>
                   </button>
                 )}

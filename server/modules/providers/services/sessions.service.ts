@@ -31,6 +31,7 @@ import { sessionHistoryCache } from '@/modules/providers/services/session-histor
 import { sessionHistorySnapshots } from '@/modules/providers/services/session-history-snapshots.service.js';
 import { nativeHistoryPages } from '@/modules/providers/services/native-history-pages.service.js';
 import type {
+  BackgroundTaskOutput,
   BackgroundTaskSummary,
   ClearedContextSegment,
   FetchHistoryOptions,
@@ -38,6 +39,8 @@ import type {
   LLMProvider,
   NormalizedMessage,
   ScheduledTaskSummary,
+  SubagentTranscript,
+  SubagentTranscriptPageRequest,
   WorkflowAgentActivity,
 } from '@/shared/index.js';
 import { AppError, createNormalizedMessage, sliceTailPage } from '@/shared/index.js';
@@ -1234,6 +1237,63 @@ export const sessionsService = {
     }
 
     return activity;
+  },
+
+  /**
+   * Reads one page of a subagent's full transcript for the viewer that opened
+   * it. Not found covers a provider whose agents keep no transcript of their
+   * own as well as an id the session never spawned: either way the viewer
+   * falls back to the preview the card already has.
+   */
+  async readSubagentTranscript(
+    sessionId: string,
+    agentId: string,
+    page: SubagentTranscriptPageRequest,
+  ): Promise<SubagentTranscript> {
+    const session = sessionsDb.getSessionById(sessionId);
+    if (!session) {
+      throw new AppError(`Session "${sessionId}" was not found.`, {
+        code: 'SESSION_NOT_FOUND',
+        statusCode: 404,
+      });
+    }
+
+    const sessions = providerRegistry.resolveProvider(session.provider as LLMProvider).sessions;
+    const transcript = await sessions.readSubagentTranscript?.(sessionId, agentId, page);
+    if (!transcript) {
+      throw new AppError(`Subagent "${agentId}" was not found.`, {
+        code: 'SUBAGENT_NOT_FOUND',
+        statusCode: 404,
+      });
+    }
+
+    return transcript;
+  },
+
+  /**
+   * Reads the tail of a backgrounded command's output for the viewer that
+   * follows it. The file is resolved by the provider from the session's own
+   * transcript; nothing the caller sends names a path.
+   */
+  async readBackgroundTaskOutput(sessionId: string, taskId: string, tailBytes: number): Promise<BackgroundTaskOutput> {
+    const session = sessionsDb.getSessionById(sessionId);
+    if (!session) {
+      throw new AppError(`Session "${sessionId}" was not found.`, {
+        code: 'SESSION_NOT_FOUND',
+        statusCode: 404,
+      });
+    }
+
+    const sessions = providerRegistry.resolveProvider(session.provider as LLMProvider).sessions;
+    const output = await sessions.readBackgroundTaskOutput?.(sessionId, taskId, { tailBytes });
+    if (!output) {
+      throw new AppError(`Background task "${taskId}" has no output to show.`, {
+        code: 'BACKGROUND_TASK_OUTPUT_NOT_FOUND',
+        statusCode: 404,
+      });
+    }
+
+    return output;
   },
 
   /**

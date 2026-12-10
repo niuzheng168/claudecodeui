@@ -321,7 +321,12 @@ CREATE TABLE IF NOT EXISTS claude_desktop_archive (
  * One row per (session_id, pr_url). While active (`watching`, `driving`, or
  * `waiting_approval`), the PR auto-drive poller periodically inspects the PR's
  * CI checks, review threads, merge conflicts, and approval/auto-merge state,
- * waking the owning session only when actionable blockers appear or change.
+ * and only when actionable blockers appear or change runs a turn in the
+ * drive's background worker session (`worker_session_id`, a child of
+ * `session_id`), so the owning session is never interrupted. With deployment
+ * tracking (深化落实) the row stays active after the merge while
+ * `deploy_status` is `tracking`: the worker checks the rollout on a schedule
+ * and its reports land in `deploy_report_json`.
  */
 export const PR_AUTO_DRIVES_TABLE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS pr_auto_drives (
@@ -345,6 +350,16 @@ CREATE TABLE IF NOT EXISTS pr_auto_drives (
     last_wakeup_at DATETIME,
     last_summary_json TEXT,
     last_error TEXT,
+    worker_session_id TEXT,
+    worker_turn TEXT,
+    worker_turn_at DATETIME,
+    merge_commit_sha TEXT,
+    deploy_status TEXT,
+    deploy_report_json TEXT,
+    deploy_wakeups INTEGER NOT NULL DEFAULT 0,
+    deploy_failures INTEGER NOT NULL DEFAULT 0,
+    deploy_started_at DATETIME,
+    deploy_next_check_at DATETIME,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(session_id, pr_url),

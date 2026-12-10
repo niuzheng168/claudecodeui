@@ -955,20 +955,78 @@ export type MemoryCitation = {
  * `agent_thread_id`). Both are flattened into this shape so the transcript can
  * replay a subagent's run with the same renderers the main thread uses.
  *
- * `kind` decides which fields matter: `tool` uses the tool fields, `text` and
- * `thinking` use `content`. Consumers must not assume tool fields exist on the
- * text kinds.
+ * `kind` decides which fields matter: `tool` uses the tool fields, `text`,
+ * `thinking` and `user` use `content`. Consumers must not assume tool fields
+ * exist on the text kinds. `user` is a turn the agent was sent — its task, or a
+ * follow-up from the agent that spawned it — and only the full-transcript
+ * reader emits it; the timeline history attaches is the agent's own work.
  */
 export type SubagentActivity = {
-  kind: 'tool' | 'text' | 'thinking';
+  kind: 'tool' | 'text' | 'thinking' | 'user';
   timestamp?: string;
   /** Tool-call identity; only set when `kind` is `tool`. */
   toolId?: string;
   toolName?: string;
   toolInput?: unknown;
   toolResult?: { content?: string; isError?: boolean } | null;
-  /** Message body; only set when `kind` is `text` or `thinking`. */
+  /**
+   * The agent this tool call spawned, when it spawned one: the id its own
+   * transcript is read by, so a nested agent can be opened from its parent's.
+   */
+  agentId?: string;
+  /** Message body; only set when `kind` is `text`, `thinking` or `user`. */
   content?: string;
+};
+
+/**
+ * Where an agent stands as its full-transcript reader can tell. `unknown` is
+ * an agent whose transcript exists but nothing says whether it is still
+ * going — no launch row, no notification, no live process to ask.
+ */
+export type SubagentTranscriptStatus = 'running' | 'completed' | 'failed' | 'stopped' | 'unknown';
+
+/** Which slice of an agent's transcript to read: from `offset`, or the newest `tail` entries. */
+export type SubagentTranscriptPageRequest = {
+  offset: number;
+  limit: number;
+  tail?: number;
+};
+
+/**
+ * One page of a subagent's full transcript, read on demand when its viewer
+ * opens. Unlike the `subagentTools` preview history attaches, nothing is left
+ * out: the viewer pages through every entry, `nextOffset` naming the next page
+ * (null once the page reaches the end), and each entry is cut only at a cap
+ * far above the preview's.
+ */
+export type SubagentTranscript = {
+  agentId: string;
+  status: SubagentTranscriptStatus;
+  activity: SubagentActivity[];
+  total: number;
+  offset: number;
+  nextOffset: number | null;
+  /** The task the agent was given, when the transcript records it. */
+  prompt?: string;
+  description?: string;
+  model?: string;
+  /** Agent type (Claude) or nickname (Codex), when the provider records one. */
+  name?: string;
+};
+
+/**
+ * The tail of a backgrounded command's output file, read for the viewer that
+ * follows it. `size` is the file's whole length, `truncated` says `content`
+ * starts partway into it, and `status` is the command's own as the session's
+ * transcript reports it.
+ */
+export type BackgroundTaskOutput = {
+  taskId: string;
+  status: SubagentTranscriptStatus;
+  outputFile: string;
+  content: string;
+  truncated: boolean;
+  size: number;
 };
 
 /**
@@ -2435,6 +2493,44 @@ export type PrAutoDriveConfig = {
   addressComments: boolean;
   resolveConflicts: boolean;
   autoMerge: boolean;
+  /** 深化落实: after the merge, follow the rollout ring by ring and run E2E checks in each. */
+  trackDeployment: boolean;
+};
+
+/** Deployment tracking (深化落实) after a drive's PR merged; `tracking` keeps the drive active. */
+export type PrDeployStatus = 'tracking' | 'succeeded' | 'failed' | 'needs_human' | 'stopped' | 'error';
+
+export type PrDeployStageState = 'pending' | 'in_progress' | 'blocked' | 'deployed' | 'succeeded' | 'failed' | 'skipped';
+
+export type PrDeployE2eState = 'pending' | 'running' | 'passed' | 'failed' | 'skipped' | 'n/a';
+
+/** One deployment ring (TIP, Canary, a production wave…) as the background worker last reported it. */
+export type PrDeployStage = {
+  name: string;
+  state: PrDeployStageState;
+  e2e?: PrDeployE2eState;
+  detail?: string;
+  url?: string;
+};
+
+/** The background worker's latest `<codey-deploy-status>` report. */
+export type PrDeployReport = {
+  state: 'tracking' | 'succeeded' | 'failed' | 'needs_human';
+  summary?: string;
+  stages: PrDeployStage[];
+  /** How this repository deploys and is verified, handed to its next deployment check. */
+  map?: string;
+  nextCheckMinutes?: number;
+  reportedAt: string;
+};
+
+export type PrDeployState = {
+  status: PrDeployStatus;
+  report: PrDeployReport | null;
+  mergeCommitSha: string | null;
+  startedAt: string | null;
+  nextCheckAt: string | null;
+  checks: number;
 };
 
 /** Compact snapshot of a monitored pull request's latest check, comment, conflict, and approval signals. */
@@ -2470,6 +2566,12 @@ export type PrAutoDriveState = {
   lastWakeupAt: string | null;
   lastSummary: PrAutoDriveSummary | null;
   lastError: string | null;
+  /** The child session that does the drive's work in the background, once it has started one. */
+  workerSessionId: string | null;
+  /** Whether that session is running a turn right now. */
+  workerBusy: boolean;
+  /** Deployment tracking, once the PR merged with `trackDeployment` on. */
+  deploy: PrDeployState | null;
   createdAt: string;
   updatedAt: string;
 };

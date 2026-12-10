@@ -536,15 +536,44 @@ export type MemoryCitation = {
   note?: string;
 };
 
-/** One entry in a subagent's recorded timeline, normalized by the backend from either provider's transcript; `kind` decides whether the tool fields or `content` carry the entry, so read only the set that matches. */
+/** One entry in a subagent's recorded timeline, normalized by the backend from any provider's transcript; `kind` decides whether the tool fields or `content` carry the entry, so read only the set that matches. `user` is a turn the agent was sent (its task, a follow-up), which only the full-transcript viewer receives. */
 export type SubagentActivity = {
-  kind: 'tool' | 'text' | 'thinking';
+  kind: 'tool' | 'text' | 'thinking' | 'user';
   timestamp?: string;
   toolId?: string;
   toolName?: string;
   toolInput?: unknown;
   toolResult?: ToolResult | null;
+  /** The agent this tool call spawned, whose own transcript the viewer can open. */
+  agentId?: string;
   content?: string;
+};
+
+/** Where an agent stands as the transcript route reads it; `unknown` is a transcript nothing says is finished or still going. */
+export type SubagentTranscriptStatus = 'running' | 'completed' | 'failed' | 'stopped' | 'unknown';
+
+/** One page of a subagent's full transcript from `GET …/subagents/:agentId`; `nextOffset` is null once the page reaches the end. */
+export type SubagentTranscript = {
+  agentId: string;
+  status: SubagentTranscriptStatus;
+  activity: SubagentActivity[];
+  total: number;
+  offset: number;
+  nextOffset: number | null;
+  prompt?: string;
+  description?: string;
+  model?: string;
+  name?: string;
+};
+
+/** The tail of a backgrounded command's output file from `GET …/background-tasks/:taskId/output`. */
+export type BackgroundTaskOutput = {
+  taskId: string;
+  status: SubagentTranscriptStatus;
+  outputFile: string;
+  content: string;
+  truncated: boolean;
+  size: number;
 };
 
 /** Identity and lifecycle of one spawned subagent as the backend reports it; present on the tool call that spawned the agent and used to draw its container header. */
@@ -2632,6 +2661,42 @@ export type PrAutoDriveConfig = {
   addressComments: boolean;
   resolveConflicts: boolean;
   autoMerge: boolean;
+  /** 深化落实: after the merge, follow the rollout ring by ring and run E2E checks in each. */
+  trackDeployment: boolean;
+};
+
+/** Deployment tracking (深化落实) after a drive's PR merged; `tracking` keeps the drive active. */
+export type PrDeployStatus = 'tracking' | 'succeeded' | 'failed' | 'needs_human' | 'stopped' | 'error';
+
+export type PrDeployStageState = 'pending' | 'in_progress' | 'blocked' | 'deployed' | 'succeeded' | 'failed' | 'skipped';
+
+export type PrDeployE2eState = 'pending' | 'running' | 'passed' | 'failed' | 'skipped' | 'n/a';
+
+/** One deployment ring (TIP, Canary, a production wave…) as the background worker last reported it. */
+export type PrDeployStage = {
+  name: string;
+  state: PrDeployStageState;
+  e2e?: PrDeployE2eState;
+  detail?: string;
+  url?: string;
+};
+
+/** The background worker's latest deployment report. */
+export type PrDeployReport = {
+  state: 'tracking' | 'succeeded' | 'failed' | 'needs_human';
+  summary?: string;
+  stages: PrDeployStage[];
+  nextCheckMinutes?: number;
+  reportedAt: string;
+};
+
+export type PrDeployState = {
+  status: PrDeployStatus;
+  report: PrDeployReport | null;
+  mergeCommitSha: string | null;
+  startedAt: string | null;
+  nextCheckAt: string | null;
+  checks: number;
 };
 
 /** Latest CI, comment, conflict, and approval snapshot captured by PR Auto-Drive. */
@@ -2667,6 +2732,11 @@ export type PrAutoDriveState = {
   lastWakeupAt: string | null;
   lastSummary: PrAutoDriveSummary | null;
   lastError: string | null;
+  /** The child session that does the drive's work in the background; absent on nodes without it. */
+  workerSessionId: string | null;
+  workerBusy: boolean;
+  /** Deployment tracking, once the PR merged with `trackDeployment` on. */
+  deploy: PrDeployState | null;
   createdAt: string;
   updatedAt: string;
 };

@@ -251,7 +251,7 @@ test('inspectAdoPr filters informational bot threads and interprets blocking pol
   assert.doesNotMatch(fp, /Optional gate/);
 });
 
-test('prAutoDriveService wakes session once per blocker fingerprint, enables auto-merge when clean, and stops on merge', async () => {
+test('prAutoDriveService wakes the worker once per blocker fingerprint, enables auto-merge when clean, and stops on merge', async () => {
   await withIsolatedDatabase(async (userId) => {
     const target = parsePullRequestTargetUrl('https://github.com/acme/codey/pull/99')!;
     const frames: Array<Record<string, unknown>> = [];
@@ -291,22 +291,27 @@ test('prAutoDriveService wakes session once per blocker fingerprint, enables aut
         launchedTurns.push({ sessionId: input.sessionId, content: input.content });
         return { started: true as const, error: null };
       },
+      readReply: async () => ({
+        text: 'Fixed the CI failure.\n<codey-pr-status state="pushed">pushed the fix</codey-pr-status>',
+        at: new Date(nowMs).toISOString(),
+      }),
+      settleWhenTurnEnds: false,
       now: () => nowMs,
     };
 
-    // 1. Start drive -> detects CI failure and wakes session (round 1).
+    // 1. Start drive -> detects CI failure and wakes the background worker (round 1).
     const started = await prAutoDriveService.startDrive(
       { userId, sessionId: SESSION_ID, prUrl: target.url, title: 'Fix PR drive' },
       deps,
     );
     assert.equal(started.wakeups, 1);
+    assert.equal(started.status, 'driving');
     assert.equal(launchedTurns.length, 1);
     assert.match(launchedTurns[0]!.content, /Failing CI Checks/);
+    assert.notEqual(launchedTurns[0]!.sessionId, SESSION_ID);
+    assert.equal(started.workerSessionId, launchedTurns[0]!.sessionId);
 
-    // Allow detached finally() microtask to move status from driving -> watching.
-    await new Promise((resolve) => setTimeout(resolve, 10));
-
-    // 2. Poll again with identical blocker state -> must NOT wake session again.
+    // 2. Poll again with identical blocker state -> reads the worker's reply, must NOT wake it again.
     nowMs += 120_000;
     const unchanged = await pollSinglePrAutoDrive(started.id, deps);
     assert.equal(unchanged?.status, 'watching');
@@ -368,7 +373,7 @@ test('prAutoDriveService.stopDrive stops an active drive cleanly', async () => {
     );
     assert.equal(started.status, 'watching');
 
-    const stopped = prAutoDriveService.stopDrive(SESSION_ID, target.url);
+    const stopped = await prAutoDriveService.stopDrive(SESSION_ID, target.url);
     assert.equal(stopped.length, 1);
     assert.equal(stopped[0]?.status, 'stopped');
   });
@@ -488,7 +493,7 @@ test('resolveDriveTurnOptions enables bypassPermissions for all supporting provi
   });
 });
 
-test('prAutoDriveService wakes Antigravity sessions with bypassPermissions', async () => {
+test('prAutoDriveService runs Antigravity drives in an Antigravity worker with bypassPermissions', async () => {
   await withIsolatedDatabase(async (userId) => {
     const antigravitySessionId = 'pr-auto-drive-antigravity-session';
     sessionsDb.createAppSession(antigravitySessionId, 'antigravity', tmpdir(), 'Antigravity PR drive session');
@@ -518,13 +523,16 @@ test('prAutoDriveService wakes Antigravity sessions with bypassPermissions', asy
           launchedTurns.push({ sessionId: input.sessionId, options: input.options });
           return { started: true as const, error: null };
         },
+        settleWhenTurnEnds: false,
         now: () => Date.parse('2026-12-08T07:46:24.000Z'),
       },
     );
 
     assert.equal(started.wakeups, 1);
     assert.equal(launchedTurns.length, 1);
-    assert.equal(launchedTurns[0]?.sessionId, antigravitySessionId);
+    const worker = sessionsDb.getSessionById(launchedTurns[0]!.sessionId);
+    assert.equal(worker?.provider, 'antigravity');
+    assert.equal(worker?.parent_session_id, antigravitySessionId);
     assert.equal(launchedTurns[0]?.options?.permissionMode, 'bypassPermissions');
   });
 });

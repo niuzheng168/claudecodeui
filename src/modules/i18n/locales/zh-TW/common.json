@@ -330,7 +330,86 @@
         "closed": "已關閉",
         "stopped": "已暫緩",
         "error": "請示匯報"
+      },
+      "startWithDeploy": "深化落實",
+      "openWorker": "查看背景過程",
+      "openWorkerHint": "修 CI、回評論和部署核查都在這個背景工作階段裡進行，點開可查看全部過程",
+      "workerBusy": "背景處理中"
+    },
+    "deploy": {
+      "title": "部署落實",
+      "start": "深化落實",
+      "restart": "重新落實",
+      "add": "＋深化落實",
+      "stop": "暫停落實",
+      "hint": "合入後在背景工作階段裡逐環追蹤部署（如 TIP → Canary → Prod），每到一環都跑 E2E 驗證",
+      "nextCheck": "{{time}} 再核查",
+      "checks": "已核查 {{count}} 次",
+      "stages": "部署環節",
+      "openStage": "開啟 {{name}}",
+      "firstCheck": "背景工作階段正在摸清這個儲存庫的部署鏈路…",
+      "status": {
+        "tracking": "深化落實中",
+        "succeeded": "落實到位",
+        "failed": "落實受阻",
+        "needsHuman": "請示匯報",
+        "stopped": "已暫緩",
+        "error": "需要關注"
+      },
+      "stage": {
+        "pending": "待部署",
+        "in_progress": "部署中",
+        "blocked": "待審批",
+        "deployed": "已部署",
+        "succeeded": "已驗證",
+        "failed": "失敗",
+        "skipped": "跳過"
+      },
+      "e2e": {
+        "pending": "E2E 待執行",
+        "running": "E2E 執行中",
+        "passed": "E2E 通過",
+        "failed": "E2E 失敗",
+        "skipped": "E2E 跳過"
       }
     }
+  },
+  "workflow": {
+    "openTaskViewer": "點擊查看它在做什麼",
+    "revealTask": "在對話中定位"
+  },
+  "subagent": {
+    "viewFullTranscript": "查看完整過程",
+    "viewFullTranscriptShort": "完整過程",
+    "viewOutput": "查看輸出",
+    "agentTranscript": "Agent 完整過程",
+    "commandOutput": "命令輸出",
+    "back": "返回",
+    "close": "關閉",
+    "status": {
+      "running": "執行中",
+      "completed": "已完成",
+      "failed": "失敗",
+      "stopped": "無結果",
+      "unknown": "狀態未知"
+    },
+    "task": "任務",
+    "result": "結果",
+    "showAll": "展開全部",
+    "showLess": "收合",
+    "sentToAgent": "發給該 agent 的訊息",
+    "openNestedAgent": "查看這個 agent 的完整過程",
+    "showMoreSteps_other": "再顯示 {{count}} 步",
+    "earlierStepsOmitted_other": "前面還有 {{count}} 步未包含",
+    "entryCount_other": "共 {{count}} 條",
+    "loadingTranscript": "正在讀取 agent 的完整過程…",
+    "loadingOutput": "正在讀取命令輸出…",
+    "nothingRecorded": "還沒有記錄",
+    "loadMore": "載入更多（已載入 {{loaded}} / 共 {{total}}）",
+    "loadingMore": "載入中…",
+    "noOutputYet": "還沒有輸出",
+    "outputTail": "顯示最後 {{shown}}（共 {{size}}）",
+    "nodeNeedsUpdate": "此節點需要更新才能顯示完整過程，下面是對話中已有的內容。",
+    "transcriptUnavailable": "無法顯示完整過程：{{reason}}"
   }
 }

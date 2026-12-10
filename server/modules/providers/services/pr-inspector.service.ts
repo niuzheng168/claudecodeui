@@ -73,6 +73,8 @@ export type PrInspectionSnapshot = {
   approvalDetail?: string;
   autoMergeEnabled: boolean;
   canMergeNow: boolean;
+  /** The commit the merge put on the target branch, once merged; deployment tracking starts from it. */
+  mergeCommitSha?: string;
   /** ADO internal IDs needed for enabling auto-complete or direct completion if desired. */
   adoMeta?: {
     projectId?: string;
@@ -259,6 +261,9 @@ query($owner: String!, $repo: String!, $number: Int!) {
       headRefName
       baseRefName
       headRefOid
+      mergeCommit {
+        oid
+      }
       mergeable
       mergeStateStatus
       reviewDecision
@@ -370,6 +375,8 @@ export async function inspectGitHubPr(
   );
   const checks = rollupNodes.map(classifyGitHubCheck);
 
+  const mergeCommitOid = (pr.mergeCommit as { oid?: unknown } | null | undefined)?.oid;
+
   const rawThreads = ((pr.reviewThreads as { nodes?: Array<Record<string, unknown>> })?.nodes ?? []);
   const unresolvedThreads: PrReviewThreadItem[] = [];
   for (const thread of rawThreads) {
@@ -436,6 +443,7 @@ export async function inspectGitHubPr(
     approvalDetail: reviewDecision || undefined,
     autoMergeEnabled,
     canMergeNow,
+    ...(prState === 'merged' && typeof mergeCommitOid === 'string' ? { mergeCommitSha: mergeCommitOid } : {}),
   };
 }
 
@@ -545,6 +553,9 @@ export async function inspectAdoPr(
     ? pr.lastMergeSourceCommit as Record<string, unknown>
     : null;
   const headSha = typeof lastMergeSource?.commitId === 'string' ? lastMergeSource.commitId : null;
+  const lastMergeCommit = (pr.lastMergeCommit && typeof pr.lastMergeCommit === 'object')
+    ? pr.lastMergeCommit as Record<string, unknown>
+    : null;
 
   const mergeStatus = String(pr.mergeStatus ?? '').toLowerCase();
   // In ADO, `rejectedByPolicy` indicates unmet branch policies (evaluated separately below), not git merge conflicts.
@@ -718,6 +729,7 @@ export async function inspectAdoPr(
         : 'approved',
     autoMergeEnabled,
     canMergeNow,
+    ...(prState === 'merged' && typeof lastMergeCommit?.commitId === 'string' ? { mergeCommitSha: lastMergeCommit.commitId } : {}),
     adoMeta: {
       projectId,
       repoId,
@@ -896,14 +908,50 @@ export function computeBlockerFingerprint(
   return parts.length > 0 ? parts.join('|') : null;
 }
 
+/** Who a background worker works for, so its prompt can say where not to touch and which skill to follow. */
+export type PrDriveWorkerContext = {
+  parentSessionId: string;
+  parentTitle: string | null;
+  parentPath: string;
+  skillFile: string | null;
+};
+
+/** The opening every background-worker prompt shares: whose PR it is, where not to work, and the skill to follow. */
+export function buildPrWorkerBrief(
+  worker: PrDriveWorkerContext,
+  pr: { url: string; title?: string | null; sourceBranch?: string; targetBranch?: string },
+  skillName: string,
+): string[] {
+  return [
+    `You are Codey's background worker for the session "${worker.parentTitle || worker.parentSessionId}" (session ${worker.parentSessionId}). The user keeps working there while you take care of this PR, so don't wait for them.`,
+    `- PR: ${pr.url}${pr.title ? ` — ${pr.title}` : ''}`,
+    ...(pr.sourceBranch ? [`- Source branch \`${pr.sourceBranch}\` → target branch \`${pr.targetBranch ?? 'main'}\``] : []),
+    `- The session's working tree is \`${worker.parentPath}\`. Do not modify it: it may hold the user's uncommitted work. Use your own worktree.`,
+    worker.skillFile
+      ? `- Follow the ${skillName} skill: read ${worker.skillFile} before you start (once per conversation is enough).`
+      : `- Follow the ${skillName} skill if this machine has it.`,
+    '- Reply briefly, in the language of the session title or PR description.',
+    '',
+  ];
+}
+
 export function buildPrDriveWakeupPrompt(
   snapshot: PrInspectionSnapshot,
   config: { fixCi: boolean; addressComments: boolean; resolveConflicts: boolean; autoMerge: boolean },
   wakeupNumber: number,
   maxWakeups: number,
+  worker?: PrDriveWorkerContext,
 ): string {
   const lines: string[] = [
     `<codey-pr-auto-drive pr="${snapshot.target.url}" platform="${snapshot.target.platform}" number="${snapshot.target.number}" round="${wakeupNumber}/${maxWakeups}">`,
+    ...(worker
+      ? buildPrWorkerBrief(worker, {
+        url: snapshot.target.url,
+        title: snapshot.title,
+        sourceBranch: snapshot.sourceBranch,
+        targetBranch: snapshot.targetBranch,
+      }, 'codey-pr-shepherd')
+      : []),
     `PR Auto-Drive detected actionable blockers on ${snapshot.target.platform === 'github' ? 'GitHub' : 'Azure DevOps'} PR #${snapshot.target.number} (${snapshot.target.url}):`,
     '',
   ];
@@ -955,6 +1003,9 @@ export function buildPrDriveWakeupPrompt(
   lines.push('- Run relevant unit/lint checks before pushing.');
   if (config.autoMerge) {
     lines.push('- Once pushed, Codey\'s PR Auto-Drive monitor will continue watching CI and automatically enable auto-merge / complete the PR once all checks and required approvals pass.');
+  }
+  if (worker) {
+    lines.push('- End your reply with one `<codey-pr-status state="pushed|waiting|needs_human">one-line summary</codey-pr-status>` line; `needs_human` pauses the drive and shows the summary to the user.');
   }
   lines.push('</codey-pr-auto-drive>');
 

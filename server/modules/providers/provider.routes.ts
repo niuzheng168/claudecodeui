@@ -10,7 +10,7 @@ import { providerTokenUsageService } from '@/modules/providers/services/provider
 import { providerSkillsService } from '@/modules/providers/services/skills.service.js';
 import { sessionConversationsSearchService } from '@/modules/providers/services/session-conversations-search.service.js';
 import { sessionPullRequestsService } from '@/modules/providers/services/session-pull-requests.service.js';
-import { prAutoDriveService } from '@/modules/providers/services/pr-auto-drive.service.js';
+import { PR_AUTO_DRIVE_FEATURES, prAutoDriveService } from '@/modules/providers/services/pr-auto-drive.service.js';
 import { sideQuestionsService } from '@/modules/providers/services/side-questions.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import type {
@@ -23,7 +23,14 @@ import type {
   ProviderSkillCreateInput,
   UpsertProviderMcpServerInput,
 } from '@/shared/index.js';
-import { AppError, asyncHandler, createApiSuccessResponse, SIDE_QUESTION_ID_PATTERN } from '@/shared/index.js';
+import {
+  AppError,
+  asyncHandler,
+  createApiSuccessResponse,
+  DEFAULT_SUBAGENT_TRANSCRIPT_PAGE,
+  MAX_SUBAGENT_TRANSCRIPT_PAGE,
+  SIDE_QUESTION_ID_PATTERN,
+} from '@/shared/index.js';
 
 const router = express.Router();
 
@@ -106,6 +113,37 @@ const parseWorkflowAgentId = (value: unknown): string => {
     });
   }
   return agentId;
+};
+
+/**
+ * A subagent id as the providers mint them: Claude's `a` plus hex, a Codex
+ * thread UUID, an Antigravity conversation id. Each names a file or thread the
+ * provider then looks up itself, so only plain word characters get that far.
+ */
+const SUBAGENT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+/** A backgrounded command's id as the CLI mints one (`bsxup90wm`). */
+const BACKGROUND_TASK_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+const parseSubagentId = (value: unknown): string => {
+  const agentId = readPathParam(value, 'agentId');
+  if (!SUBAGENT_ID_PATTERN.test(agentId)) {
+    throw new AppError('Invalid subagent id.', {
+      code: 'INVALID_SUBAGENT_ID',
+      statusCode: 400,
+    });
+  }
+  return agentId;
+};
+
+const parseBackgroundTaskId = (value: unknown): string => {
+  const taskId = readPathParam(value, 'taskId');
+  if (!BACKGROUND_TASK_ID_PATTERN.test(taskId)) {
+    throw new AppError('Invalid background task id.', {
+      code: 'INVALID_BACKGROUND_TASK_ID',
+      statusCode: 400,
+    });
+  }
+  return taskId;
 };
 
 const readOptionalQueryString = (value: unknown): string | undefined => {
@@ -1065,7 +1103,7 @@ router.get(
       forceRefresh,
       drives,
     });
-    res.json(createApiSuccessResponse({ ...result, drives }));
+    res.json(createApiSuccessResponse({ ...result, drives, driveFeatures: PR_AUTO_DRIVE_FEATURES }));
   }),
 );
 
@@ -1103,6 +1141,7 @@ router.post(
           ...(typeof rawConfig.addressComments === 'boolean' ? { addressComments: rawConfig.addressComments } : {}),
           ...(typeof rawConfig.resolveConflicts === 'boolean' ? { resolveConflicts: rawConfig.resolveConflicts } : {}),
           ...(typeof rawConfig.autoMerge === 'boolean' ? { autoMerge: rawConfig.autoMerge } : {}),
+          ...(typeof rawConfig.trackDeployment === 'boolean' ? { trackDeployment: rawConfig.trackDeployment } : {}),
         }
         : undefined,
       maxWakeups: typeof body.maxWakeups === 'number' ? body.maxWakeups : undefined,
@@ -1131,7 +1170,7 @@ router.delete(
       : typeof (req.body as Record<string, unknown> | undefined)?.prUrl === 'string'
         ? String((req.body as Record<string, unknown>).prUrl).trim()
         : undefined;
-    const drives = prAutoDriveService.stopDrive(sessionId, prUrl);
+    const drives = await prAutoDriveService.stopDrive(sessionId, prUrl);
     res.json(createApiSuccessResponse({ drives }));
   }),
 );
@@ -1322,6 +1361,51 @@ router.get(
     const runId = parseWorkflowRunId(req.params.runId);
     const agentId = parseWorkflowAgentId(req.params.agentId);
     const result = await sessionsService.readWorkflowAgentActivity(sessionId, runId, agentId);
+    res.json(createApiSuccessResponse(result));
+  }),
+);
+
+/**
+ * One page of a subagent's full transcript, read on demand by the viewer a
+ * subagent card or background-task chip opens. History attaches only a capped
+ * preview; this pages through everything the agent recorded. `tail` reads the
+ * newest entries instead of a page from `offset`.
+ */
+router.get(
+  '/sessions/:sessionId/subagents/:agentId',
+  asyncHandler(async (req: Request, res: Response) => {
+    const sessionId = parseSessionId(req.params.sessionId);
+    const agentId = parseSubagentId(req.params.agentId);
+    const offset = parseBoundedIntegerQuery(req.query.offset, 'offset', 0, 0);
+    const limit = parseBoundedIntegerQuery(req.query.limit, 'limit', DEFAULT_SUBAGENT_TRANSCRIPT_PAGE, 1, MAX_SUBAGENT_TRANSCRIPT_PAGE);
+    const tail = parseBoundedIntegerQuery(req.query.tail, 'tail', null, 1, MAX_SUBAGENT_TRANSCRIPT_PAGE);
+    const result = await sessionsService.readSubagentTranscript(sessionId, agentId, {
+      offset,
+      limit,
+      ...(tail !== null ? { tail } : {}),
+    });
+    res.json(createApiSuccessResponse(result));
+  }),
+);
+
+/** Longest output tail one request returns, and what it returns by default. */
+const MAX_TASK_OUTPUT_TAIL_BYTES = 1024 * 1024;
+const DEFAULT_TASK_OUTPUT_TAIL_BYTES = 256 * 1024;
+
+/**
+ * The tail of a backgrounded command's output, followed by the viewer while
+ * the command runs. The file is the one the session's transcript names for
+ * the task; the request carries only the task id.
+ */
+router.get(
+  '/sessions/:sessionId/background-tasks/:taskId/output',
+  asyncHandler(async (req: Request, res: Response) => {
+    const sessionId = parseSessionId(req.params.sessionId);
+    const taskId = parseBackgroundTaskId(req.params.taskId);
+    const tailBytes = parseBoundedIntegerQuery(
+      req.query.tailBytes, 'tailBytes', DEFAULT_TASK_OUTPUT_TAIL_BYTES, 1, MAX_TASK_OUTPUT_TAIL_BYTES,
+    );
+    const result = await sessionsService.readBackgroundTaskOutput(sessionId, taskId, tailBytes);
     res.json(createApiSuccessResponse(result));
   }),
 );

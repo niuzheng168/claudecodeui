@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { codeyBundledSkillsDir } from '@/modules/providers/shared/skills/codey-bundled-skills.js';
 import type { ProviderSkill, ProviderSkillSource } from '@/shared/types.js';
 import { addUniqueProviderSkillSource, findTopmostGitRoot } from '@/shared/utils.js';
 
@@ -48,7 +49,7 @@ export function getProjectSkillSearchRoots(workspacePath: string, repoRoot: stri
 /**
  * Appends shared project/repo and user skill directories to `sources` in precedence order,
  * allowing every harness to discover skills stored under `.agents/skills`, `.claude/skills`,
- * and `~/.codex/skills` alongside any provider-specific folders.
+ * and `~/.codex/skills` alongside any provider-specific folders, then the skills Codey ships.
  */
 export async function appendSharedSkillSources(
   sources: ProviderSkillSource[],
@@ -83,6 +84,16 @@ export async function appendSharedSkillSources(
       commandPrefix: options.commandPrefix,
     });
   }
+
+  // Codey's own skills come last, so a user or repo skill of the same name wins.
+  const bundledDir = codeyBundledSkillsDir();
+  if (bundledDir) {
+    addUniqueProviderSkillSource(sources, seenRootDirs, {
+      scope: 'system',
+      rootDir: bundledDir,
+      commandPrefix: options.commandPrefix,
+    });
+  }
 }
 
 /**
@@ -101,8 +112,9 @@ export async function resolveExistingSharedSkillRoots(workspacePath: string): Pr
 }
 
 /**
- * Resolves existing `.claude/skills` roots (workspace up to git root + user home)
- * that Codex does not scan by default, so Codex can load shared Claude skills.
+ * Resolves existing roots Codex does not scan by default: `.claude/skills`
+ * (workspace up to git root + user home) and Codey's bundled skills, so Codex
+ * can load shared Claude skills and Codey's own.
  */
 export async function resolveExistingExtraClaudeSkillRoots(workspacePath: string): Promise<string[]> {
   const sources: ProviderSkillSource[] = [];

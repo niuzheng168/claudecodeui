@@ -1,6 +1,13 @@
 import { prAutoDrivesDb, sessionsDb } from '@/modules/database/index.js';
 import type { PrAutoDriveRow } from '@/modules/database/index.js';
 import { claudeCodeRefusesBypassPermissions } from '@/modules/providers/services/codey-claude-gateway.service.js';
+import {
+  buildDeployCheckPrompt,
+  parseDeployReport,
+  parsePrWorkerStatus,
+  readWorkerReply,
+} from '@/modules/providers/services/pr-drive-worker.service.js';
+import type { WorkerReply } from '@/modules/providers/services/pr-drive-worker.service.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import { providerModelsService } from '@/modules/providers/services/provider-models.service.js';
 import {
@@ -12,9 +19,16 @@ import {
   recordPullRequestSnapshot,
   triggerPrAutoMerge,
 } from '@/modules/providers/services/pr-inspector.service.js';
-import type { PrInspectionSnapshot, PrInspectorDeps } from '@/modules/providers/services/pr-inspector.service.js';
+import type { PrDriveWorkerContext, PrInspectionSnapshot, PrInspectorDeps } from '@/modules/providers/services/pr-inspector.service.js';
+import { sessionsService } from '@/modules/providers/services/sessions.service.js';
+import {
+  CODEY_DEPLOY_VERIFY_SKILL,
+  CODEY_PR_SHEPHERD_SKILL,
+  codeyBundledSkillFile,
+} from '@/modules/providers/shared/skills/codey-bundled-skills.js';
 import {
   WS_OPEN_STATE,
+  broadcastSessionUpserted,
   chatRunRegistry,
   connectedClients,
   runDetachedChatTurn,
@@ -24,7 +38,9 @@ import type {
   LLMProvider,
   PrAutoDriveConfig,
   PrAutoDriveState,
+  PrAutoDriveStatus,
   PrAutoDriveSummary,
+  PrDeployReport,
 } from '@/shared/index.js';
 import { AppError } from '@/shared/index.js';
 
@@ -32,13 +48,33 @@ const POLL_INTERVAL_MS = 45_000;
 const MIN_WAKEUP_COOLDOWN_MS = 60_000;
 const DEFAULT_MAX_WAKEUPS = 10;
 const MAX_CONSECUTIVE_INSPECT_ERRORS = 5;
+const TURN_START_RACE_MS = 100;
+/** Transcripts can trail the end of a run by a moment; the reply is read after this. */
+const SETTLE_DELAY_MS = 1_500;
+/** Polls an idle worker's reply may lag behind before the turn counts as ending without one. */
+const MAX_SETTLE_ATTEMPTS = 3;
+const DEFAULT_DEPLOY_CHECK_MINUTES = 30;
+const MIN_DEPLOY_CHECK_MINUTES = 5;
+const MAX_DEPLOY_CHECK_MINUTES = 720;
+const RETRY_DEPLOY_CHECK_MINUTES = 10;
+/** A check-in that ended without its report is asked for it again soon, while the worker still has the context. */
+const MISSING_REPORT_RETRY_MINUTES = 2;
+const MAX_DEPLOY_CHECKS = 60;
+const MAX_DEPLOY_DAYS = 14;
+const MAX_DEPLOY_FAILURES = 3;
+const MAX_WORKER_TITLE_CHARS = 80;
+const ACTIVE_PR_STATUSES: readonly PrAutoDriveStatus[] = ['watching', 'driving', 'waiting_approval'];
 
 export const DEFAULT_PR_AUTO_DRIVE_CONFIG: PrAutoDriveConfig = {
   fixCi: true,
   addressComments: true,
   resolveConflicts: true,
   autoMerge: true,
+  trackDeployment: false,
 };
+
+/** What the drive monitor offers on this node; the UI shows 深化落实 only when it is listed. */
+export const PR_AUTO_DRIVE_FEATURES = ['background-worker', 'deploy-tracking'] as const;
 
 type PrAutoDriveDeps = {
   runtime?: ProviderRuntimeGateway;
@@ -48,6 +84,9 @@ type PrAutoDriveDeps = {
     options?: { cwd?: string },
   ) => Promise<{ enabled: boolean; merged: boolean; detail: string }>;
   runTurn?: typeof runDetachedChatTurn;
+  readReply?: (workerSessionId: string) => Promise<WorkerReply>;
+  /** Tests turn off reading the reply right after a turn ends and poll themselves. */
+  settleWhenTurnEnds?: boolean;
   now?: () => number;
   inspectorDeps?: PrInspectorDeps;
 };
@@ -56,19 +95,14 @@ let pollTimer: ReturnType<typeof setInterval> | null = null;
 let configuredRuntime: ProviderRuntimeGateway | null = null;
 const inFlightDriveIds = new Set<string>();
 const consecutiveErrorsByDriveId = new Map<string, number>();
+const settleAttemptsByDriveId = new Map<string, number>();
 
 function parseConfig(raw: string | null | undefined): PrAutoDriveConfig {
   if (!raw) {
     return { ...DEFAULT_PR_AUTO_DRIVE_CONFIG };
   }
   try {
-    const parsed = JSON.parse(raw) as Partial<PrAutoDriveConfig>;
-    return {
-      fixCi: parsed.fixCi !== false,
-      addressComments: parsed.addressComments !== false,
-      resolveConflicts: parsed.resolveConflicts !== false,
-      autoMerge: parsed.autoMerge !== false,
-    };
+    return normalizeConfigInput(JSON.parse(raw) as Partial<PrAutoDriveConfig>);
   } catch {
     return { ...DEFAULT_PR_AUTO_DRIVE_CONFIG };
   }
@@ -86,7 +120,35 @@ function parseSummary(raw: string | null | undefined): PrAutoDriveSummary | null
   }
 }
 
-export function toPrAutoDriveState(row: PrAutoDriveRow): PrAutoDriveState {
+function parseDeployReportJson(raw: string | null | undefined): PrDeployReport | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as PrDeployReport;
+    return parsed && typeof parsed === 'object' && Array.isArray(parsed.stages) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function isSessionBusy(sessionId: string, runtime?: ProviderRuntimeGateway | null): boolean {
+  return chatRunRegistry.isProcessing(sessionId) || runtime?.hasBackgroundWork?.(sessionId) === true;
+}
+
+function isPrActive(row: PrAutoDriveRow): boolean {
+  return ACTIVE_PR_STATUSES.includes(row.status);
+}
+
+function isRowActive(row: PrAutoDriveRow): boolean {
+  return isPrActive(row) || row.deploy_status === 'tracking';
+}
+
+export function toPrAutoDriveState(
+  row: PrAutoDriveRow,
+  runtime: ProviderRuntimeGateway | null = configuredRuntime,
+): PrAutoDriveState {
+  const report = parseDeployReportJson(row.deploy_report_json);
+  // The map is for the next worker, not the menu.
+  const { map: _map, ...visibleReport } = report ?? { stages: [] };
   return {
     id: row.id,
     sessionId: row.session_id,
@@ -103,6 +165,18 @@ export function toPrAutoDriveState(row: PrAutoDriveRow): PrAutoDriveState {
     lastWakeupAt: row.last_wakeup_at,
     lastSummary: parseSummary(row.last_summary_json),
     lastError: row.last_error,
+    workerSessionId: row.worker_session_id,
+    workerBusy: row.worker_session_id ? isSessionBusy(row.worker_session_id, runtime) : false,
+    deploy: row.deploy_status
+      ? {
+        status: row.deploy_status,
+        report: report ? visibleReport as PrDeployReport : null,
+        mergeCommitSha: row.merge_commit_sha,
+        startedAt: row.deploy_started_at,
+        nextCheckAt: row.deploy_status === 'tracking' ? row.deploy_next_check_at : null,
+        checks: row.deploy_wakeups,
+      }
+      : null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -126,6 +200,16 @@ export function announcePrAutoDriveChanged(sessionId: string): void {
       console.error('[PrAutoDrive] Failed to announce a change', { sessionId, error: message });
     }
   });
+}
+
+/** Writes a patch and tells the owning session's clients, returning the new state. */
+function applyPatch(
+  row: PrAutoDriveRow,
+  patch: Parameters<typeof prAutoDrivesDb.updateInspection>[1],
+): PrAutoDriveState | null {
+  const updated = prAutoDrivesDb.updateInspection(row.id, patch);
+  if (updated) announcePrAutoDriveChanged(row.session_id);
+  return updated ? toPrAutoDriveState(updated) : null;
 }
 
 /**
@@ -166,23 +250,208 @@ export async function resolveDriveTurnOptions(
   return options;
 }
 
-function isSessionBusy(sessionId: string, runtime?: ProviderRuntimeGateway): boolean {
-  return chatRunRegistry.isProcessing(sessionId) || runtime?.hasBackgroundWork?.(sessionId) === true;
-}
-
 function normalizeConfigInput(raw?: Partial<PrAutoDriveConfig>): PrAutoDriveConfig {
   return {
     fixCi: raw?.fixCi !== false,
     addressComments: raw?.addressComments !== false,
     resolveConflicts: raw?.resolveConflicts !== false,
     autoMerge: raw?.autoMerge !== false,
+    trackDeployment: raw?.trackDeployment === true,
   };
 }
 
+type ParentSession = NonNullable<ReturnType<typeof sessionsDb.getSessionById>>;
+
+function workerContext(parent: ParentSession, skill: string): PrDriveWorkerContext {
+  return {
+    parentSessionId: parent.session_id,
+    parentTitle: parent.custom_name?.trim() || null,
+    parentPath: parent.project_path ?? '',
+    skillFile: codeyBundledSkillFile(skill),
+  };
+}
+
+function workerTitle(row: PrAutoDriveRow): string {
+  const title = `PR #${row.pr_number}${row.title ? ` · ${row.title}` : ''}`;
+  return title.length > MAX_WORKER_TITLE_CHARS ? `${title.slice(0, MAX_WORKER_TITLE_CHARS - 1)}…` : title;
+}
+
 /**
- * Evaluates a single active PR auto-drive row once: inspects the PR, transitions terminal states,
- * triggers native auto-merge / completion when unblocked, or wakes the owning session if new
- * actionable blockers appeared.
+ * The drive's background worker: a child session of the one that made the PR,
+ * on the same harness and in the same directory, created on first use. The
+ * owning session is never sent a turn, so the user keeps working there.
+ */
+function ensureWorkerSession(row: PrAutoDriveRow, parent: ParentSession, firstPrompt: string): { sessionId: string; created: boolean } {
+  if (row.worker_session_id) {
+    const existing = sessionsDb.getSessionById(row.worker_session_id);
+    if (existing && !existing.isArchived) {
+      return { sessionId: existing.session_id, created: false };
+    }
+  }
+  const { sessionId } = sessionsService.createAppSession(parent.provider as LLMProvider, parent.project_path ?? '', firstPrompt, {
+    parentSessionId: parent.session_id,
+  });
+  sessionsDb.updateSessionCustomName(sessionId, workerTitle(row));
+  prAutoDrivesDb.updateInspection(row.id, { workerSessionId: sessionId });
+  void broadcastSessionUpserted(sessionId).catch(() => {
+    // The sidebar picks the session up from its first run anyway.
+  });
+  return { sessionId, created: true };
+}
+
+type WorkerTurnResult = { started: true; state: PrAutoDriveState | null } | { started: false; busy: boolean; error: string | null };
+
+/**
+ * Sends one drive turn to the worker session. The turn kind is recorded first,
+ * so the reply is read when the turn ends even across a restart.
+ */
+async function runWorkerTurn(
+  row: PrAutoDriveRow,
+  parent: ParentSession,
+  kind: 'pr' | 'deploy',
+  prompt: string,
+  runtime: ProviderRuntimeGateway,
+  deps: PrAutoDriveDeps,
+  patch: Parameters<typeof prAutoDrivesDb.updateInspection>[1],
+): Promise<WorkerTurnResult> {
+  const nowMs = (deps.now ?? Date.now)();
+  const worker = ensureWorkerSession(row, parent, prompt);
+  const provider = parent.provider as LLMProvider;
+  // A new worker starts on the owning session's model; afterwards it keeps its own.
+  const turnOptions = await resolveDriveTurnOptions(provider, worker.created ? parent.session_id : worker.sessionId);
+  const runTurn = deps.runTurn ?? runDetachedChatTurn;
+
+  const startedRow = prAutoDrivesDb.updateInspection(row.id, {
+    ...patch,
+    workerTurn: kind,
+    workerTurnAt: new Date(nowMs).toISOString(),
+  });
+  settleAttemptsByDriveId.delete(row.id);
+  if (startedRow) announcePrAutoDriveChanged(row.session_id);
+
+  const turnPromise = runTurn(
+    { sessionId: worker.sessionId, userId: row.user_id, content: prompt, options: turnOptions },
+    { runtime },
+  );
+
+  // Observe an immediate refusal (e.g. the user just started a turn in the worker); otherwise let it run detached.
+  const quickResult = await Promise.race([
+    turnPromise.then((res) => ({ settled: true as const, res })),
+    new Promise<{ settled: false }>((resolve) => setTimeout(() => resolve({ settled: false }), TURN_START_RACE_MS)),
+  ]);
+  if (quickResult.settled && !quickResult.res.started) {
+    prAutoDrivesDb.updateInspection(row.id, { workerTurn: null });
+    return {
+      started: false,
+      busy: quickResult.res.error === 'A run was already in progress for this session.',
+      error: quickResult.res.error,
+    };
+  }
+
+  if (deps.settleWhenTurnEnds === false) {
+    return { started: true, state: startedRow ? toPrAutoDriveState(startedRow, runtime) : null };
+  }
+  // Read the reply as soon as the turn ends; the regular poll is the fallback.
+  void turnPromise
+    .catch(() => undefined)
+    .then(() => new Promise((resolve) => { setTimeout(resolve, SETTLE_DELAY_MS).unref(); }))
+    .then(() => pollSinglePrAutoDrive(row.id, deps))
+    .catch((error: unknown) => {
+      console.error('[PrAutoDrive] Reading the worker reply failed:', error instanceof Error ? error.message : String(error));
+    });
+
+  return { started: true, state: startedRow ? toPrAutoDriveState(startedRow, runtime) : null };
+}
+
+function clampCheckMinutes(minutes: number | undefined): number {
+  if (typeof minutes !== 'number' || !Number.isFinite(minutes)) return DEFAULT_DEPLOY_CHECK_MINUTES;
+  return Math.min(MAX_DEPLOY_CHECK_MINUTES, Math.max(MIN_DEPLOY_CHECK_MINUTES, Math.round(minutes)));
+}
+
+/**
+ * Reads the reply of a drive turn that has ended and acts on what the worker
+ * reported: a deployment report schedules the next check, `needs_human`
+ * pauses the drive. Returns the updated row, or the same row while the turn
+ * still runs or its reply has not reached the transcript yet.
+ */
+async function settleWorkerTurn(
+  row: PrAutoDriveRow,
+  runtime: ProviderRuntimeGateway | undefined,
+  deps: PrAutoDriveDeps,
+): Promise<PrAutoDriveRow> {
+  if (!row.worker_turn || !row.worker_session_id) return row;
+  if (isSessionBusy(row.worker_session_id, runtime)) return row;
+
+  let reply: WorkerReply = { text: '', at: null };
+  try {
+    reply = await (deps.readReply ?? readWorkerReply)(row.worker_session_id);
+  } catch (error) {
+    console.error('[PrAutoDrive] Could not read the worker reply:', error instanceof Error ? error.message : String(error));
+  }
+  const turnAt = row.worker_turn_at ? Date.parse(row.worker_turn_at) : NaN;
+  const replyAt = reply.at ? Date.parse(reply.at) : NaN;
+  const fresh = Boolean(reply.text) && (!Number.isFinite(turnAt) || !Number.isFinite(replyAt) || replyAt >= turnAt - 1_000);
+  if (!fresh) {
+    const attempts = (settleAttemptsByDriveId.get(row.id) ?? 0) + 1;
+    settleAttemptsByDriveId.set(row.id, attempts);
+    if (attempts < MAX_SETTLE_ATTEMPTS) return row;
+  }
+  settleAttemptsByDriveId.delete(row.id);
+  const text = fresh ? reply.text : '';
+  const nowMs = (deps.now ?? Date.now)();
+
+  if (row.worker_turn === 'deploy') {
+    const report = parseDeployReport(text, new Date(nowMs).toISOString());
+    const tracking = row.deploy_status === 'tracking';
+    if (report) {
+      const previousMap = parseDeployReportJson(row.deploy_report_json)?.map;
+      const nextStatus = report.state === 'tracking' ? 'tracking' : report.state;
+      const nextCheckAt = new Date(nowMs + clampCheckMinutes(report.nextCheckMinutes) * 60_000).toISOString();
+      return prAutoDrivesDb.updateInspection(row.id, {
+        workerTurn: null,
+        deployReport: report.map || !previousMap ? report : { ...report, map: previousMap },
+        deployFailures: 0,
+        lastError: null,
+        // The user may have stopped tracking while the check ran; that stands.
+        ...(tracking ? { deployStatus: nextStatus, deployNextCheckAt: nextStatus === 'tracking' ? nextCheckAt : null } : {}),
+      }) ?? row;
+    }
+    const failures = row.deploy_failures + 1;
+    const giveUp = failures >= MAX_DEPLOY_FAILURES;
+    return prAutoDrivesDb.updateInspection(row.id, {
+      workerTurn: null,
+      deployFailures: failures,
+      lastError: giveUp
+        ? `The background worker ended ${failures} deployment checks in a row without a status report. Open its session to see why.`
+        : 'The background worker\'s last deployment check ended without a status report; checking again shortly.',
+      ...(tracking
+        ? (giveUp
+          ? { deployStatus: 'error' as const, deployNextCheckAt: null }
+          : { deployNextCheckAt: new Date(nowMs + MISSING_REPORT_RETRY_MINUTES * 60_000).toISOString() })
+        : {}),
+    }) ?? row;
+  }
+
+  const status = parsePrWorkerStatus(text);
+  if (status?.state === 'needs_human' && isPrActive(row)) {
+    return prAutoDrivesDb.updateInspection(row.id, {
+      workerTurn: null,
+      status: 'error',
+      lastError: status.summary || 'The background worker needs your decision; open its session.',
+    }) ?? row;
+  }
+  return prAutoDrivesDb.updateInspection(row.id, {
+    workerTurn: null,
+    ...(row.status === 'driving' ? { status: 'watching' as const } : {}),
+  }) ?? row;
+}
+
+/**
+ * Evaluates a single active PR auto-drive row once: reads a finished worker
+ * turn, inspects the PR, transitions terminal states, triggers native
+ * auto-merge / completion when unblocked, wakes the background worker when
+ * new actionable blockers appeared, and after the merge runs the scheduled
+ * deployment checks.
  */
 export async function pollSinglePrAutoDrive(
   driveId: string,
@@ -195,280 +464,335 @@ export async function pollSinglePrAutoDrive(
 
   inFlightDriveIds.add(driveId);
   try {
-    const row = prAutoDrivesDb.getById(driveId);
-    if (!row || !['watching', 'driving', 'waiting_approval'].includes(row.status)) {
+    let row = prAutoDrivesDb.getById(driveId);
+    if (!row || (!isRowActive(row) && !row.worker_turn)) {
       return row ? toPrAutoDriveState(row) : null;
     }
 
-    const session = sessionsDb.getSessionById(row.session_id);
-    if (!session) {
-      const stopped = prAutoDrivesDb.updateInspection(row.id, {
-        status: 'stopped',
+    const runtime = deps.runtime ?? configuredRuntime ?? undefined;
+    const parent = sessionsDb.getSessionById(row.session_id);
+    if (!parent) {
+      return applyPatch(row, {
+        ...(isPrActive(row) ? { status: 'stopped' as const } : {}),
+        ...(row.deploy_status === 'tracking' ? { deployStatus: 'stopped' as const } : {}),
+        workerTurn: null,
         lastError: 'Session no longer exists.',
       });
-      if (stopped) announcePrAutoDriveChanged(row.session_id);
-      return stopped ? toPrAutoDriveState(stopped) : null;
     }
 
-    const runtime = deps.runtime ?? configuredRuntime ?? undefined;
-    const nowMs = (deps.now ?? Date.now)();
-    const nowIso = new Date(nowMs).toISOString();
-    const config = parseConfig(row.config_json);
-    const cwd = session.project_path?.trim() || undefined;
-
-    // While the owning session is actively running a turn, avoid waking it again or polling wastefully.
-    if (isSessionBusy(row.session_id, runtime)) {
-      if (row.status !== 'driving') {
-        const updated = prAutoDrivesDb.updateInspection(row.id, { status: 'driving' });
-        if (updated) announcePrAutoDriveChanged(row.session_id);
-        return updated ? toPrAutoDriveState(updated) : null;
-      }
-      return toPrAutoDriveState(row);
-    }
-
-    const inspectFn = deps.inspectPr
-      ?? ((url: string, opts?: { cwd?: string }) => inspectPullRequest(url, { cwd: opts?.cwd, deps: deps.inspectorDeps }));
-
-    let snapshot: PrInspectionSnapshot;
-    try {
-      snapshot = await inspectFn(row.pr_url, { cwd });
-      consecutiveErrorsByDriveId.delete(row.id);
-    } catch (error) {
-      const errCount = (consecutiveErrorsByDriveId.get(row.id) ?? 0) + 1;
-      consecutiveErrorsByDriveId.set(row.id, errCount);
-      const message = error instanceof Error ? error.message : String(error);
-      const nextStatus = errCount >= MAX_CONSECUTIVE_INSPECT_ERRORS ? 'error' : row.status;
-      const updated = prAutoDrivesDb.updateInspection(row.id, {
-        status: nextStatus,
-        lastCheckedAt: nowIso,
-        lastError: message.slice(0, 500),
-      });
-      if (updated) announcePrAutoDriveChanged(row.session_id);
-      return updated ? toPrAutoDriveState(updated) : null;
-    }
-
-    recordPullRequestSnapshot(snapshot, nowIso, nowMs);
-    const summary = buildSummaryFromSnapshot(snapshot);
-    const basePatch = {
-      title: snapshot.title ?? row.title,
-      repository: snapshot.target.repository ?? row.repository,
-      lastHeadSha: snapshot.headSha,
-      lastCheckedAt: nowIso,
-      lastError: null,
-    };
-
-    // 1. Terminal PR states.
-    if (snapshot.prState === 'merged' || snapshot.prState === 'closed') {
-      const updated = prAutoDrivesDb.updateInspection(row.id, {
-        ...basePatch,
-        status: snapshot.prState,
-        lastSummary: summary,
-      });
-      if (updated) announcePrAutoDriveChanged(row.session_id);
-      return updated ? toPrAutoDriveState(updated) : null;
-    }
-
-    // 2. Check actionable blockers (conflicts, failed CI, unresolved review comments).
-    const fingerprint = computeBlockerFingerprint(snapshot, config);
-    if (fingerprint) {
-      const fingerprintChanged = fingerprint !== row.last_fingerprint;
-      const headChanged = Boolean(snapshot.headSha && row.last_head_sha && snapshot.headSha !== row.last_head_sha);
-
-      // Avoid waking on the exact same blocker state while waiting for user/agent or after a previous attempt.
-      if (!fingerprintChanged && !headChanged) {
-        const updated = prAutoDrivesDb.updateInspection(row.id, {
-          ...basePatch,
-          status: 'watching',
-          lastSummary: {
-            ...summary,
-            detail: 'Blockers unchanged since last wakeup; waiting for updates.',
-          },
-        });
-        if (updated) announcePrAutoDriveChanged(row.session_id);
-        return updated ? toPrAutoDriveState(updated) : null;
-      }
-
-      if (row.wakeups >= row.max_wakeups) {
-        const updated = prAutoDrivesDb.updateInspection(row.id, {
-          ...basePatch,
-          status: 'error',
-          lastSummary: summary,
-          lastError: `Reached max auto-drive rounds (${row.max_wakeups}). Review the PR and restart if needed.`,
-        });
-        if (updated) announcePrAutoDriveChanged(row.session_id);
-        return updated ? toPrAutoDriveState(updated) : null;
-      }
-
-      // Respect cooldown between consecutive wakeups so freshly pushed commits have time to settle.
-      if (row.last_wakeup_at) {
-        const elapsed = nowMs - Date.parse(row.last_wakeup_at);
-        if (Number.isFinite(elapsed) && elapsed < MIN_WAKEUP_COOLDOWN_MS) {
-          const updated = prAutoDrivesDb.updateInspection(row.id, {
-            ...basePatch,
-            status: 'watching',
-            lastSummary: summary,
-          });
-          if (updated) announcePrAutoDriveChanged(row.session_id);
-          return updated ? toPrAutoDriveState(updated) : null;
+    if (row.worker_turn) {
+      const before = row;
+      row = await settleWorkerTurn(row, runtime, deps);
+      if (row !== before) announcePrAutoDriveChanged(row.session_id);
+      if (row.worker_turn) {
+        if (isPrActive(row) && row.worker_turn === 'pr' && row.status !== 'driving') {
+          return applyPatch(row, { status: 'driving' });
         }
+        return toPrAutoDriveState(row, runtime);
       }
-
-      if (!runtime) {
-        const updated = prAutoDrivesDb.updateInspection(row.id, {
-          ...basePatch,
-          status: 'error',
-          lastSummary: summary,
-          lastError: 'Provider runtime is not initialized.',
-        });
-        if (updated) announcePrAutoDriveChanged(row.session_id);
-        return updated ? toPrAutoDriveState(updated) : null;
-      }
-
-      const provider = session.provider as LLMProvider;
-      if (!runtime.hasRuntime(provider)) {
-        const updated = prAutoDrivesDb.updateInspection(row.id, {
-          ...basePatch,
-          status: 'error',
-          lastSummary: summary,
-          lastError: `Provider "${provider}" runtime is unavailable on this node.`,
-        });
-        if (updated) announcePrAutoDriveChanged(row.session_id);
-        return updated ? toPrAutoDriveState(updated) : null;
-      }
-
-      const nextRound = row.wakeups + 1;
-      const prompt = buildPrDriveWakeupPrompt(snapshot, config, nextRound, row.max_wakeups);
-      const turnOptions = await resolveDriveTurnOptions(provider, row.session_id);
-      const runTurn = deps.runTurn ?? runDetachedChatTurn;
-
-      // Persist driving state and fingerprint before launching the turn to prevent duplicate wakeups.
-      const drivingRow = prAutoDrivesDb.updateInspection(row.id, {
-        ...basePatch,
-        status: 'driving',
-        lastFingerprint: fingerprint,
-        lastWakeupAt: nowIso,
-        incrementWakeups: true,
-        lastSummary: {
-          ...summary,
-          detail: `Triggered round ${nextRound}/${row.max_wakeups} to address blockers.`,
-        },
-      });
-      if (drivingRow) announcePrAutoDriveChanged(row.session_id);
-
-      const turnPromise = runTurn(
-        {
-          sessionId: row.session_id,
-          userId: row.user_id,
-          content: prompt,
-          options: turnOptions,
-        },
-        { runtime },
-      );
-
-      // Observe immediate start refusal (e.g. session became busy concurrently); otherwise let the turn run detached.
-      const quickResult = await Promise.race([
-        turnPromise.then((res) => ({ settled: true as const, res })),
-        new Promise<{ settled: false }>((resolve) => setTimeout(() => resolve({ settled: false }), 100)),
-      ]);
-
-      if (quickResult.settled && !quickResult.res.started) {
-        const raceBusy = quickResult.res.error === 'A run was already in progress for this session.';
-        const reverted = prAutoDrivesDb.updateInspection(row.id, {
-          status: raceBusy ? 'driving' : 'watching',
-          lastFingerprint: raceBusy ? row.last_fingerprint : fingerprint,
-          lastError: raceBusy ? null : quickResult.res.error,
-        });
-        if (reverted) announcePrAutoDriveChanged(row.session_id);
-        return reverted ? toPrAutoDriveState(reverted) : null;
-      }
-
-      // Attach completion handler so once the turn finishes we return to `watching` cleanly.
-      void turnPromise.finally(() => {
-        const latest = prAutoDrivesDb.getById(row.id);
-        if (latest && latest.status === 'driving') {
-          prAutoDrivesDb.updateInspection(row.id, { status: 'watching' });
-          announcePrAutoDriveChanged(row.session_id);
-        }
-      });
-
-      return drivingRow ? toPrAutoDriveState(drivingRow) : null;
+      if (!isRowActive(row)) return toPrAutoDriveState(row, runtime);
     }
 
-    // 3. No actionable blockers (no conflicts, no failed CI, no unresolved review threads).
-    const hasPendingCi = summary.ciPending > 0;
-    const triggerMergeFn = deps.triggerAutoMerge
-      ?? ((snap: PrInspectionSnapshot, opts?: { cwd?: string }) =>
-        triggerPrAutoMerge(snap, { cwd: opts?.cwd, deps: deps.inspectorDeps }));
-
-    if (config.autoMerge && !snapshot.isDraft && !hasPendingCi && (snapshot.canMergeNow || !snapshot.autoMergeEnabled)) {
-      // Enable native auto-merge / auto-complete once CI is green with no blockers, or complete immediately if ready.
-      try {
-        const mergeResult = await triggerMergeFn(snapshot, { cwd });
-        const nextSummary: PrAutoDriveSummary = {
-          ...summary,
-          autoMergeEnabled: mergeResult.enabled || summary.autoMergeEnabled,
-          detail: mergeResult.detail,
-        };
-        const nextStatus = mergeResult.merged
-          ? 'merged'
-          : !snapshot.approvalSatisfied
-            ? 'waiting_approval'
-            : 'watching';
-        const updated = prAutoDrivesDb.updateInspection(row.id, {
-          ...basePatch,
-          status: nextStatus,
-          lastFingerprint: null,
-          lastSummary: nextSummary,
-        });
-        if (updated) announcePrAutoDriveChanged(row.session_id);
-        return updated ? toPrAutoDriveState(updated) : null;
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        const nextStatus = !snapshot.approvalSatisfied ? 'waiting_approval' : 'watching';
-        const updated = prAutoDrivesDb.updateInspection(row.id, {
-          ...basePatch,
-          status: nextStatus,
-          lastFingerprint: null,
-          lastSummary: {
-            ...summary,
-            detail: `Auto-merge could not be enabled automatically: ${message.slice(0, 180)}`,
-          },
-          lastError: message.slice(0, 500),
-        });
-        if (updated) announcePrAutoDriveChanged(row.session_id);
-        return updated ? toPrAutoDriveState(updated) : null;
-      }
+    if (isPrActive(row)) {
+      return await drivePullRequest(row, parent, runtime, deps);
     }
-
-    const nextStatus = !snapshot.approvalSatisfied && !hasPendingCi
-      ? 'waiting_approval'
-      : 'watching';
-    const nextDetail = snapshot.isDraft
-      ? 'PR is still a draft; watching for updates.'
-      : hasPendingCi
-        ? `Waiting on ${summary.ciPending} CI check(s)…`
-        : !snapshot.approvalSatisfied
-          ? (snapshot.autoMergeEnabled
-            ? 'All checks passed; auto-merge enabled, waiting for required approval.'
-            : 'All checks passed; waiting for required approval.')
-          : snapshot.autoMergeEnabled
-            ? 'Auto-merge enabled; waiting for PR completion.'
-            : 'All checks passed and no unresolved comments.';
-
-    const updated = prAutoDrivesDb.updateInspection(row.id, {
-      ...basePatch,
-      status: nextStatus,
-      lastFingerprint: null,
-      lastSummary: {
-        ...summary,
-        detail: nextDetail,
-      },
-    });
-    if (updated) announcePrAutoDriveChanged(row.session_id);
-    return updated ? toPrAutoDriveState(updated) : null;
+    return await checkDeployment(row, parent, runtime, deps);
   } finally {
     inFlightDriveIds.delete(driveId);
   }
+}
+
+async function drivePullRequest(
+  row: PrAutoDriveRow,
+  parent: ParentSession,
+  runtime: ProviderRuntimeGateway | undefined,
+  deps: PrAutoDriveDeps,
+): Promise<PrAutoDriveState | null> {
+  const nowMs = (deps.now ?? Date.now)();
+  const nowIso = new Date(nowMs).toISOString();
+  const config = parseConfig(row.config_json);
+  const cwd = parent.project_path?.trim() || undefined;
+
+  // The user may be talking to the worker session directly; don't stack a drive turn on top.
+  if (row.worker_session_id && isSessionBusy(row.worker_session_id, runtime)) {
+    return row.status === 'driving' ? toPrAutoDriveState(row, runtime) : applyPatch(row, { status: 'driving' });
+  }
+
+  const inspectFn = deps.inspectPr
+    ?? ((url: string, opts?: { cwd?: string }) => inspectPullRequest(url, { cwd: opts?.cwd, deps: deps.inspectorDeps }));
+
+  let snapshot: PrInspectionSnapshot;
+  try {
+    snapshot = await inspectFn(row.pr_url, { cwd });
+    consecutiveErrorsByDriveId.delete(row.id);
+  } catch (error) {
+    const errCount = (consecutiveErrorsByDriveId.get(row.id) ?? 0) + 1;
+    consecutiveErrorsByDriveId.set(row.id, errCount);
+    const message = error instanceof Error ? error.message : String(error);
+    return applyPatch(row, {
+      status: errCount >= MAX_CONSECUTIVE_INSPECT_ERRORS ? 'error' : row.status,
+      lastCheckedAt: nowIso,
+      lastError: message.slice(0, 500),
+    });
+  }
+
+  recordPullRequestSnapshot(snapshot, nowIso, nowMs);
+  const summary = buildSummaryFromSnapshot(snapshot);
+  const basePatch = {
+    title: snapshot.title ?? row.title,
+    repository: snapshot.target.repository ?? row.repository,
+    lastHeadSha: snapshot.headSha,
+    lastCheckedAt: nowIso,
+    lastError: null,
+  };
+
+  // 1. Terminal PR states. A merge with 深化落实 on hands over to deployment tracking.
+  if (snapshot.prState === 'merged' || snapshot.prState === 'closed') {
+    const startTracking = snapshot.prState === 'merged' && config.trackDeployment && !row.deploy_status;
+    const updated = prAutoDrivesDb.updateInspection(row.id, {
+      ...basePatch,
+      status: snapshot.prState,
+      lastSummary: summary,
+      ...(snapshot.mergeCommitSha ? { mergeCommitSha: snapshot.mergeCommitSha } : {}),
+      ...(startTracking
+        ? { deployStatus: 'tracking' as const, deployStartedAt: nowIso, deployNextCheckAt: nowIso, deployFailures: 0 }
+        : {}),
+    });
+    if (updated) announcePrAutoDriveChanged(row.session_id);
+    if (updated && startTracking) {
+      return checkDeployment(updated, parent, runtime, deps);
+    }
+    return updated ? toPrAutoDriveState(updated, runtime) : null;
+  }
+
+  // 2. Check actionable blockers (conflicts, failed CI, unresolved review comments).
+  const fingerprint = computeBlockerFingerprint(snapshot, config);
+  if (fingerprint) {
+    const fingerprintChanged = fingerprint !== row.last_fingerprint;
+    const headChanged = Boolean(snapshot.headSha && row.last_head_sha && snapshot.headSha !== row.last_head_sha);
+
+    // Avoid waking on the exact same blocker state while waiting for user/agent or after a previous attempt.
+    if (!fingerprintChanged && !headChanged) {
+      return applyPatch(row, {
+        ...basePatch,
+        status: 'watching',
+        lastSummary: {
+          ...summary,
+          detail: 'Blockers unchanged since last wakeup; waiting for updates.',
+        },
+      });
+    }
+
+    if (row.wakeups >= row.max_wakeups) {
+      return applyPatch(row, {
+        ...basePatch,
+        status: 'error',
+        lastSummary: summary,
+        lastError: `Reached max auto-drive rounds (${row.max_wakeups}). Review the PR and restart if needed.`,
+      });
+    }
+
+    // Respect cooldown between consecutive wakeups so freshly pushed commits have time to settle.
+    if (row.last_wakeup_at) {
+      const elapsed = nowMs - Date.parse(row.last_wakeup_at);
+      if (Number.isFinite(elapsed) && elapsed < MIN_WAKEUP_COOLDOWN_MS) {
+        return applyPatch(row, {
+          ...basePatch,
+          status: 'watching',
+          lastSummary: summary,
+        });
+      }
+    }
+
+    const unavailable = runtimeUnavailable(runtime, parent);
+    if (unavailable || !runtime) {
+      return applyPatch(row, {
+        ...basePatch,
+        status: 'error',
+        lastSummary: summary,
+        lastError: unavailable ?? 'Provider runtime is not initialized.',
+      });
+    }
+
+    const nextRound = row.wakeups + 1;
+    const prompt = buildPrDriveWakeupPrompt(
+      snapshot,
+      config,
+      nextRound,
+      row.max_wakeups,
+      workerContext(parent, CODEY_PR_SHEPHERD_SKILL),
+    );
+    // Persist driving state and fingerprint before launching the turn to prevent duplicate wakeups.
+    const result = await runWorkerTurn(row, parent, 'pr', prompt, runtime, deps, {
+      ...basePatch,
+      status: 'driving',
+      lastFingerprint: fingerprint,
+      lastWakeupAt: nowIso,
+      incrementWakeups: true,
+      lastSummary: {
+        ...summary,
+        detail: `Triggered round ${nextRound}/${row.max_wakeups} in the background worker.`,
+      },
+    });
+    if (!result.started) {
+      return applyPatch(row, {
+        status: result.busy ? 'driving' : 'watching',
+        lastFingerprint: result.busy ? row.last_fingerprint : fingerprint,
+        lastError: result.busy ? null : result.error,
+      });
+    }
+    return result.state;
+  }
+
+  // 3. No actionable blockers (no conflicts, no failed CI, no unresolved review threads).
+  const hasPendingCi = summary.ciPending > 0;
+  const triggerMergeFn = deps.triggerAutoMerge
+    ?? ((snap: PrInspectionSnapshot, opts?: { cwd?: string }) =>
+      triggerPrAutoMerge(snap, { cwd: opts?.cwd, deps: deps.inspectorDeps }));
+
+  if (config.autoMerge && !snapshot.isDraft && !hasPendingCi && (snapshot.canMergeNow || !snapshot.autoMergeEnabled)) {
+    // Enable native auto-merge / auto-complete once CI is green with no blockers, or complete immediately if ready.
+    try {
+      const mergeResult = await triggerMergeFn(snapshot, { cwd });
+      const nextSummary: PrAutoDriveSummary = {
+        ...summary,
+        autoMergeEnabled: mergeResult.enabled || summary.autoMergeEnabled,
+        detail: mergeResult.detail,
+      };
+      const nextStatus = mergeResult.merged
+        ? 'merged'
+        : !snapshot.approvalSatisfied
+          ? 'waiting_approval'
+          : 'watching';
+      const updated = prAutoDrivesDb.updateInspection(row.id, {
+        ...basePatch,
+        status: nextStatus,
+        lastFingerprint: null,
+        lastSummary: nextSummary,
+        ...(mergeResult.merged && config.trackDeployment && !row.deploy_status
+          // The merge commit is read from the PR on the next look; the worker finds it otherwise.
+          ? { deployStatus: 'tracking' as const, deployStartedAt: nowIso, deployNextCheckAt: nowIso, deployFailures: 0 }
+          : {}),
+      });
+      if (updated) announcePrAutoDriveChanged(row.session_id);
+      return updated ? toPrAutoDriveState(updated, runtime) : null;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return applyPatch(row, {
+        ...basePatch,
+        status: !snapshot.approvalSatisfied ? 'waiting_approval' : 'watching',
+        lastFingerprint: null,
+        lastSummary: {
+          ...summary,
+          detail: `Auto-merge could not be enabled automatically: ${message.slice(0, 180)}`,
+        },
+        lastError: message.slice(0, 500),
+      });
+    }
+  }
+
+  const nextStatus = !snapshot.approvalSatisfied && !hasPendingCi
+    ? 'waiting_approval'
+    : 'watching';
+  const nextDetail = snapshot.isDraft
+    ? 'PR is still a draft; watching for updates.'
+    : hasPendingCi
+      ? `Waiting on ${summary.ciPending} CI check(s)…`
+      : !snapshot.approvalSatisfied
+        ? (snapshot.autoMergeEnabled
+          ? 'All checks passed; auto-merge enabled, waiting for required approval.'
+          : 'All checks passed; waiting for required approval.')
+        : snapshot.autoMergeEnabled
+          ? 'Auto-merge enabled; waiting for PR completion.'
+          : 'All checks passed and no unresolved comments.';
+
+  return applyPatch(row, {
+    ...basePatch,
+    status: nextStatus,
+    lastFingerprint: null,
+    lastSummary: {
+      ...summary,
+      detail: nextDetail,
+    },
+  });
+}
+
+/** Why the worker cannot run on this node, or null when it can. */
+function runtimeUnavailable(runtime: ProviderRuntimeGateway | undefined, parent: ParentSession): string | null {
+  if (!runtime) return 'Provider runtime is not initialized.';
+  if (!parent.project_path?.trim()) return 'The session has no working directory for a background worker.';
+  if (!runtime.hasRuntime(parent.provider as LLMProvider)) {
+    return `Provider "${parent.provider}" runtime is unavailable on this node.`;
+  }
+  return null;
+}
+
+/**
+ * 深化落实: once the PR merged, wakes the worker on its schedule to follow the
+ * change ring by ring and run E2E checks, until it reports the rollout done,
+ * failed, or needing the user.
+ */
+async function checkDeployment(
+  row: PrAutoDriveRow,
+  parent: ParentSession,
+  runtime: ProviderRuntimeGateway | undefined,
+  deps: PrAutoDriveDeps,
+): Promise<PrAutoDriveState | null> {
+  if (row.deploy_status !== 'tracking') return toPrAutoDriveState(row, runtime);
+  const nowMs = (deps.now ?? Date.now)();
+  const dueAt = row.deploy_next_check_at ? Date.parse(row.deploy_next_check_at) : NaN;
+  if (Number.isFinite(dueAt) && dueAt > nowMs) return toPrAutoDriveState(row, runtime);
+
+  const startedAt = row.deploy_started_at ? Date.parse(row.deploy_started_at) : NaN;
+  const overdue = Number.isFinite(startedAt) && nowMs - startedAt > MAX_DEPLOY_DAYS * 86_400_000;
+  if (row.deploy_wakeups >= MAX_DEPLOY_CHECKS || overdue) {
+    return applyPatch(row, {
+      deployStatus: 'error',
+      deployNextCheckAt: null,
+      lastError: overdue
+        ? `Stopped following the rollout after ${MAX_DEPLOY_DAYS} days. Start 深化落实 again to keep going.`
+        : `Stopped following the rollout after ${MAX_DEPLOY_CHECKS} checks. Start 深化落实 again to keep going.`,
+    });
+  }
+
+  if (row.worker_session_id && isSessionBusy(row.worker_session_id, runtime)) {
+    return toPrAutoDriveState(row, runtime);
+  }
+  const unavailable = runtimeUnavailable(runtime, parent);
+  if (unavailable || !runtime) {
+    return applyPatch(row, { deployStatus: 'error', deployNextCheckAt: null, lastError: unavailable });
+  }
+
+  const previous = parseDeployReportJson(row.deploy_report_json);
+  const prompt = buildDeployCheckPrompt({
+    worker: workerContext(parent, CODEY_DEPLOY_VERIFY_SKILL),
+    pr: {
+      url: row.pr_url,
+      platform: row.platform,
+      number: row.pr_number,
+      title: row.title,
+      repository: row.repository,
+    },
+    mergeCommitSha: row.merge_commit_sha,
+    check: row.deploy_wakeups + 1,
+    startedAt: row.deploy_started_at,
+    previous,
+    knownMap: previous?.map || !row.repository ? null : prAutoDrivesDb.findLatestDeployMap(row.repository, row.id),
+    missedReport: row.deploy_failures > 0,
+  });
+  const result = await runWorkerTurn(row, parent, 'deploy', prompt, runtime, deps, {
+    incrementDeployWakeups: true,
+    deployNextCheckAt: null,
+    lastError: null,
+  });
+  if (!result.started) {
+    if (result.busy) return toPrAutoDriveState(row, runtime);
+    return applyPatch(row, {
+      deployNextCheckAt: new Date(nowMs + RETRY_DEPLOY_CHECK_MINUTES * 60_000).toISOString(),
+      lastError: result.error,
+    });
+  }
+  return result.state;
 }
 
 export async function pollAllActivePrAutoDrives(deps: PrAutoDriveDeps = {}): Promise<number> {
@@ -480,9 +804,22 @@ export async function pollAllActivePrAutoDrives(deps: PrAutoDriveDeps = {}): Pro
   return active.length;
 }
 
+/** Ends a drive turn still running in the worker; a turn the user started there themselves is left alone. */
+async function abortWorkerTurn(row: PrAutoDriveRow, runtime: ProviderRuntimeGateway | null): Promise<void> {
+  if (!row.worker_turn || !row.worker_session_id || !runtime) return;
+  const run = chatRunRegistry.getRun(row.worker_session_id);
+  if (!run || run.status !== 'running') return;
+  try {
+    const aborted = await runtime.abort(run.provider, row.worker_session_id);
+    chatRunRegistry.completeRunIfCurrent(run, { exitCode: aborted ? 0 : 1, aborted: true });
+  } catch (error) {
+    console.error('[PrAutoDrive] Could not stop the worker turn:', error instanceof Error ? error.message : String(error));
+  }
+}
+
 export const prAutoDriveService = {
   listForSession(sessionId: string): PrAutoDriveState[] {
-    return prAutoDrivesDb.listForSession(sessionId).map(toPrAutoDriveState);
+    return prAutoDrivesDb.listForSession(sessionId).map((row) => toPrAutoDriveState(row));
   },
 
   async startDrive(
@@ -544,26 +881,37 @@ export const prAutoDriveService = {
     return toPrAutoDriveState(row);
   },
 
-  stopDrive(sessionId: string, prUrl?: string): PrAutoDriveState[] {
+  async stopDrive(sessionId: string, prUrl?: string, deps: PrAutoDriveDeps = {}): Promise<PrAutoDriveState[]> {
     const normalizedUrl = prUrl ? (parsePullRequestTargetUrl(prUrl)?.url ?? prUrl.trim()) : undefined;
+    const before = normalizedUrl
+      ? [prAutoDrivesDb.getBySessionAndPrUrl(sessionId, normalizedUrl)].filter((r): r is PrAutoDriveRow => Boolean(r))
+      : prAutoDrivesDb.listForSession(sessionId).filter(isRowActive);
+    const runtime = deps.runtime ?? configuredRuntime;
+    await Promise.all(before.map((row) => abortWorkerTurn(row, runtime)));
+
     const stopped = prAutoDrivesDb.stop(sessionId, normalizedUrl);
     for (const row of stopped) {
       consecutiveErrorsByDriveId.delete(row.id);
+      settleAttemptsByDriveId.delete(row.id);
     }
     if (stopped.length > 0) {
       announcePrAutoDriveChanged(sessionId);
     }
-    return stopped.map(toPrAutoDriveState);
+    return stopped.map((row) => toPrAutoDriveState(row, runtime));
   },
 
+  /** "Check now": inspects the PR at once, and runs a due-or-not deployment check when the worker is free. */
   async pollNow(sessionId: string, prUrl?: string, deps: PrAutoDriveDeps = {}): Promise<PrAutoDriveState[]> {
     const normalizedUrl = prUrl ? (parsePullRequestTargetUrl(prUrl)?.url ?? prUrl.trim()) : undefined;
     const rows = normalizedUrl
       ? [prAutoDrivesDb.getBySessionAndPrUrl(sessionId, normalizedUrl)].filter((r): r is PrAutoDriveRow => Boolean(r))
-      : prAutoDrivesDb.listForSession(sessionId).filter((r) => ['watching', 'driving', 'waiting_approval'].includes(r.status));
+      : prAutoDrivesDb.listForSession(sessionId).filter(isRowActive);
 
     const results: PrAutoDriveState[] = [];
     for (const row of rows) {
+      if (row.deploy_status === 'tracking' && !isPrActive(row) && !row.worker_turn) {
+        prAutoDrivesDb.updateInspection(row.id, { deployNextCheckAt: new Date((deps.now ?? Date.now)()).toISOString() });
+      }
       const updated = await pollSinglePrAutoDrive(row.id, deps);
       if (updated) {
         results.push(updated);
@@ -599,4 +947,5 @@ export function closePrAutoDriveMonitor(): void {
   configuredRuntime = null;
   inFlightDriveIds.clear();
   consecutiveErrorsByDriveId.clear();
+  settleAttemptsByDriveId.clear();
 }

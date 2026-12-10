@@ -445,7 +445,9 @@
     "backgroundMonitor": "监视器",
     "stopTask": "停止",
     "taskRowNotLoaded": "此任务在本次对话中较早时已启动，点击加载",
-    "taskOfAgent": "由本次会话中的某个智能体启动"
+    "taskOfAgent": "由本次会话中的某个智能体启动",
+    "openTaskViewer": "点击查看它在做什么",
+    "revealTask": "在对话中定位"
   },
   "cancel": "取消",
   "sessionPullRequests": {
@@ -499,7 +501,82 @@
         "closed": "已关闭",
         "stopped": "已暂缓",
         "error": "请示汇报"
+      },
+      "startWithDeploy": "深化落实",
+      "openWorker": "查看后台过程",
+      "openWorkerHint": "修 CI、回评论和部署核查都在这个后台会话里进行，点开可查看全部过程",
+      "workerBusy": "后台处理中"
+    },
+    "deploy": {
+      "title": "部署落实",
+      "start": "深化落实",
+      "restart": "重新落实",
+      "add": "＋深化落实",
+      "stop": "暂停落实",
+      "hint": "合入后在后台会话里逐环跟踪部署（如 TIP → Canary → Prod），每到一环都跑 E2E 验证",
+      "nextCheck": "{{time}} 再核查",
+      "checks": "已核查 {{count}} 次",
+      "stages": "部署环节",
+      "openStage": "打开 {{name}}",
+      "firstCheck": "后台会话正在摸清这个仓库的部署链路…",
+      "status": {
+        "tracking": "深化落实中",
+        "succeeded": "落实到位",
+        "failed": "落实受阻",
+        "needsHuman": "请示汇报",
+        "stopped": "已暂缓",
+        "error": "需要关注"
+      },
+      "stage": {
+        "pending": "待部署",
+        "in_progress": "部署中",
+        "blocked": "待审批",
+        "deployed": "已部署",
+        "succeeded": "已验证",
+        "failed": "失败",
+        "skipped": "跳过"
+      },
+      "e2e": {
+        "pending": "E2E 待运行",
+        "running": "E2E 运行中",
+        "passed": "E2E 通过",
+        "failed": "E2E 失败",
+        "skipped": "E2E 跳过"
       }
     }
+  },
+  "subagent": {
+    "viewFullTranscript": "查看完整过程",
+    "viewFullTranscriptShort": "完整过程",
+    "viewOutput": "查看输出",
+    "agentTranscript": "Agent 完整过程",
+    "commandOutput": "命令输出",
+    "back": "返回",
+    "close": "关闭",
+    "status": {
+      "running": "运行中",
+      "completed": "已完成",
+      "failed": "失败",
+      "stopped": "无结果",
+      "unknown": "状态未知"
+    },
+    "task": "任务",
+    "result": "结果",
+    "showAll": "展开全部",
+    "showLess": "收起",
+    "sentToAgent": "发给该 agent 的消息",
+    "openNestedAgent": "查看这个 agent 的完整过程",
+    "showMoreSteps_other": "再显示 {{count}} 步",
+    "earlierStepsOmitted_other": "前面还有 {{count}} 步未包含",
+    "entryCount_other": "共 {{count}} 条",
+    "loadingTranscript": "正在读取 agent 的完整过程…",
+    "loadingOutput": "正在读取命令输出…",
+    "nothingRecorded": "还没有记录",
+    "loadMore": "加载更多（已加载 {{loaded}} / 共 {{total}}）",
+    "loadingMore": "加载中…",
+    "noOutputYet": "还没有输出",
+    "outputTail": "显示最后 {{shown}}（共 {{size}}）",
+    "nodeNeedsUpdate": "此节点需要更新才能显示完整过程，下面是对话中已有的内容。",
+    "transcriptUnavailable": "无法显示完整过程：{{reason}}"
   }
 }

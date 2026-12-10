@@ -258,6 +258,8 @@ Current skill discovery roots are:
 | Cursor | `~/.cursor/skills` | `<workspace>/.cursor/skills`, `<workspace>/.agents/skills` | `/` | Uses slash-style commands. |
 | OpenCode | `~/.config/opencode/skills`, `~/.claude/skills`, `~/.agents/skills` | Cwd-to-topmost-git-root `.opencode/skills`, `.claude/skills`, and `.agents/skills` | `/` | Reuses OpenCode, Claude, and Agents skill locations. Overlapping roots are deduplicated before scanning. |
 
+Every harness that uses `appendSharedSkillSources` (Claude, Codex, Cursor, Antigravity) also lists the skills Codey ships in `shared/skills` (`codeyBundledSkillsDir()`), last and as `system` scope, so a user or repo skill of the same name wins. Claude advertises them through `systemPrompt.append`, Codex registers the directory with `skills/extraRoots/set`, and Antigravity passes it in `skills_paths`. They are `codey-pr-shepherd` (PR 统筹推进) and `codey-deploy-verify` (深化落实), which the PR auto-drive's background worker sessions follow; their prompts also name the absolute `SKILL.md` path.
+
 Command forms currently used by the providers are:
 
 - Claude user/project skills: `/skill-name`

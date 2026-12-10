@@ -7,23 +7,29 @@ import readline from 'node:readline';
 import { sessionsDb } from '@/modules/database/index.js';
 import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
 import { connectCodexNativeClient } from '@/modules/providers/list/codex/codex-native-client.service.js';
-import { projectCodexDaemonItem } from '@/modules/providers/list/codex/codex-daemon-items.js';
-import { readCodexHistoryMode } from '@/modules/providers/list/codex/codex-thread-storage.repository.js';
+import { codexAgentToolId, projectCodexDaemonItem } from '@/modules/providers/list/codex/codex-daemon-items.js';
+import { readCodexAgentThreads, readCodexHistoryMode } from '@/modules/providers/list/codex/codex-thread-storage.repository.js';
 import { readCodexTokenUsage } from '@/modules/providers/services/provider-token-usage.service.js';
 import type {
   AnyRecord,
   FetchHistoryOptions,
   FetchHistoryResult,
+  ICodexRpcClient,
   MemoryCitation,
   NormalizedMessage,
   SubagentActivity,
   SubagentInfo,
+  SubagentTranscript,
+  SubagentTranscriptPageRequest,
+  SubagentTranscriptStatus,
   IProviderSessions,
 } from '@/shared/index.js';
 import {
   AppError,
   createNormalizedMessage,
   generateMessageId,
+  normalizedMessagesToSubagentActivity,
+  pageSubagentTranscript,
   readObjectRecord,
   sliceTailPage,
   truncateSubagentActivity,
@@ -1000,7 +1006,9 @@ type CodexSubagentRecord = {
   message: AnyRecord;
   agentPath?: string;
   agentThreadId?: string;
+  nickname?: string;
   isComplete: boolean;
+  isFailed?: boolean;
 };
 
 function parseCodexSubagentMessage(payload: AnyRecord): {
@@ -1089,19 +1097,48 @@ type CodexSubagentTranscript = {
   nickname?: string;
   agentPath?: string;
   model?: string;
+  /** The task the agent was spawned with: its rollout's first prompt. */
+  prompt?: string;
+  /**
+   * How the agent's last turn ended as its rollout records it: `running`
+   * between a turn's start and its end, `completed` / `stopped` after.
+   */
+  lastTurn?: 'running' | 'completed' | 'stopped';
+  /** The thread that spawned this one, and the root of its thread tree, from `session_meta`. */
+  parentThreadId?: string;
+  treeSessionId?: string;
 };
+
+/** The prompt text a rollout row carries, in either of the shapes Codex writes one. */
+function readCodexRolloutPrompt(entryType: unknown, payload: AnyRecord): string | undefined {
+  if (entryType !== 'event_msg') {
+    return undefined;
+  }
+  if (payload.type === 'item_completed') {
+    const item = readObjectRecord(payload.item);
+    return item?.type === 'UserMessage' ? extractCodexTextContent(item.content).trim() || undefined : undefined;
+  }
+  return isVisibleCodexUserMessage(payload) ? String(payload.message).trim() : undefined;
+}
 
 /**
  * Flattens a spawned agent's own rollout into the shared activity timeline.
  *
  * The subagent's transcript is the same format as the parent's, so its shell
  * and patch calls go through the same translation and end up rendered by the
- * same components as the main thread's.
+ * same components as the main thread's. An agent it spawned in turn becomes a
+ * `Task` entry carrying that agent's thread id, so it can be opened from here.
+ * The turns the agent was sent are kept only for the full-transcript viewer
+ * (`includeUserTurns`).
  */
-async function readCodexSubagentTranscript(filePath: string): Promise<CodexSubagentTranscript> {
+async function readCodexSubagentTranscript(
+  filePath: string,
+  { includeUserTurns = false }: { includeUserTurns?: boolean } = {},
+): Promise<CodexSubagentTranscript> {
   const activity: SubagentActivity[] = [];
   const transcript: CodexSubagentTranscript = { activity };
   const pendingResults = new Map<string, SubagentActivity>();
+  const nestedSpawns = new Map<string, SubagentActivity>();
 
   let fileStream;
   try {
@@ -1134,6 +1171,9 @@ async function readCodexSubagentTranscript(filePath: string): Promise<CodexSubag
       // unconditionally would erase the identity the first one carried.
       transcript.nickname = readNonEmptyString(payload.agent_nickname) ?? transcript.nickname;
       transcript.agentPath = readNonEmptyString(payload.agent_path) ?? transcript.agentPath;
+      transcript.parentThreadId ??= readNonEmptyString(payload.parent_thread_id)
+        ?? readNonEmptyString(readObjectRecord(readObjectRecord(readObjectRecord(payload.source)?.subagent)?.thread_spawn)?.parent_thread_id);
+      transcript.treeSessionId ??= readNonEmptyString(payload.session_id);
       continue;
     }
 
@@ -1142,11 +1182,35 @@ async function readCodexSubagentTranscript(filePath: string): Promise<CodexSubag
       continue;
     }
 
-    if (entry.type !== 'response_item') {
+    const timestamp = typeof entry.timestamp === 'string' ? entry.timestamp : undefined;
+
+    if (entry.type === 'event_msg') {
+      if (payload.type === 'task_started') {
+        transcript.lastTurn = 'running';
+      } else if (payload.type === 'task_complete') {
+        transcript.lastTurn = 'completed';
+      } else if (payload.type === 'turn_aborted') {
+        transcript.lastTurn = 'stopped';
+      } else if (payload.type === 'sub_agent_activity' && payload.kind === 'started') {
+        const spawn = nestedSpawns.get(String(payload.event_id ?? ''));
+        const agentThreadId = readNonEmptyString(payload.agent_thread_id);
+        if (spawn && agentThreadId) {
+          spawn.agentId = agentThreadId;
+        }
+      }
+      const prompt = readCodexRolloutPrompt(entry.type, payload);
+      if (prompt) {
+        transcript.prompt ??= prompt;
+        if (includeUserTurns) {
+          activity.push({ kind: 'user', content: prompt, timestamp });
+        }
+      }
       continue;
     }
 
-    const timestamp = typeof entry.timestamp === 'string' ? entry.timestamp : undefined;
+    if (entry.type !== 'response_item') {
+      continue;
+    }
 
     if (payload.type === 'message' && payload.role === 'assistant') {
       const content = extractCodexTextContent(payload.content).trim();
@@ -1168,6 +1232,19 @@ async function readCodexSubagentTranscript(filePath: string): Promise<CodexSubag
 
     if (payload.type === 'function_call' || payload.type === 'custom_tool_call') {
       const callId = readNonEmptyString(payload.call_id) ?? generateMessageId('codex-subagent-call');
+      if (payload.name === 'spawn_agent') {
+        const spawn: SubagentActivity = {
+          kind: 'tool',
+          toolId: callId,
+          toolName: 'Task',
+          toolInput: readCodexSpawnInput(payload.type === 'custom_tool_call' ? payload.input : payload.arguments),
+          timestamp,
+        };
+        activity.push(spawn);
+        pendingResults.set(callId, spawn);
+        nestedSpawns.set(callId, spawn);
+        continue;
+      }
       for (const child of translateCodexToolCall(payload, callId)) {
         const record: SubagentActivity = { ...child, timestamp };
         activity.push(record);
@@ -1180,6 +1257,14 @@ async function readCodexSubagentTranscript(filePath: string): Promise<CodexSubag
       const callId = readNonEmptyString(payload.call_id);
       const target = callId ? pendingResults.get(callId) : undefined;
       if (!target) {
+        continue;
+      }
+      const spawn = callId ? nestedSpawns.get(callId) : undefined;
+      if (spawn) {
+        // Newer Codex answers a spawn with the agent's thread id itself.
+        const spawned = readCodexSpawnOutput(extractCodexToolOutput(payload.output));
+        spawn.agentId ??= spawned.agentId;
+        spawn.toolResult = { content: spawned.nickname ?? '', isError: false };
         continue;
       }
       const cleaned = cleanCodexShellOutput(extractCodexToolOutput(payload.output));
@@ -1293,6 +1378,49 @@ function readCodexPlanInput(rawArguments: unknown): AnyRecord {
   }
 }
 
+/** A `spawn_agent` call's input as a `Task` card reads it: the task's name and, when readable, its prompt. */
+function readCodexSpawnInput(rawInput: unknown): AnyRecord {
+  try {
+    const args = JSON.parse(String(rawInput || '{}')) as AnyRecord;
+    const taskName = readNonEmptyString(args.task_name);
+    // `message` is an encrypted transport blob on collaboration spawns —
+    // only surface it when it is readable prompt text.
+    const message = readNonEmptyString(args.message);
+    const prompt = message && !/^gAAAAA/.test(message) ? message : undefined;
+    return {
+      ...(taskName ? { description: humanizeCodexToolName(taskName) } : {}),
+      ...(prompt ? { prompt } : {}),
+    };
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * What a `spawn_agent` call answered: newer Codex reports the agent's thread
+ * id and nickname (`{"agent_id", "nickname"}`), older ones its task path.
+ */
+function readCodexSpawnOutput(rawOutput: string): { agentId?: string; nickname?: string; taskPath?: string } {
+  try {
+    const parsed = readObjectRecord(JSON.parse(rawOutput));
+    return {
+      agentId: readNonEmptyString(parsed?.agent_id),
+      nickname: readNonEmptyString(parsed?.nickname),
+      taskPath: readNonEmptyString(parsed?.task_name),
+    };
+  } catch {
+    return {};
+  }
+}
+
+function safeJsonParse(value: string): unknown {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
+}
+
 function humanizeCodexToolName(toolName: string): string {
   return toolName
     .replace(/__/g, ' ')
@@ -1353,6 +1481,8 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
 
   const subagentsByCallId = new Map<string, CodexSubagentRecord>();
   const subagentsByPath = new Map<string, CodexSubagentRecord>();
+  /** `wait_agent` calls, whose output carries the answers of the agents they waited on. */
+  const waitAgentCallIds = new Set<string>();
   const turns = createCodexTurnTracker();
   /** Turns whose prompt already carries the anchor, so only the first does. */
   const anchoredTurnIds = new Set<string>();
@@ -1674,6 +1804,9 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
       }
 
       if (CODEX_COLLABORATION_CONTROL_TOOLS.has(name)) {
+        if (name === 'wait_agent') {
+          waitAgentCallIds.add(callId);
+        }
         ignoredToolCallIds.add(callId);
         continue;
       }
@@ -1857,14 +1990,31 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
 
       const subagent = subagentsByCallId.get(callId);
       if (subagent) {
-        try {
-          const taskPath = readNonEmptyString((JSON.parse(rawOutput) as AnyRecord).task_name);
-          if (taskPath) {
-            subagent.agentPath = taskPath;
-            subagentsByPath.set(taskPath, subagent);
+        // The sub_agent_activity event normally supplies the path; newer Codex
+        // answers the spawn with the agent's thread id instead.
+        const spawned = readCodexSpawnOutput(rawOutput);
+        if (spawned.taskPath) {
+          subagent.agentPath = spawned.taskPath;
+          subagentsByPath.set(spawned.taskPath, subagent);
+        }
+        subagent.agentThreadId ??= spawned.agentId;
+        subagent.nickname ??= spawned.nickname;
+        continue;
+      }
+
+      // Newer Codex reports an agent's answer on the `wait_agent` that
+      // collected it rather than as an `agent_message`.
+      if (waitAgentCallIds.has(callId)) {
+        for (const [threadId, state] of Object.entries(readObjectRecord(readObjectRecord(safeJsonParse(rawOutput))?.status) ?? {})) {
+          const waited = [...subagentsByCallId.values()].find((record) => record.agentThreadId === threadId);
+          const settled = readObjectRecord(state);
+          const answer = readNonEmptyString(settled?.completed) ?? readNonEmptyString(settled?.errored);
+          if (!waited || waited.isComplete || !answer) {
+            continue;
           }
-        } catch {
-          // The sub_agent_activity event normally supplies the path.
+          waited.isComplete = true;
+          waited.isFailed = !readNonEmptyString(settled?.completed);
+          messages.push({ type: 'tool_result', timestamp, toolCallId: waited.toolCallId, output: answer, isError: waited.isFailed });
         }
         continue;
       }
@@ -1962,8 +2112,8 @@ async function attachCodexSubagentTranscripts(
     // back to a neutral label.
     const subagent: SubagentInfo = {
       id: record.agentThreadId ?? record.toolCallId,
-      description: readNonEmptyString(parsedInput.description as string | undefined) ?? agentName,
-      status: record.isComplete ? 'completed' : 'running',
+      description: readNonEmptyString(parsedInput.description as string | undefined) ?? agentName ?? record.nickname,
+      status: record.isComplete ? (record.isFailed ? 'failed' : 'completed') : 'running',
     };
 
     if (record.agentThreadId) {
@@ -1971,18 +2121,159 @@ async function attachCodexSubagentTranscripts(
       if (rolloutPath) {
         const transcript = await readCodexSubagentTranscript(rolloutPath);
         if (transcript.activity.length > 0) {
+          // The newest steps, as Claude's preview keeps: the card's note
+          // counts what was left out as earlier steps.
           record.message.subagentTools = transcript.activity
-            .slice(0, MAX_TRANSMITTED_SUBAGENT_ACTIVITIES)
+            .slice(-MAX_TRANSMITTED_SUBAGENT_ACTIVITIES)
             .map(truncateSubagentActivity);
           subagent.activityCount = transcript.activity.length;
         }
         subagent.name = transcript.nickname ?? agentName;
         subagent.model = transcript.model;
+        // No wait collected an answer (the parent moved on, or closed the
+        // agent): its own rollout says how its last turn ended.
+        if (!record.isComplete && transcript.lastTurn && transcript.lastTurn !== 'running') {
+          subagent.status = transcript.lastTurn;
+        }
       }
     }
 
-    subagent.name = subagent.name ?? agentName;
+    subagent.name = subagent.name ?? record.nickname ?? agentName;
     record.message.subagent = subagent;
+  }
+}
+
+/**
+ * Whether a thread belongs to the tree a session's thread roots: spawned by
+ * it, or by one of its agents. What the thread says of itself is checked
+ * first; otherwise its ancestry is walked up Codex's thread state.
+ */
+async function isCodexThreadOfTree(
+  threadId: string,
+  rootThreadId: string,
+  claimed: { treeSessionId?: string; parentThreadId?: string },
+): Promise<boolean> {
+  if (claimed.treeSessionId === rootThreadId || claimed.parentThreadId === rootThreadId) {
+    return true;
+  }
+  let current = threadId;
+  for (let depth = 0; depth < 8; depth += 1) {
+    const parent = (await readCodexAgentThreads([current])).get(current)?.parentThreadId;
+    if (!parent) {
+      return false;
+    }
+    if (parent === rootThreadId) {
+      return true;
+    }
+    current = parent;
+  }
+  return false;
+}
+
+/** The one-line summary of an agent's task, for the viewer's header. */
+function describeCodexAgentTask(prompt: string | undefined): string | undefined {
+  const head = prompt?.split('\n', 1)[0]?.trim();
+  if (!head) {
+    return undefined;
+  }
+  return head.length > 80 ? `${head.slice(0, 79)}…` : head;
+}
+
+/** A message the transcript draws as a row of its own: not a result folded into its call, nor a task event. */
+function isDrawnCodexMessage(message: NormalizedMessage): boolean {
+  return message.kind !== 'tool_result' && message.kind !== 'task_status';
+}
+
+/** How a native thread's latest turn ended, as an agent's status. */
+function readNativeTurnStatus(turnStatus: unknown, threadActive: boolean, trustInProgress: boolean): SubagentInfo['status'] | null {
+  switch (turnStatus) {
+    case 'completed':
+      return 'completed';
+    case 'failed':
+      return 'failed';
+    case 'interrupted':
+      return 'stopped';
+    case 'inProgress':
+      return threadActive || trustInProgress ? 'running' : 'stopped';
+    default:
+      return null;
+  }
+}
+
+/**
+ * Settles the agent cards a page of a native thread's history holds.
+ *
+ * The collab calls on the page carry each agent's latest state
+ * (`codex_agent_state`, see `projectCodexDaemonItem`): the newest one sets the
+ * card's status, and once it has settled with an answer, that answer is the
+ * card's result. The state records themselves are dropped — they draw nothing.
+ * An agent still `running` by what the page says may have finished on a
+ * later page or after the parent stopped waiting, and one `stopped` by an
+ * interrupting message runs on with that message, so either one's own thread
+ * is asked how its last turn ended. Each card is named from Codex's thread
+ * state.
+ */
+async function settleCodexNativeAgents(messages: AnyRecord[], client: ICodexRpcClient): Promise<void> {
+  const latestByThread = new Map<string, AnyRecord>();
+  const answerByThread = new Map<string, AnyRecord>();
+  for (const record of messages) {
+    if (record.type !== 'codex_agent_state' || typeof record.agentThreadId !== 'string') continue;
+    latestByThread.set(record.agentThreadId, record);
+    if (typeof record.message === 'string' && record.status !== 'running') {
+      answerByThread.set(record.agentThreadId, record);
+    }
+  }
+
+  const cards = messages.filter((record) => record.type === 'tool_use' && record.subagent
+    && typeof record.toolCallId === 'string' && record.toolCallId === codexAgentToolId(String(record.subagent.id)));
+  const agents = await readCodexAgentThreads(cards.map((card) => String(card.subagent.id)));
+
+  for (const card of cards) {
+    const threadId = String(card.subagent.id);
+    const latest = latestByThread.get(threadId);
+    let status: SubagentInfo['status'] = latest ? latest.status : card.subagent.status;
+    if (status === 'running' || status === 'stopped') {
+      try {
+        const turns = readObjectRecord(await client.request('thread/turns/list', {
+          threadId, cursor: null, limit: 1, sortDirection: 'desc', itemsView: 'notLoaded',
+        }));
+        const lastTurn = Array.isArray(turns?.data) ? readObjectRecord(turns.data[0]) : null;
+        let threadActive = false;
+        if (lastTurn?.status === 'inProgress' && !client.ownsProcess) {
+          const thread = readObjectRecord(readObjectRecord(await client.request('thread/read', { threadId, includeTurns: false }))?.thread);
+          threadActive = readObjectRecord(thread?.status)?.type === 'active';
+        }
+        status = readNativeTurnStatus(lastTurn?.status, threadActive, Boolean(client.ownsProcess)) ?? status;
+      } catch {
+        // The thread cannot be asked; the page's own word stands.
+      }
+    }
+    const info = agents.get(threadId);
+    card.subagent = {
+      ...card.subagent,
+      status,
+      ...(info?.nickname ? { name: info.nickname } : {}),
+      ...(info?.role ? { type: info.role } : {}),
+      ...(!card.subagent.model && info?.model ? { model: info.model } : {}),
+    };
+  }
+
+  // The answer replaces the state record that carried it, keeping its place.
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const record = messages[index];
+    if (record.type !== 'codex_agent_state') continue;
+    if (answerByThread.get(record.agentThreadId) === record && latestByThread.get(record.agentThreadId)?.status !== 'running') {
+      const { message, agentThreadId: _agentThreadId, status, ...position } = record;
+      messages[index] = {
+        ...position,
+        type: 'tool_result',
+        uuid: `${record.uuid}_result`,
+        output: message,
+        isError: status === 'failed',
+      };
+    } else {
+      messages.splice(index, 1);
+    }
   }
 }
 
@@ -2224,6 +2515,42 @@ export class CodexSessionsProvider implements IProviderSessions {
     const ts = raw.timestamp || new Date().toISOString();
     const baseId = raw.uuid || generateMessageId('codex');
 
+    if (raw.type === 'codex_agent_state') {
+      // Live only — history folds these into the agent's card. The latest
+      // word on a spawned agent reaches its card as a task event; once the
+      // agent has answered, the answer becomes the card's result. No task id
+      // is named: nothing here can stop a Codex agent by one.
+      const toolUseId = readNonEmptyString(raw.toolCallId);
+      if (!toolUseId) {
+        return [];
+      }
+      const settled = raw.status !== 'running';
+      const messages = [createNormalizedMessage({
+        id: baseId,
+        sessionId,
+        timestamp: ts,
+        provider: PROVIDER,
+        kind: 'task_status',
+        event: settled ? 'notification' : 'progress',
+        toolUseId,
+        taskType: 'local_agent',
+        status: raw.status,
+      })];
+      if (settled && readNonEmptyString(raw.message)) {
+        messages.push(createNormalizedMessage({
+          id: `${baseId}_result`,
+          sessionId,
+          timestamp: ts,
+          provider: PROVIDER,
+          kind: 'tool_result',
+          toolId: toolUseId,
+          content: raw.message,
+          isError: raw.status === 'failed',
+        }));
+      }
+      return messages;
+    }
+
     if (raw.type === 'item') {
       // Live items carry a stable SDK id, so an in-progress row and its later
       // completion collapse onto the same transcript entry instead of stacking.
@@ -2420,6 +2747,116 @@ export class CodexSessionsProvider implements IProviderSessions {
   }
 
   /**
+   * Reads one page of a spawned agent's whole thread — the task it was given,
+   * the follow-ups `send_input` / `followup_task` sent it, and everything it
+   * did. `agentId` is the agent's thread id, as its card carries it.
+   *
+   * A thread Codex keeps natively is read through the same app-server
+   * connection history uses; a legacy one from its own rollout, which Codex
+   * writes next to the parent's. Either way the thread must belong to this
+   * session's tree, so the route cannot be used to read an unrelated thread.
+   */
+  async readSubagentTranscript(
+    sessionId: string,
+    agentId: string,
+    page: SubagentTranscriptPageRequest,
+  ): Promise<SubagentTranscript | null> {
+    const session = sessionsDb.getSessionById(sessionId);
+    const rootThreadId = session?.provider_session_id;
+    if (!session || !rootThreadId || agentId === rootThreadId) {
+      return null;
+    }
+
+    const info = (await readCodexAgentThreads([agentId])).get(agentId);
+    const mode = info?.historyMode ?? await readCodexHistoryMode(agentId);
+    if (mode && mode !== 'legacy') {
+      return this.readNativeSubagentTranscript(sessionId, rootThreadId, agentId, page);
+    }
+
+    const rolloutPath = info?.rolloutPath?.endsWith('.jsonl') && await fsp.access(info.rolloutPath).then(() => true, () => false)
+      ? info.rolloutPath
+      : session.jsonl_path ? await findCodexSubagentRollout(session.jsonl_path, agentId) : null;
+    if (!rolloutPath) {
+      return null;
+    }
+    const transcript = await readCodexSubagentTranscript(rolloutPath, { includeUserTurns: true });
+    if (!(await isCodexThreadOfTree(agentId, rootThreadId, transcript))) {
+      return null;
+    }
+
+    const status: SubagentTranscriptStatus = transcript.lastTurn ?? 'unknown';
+    const description = describeCodexAgentTask(transcript.prompt);
+    const name = transcript.nickname ?? info?.nickname;
+    const model = transcript.model ?? info?.model;
+    return {
+      agentId,
+      status,
+      ...pageSubagentTranscript(transcript.activity, page),
+      ...(transcript.prompt ? { prompt: transcript.prompt } : {}),
+      ...(description ? { description } : {}),
+      ...(model ? { model } : {}),
+      ...(name ? { name } : {}),
+    };
+  }
+
+  private async readNativeSubagentTranscript(
+    sessionId: string,
+    rootThreadId: string,
+    agentId: string,
+    page: SubagentTranscriptPageRequest,
+  ): Promise<SubagentTranscript | null> {
+    const client = await connectCodexNativeClient();
+    if (!client) {
+      throw new AppError('This agent\'s thread is stored by Codex app. Connect its local daemon or configure CODEY_CODEX_EXECUTABLE to read it.', {
+        code: 'CODEX_DAEMON_REQUIRED', statusCode: 503,
+      });
+    }
+
+    try {
+      const thread = await codexAppServer.readThreadSnapshot(agentId, { client });
+      const claimed = {
+        treeSessionId: readNonEmptyString(thread.sessionId),
+        parentThreadId: readNonEmptyString(thread.parentThreadId),
+      };
+      if (!(await isCodexThreadOfTree(agentId, rootThreadId, claimed))) {
+        return null;
+      }
+
+      const records: AnyRecord[] = [];
+      const turns: AnyRecord[] = Array.isArray(thread.turns) ? thread.turns : [];
+      for (const turn of turns) {
+        const timestamp = new Date(Number(turn.startedAt ?? thread.createdAt ?? 0) * 1000).toISOString();
+        for (const item of Array.isArray(turn.items) ? turn.items : []) {
+          records.push(...projectCodexDaemonItem(item, '', timestamp));
+        }
+      }
+      const activity = normalizedMessagesToSubagentActivity(
+        records.flatMap((record) => this.normalizeMessage(record, sessionId)),
+      );
+
+      const threadActive = readObjectRecord(thread.status)?.type === 'active';
+      const status: SubagentTranscriptStatus = threadActive
+        ? 'running'
+        : readNativeTurnStatus(turns.at(-1)?.status, false, Boolean(client.ownsProcess)) ?? 'unknown';
+      const info = (await readCodexAgentThreads([agentId])).get(agentId);
+      const prompt = activity.find((entry) => entry.kind === 'user')?.content;
+      const description = describeCodexAgentTask(prompt);
+      const model = readNonEmptyString(thread.model) ?? info?.model;
+      return {
+        agentId,
+        status,
+        ...pageSubagentTranscript(activity, page),
+        ...(prompt ? { prompt } : {}),
+        ...(description ? { description } : {}),
+        ...(model ? { model } : {}),
+        ...(info?.nickname ? { name: info.nickname } : {}),
+      };
+    } finally {
+      await client.close();
+    }
+  }
+
+  /**
    * Keeps the rich legacy JSONL reader, but reads native paginated histories
    * from their native backend on every platform instead of
    * treating a partial/missing export as complete.
@@ -2455,7 +2892,7 @@ export class CodexSessionsProvider implements IProviderSessions {
             if (options.nativePage) {
               const thread = await codexAppServer.readThreadPage(providerSessionId, client, options.nativePage,
                 item => projectCodexDaemonItem(item, '', '1970-01-01T00:00:00.000Z')
-                  .some(raw => this.normalizeMessage(raw, sessionId).some(message => message.kind !== 'tool_result')));
+                  .some(raw => this.normalizeMessage(raw, sessionId).some(isDrawnCodexMessage)));
               const messages: AnyRecord[] = [];
               for (const entry of thread.records) {
                 messages.push(...projectCodexDaemonItem(entry.item, '', entry.turnStartedAt, {
@@ -2463,6 +2900,7 @@ export class CodexSessionsProvider implements IProviderSessions {
                   itemId: entry.item.id, cursor: entry.ascCursor, orderScope: entry.orderScope,
                 }).map(raw => ({ ...raw, forkAnchorId: entry.turnId, historyBeforeCursor: entry.descCursor })));
               }
+              await settleCodexNativeAgents(messages, client);
               result = { messages };
               pageHasMore = options.nativePage.direction === 'desc' && thread.more;
               hasNewer = options.nativePage.direction === 'asc' && thread.more;
@@ -2471,7 +2909,7 @@ export class CodexSessionsProvider implements IProviderSessions {
                 client, afterPosition: options.afterPosition, maxItems: options.afterPosition ? Math.max(2, limit ?? 20) : undefined,
                 ...(options.afterPosition ? {
                   isVisibleItem: (item: AnyRecord) => projectCodexDaemonItem(item, '', options.afterPosition!.turnStartedAt)
-                    .some(raw => this.normalizeMessage(raw, sessionId).some(message => message.kind !== 'tool_result')),
+                    .some(raw => this.normalizeMessage(raw, sessionId).some(isDrawnCodexMessage)),
                 } : {}),
               });
               hasNewer = thread.hasNewer;
@@ -2496,6 +2934,7 @@ export class CodexSessionsProvider implements IProviderSessions {
                   ).map(raw => ({ ...raw, forkAnchorId: turn.id })));
                 }
               }
+              await settleCodexNativeAgents(messages, client);
               result = { messages };
             }
           } catch (error) {

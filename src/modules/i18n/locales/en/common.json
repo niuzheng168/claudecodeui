@@ -449,7 +449,9 @@
     "backgroundTaskCount_one": "{{count}} background task",
     "backgroundTaskCount_other": "{{count}} background tasks",
     "stoppingTask": "Stopping…",
-    "hideTasks": "Hide"
+    "hideTasks": "Hide",
+    "openTaskViewer": "Click to see what it is doing",
+    "revealTask": "Show in conversation"
   },
   "sessionPullRequests": {
     "button": "PRs",
@@ -502,8 +504,86 @@
         "closed": "Closed",
         "stopped": "Stopped",
         "error": "Needs attention"
+      },
+      "startWithDeploy": "Land & verify rollout",
+      "openWorker": "Background session",
+      "openWorkerHint": "The background session does the fixing and the rollout checks; open it to see everything it did",
+      "workerBusy": "Working in background"
+    },
+    "deploy": {
+      "title": "Rollout",
+      "start": "Verify rollout",
+      "restart": "Verify rollout again",
+      "add": "+ Verify rollout",
+      "stop": "Stop verifying",
+      "hint": "Follow the rollout (for example TIP → Canary → Prod) in a background session and run E2E checks in each ring",
+      "nextCheck": "Next check {{time}}",
+      "checks": "{{count}} checks",
+      "stages": "Deployment rings",
+      "openStage": "Open {{name}}",
+      "firstCheck": "The background session is working out how this repository deploys…",
+      "status": {
+        "tracking": "Following rollout",
+        "succeeded": "Rolled out",
+        "failed": "Rollout failed",
+        "needsHuman": "Needs you",
+        "stopped": "Paused",
+        "error": "Needs attention"
+      },
+      "stage": {
+        "pending": "not yet",
+        "in_progress": "rolling out",
+        "blocked": "awaiting approval",
+        "deployed": "deployed",
+        "succeeded": "verified",
+        "failed": "failed",
+        "skipped": "skipped"
+      },
+      "e2e": {
+        "pending": "E2E pending",
+        "running": "E2E running",
+        "passed": "E2E passed",
+        "failed": "E2E failed",
+        "skipped": "E2E skipped"
       }
     }
   },
-  "cancel": "Cancel"
+  "cancel": "Cancel",
+  "subagent": {
+    "viewFullTranscript": "View full transcript",
+    "viewFullTranscriptShort": "Full transcript",
+    "viewOutput": "View output",
+    "agentTranscript": "Agent transcript",
+    "commandOutput": "Command output",
+    "back": "Back",
+    "close": "Close",
+    "status": {
+      "running": "running",
+      "completed": "done",
+      "failed": "failed",
+      "stopped": "no result",
+      "unknown": "status unknown"
+    },
+    "task": "Task",
+    "result": "Result",
+    "showAll": "Show all",
+    "showLess": "Show less",
+    "sentToAgent": "Sent to the agent",
+    "openNestedAgent": "Open this agent's transcript",
+    "showMoreSteps_one": "Show {{count}} more step",
+    "showMoreSteps_other": "Show {{count}} more steps",
+    "earlierStepsOmitted_one": "{{count}} earlier step is not included",
+    "earlierStepsOmitted_other": "{{count}} earlier steps are not included",
+    "entryCount_one": "{{count}} entry",
+    "entryCount_other": "{{count}} entries",
+    "loadingTranscript": "Reading the agent's transcript…",
+    "loadingOutput": "Reading the command's output…",
+    "nothingRecorded": "Nothing recorded yet",
+    "loadMore": "Load more ({{loaded}} of {{total}})",
+    "loadingMore": "Loading…",
+    "noOutputYet": "No output yet",
+    "outputTail": "Last {{shown}} of {{size}}",
+    "nodeNeedsUpdate": "This node needs an update to show the full transcript. Showing what this conversation already has.",
+    "transcriptUnavailable": "The full transcript is not available: {{reason}}"
+  }
 }

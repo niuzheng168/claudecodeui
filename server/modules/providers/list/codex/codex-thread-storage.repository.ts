@@ -28,6 +28,71 @@ async function readThreadMetadata(threadId: string, requireHistoryMode = false):
   return null;
 }
 
+/** What Codex's thread state records about a spawned agent's thread. */
+export type CodexAgentThreadInfo = {
+  nickname?: string;
+  role?: string;
+  model?: string;
+  rolloutPath?: string;
+  historyMode?: string;
+  /** The thread that spawned it, from the thread's `source`. */
+  parentThreadId?: string;
+};
+
+function readOptionalText(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value : undefined;
+}
+
+/**
+ * Used by the Codex history and subagent readers to name a spawned agent's
+ * card and find its transcript: one read of Codex's thread state for any
+ * number of threads, read-only. Threads the state does not know — an old
+ * schema, an absent database — are simply missing from the result.
+ */
+export async function readCodexAgentThreads(threadIds: string[]): Promise<Map<string, CodexAgentThreadInfo>> {
+  const found = new Map<string, CodexAgentThreadInfo>();
+  const wanted = [...new Set(threadIds.filter(Boolean))];
+  if (wanted.length === 0) return found;
+  const home = resolveCodexHomeDirectory();
+  let entries: string[];
+  try { entries = await readdir(home); } catch { return found; }
+  const names = entries.filter((name) => /^state_\d+\.sqlite$/.test(name))
+    .sort((a, b) => Number(b.match(/\d+/)?.[0]) - Number(a.match(/\d+/)?.[0]));
+  for (const name of names) {
+    const missing = wanted.filter((id) => !found.has(id));
+    if (missing.length === 0) break;
+    let db: Database.Database | undefined;
+    try {
+      db = new Database(path.join(home, name), { readonly: true, fileMustExist: true });
+      const columns = new Set((db.pragma('table_info(threads)') as Array<{ name: string }>).map((column) => column.name));
+      if (!columns.has('id')) continue;
+      const rows = db.prepare(`SELECT * FROM threads WHERE id IN (${missing.map(() => '?').join(',')})`).all(...missing) as AnyRecord[];
+      for (const row of rows) {
+        let parentThreadId: string | undefined;
+        try {
+          const source = readObjectRecord(JSON.parse(String(row.source ?? '')));
+          parentThreadId = readOptionalText(readObjectRecord(readObjectRecord(source?.subagent)?.thread_spawn)?.parent_thread_id);
+        } catch {
+          // A plain source string ("vscode", "exec") names no parent.
+        }
+        found.set(String(row.id), {
+          nickname: readOptionalText(row.agent_nickname),
+          role: readOptionalText(row.agent_role),
+          model: readOptionalText(row.model),
+          rolloutPath: readOptionalText(row.rollout_path),
+          historyMode: readOptionalText(row.history_mode),
+          parentThreadId,
+        });
+      }
+    } catch {
+      // An unreadable or locked state database names nothing.
+    } finally {
+      db?.close();
+    }
+  }
+  return found;
+}
+
 /**
  * Used by the Codex history and resume adapters to distinguish legacy rollouts
  * from native paginated histories. Reads metadata only, never opens a thread

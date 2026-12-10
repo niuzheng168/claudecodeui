@@ -26,6 +26,23 @@ export function stripProposedPlanEnvelope(text: string) {
   return withoutOpeningTag.replace(/(?:\r?\n)?[ \t]*<\/proposed_plan>\s*$/i, '');
 }
 
+/**
+ * A PR drive's background worker ends its replies with a block for Codey to
+ * read (shared/skills: a `<codey-deploy-status>` JSON report or a
+ * `<codey-pr-status>` line). Markdown runs that together with the prose, so
+ * it is shown as a code block instead; one already inside a fence stays as is.
+ */
+const WORKER_STATUS_BLOCK = /(^|\n)[ \t]*(<codey-deploy-status>[\s\S]*?<\/codey-deploy-status>|<codey-pr-status\b[^>\n]*>[^\n]*?<\/codey-pr-status>)[ \t]*(?=\r?\n|$)/g;
+
+export function fenceWorkerStatusBlocks(text: string) {
+  if (!text || typeof text !== 'string' || !text.includes('<codey-')) return text;
+  return text.replace(WORKER_STATUS_BLOCK, (match, lead: string, block: string, offset: number) => {
+    const fencesBefore = text.slice(0, offset).match(/^[ \t]*```/gm)?.length ?? 0;
+    if (fencesBefore % 2 === 1) return match;
+    return `${lead}\n${'```'}text\n${block.trim()}\n${'```'}\n`;
+  });
+}
+
 export function formatUsageLimitText(text: string) {
   try {
     if (typeof text !== 'string') return text;

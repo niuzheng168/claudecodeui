@@ -23,12 +23,21 @@ import {
   antigravityDesktopProjectsDir,
   antigravityHome,
 } from '@/modules/providers/list/antigravity/antigravity-settings.service.js';
+import {
+  attachAntigravitySubagents,
+  isAntigravityConversationId,
+  readAntigravitySubagent,
+  readBrainTranscriptRows,
+  readInvokingTrajectory,
+} from '@/modules/providers/list/antigravity/antigravity-subagents.service.js';
 import { readAntigravityTokenUsage } from '@/modules/providers/list/antigravity/antigravity-usage.service.js';
 import { applyDiscoveredSessionParent } from '@/modules/providers/services/session-lineage.service.js';
-import { normalizeSessionName, prepareTranscriptMessages, readObjectRecord, sliceTailPage } from '@/shared/index.js';
+import {
+  normalizeSessionName, pageSubagentTranscript, prepareTranscriptMessages, readObjectRecord, sliceTailPage,
+} from '@/shared/index.js';
 import type {
   FetchHistoryOptions, FetchHistoryResult, IProviderSessions, IProviderSessionSynchronizer,
-  NormalizedMessage,
+  NormalizedMessage, SubagentTranscript, SubagentTranscriptPageRequest,
 } from '@/shared/index.js';
 
 export type SessionMetadata = {
@@ -316,6 +325,22 @@ export async function synchronizeAntigravityDesktopSessions(options: {
   return desktopSyncInFlight;
 }
 
+/**
+ * Turns `invoke_subagent` calls into subagent cards before the transcript
+ * pass. A trajectory that cannot be read leaves the calls as plain tool rows
+ * rather than failing the history read.
+ */
+async function attachSubagentsSafely(
+  messages: NormalizedMessage[],
+  brain: { brainRoot: string; conversationId: string },
+): Promise<void> {
+  try {
+    await attachAntigravitySubagents(messages, brain);
+  } catch (error) {
+    console.warn('[Antigravity] Could not read the agents a conversation invoked:', error instanceof Error ? error.message : String(error));
+  }
+}
+
 /** Registry history facet; IDs remain stable across live updates and page reloads. */
 export class AntigravitySessionsProvider implements IProviderSessions {
   constructor(private readonly desktopClient: AntigravityDesktopClient = antigravityDesktopClient) {}
@@ -362,6 +387,7 @@ export class AntigravitySessionsProvider implements IProviderSessions {
         model: row?.model ?? parsed.latestModel,
         precomputedNativeUsage: parsed.nativeUsage,
       }).catch(() => undefined);
+      await attachSubagentsSafely(parsed.messages, { brainRoot: path.join(antigravityDesktopHome(), 'brain'), conversationId: nativeId });
       const messages = attachToolResultsAndPrepare(parsed.messages);
       const limit = options.limit === undefined ? 50 : options.limit;
       const offset = options.offset ?? 0;
@@ -382,11 +408,65 @@ export class AntigravitySessionsProvider implements IProviderSessions {
         nonStatus.push(message.sessionId === sessionId ? message : { ...message, sessionId });
       }
     }
+    await attachSubagentsSafely(nonStatus, {
+      brainRoot: path.join(directory(nativeId), 'sdk', 'app', 'brain'),
+      conversationId: resolvedMetadata?.sdkConversationId ?? nativeId,
+    });
     const messages = attachToolResultsAndPrepare(nonStatus);
     const limit = options.limit === undefined ? 50 : options.limit;
     const offset = options.offset ?? 0;
     const { page, hasMore } = sliceTailPage(messages, limit, offset);
     return { messages: page, total: messages.length, hasMore, offset, limit, tokenUsage };
+  }
+
+  /**
+   * Reads one page of an agent `invoke_subagent` started — or one such an
+   * agent started in turn — from its own trajectory. A Codey SDK session keeps
+   * its agents' brains beside its own; Desktop keeps every conversation's in
+   * one root, so there the agent must trace back to this conversation through
+   * the conversations that invoked it.
+   */
+  async readSubagentTranscript(
+    sessionId: string,
+    agentId: string,
+    page: SubagentTranscriptPageRequest,
+  ): Promise<SubagentTranscript | null> {
+    const row = sessionsDb.getSessionById(sessionId);
+    if (!row || !isAntigravityConversationId(agentId)) return null;
+    const nativeId = row.provider_session_id ?? sessionId;
+    const metadata = isDesktopTranscriptPath(row.jsonl_path) ? null : await antigravitySessionStore.read(nativeId).catch(() => null);
+    const isDesktop = !metadata;
+    const brainRoot = isDesktop
+      ? path.join(antigravityDesktopHome(), 'brain')
+      : path.join(directory(nativeId), 'sdk', 'app', 'brain');
+    const rootConversationId = metadata?.sdkConversationId ?? nativeId;
+    if (agentId === rootConversationId) return null;
+
+    // The agent's report, and the role it was listed under, are in the
+    // trajectory of the conversation that invoked it.
+    const agent = await readAntigravitySubagent(brainRoot, agentId);
+    if (!agent) return null;
+    let invoker = agent.invoker;
+    if (isDesktop) {
+      for (let depth = 0; invoker !== rootConversationId; depth += 1) {
+        if (!invoker || depth >= 8) return null;
+        invoker = (await readAntigravitySubagent(brainRoot, invoker))?.invoker;
+      }
+    }
+    const invoking = agent.invoker ? await readBrainTranscriptRows(brainRoot, agent.invoker) : null;
+    const listing = invoking ? readInvokingTrajectory(invoking.rows) : null;
+    const reported = listing?.replies.has(agentId) ?? false;
+    const status = reported && agent.status !== 'failed' ? 'completed' : agent.status;
+    const description = listing?.roles.get(agentId) ?? agent.prompt?.split('\n', 1)[0]?.trim().slice(0, 80);
+
+    return {
+      agentId,
+      status,
+      ...pageSubagentTranscript(agent.activity, page),
+      ...(agent.prompt ? { prompt: agent.prompt } : {}),
+      ...(description ? { description } : {}),
+      ...(agent.model ? { model: agent.model } : {}),
+    };
   }
 }
 

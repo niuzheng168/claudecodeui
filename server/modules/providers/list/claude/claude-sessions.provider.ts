@@ -1,17 +1,22 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 
 import type { IProviderSessions } from '@/shared/interfaces.js';
 import type {
   AnyRecord,
+  BackgroundTaskOutput,
   BackgroundTaskSummary,
   FetchHistoryOptions,
   FetchHistoryResult,
   NormalizedMessage,
   SubagentActivity,
   SubagentInfo,
+  SubagentTranscript,
+  SubagentTranscriptPageRequest,
+  SubagentTranscriptStatus,
   TaskUsage,
   WorkflowAgentActivity,
   WorkflowAgentInfo,
@@ -25,8 +30,11 @@ import {
   createNormalizedMessage,
   generateMessageId,
   isClaudeNonTurnMessageRow,
+  isPathInsideDirectory,
   isPlaceholderProviderModel,
+  pageSubagentTranscript,
   readObjectRecord,
+  resolvePathUnderRoots,
   sliceTailPage,
   stripAnsiSequences,
   truncateSubagentActivity,
@@ -84,16 +92,41 @@ type ClaudeSubagentTranscript = {
   model?: string;
   /** When the agent's first row was written: the moment it was spawned. */
   startedAt?: string;
+  /** The task the agent was spawned with: its transcript's first prompt. */
+  prompt?: string;
 };
+
+/**
+ * The text a user-role row of an agent transcript carries for the reader:
+ * the task it was spawned with or a message sent to it later. Injected rows —
+ * reminders, interruption banners, the notifications of the agent's own
+ * background work — are bookkeeping and read as nothing.
+ */
+function readSubagentPromptText(content: unknown): string {
+  const parts = typeof content === 'string'
+    ? [content]
+    : Array.isArray(content)
+      ? content.filter((part: AnyRecord) => part?.type === 'text' && typeof part.text === 'string').map((part: AnyRecord) => String(part.text))
+      : [];
+  return parts
+    .map((part) => unwrapPastedContent(part).trim())
+    .filter((part) => part && !isInternalContent(part) && !part.startsWith('<task-notification>'))
+    .join('\n\n');
+}
 
 /**
  * Flattens one subagent transcript into the shared activity timeline.
  *
  * Assistant prose and reasoning are kept alongside the tool calls so the
  * transcript can replay what the agent actually did rather than listing tool
- * names with no narrative.
+ * names with no narrative. The turns the agent was sent — its task and any
+ * `SendMessage` follow-up — are kept only for the full-transcript viewer
+ * (`includeUserTurns`); the preview history attaches is the agent's own work.
  */
-async function readClaudeSubagentTranscript(filePath: string): Promise<ClaudeSubagentTranscript> {
+async function readClaudeSubagentTranscript(
+  filePath: string,
+  { includeUserTurns = false }: { includeUserTurns?: boolean } = {},
+): Promise<ClaudeSubagentTranscript> {
   const activity: SubagentActivity[] = [];
   const transcript: ClaudeSubagentTranscript = { activity };
   const toolsById = new Map<string, SubagentActivity>();
@@ -150,6 +183,16 @@ async function readClaudeSubagentTranscript(filePath: string): Promise<ClaudeSub
           }
         }
 
+        if (entry.message?.role === 'user' && entry.isMeta !== true) {
+          const prompt = readSubagentPromptText(entry.message.content);
+          if (prompt) {
+            transcript.prompt ??= prompt;
+            if (includeUserTurns) {
+              activity.push({ kind: 'user', content: prompt, timestamp });
+            }
+          }
+        }
+
         if (entry.message?.role === 'user' && Array.isArray(entry.message?.content)) {
           for (const part of entry.message.content as AnyRecord[]) {
             if (part.type !== 'tool_result') {
@@ -161,6 +204,12 @@ async function readClaudeSubagentTranscript(filePath: string): Promise<ClaudeSub
               continue;
             }
 
+            // An agent the agent spawned writes a transcript of its own; its
+            // id is what opens that one from this one.
+            const nestedAgentId = readLaunchAgentId(entry.toolUseResult);
+            if (nestedAgentId) {
+              tool.agentId = nestedAgentId;
+            }
             tool.toolResult = {
               content: typeof part.content === 'string'
                 ? part.content
@@ -188,6 +237,11 @@ async function readClaudeSubagentTranscript(filePath: string): Promise<ClaudeSub
 type ClaudeSubagentMeta = {
   agentType?: string;
   description?: string;
+  /**
+   * Set by current CLIs once the agent has finished. Older ones never write
+   * it, so its absence says nothing on its own.
+   */
+  finished?: boolean;
 };
 
 /** Reads the sidecar `.meta.json` Claude writes next to a subagent transcript. */
@@ -197,6 +251,7 @@ async function readClaudeSubagentMeta(metaPath: string): Promise<ClaudeSubagentM
     return {
       agentType: typeof parsed.agentType === 'string' ? parsed.agentType : undefined,
       description: typeof parsed.description === 'string' ? parsed.description : undefined,
+      finished: parsed.finished === true ? true : undefined,
     };
   } catch {
     return {};
@@ -380,6 +435,8 @@ type ClaudeTaskNotification = {
   status: string;
   summary: string;
   result: string;
+  /** Where the task wrote its output, when the notification names the file. */
+  outputFile?: string;
 };
 
 type TaskNotificationEvent = {
@@ -390,6 +447,7 @@ type TaskNotificationEvent = {
   status: string;
   summary: string;
   result: string;
+  outputFile: string;
 };
 
 type BackgroundLaunchRecord = {
@@ -474,6 +532,7 @@ function collectTaskNotificationEvents(messages: AnyRecord[]): TaskNotificationE
         status: readTaggedValue(text, 'status') || 'completed',
         summary: readTaggedValue(text, 'summary'),
         result: readTaggedValue(text, 'result'),
+        outputFile: readTaggedValue(text, 'output-file'),
       });
     }
   }
@@ -566,6 +625,7 @@ function matchLaunchNotifications(
         status: event.status,
         summary: event.summary,
         result: event.result,
+        outputFile: event.outputFile || latest?.outputFile,
       };
     }
 
@@ -1084,6 +1144,237 @@ export async function readForeignClaudeBackgroundWork(
   }
 
   return result;
+}
+
+/**
+ * What one background launch row comes to, as the full-transcript viewer and
+ * the output viewer need it: its kind, when it was launched, the notification
+ * that settled it, and — for a command — where its output goes.
+ */
+type ClaudeLaunchSummary = {
+  launch: ClaudeBackgroundLaunch;
+  isAsync: boolean;
+  launchedAt: number;
+  notificationStatus?: string;
+  outputFile?: string;
+};
+
+type CachedLaunchIndex = {
+  mtimeMs: number;
+  size: number;
+  launches: Map<string, ClaudeLaunchSummary>;
+};
+
+const MAX_LAUNCH_INDEX_CACHE_ENTRIES = 16;
+/**
+ * A viewer polls an agent or a command every few seconds while it runs, and
+ * each poll asks the session's transcript where that task stands. The file
+ * rarely changes while only background work runs, so its launch index is kept
+ * per path until it does.
+ */
+const launchIndexCache = new Map<string, CachedLaunchIndex>();
+
+/** The text of a launch row's tool result: a backgrounded command's acknowledgement names its output file. */
+function readLaunchAckText(message: AnyRecord): string {
+  const content = message.message?.content;
+  if (!Array.isArray(content)) {
+    return '';
+  }
+  for (const part of content) {
+    if (part?.type !== 'tool_result') {
+      continue;
+    }
+    if (typeof part.content === 'string') {
+      return part.content;
+    }
+    if (Array.isArray(part.content)) {
+      return part.content.map((item: AnyRecord) => (typeof item?.text === 'string' ? item.text : '')).join('\n');
+    }
+  }
+  return '';
+}
+
+const LAUNCH_ACK_OUTPUT_FILE = /Output is being written to:\s*(\S+?\.output)\b/;
+
+/**
+ * Indexes every background launch a transcript records by task id — the
+ * latest launch of an id wins, as a revived agent's does on its card.
+ * Cached by the file's identity; `prune` drops superseded prompt branches,
+ * which only a session's own transcript has.
+ */
+async function readClaudeLaunchIndex(jsonlPath: string, prune: boolean): Promise<Map<string, ClaudeLaunchSummary>> {
+  let stat;
+  try {
+    stat = await fsp.stat(jsonlPath);
+  } catch {
+    launchIndexCache.delete(jsonlPath);
+    return new Map();
+  }
+  const cached = launchIndexCache.get(jsonlPath);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    launchIndexCache.delete(jsonlPath);
+    launchIndexCache.set(jsonlPath, cached);
+    return cached.launches;
+  }
+
+  const rows = await readTranscriptRows(jsonlPath);
+  const messages = prune ? dropSupersededPromptBranches(rows) : rows;
+  const records = collectBackgroundLaunches(messages);
+  const notifications = matchLaunchNotifications(records, collectTaskNotificationEvents(messages));
+  const launches = new Map<string, ClaudeLaunchSummary>();
+  for (const record of records) {
+    if (!record.taskId) {
+      continue;
+    }
+    const notification = notifications.get(record.rowIndex);
+    const toolUseResult = readObjectRecord(record.message.toolUseResult);
+    const outputFile = (typeof toolUseResult?.backgroundOutputPath === 'string' && toolUseResult.backgroundOutputPath)
+      || notification?.outputFile
+      || LAUNCH_ACK_OUTPUT_FILE.exec(readLaunchAckText(record.message))?.[1]
+      || undefined;
+    launches.set(record.taskId, {
+      launch: record.launch,
+      isAsync: record.isAsync,
+      launchedAt: Date.parse(String(record.message.timestamp ?? '')),
+      notificationStatus: notification?.status,
+      ...(outputFile ? { outputFile } : {}),
+    });
+  }
+
+  launchIndexCache.delete(jsonlPath);
+  launchIndexCache.set(jsonlPath, { mtimeMs: stat.mtimeMs, size: stat.size, launches });
+  while (launchIndexCache.size > MAX_LAUNCH_INDEX_CACHE_ENTRIES) {
+    const oldestKey = launchIndexCache.keys().next().value;
+    if (oldestKey === undefined) {
+      break;
+    }
+    launchIndexCache.delete(oldestKey);
+  }
+  return launches;
+}
+
+/**
+ * Finds the launch of `taskId`: in the session's own transcript first, then —
+ * for work a subagent launched — in the transcripts of the session's agents.
+ * An agent file is only parsed when it mentions the id at all.
+ */
+async function findClaudeLaunch(
+  jsonlPath: string,
+  providerSessionId: string,
+  taskId: string,
+): Promise<ClaudeLaunchSummary | null> {
+  const own = (await readClaudeLaunchIndex(jsonlPath, true)).get(taskId);
+  if (own) {
+    return own;
+  }
+
+  const subagentsDir = path.join(path.dirname(jsonlPath), providerSessionId, 'subagents');
+  let entries: string[];
+  try {
+    entries = await fsp.readdir(subagentsDir);
+  } catch {
+    return null;
+  }
+  for (const name of entries) {
+    if (!/^agent-[^/\\]+\.jsonl$/.test(name)) {
+      continue;
+    }
+    const agentPath = path.join(subagentsDir, name);
+    try {
+      if (!(await fsp.readFile(agentPath, 'utf8')).includes(taskId)) {
+        continue;
+      }
+    } catch {
+      continue;
+    }
+    const nested = (await readClaudeLaunchIndex(agentPath, false)).get(taskId);
+    if (nested) {
+      return nested;
+    }
+  }
+  return null;
+}
+
+/**
+ * Where a launch stands, by the rule history applies to its card: the
+ * notification's word when one exists; a synchronous launch's result is its
+ * outcome; otherwise it is running only while the process that launched it
+ * is, and `stopped` once that process is gone.
+ */
+function settleClaudeLaunchStatus(summary: ClaudeLaunchSummary, liveRunStartedAt: number | null): SubagentTranscriptStatus {
+  if (summary.notificationStatus) {
+    if (summary.notificationStatus === 'completed') {
+      return 'completed';
+    }
+    return summary.notificationStatus === 'stopped' || summary.notificationStatus === 'killed' ? 'stopped' : 'failed';
+  }
+  if (!summary.isAsync) {
+    return 'completed';
+  }
+  return liveRunStartedAt !== null && summary.launchedAt >= liveRunStartedAt ? 'running' : 'stopped';
+}
+
+/**
+ * Roots a backgrounded command's output file may live under. The CLI writes
+ * it to `<tmp>/claude-<uid>/<project>/<session>/tasks/<taskId>.output`; `/tmp`
+ * is listed beside `os.tmpdir()` because the two differ on macOS.
+ */
+const CLAUDE_TASK_OUTPUT_ROOTS = [...new Set(['/tmp', os.tmpdir()])];
+
+/**
+ * Accepts an output path a transcript names only when it is the task's own
+ * file under a Claude task directory, both as written and once symlinks
+ * resolve. A file the command has not created yet is still its file, and
+ * reads as empty.
+ */
+async function resolveClaudeTaskOutputPath(candidate: string, taskId: string): Promise<{ path: string; exists: boolean } | null> {
+  if (!path.isAbsolute(candidate)) {
+    return null;
+  }
+  const normalized = path.normalize(candidate);
+  const segments = normalized.split(path.sep);
+  if (
+    path.basename(normalized) !== `${taskId}.output`
+    || path.basename(path.dirname(normalized)) !== 'tasks'
+    || !segments.some((segment) => segment.startsWith('claude-'))
+    || !CLAUDE_TASK_OUTPUT_ROOTS.some((root) => isPathInsideDirectory(root, normalized))
+  ) {
+    return null;
+  }
+
+  const resolved = await resolvePathUnderRoots(normalized, CLAUDE_TASK_OUTPUT_ROOTS);
+  if (resolved) {
+    return { path: resolved, exists: true };
+  }
+  try {
+    await fsp.lstat(normalized);
+    // It exists but resolves elsewhere: a link out of the task directory.
+    return null;
+  } catch {
+    return { path: normalized, exists: false };
+  }
+}
+
+/** Reads the last `tailBytes` of a file, starting at a line boundary when it starts partway. */
+async function readFileTail(filePath: string, tailBytes: number): Promise<{ content: string; truncated: boolean; size: number }> {
+  const handle = await fsp.open(filePath, 'r');
+  try {
+    const { size } = await handle.stat();
+    const start = Math.max(0, size - tailBytes);
+    const buffer = Buffer.alloc(size - start);
+    await handle.read(buffer, 0, buffer.length, start);
+    let content = buffer.toString('utf8');
+    if (start > 0) {
+      // The cut can fall inside a character or a line; start at the next line.
+      const firstBreak = content.indexOf('\n');
+      if (firstBreak !== -1 && firstBreak < 4096) {
+        content = content.slice(firstBreak + 1);
+      }
+    }
+    return { content: stripAnsiSequences(content), truncated: start > 0, size };
+  } finally {
+    await handle.close();
+  }
 }
 
 async function getSessionMessages(
@@ -2219,6 +2510,117 @@ export class ClaudeSessionsProvider implements IProviderSessions {
         .slice(-MAX_TRANSMITTED_SUBAGENT_ACTIVITIES)
         .map(truncateSubagentActivity),
       activityCount: transcript.activity.length,
+    };
+  }
+
+  /**
+   * Reads one page of a subagent's whole transcript — its task and follow-ups
+   * included — from `<projectDir>/<providerSessionId>/subagents/`, where the
+   * CLI writes every agent of the session, nested ones too.
+   *
+   * The status follows the card's rule for the launch that spawned it (see
+   * `settleClaudeLaunchStatus`), except that the `finished` mark current CLIs
+   * put in the agent's sidecar settles it outright. A nested agent's launch
+   * is in its parent agent's transcript, and a synchronous agent has no
+   * launch row until it returns; with no launch to go by, the agent is
+   * running while the session's live run is newer than it, and otherwise
+   * nothing can say.
+   */
+  async readSubagentTranscript(
+    sessionId: string,
+    agentId: string,
+    page: SubagentTranscriptPageRequest,
+  ): Promise<SubagentTranscript | null> {
+    const session = sessionsDb.getSessionById(sessionId);
+    const jsonlPath = session?.jsonl_path;
+    const providerSessionId = session?.provider_session_id;
+    if (!jsonlPath || !providerSessionId) {
+      return null;
+    }
+
+    const located = await findClaudeSubagentTranscript(path.dirname(jsonlPath), providerSessionId, agentId);
+    if (!located) {
+      return null;
+    }
+
+    const [transcript, meta, launch, liveRunStartedAt] = await Promise.all([
+      readClaudeSubagentTranscript(located.transcriptPath, { includeUserTurns: true }),
+      readClaudeSubagentMeta(located.metaPath),
+      findClaudeLaunch(jsonlPath, providerSessionId, agentId).catch(() => null),
+      resolveLiveRunStartTime(this.getLiveRunStartTime, sessionId, providerSessionId),
+    ]);
+
+    let status: SubagentTranscriptStatus;
+    if (launch) {
+      status = settleClaudeLaunchStatus(launch, liveRunStartedAt);
+      if (meta.finished && (status === 'running' || status === 'stopped')) {
+        status = 'completed';
+      }
+    } else if (meta.finished) {
+      status = 'completed';
+    } else {
+      status = liveRunStartedAt !== null && Date.parse(transcript.startedAt ?? '') >= liveRunStartedAt
+        ? 'running'
+        : 'unknown';
+    }
+
+    return {
+      agentId,
+      status,
+      ...pageSubagentTranscript(transcript.activity, page),
+      ...(transcript.prompt ? { prompt: transcript.prompt } : {}),
+      ...(meta.description ? { description: meta.description } : {}),
+      ...(transcript.model ? { model: transcript.model } : {}),
+      ...(meta.agentType ? { name: meta.agentType } : {}),
+    };
+  }
+
+  /**
+   * Reads the tail of a backgrounded command's output. The file is the one
+   * the launch acknowledgement (or the task's notification) in the session's
+   * transcript names — or in one of its agents' transcripts, for a command an
+   * agent backgrounded — and must be that task's own file under the CLI's
+   * temp task directory.
+   */
+  async readBackgroundTaskOutput(
+    sessionId: string,
+    taskId: string,
+    { tailBytes }: { tailBytes: number },
+  ): Promise<BackgroundTaskOutput | null> {
+    const session = sessionsDb.getSessionById(sessionId);
+    const jsonlPath = session?.jsonl_path;
+    const providerSessionId = session?.provider_session_id;
+    if (!jsonlPath || !providerSessionId) {
+      return null;
+    }
+
+    const launch = await findClaudeLaunch(jsonlPath, providerSessionId, taskId).catch(() => null);
+    if (!launch || launch.launch !== 'bash' || !launch.outputFile) {
+      return null;
+    }
+    const outputFile = await resolveClaudeTaskOutputPath(launch.outputFile, taskId);
+    if (!outputFile) {
+      return null;
+    }
+
+    const liveRunStartedAt = await resolveLiveRunStartTime(this.getLiveRunStartTime, sessionId, providerSessionId);
+    const empty = { content: '', truncated: false, size: 0 };
+    let tail = empty;
+    if (outputFile.exists) {
+      try {
+        tail = await readFileTail(outputFile.path, tailBytes);
+      } catch (error) {
+        // The CLI clears its task directory when the session ends.
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          throw error;
+        }
+      }
+    }
+    return {
+      taskId,
+      status: settleClaudeLaunchStatus(launch, liveRunStartedAt),
+      outputFile: launch.outputFile,
+      ...tail,
     };
   }
 

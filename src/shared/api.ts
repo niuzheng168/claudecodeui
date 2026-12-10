@@ -416,6 +416,19 @@ export const api = {
   // when its row in the workflow card is opened.
   workflowAgentActivity: (sessionId: string, runId: string, agentId: string) =>
     get(`/api/providers/sessions/${encodeURIComponent(sessionId)}/workflows/${encodeURIComponent(runId)}/agents/${encodeURIComponent(agentId)}`),
+  // One page of a subagent's full transcript: from `offset`, or its newest
+  // `tail` entries. Nodes older than this route answer with the app page.
+  subagentTranscript: (
+    sessionId: string,
+    agentId: string,
+    { offset, limit, tail }: { offset?: number; limit?: number; tail?: number } = {},
+    options: ApiRequestOptions = {},
+  ) =>
+    get(`/api/providers/sessions/${encodeURIComponent(sessionId)}/subagents/${encodeURIComponent(agentId)}${query({ offset, limit, tail })}`, options),
+  // The tail of a backgrounded command's output file, which the node resolves
+  // from the session's own transcript.
+  backgroundTaskOutput: (sessionId: string, taskId: string, { tailBytes }: { tailBytes?: number } = {}, options: ApiRequestOptions = {}) =>
+    get(`/api/providers/sessions/${encodeURIComponent(sessionId)}/background-tasks/${encodeURIComponent(taskId)}/output${query({ tailBytes })}`, options),
 
   // Scheduled messages: send a message to a session at a future time.
   scheduledMessages: {

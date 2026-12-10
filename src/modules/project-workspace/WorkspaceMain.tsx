@@ -226,6 +226,7 @@ function WorkspaceMain({
         canOpenSideChat={Boolean(selectedSession && supportsSideChat && activeTab === 'chat')}
         isSideChatOpen={isSideChatVisible}
         onToggleSideChat={handleToggleSideChat}
+        onOpenSession={onNavigateToSession}
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">

@@ -583,6 +583,24 @@ const addSessionEphemeralColumn = (db: Database): void => {
   addColumnToTableIfNotExists(db, 'sessions', columnNames, 'is_ephemeral', 'INTEGER NOT NULL DEFAULT 0');
 };
 
+const addPrAutoDriveWorkerColumns = (db: Database): void => {
+  const columnNames = getTableInfo(db, 'pr_auto_drives').map((column) => column.name);
+  for (const [name, definition] of [
+    ['worker_session_id', 'TEXT'],
+    ['worker_turn', 'TEXT'],
+    ['worker_turn_at', 'DATETIME'],
+    ['merge_commit_sha', 'TEXT'],
+    ['deploy_status', 'TEXT'],
+    ['deploy_report_json', 'TEXT'],
+    ['deploy_wakeups', 'INTEGER NOT NULL DEFAULT 0'],
+    ['deploy_failures', 'INTEGER NOT NULL DEFAULT 0'],
+    ['deploy_started_at', 'DATETIME'],
+    ['deploy_next_check_at', 'DATETIME'],
+  ] as const) {
+    addColumnToTableIfNotExists(db, 'pr_auto_drives', columnNames, name, definition);
+  }
+};
+
 const ensureProjectsForSessionPaths = (db: Database): void => {
   if (!tableExists(db, 'sessions')) {
     return;
@@ -660,6 +678,7 @@ export const runMigrations = (db: Database) => {
     ensureProjectsForSessionPaths(db);
     db.exec(SCHEDULED_MESSAGES_TABLE_SCHEMA_SQL);
     db.exec(PR_AUTO_DRIVES_TABLE_SCHEMA_SQL);
+    addPrAutoDriveWorkerColumns(db);
 
     db.exec('CREATE INDEX IF NOT EXISTS idx_session_ids_lookup ON sessions(session_id)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_provider_session_id ON sessions(provider_session_id)');

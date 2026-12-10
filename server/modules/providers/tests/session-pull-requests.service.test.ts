@@ -1055,7 +1055,7 @@ test('enrichPullRequestsWithStatus attaches cached and drive statuses on fast pa
       platform: 'ado',
       prNumber: 501,
       status: 'merged',
-      config: { fixCi: true, addressComments: true, resolveConflicts: true, autoMerge: true },
+      config: { fixCi: true, addressComments: true, resolveConflicts: true, autoMerge: true, trackDeployment: false },
       wakeups: 1,
       maxWakeups: 10,
       lastCheckedAt: '2026-12-07T10:05:00.000Z',
@@ -1074,6 +1074,9 @@ test('enrichPullRequestsWithStatus attaches cached and drive statuses on fast pa
         pendingChecks: [],
       },
       lastError: null,
+      workerSessionId: null,
+      workerBusy: false,
+      deploy: null,
       createdAt: '2026-12-07T09:00:00.000Z',
       updatedAt: '2026-12-07T10:05:00.000Z',
     };
