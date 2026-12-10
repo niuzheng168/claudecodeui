@@ -1111,8 +1111,8 @@ function extractMarkdownTitles(text: string): Map<string, string> {
     if (!label || !url) {
       continue;
     }
-    // Skip labels that are just the URL itself or a bare PR number (`#123`, `PR #123`).
-    if (/^https?:\/\//i.test(label) || /^(?:pr\s*)?#?\d+$/i.test(label)) {
+    // Skip labels that are just the URL itself or a bare PR number (`#123`, `!123`, `PR #123`).
+    if (/^https?:\/\//i.test(label) || /^(?:pr\s*)?[#!]?\d+$/i.test(label)) {
       continue;
     }
     const parsed = parseSinglePrUrl(url);
@@ -1255,7 +1255,7 @@ function extractUrlArtifactPrCandidate(invocation: ToolInvocation): UrlArtifactP
 
   const rawTitle = readCleanTitle(payloadObj.title);
   const strippedTitle = rawTitle?.replace(/^(?:PR|Pull\s*Request)\s*#?\d+\s*[:\-–—]\s*/i, '').trim();
-  const title = strippedTitle && !/^(?:pr\s*)?#?\d+$/i.test(strippedTitle)
+  const title = strippedTitle && !/^(?:pr\s*)?[#!]?\d+$/i.test(strippedTitle)
     ? readCleanTitle(strippedTitle)
     : undefined;
   const contextText = [
@@ -1491,6 +1491,14 @@ export async function extractSessionPullRequestsFromMessages(
       AZ_PR_CREATE_CMD.test(command) && AZ_TSV_ID_FIRST.test(command) && TSV_OUTPUT_FLAG.test(command),
     );
     if (!created) {
+      // Several all-digit lines (`3582` from a length check, then `2488217` from the script):
+      // each is only a candidate, taken when the assistant later cites a PR URL with that number.
+      for (const text of [...unwrappedTexts, invocation.resultContent]) {
+        for (const line of text.split(/\r?\n/)) {
+          const candidate = line.trim().match(/^([1-9]\d*)$/)?.[1];
+          if (candidate) unresolvedCreatedPrs.set(Number(candidate), { creationKind, createdAt: invocation.timestamp });
+        }
+      }
       continue;
     }
     const { prId } = created;

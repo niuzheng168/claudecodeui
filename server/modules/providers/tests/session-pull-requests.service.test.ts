@@ -784,6 +784,63 @@ test('extracts PRs from a PR helper script run with source and target branches a
   ]);
 });
 
+test('links PR numbers printed among other numbers by a creation script to the URLs the assistant cites', async () => {
+  const create = (args: string) => `export ADO_TOKEN=$(az account get-access-token --query accessToken -o tsv) && python3 /tmp/work/pr/create_pr.py ${args}`;
+  const messages = [
+    makeMessage({
+      id: 'm1',
+      timestamp: '2026-12-09T13:32:34.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: { command: create('zhn/attach-infra master "feat: attach infrastructure" /tmp/work/pr/pr-a.md') },
+      toolResult: { content: '2488202', isError: false },
+    }),
+    makeMessage({
+      id: 'm2',
+      timestamp: '2026-12-09T13:38:57.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      // The description length is printed before the new PR's number.
+      toolInput: { command: `python3 - <<'EOF'\nprint(len(open('/tmp/work/pr/pr-b.md').read()))\nEOF\n${create('zhn/reattach zhn/attach-infra "feat: re-attach by call_id" /tmp/work/pr/pr-b.md')}` },
+      toolResult: { content: '3582\n2488217', isError: false },
+    }),
+    makeMessage({
+      id: 'a1',
+      timestamp: '2026-12-09T13:39:23.000Z',
+      kind: 'text',
+      role: 'assistant',
+      content: [
+        '**PR 列表**',
+        '',
+        '| PR | 分支 → 目标 | 内容 |',
+        '|---|---|---|',
+        '| [!2488202](https://dev.azure.com/contoso/Platform/_git/platform/pullrequest/2488202) | attach-infra → master | 注册表与跨 pod 转发 |',
+        '| [!2488217](https://dev.azure.com/contoso/Platform/_git/platform/pullrequest/2488217) | reattach → attach-infra | 按 call_id 重新挂载 |',
+        '',
+        '另见 [!3582](https://dev.azure.com/contoso/Platform/_git/platform/pullrequest/3581)。',
+      ].join('\n'),
+    }),
+  ];
+
+  const prs = await extractSessionPullRequestsFromMessages(messages);
+  assert.deepEqual(prs, [
+    {
+      url: 'https://dev.azure.com/contoso/Platform/_git/platform/pullrequest/2488217',
+      platform: 'ado',
+      number: 2488217,
+      repository: 'platform',
+      createdAt: '2026-12-09T13:38:57.000Z',
+    },
+    {
+      url: 'https://dev.azure.com/contoso/Platform/_git/platform/pullrequest/2488202',
+      platform: 'ado',
+      number: 2488202,
+      repository: 'platform',
+      createdAt: '2026-12-09T13:32:34.000Z',
+    },
+  ]);
+});
+
 test('captures Chinese "已经发出" PR announcements but not 发出 meaning "emit"', async () => {
   const messages = [
     makeMessage({
