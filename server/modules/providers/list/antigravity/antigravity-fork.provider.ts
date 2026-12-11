@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { closeSync, openSync, readSync } from 'node:fs';
+import { closeSync, openSync, readdirSync, readSync } from 'node:fs';
 import { chmod, copyFile, cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -23,8 +23,22 @@ const SQLITE_SIDECAR_SUFFIXES = ['-wal', '-shm', '-journal'];
 const CORTEX_STEP_TYPE_USER_INPUT = 14;
 const CORTEX_STEP_TYPE_PLANNER_RESPONSE = 15;
 const CORTEX_STEP_TYPE_CHECKPOINT = 23;
+const CORTEX_STEP_STATUS_PENDING = 1;
+const CORTEX_STEP_STATUS_RUNNING = 2;
 const CORTEX_STEP_STATUS_DONE = 3;
 const CORTEX_STEP_STATUS_CLEARED = 5;
+const CORTEX_STEP_STATUS_CANCELED = 6;
+const CORTEX_STEP_STATUS_GENERATING = 8;
+const CORTEX_STEP_STATUS_WAITING = 9;
+const CORTEX_STEP_STATUS_QUEUED = 11;
+const NON_TERMINAL_CORTEX_STEP_STATUSES = [
+  CORTEX_STEP_STATUS_PENDING,
+  CORTEX_STEP_STATUS_RUNNING,
+  CORTEX_STEP_STATUS_GENERATING,
+  CORTEX_STEP_STATUS_WAITING,
+  CORTEX_STEP_STATUS_QUEUED,
+] as const;
+const NON_TERMINAL_CORTEX_STEP_STATUS_SET: ReadonlySet<number> = new Set(NON_TERMINAL_CORTEX_STEP_STATUSES);
 const CORTEX_STEP_STATUS_FIELD = 4;
 const CORTEX_STEP_USER_INPUT_FIELD = 19;
 const CORTEX_STEP_PLANNER_RESPONSE_FIELD = 20;
@@ -172,6 +186,99 @@ export function stripUserConfigFromStepPayload(
   return changed ? { buffer: Buffer.concat(chunks), changed: true } : { buffer: payload, changed: false };
 }
 
+/**
+ * Rewrites `CortexStep.status` (field 4) from any non-terminal status
+ * (`PENDING=1`, `RUNNING=2`, `GENERATING=8`, `WAITING=9`, `QUEUED=11`) to
+ * `CANCELED` (6) inside a serialized `CortexStep` protobuf payload.
+ *
+ * When a previous `localharness` process aborts or crashes (for example on HTTP
+ * 413 or SIGKILL) while a background `RUN_COMMAND`, `CHECKPOINT`, or subagent
+ * step is still non-terminal, `localharness` reloads the `step_payload` blob on
+ * resume and treats the orphaned step as still live — emitting
+ * `STATE_WAITING_FOR_TASKS` instead of `STATE_FULLY_IDLE` so every future turn
+ * hangs after its final reply. Because Codey runs isolated non-daemon harness
+ * processes, no step persisted from a prior process can still be executing.
+ */
+export function cancelNonTerminalStatusInStepPayload(
+  payload: Buffer,
+): { buffer: Buffer; changed: boolean } {
+  const chunks: Buffer[] = [];
+  let changed = false;
+  let i = 0;
+  while (i < payload.length) {
+    const start = i;
+    const tag = readVarintNumber(payload, i);
+    if (!tag) return { buffer: payload, changed: false };
+    i = tag.next;
+    const fieldNumber = Math.floor(tag.value / 8);
+    const wireType = tag.value % 8;
+    if (wireType === 0) {
+      if (fieldNumber === CORTEX_STEP_STATUS_FIELD) {
+        const value = readVarintNumber(payload, i);
+        if (!value) return { buffer: payload, changed: false };
+        i = value.next;
+        if (NON_TERMINAL_CORTEX_STEP_STATUS_SET.has(value.value)) {
+          changed = true;
+          chunks.push(encodeVarint(tag.value), encodeVarint(CORTEX_STEP_STATUS_CANCELED));
+        } else {
+          chunks.push(payload.subarray(start, i));
+        }
+      } else {
+        const next = skipVarint(payload, i);
+        if (next === null) return { buffer: payload, changed: false };
+        i = next;
+        chunks.push(payload.subarray(start, i));
+      }
+    } else if (wireType === 1) {
+      if (i + 8 > payload.length) return { buffer: payload, changed: false };
+      i += 8;
+      chunks.push(payload.subarray(start, i));
+    } else if (wireType === 2) {
+      const len = readVarintNumber(payload, i);
+      if (!len || len.next + len.value > payload.length) return { buffer: payload, changed: false };
+      i = len.next + len.value;
+      chunks.push(payload.subarray(start, i));
+    } else if (wireType === 5) {
+      if (i + 4 > payload.length) return { buffer: payload, changed: false };
+      i += 4;
+      chunks.push(payload.subarray(start, i));
+    } else {
+      return { buffer: payload, changed: false };
+    }
+  }
+  return changed ? { buffer: Buffer.concat(chunks), changed: true } : { buffer: payload, changed: false };
+}
+
+type PendingStepSanitization = {
+  idx: number;
+  status?: number;
+  payload?: Buffer;
+};
+
+function applyPendingStepSanitizations(
+  db: Database.Database,
+  items: PendingStepSanitization[],
+): void {
+  let updateBoth: Database.Statement | undefined;
+  let updatePayloadOnly: Database.Statement | undefined;
+  let updateStatusOnly: Database.Statement | undefined;
+  const apply = db.transaction((updates: PendingStepSanitization[]) => {
+    for (const item of updates) {
+      if (item.status !== undefined && item.payload !== undefined) {
+        updateBoth ??= db.prepare('UPDATE steps SET status = ?, step_payload = ? WHERE idx = ?');
+        updateBoth.run(item.status, item.payload, item.idx);
+      } else if (item.payload !== undefined) {
+        updatePayloadOnly ??= db.prepare('UPDATE steps SET step_payload = ? WHERE idx = ?');
+        updatePayloadOnly.run(item.payload, item.idx);
+      } else if (item.status !== undefined) {
+        updateStatusOnly ??= db.prepare('UPDATE steps SET status = ? WHERE idx = ?');
+        updateStatusOnly.run(item.status, item.idx);
+      }
+    }
+  });
+  apply(items);
+}
+
 function isSqliteWalHeader(dbPath: string): boolean {
   try {
     const fd = openSync(dbPath, 'r');
@@ -188,10 +295,17 @@ function isSqliteWalHeader(dbPath: string): boolean {
 }
 
 /**
- * Sanitizes a Codey-owned Antigravity SDK trajectory SQLite database in place
- * by stripping Desktop `user_config`/`last_user_config` overrides from
- * `USER_INPUT` steps. Returns the number of modified rows and leaves the file
- * untouched if no rows require changes or if the DB uses a minimal test schema.
+ * Sanitizes a Codey-owned Antigravity SDK trajectory SQLite database in place:
+ * 1. Strips Desktop `user_config`/`last_user_config` overrides from `USER_INPUT`
+ *    steps so Desktop-only model enums do not break SDK resume.
+ * 2. Marks any stale non-terminal steps (`PENDING`, `RUNNING`, `GENERATING`,
+ *    `WAITING`, `QUEUED`) as `CANCELED` in both `steps.status` and the serialized
+ *    `step_payload` protobuf (`CortexStep.status`, field 4) so orphaned tasks
+ *    from a crashed/aborted prior process cannot trap `localharness` in
+ *    `STATE_WAITING_FOR_TASKS`.
+ *
+ * Returns the number of modified rows and leaves the file untouched if no rows
+ * require changes or if the DB uses a minimal test schema.
  */
 export function sanitizeAntigravityTrajectoryDb(
   dbPath: string,
@@ -200,7 +314,7 @@ export function sanitizeAntigravityTrajectoryDb(
   const mustOpenWritable = Boolean(options.normalizeJournalMode) || isSqliteWalHeader(dbPath);
   let db: Database.Database | undefined;
   let openedWritable = mustOpenWritable;
-  const pendingUpdates: Array<{ idx: number; payload: Buffer }> = [];
+  const pendingByIdx = new Map<number, PendingStepSanitization>();
   try {
     if (mustOpenWritable) {
       db = new Database(dbPath, { fileMustExist: true });
@@ -227,20 +341,40 @@ export function sanitizeAntigravityTrajectoryDb(
         const buf = Buffer.isBuffer(row.step_payload) ? row.step_payload : Buffer.from(row.step_payload);
         const stripped = stripUserConfigFromStepPayload(buf);
         if (stripped.changed) {
-          pendingUpdates.push({ idx: row.idx, payload: stripped.buffer });
+          pendingByIdx.set(row.idx, { idx: row.idx, payload: stripped.buffer });
         }
       }
     }
+    if (names.has('idx') && names.has('status')) {
+      const hasPayload = names.has('step_payload');
+      const placeholders = NON_TERMINAL_CORTEX_STEP_STATUSES.map(() => '?').join(', ');
+      const staleRows = db
+        .prepare(
+          hasPayload
+            ? `SELECT idx, step_payload FROM steps WHERE status IN (${placeholders})`
+            : `SELECT idx, NULL as step_payload FROM steps WHERE status IN (${placeholders})`,
+        )
+        .all(...NON_TERMINAL_CORTEX_STEP_STATUSES) as Array<{ idx: number; step_payload: Buffer | Uint8Array | null }>;
+      for (const row of staleRows) {
+        const existing = pendingByIdx.get(row.idx);
+        const sourcePayload = existing?.payload ?? toBuffer(row.step_payload);
+        const updatedPayload = sourcePayload ? cancelNonTerminalStatusInStepPayload(sourcePayload) : null;
+        pendingByIdx.set(row.idx, {
+          idx: row.idx,
+          status: CORTEX_STEP_STATUS_CANCELED,
+          ...(updatedPayload?.changed
+            ? { payload: updatedPayload.buffer }
+            : existing?.payload
+              ? { payload: existing.payload }
+              : {}),
+        });
+      }
+    }
 
+    const pendingUpdates = [...pendingByIdx.values()];
     if (openedWritable) {
       if (pendingUpdates.length > 0) {
-        const update = db.prepare('UPDATE steps SET step_payload = ? WHERE idx = ?');
-        const apply = db.transaction((items: Array<{ idx: number; payload: Buffer }>) => {
-          for (const item of items) {
-            update.run(item.payload, item.idx);
-          }
-        });
-        apply(pendingUpdates);
+        applyPendingStepSanitizations(db, pendingUpdates);
       }
       if (options.normalizeJournalMode || pendingUpdates.length > 0) {
         // Keep cloned/sanitized trajectory DB self-contained without leaving WAL/SHM sidecars.
@@ -252,24 +386,47 @@ export function sanitizeAntigravityTrajectoryDb(
     db?.close();
   }
 
+  const pendingUpdates = [...pendingByIdx.values()];
   if (pendingUpdates.length === 0) {
     return 0;
   }
 
   const writeDb = new Database(dbPath, { fileMustExist: true });
   try {
-    const update = writeDb.prepare('UPDATE steps SET step_payload = ? WHERE idx = ?');
-    const apply = writeDb.transaction((items: Array<{ idx: number; payload: Buffer }>) => {
-      for (const item of items) {
-        update.run(item.payload, item.idx);
-      }
-    });
-    apply(pendingUpdates);
+    applyPendingStepSanitizations(writeDb, pendingUpdates);
     writeDb.pragma('journal_mode = DELETE');
     return pendingUpdates.length;
   } finally {
     writeDb.close();
   }
+}
+
+/**
+ * Best-effort sanitization for every trajectory SQLite database in an isolated
+ * Antigravity SDK `trajectories/` directory (root conversation plus any sibling
+ * subagent/worker trajectories). Never throws on missing directories or
+ * unexpected DB layouts so SDK startup is never blocked.
+ */
+export function sanitizeAntigravityTrajectoriesDir(
+  trajectoriesDir: string,
+  options: { normalizeJournalMode?: boolean } = {},
+): number {
+  let entries;
+  try {
+    entries = readdirSync(trajectoriesDir, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  let modified = 0;
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith('.db')) continue;
+    try {
+      modified += sanitizeAntigravityTrajectoryDb(path.join(trajectoriesDir, entry.name), options);
+    } catch {
+      // Best-effort sanitization; never block SDK startup on unexpected DB layouts.
+    }
+  }
+  return modified;
 }
 
 async function pathExists(target: string): Promise<boolean> {

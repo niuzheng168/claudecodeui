@@ -7,6 +7,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import Database from 'better-sqlite3';
+
 import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
 import { createAntigravityRuntime } from '@/modules/providers/list/antigravity/antigravity-runtime.provider.js';
 import { AntigravitySessionsProvider, antigravitySessionStore } from '@/modules/providers/list/antigravity/antigravity-sessions.provider.js';
@@ -374,6 +376,41 @@ test('Google runtime wires hooks, MCP tool filters, CODEY_ANTIGRAVITY_SESSION_ID
     assert.equal(sessionEnd.hook_event_name, 'SessionEnd');
     assert.equal(sessionEnd.session_id, request.conversationId);
     assert.equal(events.find(event => event.kind === 'complete')?.success, true);
+  });
+});
+
+test('resuming an Antigravity session cancels stale RUNNING/PENDING steps across root and subagent trajectory DBs before launching the SDK bridge', async () => {
+  await setup('text', async ({ runtime, context, cwd, writer }) => {
+    await runtime.run('Initial turn', { sessionId: 'app-google', cwd, model: 'gemini-4-carbon' }, writer, context);
+    const nativeId = context.resolveProviderSessionId('app-google')!;
+    const trajDir = path.join(antigravitySessionStore.directory(nativeId), 'sdk', 'trajectories');
+    await mkdir(trajDir, { recursive: true });
+
+    const rootDbPath = path.join(trajDir, `${nativeId}.db`);
+    const subagentDbPath = path.join(trajDir, 'subagent-worker.db');
+    const writeStaleDb = (dbPath: string, status: number) => {
+      const db = new Database(dbPath);
+      db.pragma('journal_mode = WAL');
+      db.exec('CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)');
+      // field 1 (step_type) = 21 (RUN_COMMAND), field 4 (status) = status
+      db.prepare('INSERT INTO steps VALUES (0, 21, ?, ?)').run(status, Buffer.from([0x08, 21, 0x20, status]));
+      db.close();
+    };
+    writeStaleDb(rootDbPath, 2); // RUNNING
+    writeStaleDb(subagentDbPath, 1); // PENDING
+
+    await runtime.run('Follow-up turn', { sessionId: 'app-google', cwd, model: 'gemini-4-carbon' }, writer, context);
+
+    for (const dbPath of [rootDbPath, subagentDbPath]) {
+      const db = new Database(dbPath, { readonly: true });
+      const row = db.prepare('SELECT status, step_payload FROM steps WHERE idx = 0').get() as {
+        status: number;
+        step_payload: Buffer;
+      };
+      db.close();
+      assert.equal(row.status, 6);
+      assert.deepEqual(row.step_payload, Buffer.from([0x08, 21, 0x20, 6]));
+    }
   });
 });
 

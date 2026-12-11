@@ -27,6 +27,8 @@ import {
 } from '@/modules/providers/list/antigravity/antigravity-desktop-store.service.js';
 import {
   AntigravityForkProvider,
+  cancelNonTerminalStatusInStepPayload,
+  sanitizeAntigravityTrajectoriesDir,
   sanitizeAntigravityTrajectoryDb,
   stripUserConfigFromStepPayload,
 } from '@/modules/providers/list/antigravity/antigravity-fork.provider.js';
@@ -1040,6 +1042,220 @@ test('Detaching a Desktop session takes ownership in place, sanitizes trajectory
       sourceDb.close();
     }
   });
+});
+
+function readPbVarintFieldValues(buf: Buffer, targetField: number): number[] {
+  const out: number[] = [];
+  let i = 0;
+  while (i < buf.length) {
+    let tag = 0;
+    let mult = 1;
+    while (i < buf.length) {
+      const byte = buf[i++];
+      tag += (byte & 0x7f) * mult;
+      if ((byte & 0x80) === 0) break;
+      mult *= 128;
+    }
+    const fieldNumber = Math.floor(tag / 8);
+    const wireType = tag % 8;
+    if (wireType === 0) {
+      let value = 0;
+      let m = 1;
+      let bytes = 0;
+      while (i < buf.length && bytes < 10) {
+        const byte = buf[i++];
+        bytes += 1;
+        value += (byte & 0x7f) * m;
+        if ((byte & 0x80) === 0) break;
+        m *= 128;
+      }
+      if (fieldNumber === targetField) out.push(value);
+    } else if (wireType === 1) {
+      i += 8;
+    } else if (wireType === 2) {
+      let len = 0;
+      let m = 1;
+      while (i < buf.length) {
+        const byte = buf[i++];
+        len += (byte & 0x7f) * m;
+        if ((byte & 0x80) === 0) break;
+        m *= 128;
+      }
+      i += len;
+    } else if (wireType === 5) {
+      i += 4;
+    } else {
+      break;
+    }
+  }
+  return out;
+}
+
+test('cancelNonTerminalStatusInStepPayload rewrites non-terminal statuses to CANCELED while preserving other fields and terminal statuses', () => {
+  // Include a 10-byte negative int64 varint (field 2), fixed64 (field 3), fixed32 (field 6), and bytes (field 21)
+  // to verify unrelated wire types and >53-bit varints survive intact.
+  const tenByteNegativeVarint = Buffer.from([0x10, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01]);
+  const fixed64Field = Buffer.concat([pbVarint(3 * 8 + 1), Buffer.from('0102030405060708', 'hex')]);
+  const fixed32Field = Buffer.concat([pbVarint(6 * 8 + 5), Buffer.from('0a0b0c0d', 'hex')]);
+  const cmdBody = pbFieldBytes(21, Buffer.from('generate_tts_clips.py', 'utf8'));
+
+  for (const status of [1, 2, 8, 9, 11]) {
+    const payload = Buffer.concat([
+      pbFieldVarint(1, 21),
+      tenByteNegativeVarint,
+      fixed64Field,
+      pbFieldVarint(4, status),
+      fixed32Field,
+      cmdBody,
+    ]);
+    const rewritten = cancelNonTerminalStatusInStepPayload(payload);
+    assert.equal(rewritten.changed, true, `expected status ${status} to be rewritten`);
+    assert.deepEqual(readPbVarintFieldValues(rewritten.buffer, 4), [6]);
+    assert.ok(rewritten.buffer.includes(tenByteNegativeVarint));
+    assert.ok(rewritten.buffer.includes(fixed64Field));
+    assert.ok(rewritten.buffer.includes(fixed32Field));
+    assert.ok(rewritten.buffer.includes(Buffer.from('generate_tts_clips.py', 'utf8')));
+
+    // Idempotent on second pass.
+    const second = cancelNonTerminalStatusInStepPayload(rewritten.buffer);
+    assert.equal(second.changed, false);
+    assert.deepEqual(second.buffer, rewritten.buffer);
+  }
+
+  // Terminal statuses (UNSPECIFIED=0, DONE=3, INVALID=4, CLEARED=5, CANCELED=6, ERROR=7, INTERRUPTED=12) are untouched.
+  for (const terminal of [0, 3, 4, 5, 6, 7, 12]) {
+    const payload = Buffer.concat([pbFieldVarint(1, 21), pbFieldVarint(4, terminal), cmdBody]);
+    const untouched = cancelNonTerminalStatusInStepPayload(payload);
+    assert.equal(untouched.changed, false, `expected terminal status ${terminal} to remain untouched`);
+    assert.deepEqual(untouched.buffer, payload);
+  }
+
+  // Truncated/malformed bytes are returned safely without throwing.
+  const malformed = Buffer.from([0x20, 0x80, 0x80]);
+  const safe = cancelNonTerminalStatusInStepPayload(malformed);
+  assert.equal(safe.changed, false);
+  assert.deepEqual(safe.buffer, malformed);
+});
+
+test('sanitizeAntigravityTrajectoryDb cancels stale non-terminal steps in WAL DBs alongside Desktop user_config stripping', async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'ag-stale-steps-'));
+  try {
+    const dbPath = path.join(tempDir, 'session.db');
+    const db = new Database(dbPath);
+    db.pragma('journal_mode = WAL');
+    db.pragma('wal_autocheckpoint = 0');
+    db.exec(`
+      CREATE TABLE steps (
+        idx INTEGER PRIMARY KEY,
+        step_type INTEGER NOT NULL DEFAULT 0,
+        status INTEGER NOT NULL DEFAULT 0,
+        step_payload BLOB
+      )
+    `);
+    const insert = db.prepare('INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)');
+
+    const donePayload = Buffer.concat([pbFieldVarint(1, 15), pbFieldVarint(4, 3), pbFieldBytes(20, Buffer.from('done'))]);
+    const runningCmdPayload = Buffer.concat([pbFieldVarint(1, 21), pbFieldVarint(4, 2), pbFieldBytes(21, Buffer.from('bg-cmd'))]);
+    const generatingPlannerPayload = Buffer.concat([pbFieldVarint(1, 15), pbFieldVarint(4, 8), pbFieldBytes(20, Buffer.from('partial'))]);
+    const runningCheckpointPayload = Buffer.concat([pbFieldVarint(1, 23), pbFieldVarint(4, 2), pbFieldBytes(23, Buffer.from('ckpt'))]);
+    // USER_INPUT step that BOTH has Desktop user_config AND is stuck in QUEUED (11).
+    const queuedDesktopInput = Buffer.concat([
+      pbFieldVarint(1, 14),
+      pbFieldVarint(4, 11),
+      pbFieldBytes(19, Buffer.concat([
+        pbFieldBytes(2, Buffer.from('Queued prompt', 'utf8')),
+        pbFieldBytes(12, pbFieldBytes(1, pbFieldVarint(1, 1468))),
+      ])),
+    ]);
+    const clearedPayload = Buffer.concat([pbFieldVarint(1, 15), pbFieldVarint(4, 5), pbFieldBytes(20, Buffer.from('cleared'))]);
+    const errorPayload = Buffer.concat([pbFieldVarint(1, 21), pbFieldVarint(4, 7), pbFieldBytes(21, Buffer.from('errored'))]);
+
+    insert.run(0, 15, 3, donePayload);
+    insert.run(1, 21, 2, runningCmdPayload);
+    insert.run(2, 15, 8, generatingPlannerPayload);
+    insert.run(3, 23, 2, runningCheckpointPayload);
+    insert.run(4, 14, 11, queuedDesktopInput);
+    insert.run(5, 21, 9, null);
+    insert.run(6, 15, 5, clearedPayload);
+    insert.run(7, 21, 7, errorPayload);
+    db.close();
+
+    // 5 non-terminal rows (idx 1, 2, 3, 4, 5); idx 4 is both stripped and canceled and counted once.
+    assert.equal(sanitizeAntigravityTrajectoryDb(dbPath), 5);
+
+    const verify = new Database(dbPath, { readonly: true });
+    assert.equal(verify.pragma('journal_mode', { simple: true }), 'delete');
+    const rows = verify
+      .prepare('SELECT idx, status, step_payload FROM steps ORDER BY idx')
+      .all() as Array<{ idx: number; status: number; step_payload: Buffer | null }>;
+    verify.close();
+
+    assert.deepEqual(rows.map((r) => [r.idx, r.status]), [
+      [0, 3],
+      [1, 6],
+      [2, 6],
+      [3, 6],
+      [4, 6],
+      [5, 6],
+      [6, 5],
+      [7, 7],
+    ]);
+    assert.deepEqual(rows[0].step_payload, donePayload);
+    assert.deepEqual(readPbVarintFieldValues(rows[1].step_payload!, 4), [6]);
+    assert.ok(rows[1].step_payload!.includes(Buffer.from('bg-cmd', 'utf8')));
+    assert.deepEqual(readPbVarintFieldValues(rows[2].step_payload!, 4), [6]);
+    assert.deepEqual(readPbVarintFieldValues(rows[3].step_payload!, 4), [6]);
+    assert.deepEqual(readPbVarintFieldValues(rows[4].step_payload!, 4), [6]);
+    assert.equal(rows[4].step_payload!.includes(Buffer.from([0x08, 0xbc, 0x0b])), false);
+    assert.ok(rows[4].step_payload!.includes(Buffer.from('Queued prompt', 'utf8')));
+    assert.equal(rows[5].step_payload, null);
+    assert.deepEqual(rows[6].step_payload, clearedPayload);
+    assert.deepEqual(rows[7].step_payload, errorPayload);
+
+    // Second pass is an idempotent read-only no-op.
+    assert.equal(sanitizeAntigravityTrajectoryDb(dbPath), 0);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('sanitizeAntigravityTrajectoriesDir sanitizes root and subagent DBs while skipping non-db and corrupt files', async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'ag-traj-dir-'));
+  try {
+    assert.equal(sanitizeAntigravityTrajectoriesDir(path.join(tempDir, 'missing')), 0);
+
+    const createStaleDb = (filePath: string, status: number) => {
+      const db = new Database(filePath);
+      db.exec('CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)');
+      db.prepare('INSERT INTO steps VALUES (0, 21, ?, ?)').run(
+        status,
+        Buffer.concat([pbFieldVarint(1, 21), pbFieldVarint(4, status)]),
+      );
+      db.close();
+    };
+
+    const rootDbPath = path.join(tempDir, 'root.db');
+    const subagentDbPath = path.join(tempDir, 'subagent-1.db');
+    createStaleDb(rootDbPath, 2);
+    createStaleDb(subagentDbPath, 1);
+    await writeFile(path.join(tempDir, 'corrupt.db'), 'not-a-sqlite-db');
+    await writeFile(path.join(tempDir, 'notes.txt'), 'ignored');
+
+    assert.equal(sanitizeAntigravityTrajectoriesDir(tempDir), 2);
+    for (const dbPath of [rootDbPath, subagentDbPath]) {
+      const db = new Database(dbPath, { readonly: true });
+      const row = db.prepare('SELECT status, step_payload FROM steps WHERE idx = 0').get() as {
+        status: number;
+        step_payload: Buffer;
+      };
+      db.close();
+      assert.equal(row.status, 6);
+      assert.deepEqual(readPbVarintFieldValues(row.step_payload, 4), [6]);
+    }
+    assert.equal(sanitizeAntigravityTrajectoriesDir(tempDir), 0);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
 });
 
 

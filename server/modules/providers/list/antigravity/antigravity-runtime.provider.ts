@@ -1,6 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
 import { readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -20,7 +19,7 @@ import {
   hasDesktopConversation,
   isDesktopTranscriptPath,
 } from '@/modules/providers/list/antigravity/antigravity-desktop-store.service.js';
-import { sanitizeAntigravityTrajectoryDb } from '@/modules/providers/list/antigravity/antigravity-fork.provider.js';
+import { sanitizeAntigravityTrajectoriesDir } from '@/modules/providers/list/antigravity/antigravity-fork.provider.js';
 import {
   loadAntigravityHooks, runAntigravityHooks,
   type AntigravityHookEvent, type AntigravityHooksConfig,
@@ -303,14 +302,7 @@ export function createAntigravityRuntime(dependencies: {
       const stateDir = path.join(antigravitySessionStore.directory(nativeId), 'sdk');
       const swarmEnabled = swarmExplicit || await hasAntigravitySdkSwarm(stateDir, sdkConversationId);
       if (existing) {
-        const trajectoryDbPath = path.join(stateDir, 'trajectories', `${sdkConversationId}.db`);
-        if (existsSync(trajectoryDbPath)) {
-          try {
-            sanitizeAntigravityTrajectoryDb(trajectoryDbPath);
-          } catch {
-            // Best-effort sanitization; never block SDK startup on unexpected DB layouts.
-          }
-        }
+        sanitizeAntigravityTrajectoriesDir(path.join(stateDir, 'trajectories'));
       }
       const models = await context.getProviderModels();
       model = await context.resolveResumeModel(appId, readOptionalString(options.model)) ?? models.DEFAULT;
