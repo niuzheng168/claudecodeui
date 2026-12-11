@@ -1,6 +1,6 @@
-import { MessageSquare, Terminal, Folder, GitBranch, ClipboardCheck, MonitorPlay, type LucideIcon } from 'lucide-react';
+import { MessageSquare, Folder, ClipboardCheck, MonitorPlay, type LucideIcon } from 'lucide-react';
 import { Fragment } from 'react';
-import type { Dispatch, KeyboardEvent, SetStateAction } from 'react';
+import type { Dispatch, KeyboardEvent, ReactNode, SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Tooltip, PillBar, Pill } from '@/shared/ui';
@@ -12,6 +12,8 @@ type WorkspaceTabsProps = {
   setActiveTab: Dispatch<SetStateAction<AppTab>>;
   shouldShowTasksTab: boolean;
   shouldShowBrowserTab: boolean;
+  /** The open session's own controls (Side Chat, PRs, background work), drawn in the group beside Chat. */
+  chatActions?: ReactNode;
 };
 
 type BuiltInTab = {
@@ -31,11 +33,11 @@ type PluginTab = {
 
 type TabDefinition = BuiltInTab | PluginTab;
 
+// The terminal and source control views have no tab: the command palette
+// opens them.
 const BASE_TABS: BuiltInTab[] = [
   { kind: 'builtin', id: 'chat',  labelKey: 'tabs.chat',  icon: MessageSquare },
-  { kind: 'builtin', id: 'shell', labelKey: 'tabs.shell', icon: Terminal },
   { kind: 'builtin', id: 'files', labelKey: 'tabs.files', icon: Folder },
-  { kind: 'builtin', id: 'git',   labelKey: 'tabs.git',   icon: GitBranch },
 ];
 
 const BROWSER_TAB: BuiltInTab = {
@@ -52,12 +54,13 @@ const TASKS_TAB: BuiltInTab = {
   icon: ClipboardCheck,
 };
 
-/** Rendered by WorkspaceHeader to show the built-in workspace tabs plus any enabled plugin tabs. */
+/** Rendered by WorkspaceHeader to show the built-in workspace tabs plus any enabled plugin tabs, with the session's controls beside Chat. */
 export default function WorkspaceTabs({
   activeTab,
   setActiveTab,
   shouldShowTasksTab,
   shouldShowBrowserTab,
+  chatActions,
 }: WorkspaceTabsProps) {
   const { t } = useTranslation();
   const { plugins } = usePlugins();
@@ -140,6 +143,12 @@ export default function WorkspaceTabs({
                 </span>
               </Pill>
             </Tooltip>
+            {tab.id === 'chat' && chatActions && (
+              <>
+                {chatActions}
+                {index < tabs.length - 1 && <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-border" />}
+              </>
+            )}
           </Fragment>
         );
       })}

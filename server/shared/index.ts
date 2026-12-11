@@ -123,6 +123,8 @@ export type {
   PullRequestPlatform,
   SessionPullRequest,
 } from './types.js';
+// The workspace header lists the sessions started under the open one.
+export type { ChildSessionSummary } from './types.js';
 // Provider runtimes and PTY shells strip CloudCLI/Codey server-internal env vars before spawning children.
 export {
   SERVER_INTERNAL_ENV_KEYS,

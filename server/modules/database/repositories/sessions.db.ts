@@ -677,6 +677,24 @@ export const sessionsDb = {
   },
 
   /**
+   * The sessions started under one session (a PR drive's background worker,
+   * a session another one created), newest activity first. Archived and
+   * ephemeral ones (side chats) are left out.
+   */
+  listChildSessions(sessionId: string, limit = 50): SessionRow[] {
+    const rows = getConnection()
+      .prepare(
+        `SELECT ${SESSION_ROW_COLUMNS}
+         FROM sessions
+         WHERE parent_session_id = ? AND isArchived = 0 AND is_ephemeral = 0
+         ORDER BY COALESCE(updated_at, created_at) DESC
+         LIMIT ?`
+      )
+      .all(sessionId, limit) as SessionRow[];
+    return normalizeSessionRows(rows);
+  },
+
+  /**
    * Detaches a session from its provider session so the next run starts a new
    * one.
    *

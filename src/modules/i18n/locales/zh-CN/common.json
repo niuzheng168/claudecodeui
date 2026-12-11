@@ -578,5 +578,30 @@
     "outputTail": "显示最后 {{shown}}（共 {{size}}）",
     "nodeNeedsUpdate": "此节点需要更新才能显示完整过程，下面是对话中已有的内容。",
     "transcriptUnavailable": "无法显示完整过程：{{reason}}"
+  },
+  "backgroundWork": {
+    "button": "后台任务",
+    "title": "后台任务",
+    "triggerRunning_one": "{{count}} 项正在后台运行",
+    "triggerRunning_other": "{{count}} 项正在后台运行",
+    "running": "正在运行",
+    "scheduled": "定时任务",
+    "once": "单次",
+    "childSessions": "后台会话",
+    "drives": "PR 统筹推进",
+    "finished": "最近结束",
+    "view": "查看过程",
+    "ended": "已结束",
+    "untitledSession": "未命名会话",
+    "openSession": "打开这个会话",
+    "driveServerOnly": "服务器在定时检查 PR，有需要修的问题时才会启动 agent。",
+    "empty": "当前没有后台任务",
+    "emptyHint": "子 agent、后台命令、定时任务、从这个会话开出的会话和 PR 统筹推进都会列在这里。",
+    "sessionState": {
+      "running": "运行中",
+      "waiting": "等你回复",
+      "background": "后台运行",
+      "idle": "空闲"
+    }
   }
 }

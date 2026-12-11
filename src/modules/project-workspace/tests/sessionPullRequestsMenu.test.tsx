@@ -35,6 +35,11 @@ vi.mock('@/shared/context/WebSocketContext', () => ({
   useWebSocket: () => wsContextValue,
 }));
 
+// The background-work menu beside the PR menu reads which sessions are busy.
+vi.mock('@/shared/context/SessionProtectionContext', () => ({
+  useProcessingSessions: () => new Map(),
+}));
+
 vi.mock('@/shared/api', () => ({
   api: {
     providers: {
@@ -42,6 +47,7 @@ vi.mock('@/shared/api', () => ({
       startPrAutoDrive: (...args: unknown[]) => startPrAutoDriveMock(...args),
       stopPrAutoDrive: (...args: unknown[]) => stopPrAutoDriveMock(...args),
       checkPrAutoDrive: (...args: unknown[]) => checkPrAutoDriveMock(...args),
+      sessionChildren: async () => new Response(JSON.stringify({ success: true, data: { sessions: [] } }), { status: 200 }),
     },
   },
 }));
@@ -113,7 +119,7 @@ test('does not render the PR menu when no session is selected', () => {
   assert.equal(sessionPullRequestsMock.mock.calls.length, 0);
 });
 
-test('renders the PR menu to the right of Source Control and lists both GitHub and ADO PRs', async () => {
+test('renders the PR menu in the chat group of the tab bar and lists both GitHub and ADO PRs', async () => {
   sessionPullRequestsMock.mockImplementation(async () =>
     jsonResponse({
       success: true,
@@ -148,12 +154,17 @@ test('renders the PR menu to the right of Source Control and lists both GitHub a
     name: /Pull requests created in this session \(2\)/i,
   });
 
-  // Verify DOM placement: PR button appears after the Source Control tab in the header.
-  const gitTab = screen.getByRole('tab', { name: /Source Control/i });
-  assert.ok(
-    Boolean(gitTab.compareDocumentPosition(trigger) & Node.DOCUMENT_POSITION_FOLLOWING),
-    'PR menu button should follow the Source Control tab',
-  );
+  // The PR menu sits in the tab bar's chat group: after Chat, before Files.
+  const tabBar = screen.getByRole('tablist', { name: /Workspace views/i });
+  assert.ok(tabBar.contains(trigger), 'the PR menu is inside the tab bar');
+  const chatTab = screen.getByRole('tab', { name: /^Chat$/i });
+  const filesTab = screen.getByRole('tab', { name: /^Files$/i });
+  assert.ok(Boolean(chatTab.compareDocumentPosition(trigger) & Node.DOCUMENT_POSITION_FOLLOWING), 'after the Chat tab');
+  assert.ok(Boolean(filesTab.compareDocumentPosition(trigger) & Node.DOCUMENT_POSITION_PRECEDING), 'before the Files tab');
+  // The terminal and source control views have no tab any more.
+  assert.equal(screen.queryByRole('tab', { name: /Source Control/i }), null);
+  assert.equal(screen.queryByRole('tab', { name: /Shell|Terminal/i }), null);
+  assert.ok(screen.getByRole('button', { name: /Background work/i }), 'the background-work menu is beside it');
 
   fireEvent.click(trigger);
 

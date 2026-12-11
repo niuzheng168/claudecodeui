@@ -63,6 +63,38 @@ test('getSessionDetailsById falls back to the provider-native id and returns the
   });
 });
 
+test('listChildSessions lists the sessions started under one, leaving out archived ones and other sessions', async () => {
+  await withIsolatedDatabase(() => {
+    const projectPath = '/home/user/parent-project';
+    const parentId = sessionsDb.createAppSession('parent-1', 'claude', projectPath, 'Parent');
+    sessionsDb.createAppSession('worker-1', 'claude', projectPath, 'PR #12 · Fix login', parentId);
+    sessionsDb.createAppSession('child-2', 'codex', projectPath, undefined, parentId);
+    sessionsDb.createAppSession('archived-child', 'claude', projectPath, 'Old', parentId);
+    sessionsDb.updateSessionIsArchived('archived-child', true);
+    sessionsDb.createAppSession('grandchild', 'claude', projectPath, 'Nested', 'worker-1');
+    sessionsDb.createAppSession('unrelated', 'claude', projectPath, 'Other');
+
+    const children = sessionsService.listChildSessions(parentId);
+
+    assert.deepEqual(children.map((child) => child.sessionId).sort(), ['child-2', 'worker-1']);
+    const worker = children.find((child) => child.sessionId === 'worker-1');
+    assert.equal(worker?.summary, 'PR #12 · Fix login');
+    assert.equal(worker?.provider, 'claude');
+    assert.ok(worker?.lastActivity, 'carries when the child was last active');
+    assert.equal(children.find((child) => child.sessionId === 'child-2')?.summary, '', 'an untitled child has an empty summary');
+    assert.deepEqual(sessionsService.listChildSessions('unrelated'), []);
+  });
+});
+
+test('listChildSessions throws SESSION_NOT_FOUND for an unknown parent', async () => {
+  await withIsolatedDatabase(() => {
+    assert.throws(
+      () => sessionsService.listChildSessions('does-not-exist'),
+      (error: unknown) => error instanceof AppError && error.code === 'SESSION_NOT_FOUND',
+    );
+  });
+});
+
 test('getSessionDetailsById throws SESSION_NOT_FOUND for unknown ids', async () => {
   await withIsolatedDatabase(() => {
     assert.throws(

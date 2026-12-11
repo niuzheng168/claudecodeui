@@ -2612,6 +2612,19 @@ export type SharedSessionLive = {
 };
 
 // ---------------------------
+//----------------- CHILD SESSIONS ------------
+
+/** One session started under another, from `GET /api/providers/sessions/:sessionId/children`. */
+export type ChildSessionSummary = {
+  sessionId: string;
+  provider: LLMProvider;
+  /** The session's title; empty when it has none yet. */
+  summary: string;
+  createdAt: string | null;
+  lastActivity: string | null;
+};
+
+// ---------------------------
 //----------------- SESSION PULL REQUESTS ------------
 
 /** Hosting platform for a pull request created during a session. */

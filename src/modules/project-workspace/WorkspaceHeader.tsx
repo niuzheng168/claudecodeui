@@ -3,9 +3,12 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateA
 import { useTranslation } from 'react-i18next';
 
 import type { AppTab, Project, ProjectSession, SessionActivityState } from '@/shared/types';
+import { Pill, Tooltip } from '@/shared/ui';
 import { cn } from '@/shared/utils';
+import BackgroundWorkMenu from '@/modules/project-workspace/BackgroundWorkMenu';
 import MobileMenuButton from '@/modules/project-workspace/MobileMenuButton';
-import SessionPullRequestsMenu from '@/modules/project-workspace/SessionPullRequestsMenu';
+import { SessionPullRequestsMenuView } from '@/modules/project-workspace/SessionPullRequestsMenu';
+import { useSessionPullRequests } from '@/modules/project-workspace/hooks/useSessionPullRequests';
 import WorkspaceConnectionStatus from '@/modules/project-workspace/WorkspaceConnectionStatus';
 import WorkspaceTabs from '@/modules/project-workspace/WorkspaceTabs';
 import WorkspaceTitle from '@/modules/project-workspace/WorkspaceTitle';
@@ -33,7 +36,7 @@ type WorkspaceHeaderProps = {
   onOpenSession?: (sessionId: string) => void;
 };
 
-/** Rendered by WorkspaceMain to show the workspace title and chat connection status alongside the scrollable tab bar. */
+/** Rendered by WorkspaceMain to show the workspace title and chat connection status alongside the scrollable tab bar, whose chat group holds the session's Side Chat, PR and background-work controls. */
 export default function WorkspaceHeader({
   activeTab,
   setActiveTab,
@@ -56,6 +59,9 @@ export default function WorkspaceHeader({
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
   const hasOverflow = canScrollLeft || canScrollRight;
+  // Loaded once for both the PR menu and the background-work menu's drive list.
+  const pullRequests = useSessionPullRequests(selectedSession?.id ?? null);
+  const showChat = useCallback(() => setActiveTab('chat'), [setActiveTab]);
 
   const updateScrollState = useCallback(() => {
     const el = scrollRef.current;
@@ -140,8 +146,7 @@ export default function WorkspaceHeader({
               ref={scrollRef}
               onScroll={updateScrollState}
               className={cn(
-                'scrollbar-hide max-w-full scroll-smooth overflow-x-auto overscroll-x-contain [-webkit-overflow-scrolling:touch]',
-                selectedSession ? 'pl-3 pr-1' : 'px-3',
+                'scrollbar-hide max-w-full scroll-smooth overflow-x-auto overscroll-x-contain px-3 [-webkit-overflow-scrolling:touch]',
                 hasOverflow ? 'sm:px-9' : 'sm:pl-3 sm:pr-0',
               )}
             >
@@ -150,6 +155,45 @@ export default function WorkspaceHeader({
                 setActiveTab={setActiveTab}
                 shouldShowTasksTab={shouldShowTasksTab}
                 shouldShowBrowserTab={shouldShowBrowserTab}
+                chatActions={selectedSession ? (
+                  <>
+                    {canOpenSideChat && onToggleSideChat && (
+                      <Tooltip
+                        content={
+                          isSideChatOpen
+                            ? tChat('sideChat.closeTooltip', { defaultValue: 'Close and delete side chat' })
+                            : tChat('sideChat.openTooltip', { defaultValue: 'Open Side Chat (isolated multi-turn thread)' })
+                        }
+                        position="bottom"
+                      >
+                        <Pill
+                          isActive={isSideChatOpen}
+                          onClick={onToggleSideChat}
+                          aria-pressed={isSideChatOpen}
+                          aria-label={tChat('sideChat.headerButton', { defaultValue: 'Side Chat' })}
+                          className="h-8 px-2.5 py-[5px]"
+                        >
+                          <MessageSquareText className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                          <span className="hidden lg:inline">
+                            {tChat('sideChat.headerButton', { defaultValue: 'Side Chat' })}
+                          </span>
+                        </Pill>
+                      </Tooltip>
+                    )}
+                    <SessionPullRequestsMenuView
+                      sessionId={selectedSession.id}
+                      onOpenSession={onOpenSession}
+                      state={pullRequests}
+                    />
+                    <BackgroundWorkMenu
+                      sessionId={selectedSession.id}
+                      projectSessions={selectedProject.sessions}
+                      drives={pullRequests.drives}
+                      onOpenSession={onOpenSession}
+                      onShowChat={showChat}
+                    />
+                  </>
+                ) : null}
               />
             </div>
             {canScrollRight && (
@@ -177,34 +221,6 @@ export default function WorkspaceHeader({
               </button>
             )}
           </div>
-          {selectedSession && (
-            <div className="flex shrink-0 items-center gap-1.5 pr-3 sm:pr-0">
-              {canOpenSideChat && onToggleSideChat && (
-                <button
-                  type="button"
-                  onClick={onToggleSideChat}
-                  aria-pressed={isSideChatOpen}
-                  title={
-                    isSideChatOpen
-                      ? tChat('sideChat.closeTooltip', { defaultValue: 'Close and delete side chat' })
-                      : tChat('sideChat.openTooltip', { defaultValue: 'Open Side Chat (isolated multi-turn thread)' })
-                  }
-                  className={cn(
-                    'inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50',
-                    isSideChatOpen
-                      ? 'border-primary/40 bg-primary/10 text-primary hover:bg-primary/15'
-                      : 'border-border/70 bg-background/80 text-muted-foreground hover:bg-accent hover:text-foreground',
-                  )}
-                >
-                  <MessageSquareText className="h-3.5 w-3.5" aria-hidden />
-                  <span className="hidden md:inline">
-                    {tChat('sideChat.headerButton', { defaultValue: 'Side Chat' })}
-                  </span>
-                </button>
-              )}
-              <SessionPullRequestsMenu sessionId={selectedSession.id} onOpenSession={onOpenSession} />
-            </div>
-          )}
         </div>
       </div>
     </header>

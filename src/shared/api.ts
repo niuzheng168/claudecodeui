@@ -606,6 +606,9 @@ export const api = {
     ) => get(sessionMessagesUrl(sessionId, pagination), options),
     sessionTokenUsage: (sessionId: string) =>
       get(`/api/providers/sessions/${encodeURIComponent(sessionId)}/token-usage`),
+    // The sessions started under this one; a node from before 0.4.15 answers with its SPA page.
+    sessionChildren: (sessionId: string, options: ApiRequestOptions = {}) =>
+      get(`/api/providers/sessions/${encodeURIComponent(sessionId)}/children`, options),
     sessionPullRequests: (
       sessionId: string,
       options: ApiRequestOptions & { includeStatus?: boolean; refresh?: boolean } = {},

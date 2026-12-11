@@ -33,6 +33,7 @@ import { nativeHistoryPages } from '@/modules/providers/services/native-history-
 import type {
   BackgroundTaskOutput,
   BackgroundTaskSummary,
+  ChildSessionSummary,
   ClearedContextSegment,
   FetchHistoryOptions,
   FetchHistoryResult,
@@ -1339,6 +1340,29 @@ export const sessionsService = {
           }
         : null,
     };
+  },
+
+  /**
+   * The sessions started under one session, for the workspace header's
+   * background-work list: a PR drive's worker, a session another one created.
+   * The client learns which of them are busy from the running-sessions poll.
+   */
+  listChildSessions(sessionId: string): ChildSessionSummary[] {
+    const session = sessionsDb.getSessionById(sessionId) ?? sessionsDb.getSessionByProviderSessionId(sessionId);
+    if (!session) {
+      throw new AppError(`Session "${sessionId}" was not found.`, {
+        code: 'SESSION_NOT_FOUND',
+        statusCode: 404,
+      });
+    }
+
+    return sessionsDb.listChildSessions(session.session_id).map((child) => ({
+      sessionId: child.session_id,
+      provider: child.provider as LLMProvider,
+      summary: child.custom_name?.trim() || '',
+      createdAt: child.created_at ?? null,
+      lastActivity: child.updated_at ?? child.created_at ?? null,
+    }));
   },
 
   /**

@@ -1089,6 +1089,15 @@ router.get(
   }),
 );
 
+/** The sessions started under this one (a PR drive's worker, …), newest activity first. */
+router.get(
+  '/sessions/:sessionId/children',
+  asyncHandler(async (req: Request, res: Response) => {
+    const sessionId = parseSessionId(req.params.sessionId);
+    res.json(createApiSuccessResponse({ sessions: sessionsService.listChildSessions(sessionId) }));
+  }),
+);
+
 router.get(
   '/sessions/:sessionId/pull-requests',
   asyncHandler(async (req: Request, res: Response) => {

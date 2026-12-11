@@ -1,26 +1,16 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { TFunction } from 'i18next';
 import { ChevronDown, LocateFixed, Square, X } from 'lucide-react';
 
 import type { BackgroundTaskSummary, ChatMessage } from '@/shared/types';
 import { useDeviceSettings } from '@/shared/hooks/useDeviceSettings';
-import {
-  describeWorkflowAgent,
-  findCurrentWorkflowAgent,
-  listRunningBackgroundLaunches,
-  ownBackgroundTasks,
-  readBackgroundTaskId,
-  readBackgroundTaskStatus,
-} from '@/modules/chat/utils/backgroundTasks';
+import { listRunningWork, type BackgroundWorkItem } from '@/modules/chat/utils/backgroundWork';
 import {
   hideBackgroundTasks,
   recordTaskStopRequest,
   useBackgroundTaskStops,
 } from '@/modules/chat/utils/backgroundTaskStops';
-import { parseToolPayload } from '@/modules/chat/utils/messageTransforms';
-import { parseWorkflowMeta } from '@/modules/chat/utils/workflowScriptMeta';
-import { useOpenSubagentViewer, type SubagentViewerTarget } from '@/modules/chat/context/SubagentViewerContext';
+import { useOpenSubagentViewer } from '@/modules/chat/context/SubagentViewerContext';
 
 type BackgroundTasksStripProps = {
   /** Every loaded row of the session, not the visible window: a task launched pages ago is still running. */
@@ -46,131 +36,6 @@ type BackgroundTasksStripProps = {
   onLoadAll: () => void;
 };
 
-/** The one-line description the launch was given, as the card reads it. */
-function readLaunchDescription(message: ChatMessage): string {
-  if (message.workflow?.description) {
-    return message.workflow.description;
-  }
-  const input = parseToolPayload(message.toolInput);
-  const { description, summary, script } = input && typeof input === 'object'
-    ? (input as { description?: unknown; summary?: unknown; script?: unknown })
-    : { description: undefined, summary: undefined, script: undefined };
-  if (typeof description === 'string' && description) {
-    return description;
-  }
-  if (typeof summary === 'string' && summary) {
-    return summary;
-  }
-  // The CLI sets a workflow's description in the script's `meta` header, not
-  // in the tool input, and reports it back as the run's first summary.
-  return typeof script === 'string' ? parseWorkflowMeta(script).description ?? '' : '';
-}
-
-/** What one running task's chip says: its kind, its name, and how far it has got. */
-function describeTask(message: ChatMessage, t: TFunction) {
-  const live = message.taskStatus;
-  const name = message.toolName === 'Workflow'
-    ? message.workflow?.name || live?.workflowName || ''
-    : message.subagent?.description || live?.description || '';
-  const kind = message.toolName === 'Workflow'
-    ? t('workflow.title', 'Workflow')
-    : message.toolName === 'Bash'
-      ? t('workflow.backgroundCommand', 'Command')
-      : message.toolName === 'Monitor'
-        ? t('workflow.backgroundMonitor', 'Monitor')
-        : t('workflow.backgroundAgent', 'Agent');
-
-  // A workflow reports on each agent it spawned — "2/6 agents · audit:sidebar"
-  // says how many have finished and the one it is on. Short of that, its own
-  // summary, unless it merely restates the launch's description (a workflow's
-  // progress opens with it) or the chip's name — that says nothing new and it
-  // is long. An agent reports only what it has spent. The history-loaded agent
-  // counts stand in for a workflow the live stream has not described yet.
-  let agentsProgress = '';
-  if (live?.agents?.length) {
-    const finished = live.agents.filter((agent) => agent.state === 'done' || agent.state === 'failed').length;
-    const current = findCurrentWorkflowAgent(live.agents);
-    agentsProgress = t('workflow.agentsProgress', { finished, count: live.agents.length, defaultValue_one: '{{finished}}/{{count}} agent', defaultValue_other: '{{finished}}/{{count}} agents' });
-    if (current) {
-      agentsProgress += ` · ${describeWorkflowAgent(current)}`;
-    }
-  }
-  const description = readLaunchDescription(message);
-  const summary = live?.summary && live.summary !== description && live.summary !== name ? live.summary : '';
-  const progress = agentsProgress
-    || summary
-    || (live?.usage ? `${live.usage.toolUses} ${live.usage.toolUses === 1 ? 'tool' : 'tools'}` : '')
-    || (message.workflow && message.workflow.agentCounts.total > 0
-      ? `${message.workflow.agentCounts.completed + message.workflow.agentCounts.failed}/${message.workflow.agentCounts.total}`
-      : '');
-
-  return { kind, name, progress };
-}
-
-/** One running task as the strip lists it, whichever source it came from. */
-type StripTask = {
-  /** The row's tool id, or the task id for a task with no loaded row. */
-  key: string;
-  taskId?: string;
-  /** False when the task lives in a foreign process (e.g. Claude Desktop) CloudCLI cannot stop. */
-  canStop: boolean;
-  kind: string;
-  name: string;
-  progress: string;
-  title: string;
-  /** Scrolls to its card, or loads the transcript to reach it. None for a nested task. */
-  open?: () => void;
-  /** Opens the task in the transcript viewer: an agent's transcript, a command's output. */
-  view?: () => void;
-};
-
-/**
- * What the viewer shows for a running launch row: an agent's transcript (with
- * the card's own timeline to fall back on), a backgrounded command's output,
- * or nothing — a workflow's agents are opened from its card.
- */
-function readRowViewTarget(message: ChatMessage, title: string): SubagentViewerTarget | null {
-  if (message.toolName === 'Workflow' || message.toolName === 'Monitor') {
-    return null;
-  }
-  const taskId = readBackgroundTaskId(message);
-  if (message.toolName === 'Bash') {
-    return taskId
-      ? { kind: 'output', taskId, title, fallbackOutput: typeof message.toolResult?.content === 'string' ? message.toolResult.content : undefined }
-      : null;
-  }
-  const agentId = message.subagent?.id ?? taskId;
-  return agentId
-    ? {
-      kind: 'agent',
-      agentId,
-      title,
-      fallback: {
-        activity: message.subagentActivity,
-        activityCount: message.subagent?.activityCount,
-        status: message.subagent?.status,
-        model: message.subagent?.model,
-      },
-    }
-    : null;
-}
-
-/** What the viewer shows for a task known only from the activity map. */
-function readTaskViewTarget(task: BackgroundTaskSummary, title: string): SubagentViewerTarget | null {
-  if (task.taskType === 'local_bash') {
-    return { kind: 'output', taskId: task.taskId, title };
-  }
-  return task.taskType === 'local_agent' ? { kind: 'agent', agentId: task.taskId, title } : null;
-}
-
-function taskKind(taskType: string | undefined, t: TFunction): string {
-  return taskType === 'local_workflow'
-    ? t('workflow.title', 'Workflow')
-    : taskType === 'local_bash'
-      ? t('workflow.backgroundCommand', 'Command')
-      : t('workflow.backgroundAgent', 'Agent');
-}
-
 const pulse = <span className="h-1.5 w-1.5 flex-shrink-0 animate-pulse rounded-full bg-purple-500 dark:bg-purple-400" />;
 
 /**
@@ -183,66 +48,14 @@ const pulse = <span className="h-1.5 w-1.5 flex-shrink-0 animate-pulse rounded-f
 export const BackgroundTasksStrip = memo(({ messages, tasks, sessionId, sendMessage, onReveal, onLoadAll }: BackgroundTasksStripProps) => {
   const { t } = useTranslation();
   const openViewer = useOpenSubagentViewer();
-  const viewWith = (target: SubagentViewerTarget | null) => (openViewer && sessionId && target ? () => openViewer(target) : undefined);
   const { isMobile } = useDeviceSettings({ trackPWA: false });
   const stops = useBackgroundTaskStops(sessionId);
-  const running = listRunningBackgroundLaunches(messages);
-  // A loaded row that has a word on its task — settled or not — is the word;
-  // a task whose row is not loaded, or is loaded without one (a backgrounded
-  // command's launch row from history says nothing until the poll does), is
-  // drawn from the map.
-  const settledToolIds = new Set(
-    messages.filter((message) => readBackgroundTaskStatus(message) !== undefined).map((message) => message.toolId),
-  );
-  const taskByToolUseId = new Map<string, BackgroundTaskSummary>();
-  const taskById = new Map<string, BackgroundTaskSummary>();
-  for (const task of tasks ?? []) {
-    if (task.toolUseId) taskByToolUseId.set(task.toolUseId, task);
-    if (task.taskId) taskById.set(task.taskId, task);
-  }
-  const fromMap = ownBackgroundTasks(tasks ?? []).filter((task) => !settledToolIds.has(task.toolUseId));
-
-  const listed: StripTask[] = [
-    ...running.map((message) => {
-      const { kind, name, progress } = describeTask(message, t);
-      const taskId = readBackgroundTaskId(message);
-      const matchedTask = taskByToolUseId.get(message.toolId) ?? (taskId ? taskById.get(taskId) : undefined);
-      return {
-        key: message.toolId,
-        taskId,
-        canStop: matchedTask?.canStop !== false,
-        kind,
-        name,
-        progress,
-        title: [kind, name, progress].filter(Boolean).join(' · '),
-        open: () => onReveal(message),
-        view: viewWith(readRowViewTarget(message, [kind, name].filter(Boolean).join(' · '))),
-      };
-    }),
-    ...fromMap.map((task) => {
-      const kind = taskKind(task.taskType, t);
-      const name = task.workflowName ?? task.description;
-      const label = [kind, name].filter(Boolean).join(' · ');
-      return {
-        key: task.taskId,
-        taskId: task.taskId,
-        canStop: task.canStop !== false,
-        kind,
-        name,
-        progress: '',
-        // Launched by one of the session's agents: its row is in that agent's
-        // transcript, so no page of this one will ever hold it.
-        title: task.nested
-          ? `${label} · ${t('workflow.taskOfAgent', 'Launched by one of this session\'s agents')}`
-          : `${label} · ${t('workflow.taskRowNotLoaded', 'Launched earlier in this conversation; click to load it')}`,
-        open: task.nested ? undefined : onLoadAll,
-        // A nested task has no card here, but its transcript or output is still on the node.
-        view: viewWith(readTaskViewTarget(task, label)),
-      };
-    }),
-  ];
-  // The server has said these are not running, whatever the rows still say.
-  const shown = listed.filter((task) => !task.taskId || !stops.ended.has(task.taskId));
+  const shown = listRunningWork(messages, tasks, stops.ended, {
+    t,
+    openViewer: sessionId ? openViewer : null,
+    onReveal,
+    onLoadAll,
+  });
   const stop = sessionId
     ? (taskId: string) => {
       recordTaskStopRequest(sessionId, taskId);
@@ -329,7 +142,7 @@ export const BackgroundTasksStrip = memo(({ messages, tasks, sessionId, sendMess
 BackgroundTasksStrip.displayName = 'BackgroundTasksStrip';
 
 type CompactTaskListProps = {
-  tasks: StripTask[];
+  tasks: BackgroundWorkItem[];
   stopping: ReadonlySet<string>;
   onStop?: (taskId: string) => void;
   onHide?: () => void;

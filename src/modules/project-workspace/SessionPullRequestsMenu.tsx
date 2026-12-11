@@ -46,6 +46,9 @@ type SessionPullRequestsMenuProps = {
   onOpenSession?: (sessionId: string) => void;
 };
 
+/** The session's PRs and drives, as useSessionPullRequests loads them. */
+export type SessionPullRequestsState = ReturnType<typeof useSessionPullRequests>;
+
 type PopoverCoords = {
   top: number;
   right: number;
@@ -89,8 +92,21 @@ function normalizeDriveKey(url: string): string {
   return url.trim().toLowerCase().replace(/\/+$/, '');
 }
 
-/** Rendered by WorkspaceHeader to the right of Source Control to list GitHub and Azure DevOps PRs created by the active session and drive them to merge. */
-export default function SessionPullRequestsMenu({ sessionId, onOpenSession }: SessionPullRequestsMenuProps) {
+/** Lists GitHub and Azure DevOps PRs created by one session and drives them to merge, loading them itself. */
+export default function SessionPullRequestsMenu(props: SessionPullRequestsMenuProps) {
+  const state = useSessionPullRequests(props.sessionId);
+  return <SessionPullRequestsMenuView {...props} state={state} />;
+}
+
+/**
+ * Rendered by WorkspaceHeader in the chat group of the tab bar, with the PR
+ * list it loaded once and also hands to the background-work menu.
+ */
+export function SessionPullRequestsMenuView({
+  sessionId,
+  onOpenSession,
+  state,
+}: SessionPullRequestsMenuProps & { state: SessionPullRequestsState }) {
   const { t } = useTranslation();
   const {
     pullRequests,
@@ -105,7 +121,7 @@ export default function SessionPullRequestsMenu({ sessionId, onOpenSession }: Se
     startAutoDrive,
     stopAutoDrive,
     checkAutoDriveNow,
-  } = useSessionPullRequests(sessionId);
+  } = state;
   // Tracks which session has the PR popover open along with its anchored viewport coordinates; keying by sessionId automatically closes it on session switches.
   const [openMenu, setOpenMenu] = useState<OpenMenuState | null>(null);
   // Tracks which PR URL was just copied so its row can show brief checkmark confirmation feedback.
@@ -902,14 +918,12 @@ export default function SessionPullRequestsMenu({ sessionId, onOpenSession }: Se
           aria-haspopup="true"
           aria-controls={isOpen ? popoverId : undefined}
           className={cn(
-            'inline-flex h-[38px] shrink-0 touch-manipulation items-center gap-1.5 rounded-lg border px-2.5 text-sm font-medium outline-none transition-all duration-150 focus-visible:ring-2 focus-visible:ring-primary/60',
+            'inline-flex h-8 shrink-0 touch-manipulation items-center gap-1.5 rounded-md px-2.5 py-[5px] text-sm font-medium outline-none transition-all duration-150 focus-visible:ring-2 focus-visible:ring-primary/60',
             isOpen
-              ? 'border-border/70 bg-background text-foreground shadow-sm'
+              ? 'bg-background text-foreground shadow-sm ring-1 ring-border/50'
               : activeDriveCount > 0
-                ? 'border-primary/45 bg-primary/10 text-primary hover:bg-primary/15'
-                : count > 0
-                  ? 'border-primary/30 bg-primary/[0.06] text-foreground hover:border-primary/45 hover:bg-primary/[0.11]'
-                  : 'border-border/40 bg-muted/50 text-muted-foreground shadow-inner shadow-black/[0.025] hover:bg-background/60 hover:text-foreground dark:shadow-black/10',
+                ? 'text-primary hover:bg-background/50'
+                : 'text-muted-foreground hover:bg-background/50 hover:text-foreground active:bg-background/70',
           )}
         >
           {isDrivingNow ? (
@@ -920,7 +934,7 @@ export default function SessionPullRequestsMenu({ sessionId, onOpenSession }: Se
               strokeWidth={count > 0 || isOpen ? 2.1 : 1.8}
             />
           )}
-          <span className="hidden sm:inline">
+          <span className="hidden lg:inline">
             {t('sessionPullRequests.button', { defaultValue: 'PRs' })}
           </span>
           {count > 0 && (

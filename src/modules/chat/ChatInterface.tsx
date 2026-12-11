@@ -11,6 +11,7 @@ import { TranscriptFollowupContext } from '@/modules/chat/context/TranscriptFoll
 import { TranscriptSessionContext } from '@/modules/chat/context/TranscriptSessionContext';
 import { SubagentViewerContext, type SubagentViewerTarget } from '@/modules/chat/context/SubagentViewerContext';
 import { SubagentTranscriptDrawer } from '@/modules/chat/tools/SubagentTranscriptDrawer';
+import { usePublishSessionBackgroundWork } from '@/modules/chat/utils/backgroundWork';
 import { api } from '@/shared/api';
 import type {
   ChatMessage,
@@ -123,6 +124,7 @@ function ChatInterface({
   const { tasksEnabled, isTaskMasterInstalled } = useTasksSettings();
   const { subscribe, isConnected, reconnect } = useWebSocket();
   const { t } = useTranslation('chat');
+  const { t: tCommon } = useTranslation();
   const processingSessions = useProcessingSessions();
   const {
     markSessionProcessing: onSessionProcessing,
@@ -748,6 +750,20 @@ function ChatInterface({
     [transcriptSessionId],
   );
   const closeSubagentViewer = useCallback(() => setSubagentViewer(null), []);
+
+  // The workspace header's background-work list sits outside this component;
+  // a side chat's tasks are its own, not the session's.
+  usePublishSessionBackgroundWork({
+    enabled: !isSideVariant,
+    sessionId: transcriptSessionId,
+    messages: chatMessages,
+    tasks: sessionActivity?.tasks,
+    sendMessage,
+    openViewer: transcriptSessionId ? openSubagentViewer : null,
+    onReveal: revealMessage,
+    onLoadAll: loadAllMessages,
+    t: tCommon,
+  });
 
   // A composer pick becomes the default for new chats and, when a session is
   // open, is recorded against that session so reopening it restores this model.

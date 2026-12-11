@@ -20,3 +20,7 @@ export {
   PromptInputTextarea,
   PromptInputTools,
 } from '@/modules/chat/composer/PromptInput';
+
+// The workspace header lists what the open chat's session runs in the background.
+export { useSessionBackgroundWork, type BackgroundWorkItem, type SessionBackgroundWork } from '@/modules/chat/utils/backgroundWork';
+export { useBackgroundTaskStops } from '@/modules/chat/utils/backgroundTaskStops';

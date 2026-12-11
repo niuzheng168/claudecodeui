@@ -585,5 +585,30 @@
     "outputTail": "Last {{shown}} of {{size}}",
     "nodeNeedsUpdate": "This node needs an update to show the full transcript. Showing what this conversation already has.",
     "transcriptUnavailable": "The full transcript is not available: {{reason}}"
+  },
+  "backgroundWork": {
+    "button": "Background",
+    "title": "Background work",
+    "triggerRunning_one": "{{count}} running in the background",
+    "triggerRunning_other": "{{count}} running in the background",
+    "running": "Running now",
+    "scheduled": "Scheduled",
+    "once": "once",
+    "childSessions": "Background sessions",
+    "drives": "PR drives",
+    "finished": "Recently finished",
+    "view": "See what it did",
+    "ended": "Ended",
+    "untitledSession": "Untitled session",
+    "openSession": "Open this session",
+    "driveServerOnly": "The node is checking the PR; an agent starts once there is something to fix.",
+    "empty": "Nothing in the background",
+    "emptyHint": "Subagents, background commands, scheduled tasks, sessions started from this one and PR drives show up here.",
+    "sessionState": {
+      "running": "Running",
+      "waiting": "Waiting for you",
+      "background": "Background work",
+      "idle": "Idle"
+    }
   }
 }
