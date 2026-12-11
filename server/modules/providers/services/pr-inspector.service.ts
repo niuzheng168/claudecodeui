@@ -593,16 +593,24 @@ export async function inspectAdoPr(
     const typeObj = (cfg.type && typeof cfg.type === 'object') ? cfg.type as Record<string, unknown> : null;
     const typeName = String(typeObj?.displayName ?? '').trim();
     const settingsObj = (cfg.settings && typeof cfg.settings === 'object') ? cfg.settings as Record<string, unknown> : null;
-    const displayName = String(settingsObj?.displayName ?? '').trim() || typeName || 'Policy';
+    // A status policy has no `displayName`; the status it waits for names it.
+    const displayName = [settingsObj?.displayName, settingsObj?.defaultDisplayName, settingsObj?.statusName]
+      .map((value) => (typeof value === 'string' ? value.trim() : ''))
+      .find(Boolean) || typeName || 'Policy';
     const evalStatus = String(evalItem.status ?? '').toLowerCase();
     const ctxObj = (evalItem.context && typeof evalItem.context === 'object') ? evalItem.context as Record<string, unknown> : null;
     const buildId = typeof ctxObj?.buildId === 'number' ? ctxObj.buildId : undefined;
 
     const lowerType = typeName.toLowerCase();
-    const isReviewerPolicy = lowerType.includes('reviewer') || lowerType.includes('presence');
+    // A status a review-compliance service posts (Microsoft's "Code Review
+    // Compliance Policy") stays pending until the required reviews are in: it
+    // is waiting for approval, not for CI, and nothing a fix pushes moves it.
+    const isReviewStatusPolicy = lowerType === 'status'
+      && /code\s*review/i.test(`${String(settingsObj?.statusGenre ?? '')} ${String(settingsObj?.statusName ?? '')} ${displayName}`);
+    const isReviewerPolicy = lowerType.includes('reviewer') || lowerType.includes('presence') || isReviewStatusPolicy;
     const isCommentPolicy = lowerType.includes('comment');
     const isMergeStrategyPolicy = lowerType.includes('merge strategy');
-    const isCiPolicy = lowerType === 'build' || lowerType === 'status' || lowerType.includes('check');
+    const isCiPolicy = !isReviewStatusPolicy && (lowerType === 'build' || lowerType === 'status' || lowerType.includes('check'));
 
     if (isBlocking && evalStatus !== 'approved' && evalStatus !== 'notapplicable') {
       if (isReviewerPolicy) {

@@ -646,12 +646,17 @@ async function drivePullRequest(
 
   // 3. No actionable blockers (no conflicts, no failed CI, no unresolved review threads).
   const hasPendingCi = summary.ciPending > 0;
+  // Azure DevOps auto-complete itself waits for every branch policy, builds
+  // included, and a "Require a merge strategy" policy only passes once it is
+  // set — so it is set as soon as nothing needs fixing. GitHub's auto-merge is
+  // still enabled only once CI is green.
+  const waitForCi = hasPendingCi && snapshot.target.platform !== 'ado';
   const triggerMergeFn = deps.triggerAutoMerge
     ?? ((snap: PrInspectionSnapshot, opts?: { cwd?: string }) =>
       triggerPrAutoMerge(snap, { cwd: opts?.cwd, deps: deps.inspectorDeps }));
 
-  if (config.autoMerge && !snapshot.isDraft && !hasPendingCi && (snapshot.canMergeNow || !snapshot.autoMergeEnabled)) {
-    // Enable native auto-merge / auto-complete once CI is green with no blockers, or complete immediately if ready.
+  if (config.autoMerge && !snapshot.isDraft && !waitForCi && (snapshot.canMergeNow || !snapshot.autoMergeEnabled)) {
+    // Enable native auto-merge / auto-complete once nothing needs fixing (and, on GitHub, CI is green), or complete immediately if ready.
     try {
       const mergeResult = await triggerMergeFn(snapshot, { cwd });
       const nextSummary: PrAutoDriveSummary = {
@@ -697,7 +702,9 @@ async function drivePullRequest(
   const nextDetail = snapshot.isDraft
     ? 'PR is still a draft; watching for updates.'
     : hasPendingCi
-      ? `Waiting on ${summary.ciPending} CI check(s)…`
+      ? (snapshot.autoMergeEnabled
+        ? `Auto-merge enabled; waiting on ${summary.ciPending} CI check(s)…`
+        : `Waiting on ${summary.ciPending} CI check(s)…`)
       : !snapshot.approvalSatisfied
         ? (snapshot.autoMergeEnabled
           ? 'All checks passed; auto-merge enabled, waiting for required approval.'

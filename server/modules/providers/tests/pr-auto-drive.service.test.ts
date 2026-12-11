@@ -251,6 +251,117 @@ test('inspectAdoPr filters informational bot threads and interprets blocking pol
   assert.doesNotMatch(fp, /Optional gate/);
 });
 
+test('inspectAdoPr counts a code-review compliance status as waiting for approval, not CI, and names status checks', async () => {
+  // The policies of a real Vienna PR that sat "waiting on 1 CI check" while it only waited for reviewers.
+  const target = parsePullRequestTargetUrl('https://dev.azure.com/msdata/Vienna/_git/vienna/pullrequest/2488202');
+  assert.ok(target && target.platform === 'ado');
+  const status = (evalStatus: string, settings: Record<string, unknown>) => ({
+    status: evalStatus,
+    configuration: { isEnabled: true, isBlocking: true, type: { displayName: 'Status' }, settings },
+  });
+
+  const snapshot = await inspectAdoPr(target, {
+    deps: {
+      runCli: async () => ({ stdout: 'fake-ado-token\n', stderr: '' }),
+      fetchJson: async (url: string) => {
+        if (url.includes('/threads?')) {
+          return { value: [] };
+        }
+        if (url.includes('/policy/evaluations')) {
+          return {
+            value: [
+              { status: 'approved', configuration: { isEnabled: true, isBlocking: true, type: { displayName: 'Comment requirements' }, settings: {} } },
+              { status: 'rejected', configuration: { isEnabled: true, isBlocking: true, type: { displayName: 'Require a merge strategy' }, settings: {} } },
+              { status: 'rejected', configuration: { isEnabled: true, isBlocking: true, type: { displayName: 'Proof Of Presence' }, settings: {} } },
+              { status: 'queued', configuration: { isEnabled: true, isBlocking: true, type: { displayName: 'Required reviewers' }, settings: {} } },
+              { status: 'approved', configuration: { isEnabled: true, isBlocking: true, type: { displayName: 'Build' }, settings: { displayName: 'Vienna-API-Agents-PR-Gate' } }, context: { buildId: 251665688 } },
+              status('approved', { defaultDisplayName: 'FCIB Governance', statusGenre: 'MerlinBot-FileAffordance', statusName: 'FCIB Governance' }),
+              status('approved', { defaultDisplayName: null, statusGenre: 'cg', statusName: 'ComponentGovernance' }),
+              status('running', { defaultDisplayName: 'Code Review Compliance Policy', statusGenre: 'microsoft-policy-service-CodeReviewCompliancePolicy', statusName: 'Code Review Compliance Policy' }),
+            ],
+          };
+        }
+        return {
+          pullRequestId: 2488202,
+          title: 'voice call attach infrastructure',
+          status: 'active',
+          isDraft: false,
+          mergeStatus: 'succeeded',
+          autoCompleteSetBy: null,
+          sourceRefName: 'refs/heads/feat/attach',
+          targetRefName: 'refs/heads/master',
+          lastMergeSourceCommit: { commitId: 'ca0f61a6' },
+          repository: { id: 'repo-1', project: { id: 'proj-1' } },
+          reviewers: [],
+        };
+      },
+    },
+  });
+
+  assert.deepEqual(snapshot.checks.map((check) => [check.name, check.state]), [
+    ['Vienna-API-Agents-PR-Gate', 'passed'],
+    ['FCIB Governance', 'passed'],
+    ['ComponentGovernance', 'passed'],
+  ]);
+  assert.equal(snapshot.approvalSatisfied, false);
+  assert.equal(snapshot.approvalDetail, 'reviewers_required');
+  assert.equal(snapshot.canMergeNow, false);
+  assert.equal(computeBlockerFingerprint(snapshot, { fixCi: true, addressComments: true, resolveConflicts: true }), null, 'nothing for an agent to fix');
+});
+
+test('prAutoDriveService sets Azure DevOps auto-complete while checks still run, but waits for green CI on GitHub', async () => {
+  await withIsolatedDatabase(async (userId) => {
+    const mergeCalls: string[] = [];
+    let nowMs = Date.parse('2026-12-11T10:00:00.000Z');
+    const snapshots = new Map<string, PrInspectionSnapshot>();
+    const pending = (url: string): PrInspectionSnapshot => ({
+      target: parsePullRequestTargetUrl(url)!,
+      title: 'Attach calls',
+      prState: 'open',
+      isDraft: false,
+      headSha: 'sha-1',
+      hasConflicts: false,
+      checks: [{ name: 'Unit gate', state: 'pending', isBlocking: true }],
+      unresolvedThreads: [],
+      approvalSatisfied: false,
+      autoMergeEnabled: false,
+      canMergeNow: false,
+    });
+    const adoUrl = 'https://dev.azure.com/contoso/Platform/_git/orchestrator/pullrequest/77';
+    const githubUrl = 'https://github.com/acme/codey/pull/77';
+    snapshots.set(adoUrl, pending(adoUrl));
+    snapshots.set(githubUrl, pending(githubUrl));
+    const deps = {
+      runtime: makeFakeRuntime(false),
+      inspectPr: async (url: string) => snapshots.get(url)!,
+      triggerAutoMerge: async (snap: PrInspectionSnapshot) => {
+        mergeCalls.push(snap.target.url);
+        return { enabled: true, merged: false, detail: 'Enabled Azure DevOps auto-complete (--squash --delete-source-branch)' };
+      },
+      runTurn: async () => ({ started: true as const, error: null }),
+      settleWhenTurnEnds: false,
+      now: () => nowMs,
+    };
+
+    const ado = await prAutoDriveService.startDrive({ userId, sessionId: SESSION_ID, prUrl: adoUrl, title: 'Attach calls' }, deps);
+    assert.deepEqual(mergeCalls, [adoUrl], 'auto-complete is set while the build still runs');
+    assert.equal(ado.status, 'waiting_approval');
+    assert.equal(ado.lastSummary?.autoMergeEnabled, true);
+    assert.equal(ado.workerSessionId, null, 'no agent was needed');
+
+    // Next look: auto-complete is on and the build still runs — nothing to do, and it says so.
+    snapshots.set(adoUrl, { ...pending(adoUrl), autoMergeEnabled: true });
+    nowMs += 60_000;
+    const next = await pollSinglePrAutoDrive(ado.id, deps);
+    assert.equal(mergeCalls.length, 1);
+    assert.equal(next?.lastSummary?.detail, 'Auto-merge enabled; waiting on 1 CI check(s)…');
+
+    const github = await prAutoDriveService.startDrive({ userId, sessionId: SESSION_ID, prUrl: githubUrl, title: 'Attach calls' }, deps);
+    assert.equal(mergeCalls.length, 1, 'GitHub auto-merge still waits for green CI');
+    assert.equal(github.lastSummary?.detail, 'Waiting on 1 CI check(s)…');
+  });
+});
+
 test('prAutoDriveService wakes the worker once per blocker fingerprint, enables auto-merge when clean, and stops on merge', async () => {
   await withIsolatedDatabase(async (userId) => {
     const target = parsePullRequestTargetUrl('https://github.com/acme/codey/pull/99')!;
