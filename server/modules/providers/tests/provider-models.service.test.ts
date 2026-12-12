@@ -667,22 +667,23 @@ test('resolveSessionModel prefers the recorded session model', async () => {
   assert.equal(resolved.source, 'session');
 });
 
-test('Codey-managed Codex sessions preserve a recorded model absent from the catalog', async () => {
+test('Codey-managed Codex sessions preserve the recorded Astra model after its picker upgrade', async () => {
   const sessions = createSessionStore(
-    { 'session-1': 'gpt-5.6-sol' },
+    { 'session-1': 'gpt-6.2-astra' },
     { 'session-1': 'max' },
   );
-  const { service } = createTestService({ sessions, codeyManaged: true });
+  const { service } = createTestService({
+    sessions, codeyManaged: true, models: { codex: CODEY_MANAGED_CODEX_MODELS },
+  });
 
   const resolved = await service.resolveSessionModel('codex', {
     sessionId: 'session-1',
-    requestedModel: 'gpt-5.6-sol',
   });
 
-  assert.equal(resolved.model, 'gpt-5.6-sol');
+  assert.equal(resolved.model, 'gpt-6.2-astra');
   assert.equal(resolved.effort, 'max');
-  assert.equal(sessions.sessions.get('session-1')?.model, 'gpt-5.6-sol');
-  assert.equal(await service.resolveResumeModel('codex', 'session-1'), 'gpt-5.6-sol');
+  assert.equal(sessions.sessions.get('session-1')?.model, 'gpt-6.2-astra');
+  assert.equal(await service.resolveResumeModel('codex', 'session-1'), 'gpt-6.2-astra');
 });
 
 test('Codey-managed Codex sessions retain an explicitly selected Astra model and effort', async () => {
@@ -692,17 +693,17 @@ test('Codey-managed Codex sessions retain an explicitly selected Astra model and
     codeyManaged: true,
     models: { codex: CODEY_MANAGED_CODEX_MODELS },
   });
-  service.setSessionModel('codex', 'session-1', 'gpt-6.2-astra');
+  service.setSessionModel('codex', 'session-1', 'gpt-6.3-astra');
 
   const resolved = await service.resolveSessionModel('codex', {
     sessionId: 'session-1', requestedModel: 'gpt-6.2-sol',
   });
 
-  assert.equal(resolved.model, 'gpt-6.2-astra');
+  assert.equal(resolved.model, 'gpt-6.3-astra');
   assert.equal(resolved.effort, 'high');
   assert.equal(resolved.source, 'session');
-  assert.equal(sessions.sessions.get('session-1')?.model, 'gpt-6.2-astra');
-  assert.equal(await service.resolveResumeModel('codex', 'session-1'), 'gpt-6.2-astra');
+  assert.equal(sessions.sessions.get('session-1')?.model, 'gpt-6.3-astra');
+  assert.equal(await service.resolveResumeModel('codex', 'session-1'), 'gpt-6.3-astra');
   assert.equal(await service.resolveResumeModel('codex', 'session-1', 'gpt-6.2-sol'), 'gpt-6.2-sol');
 });
 
@@ -715,11 +716,11 @@ test('Codey-managed Codex honors selectable models before the first turn', async
 
   for (const sessionId of [undefined, 'new-session']) {
     const resolved = await service.resolveSessionModel('codex', {
-      sessionId, requestedModel: ' gpt-6.2-astra ',
+      sessionId, requestedModel: ' gpt-6.3-astra ',
     });
-    assert.equal(resolved.model, 'gpt-6.2-astra');
+    assert.equal(resolved.model, 'gpt-6.3-astra');
     assert.equal(resolved.source, 'session');
-    assert.equal(await service.resolveResumeModel('codex', sessionId, 'gpt-6.2-astra'), 'gpt-6.2-astra');
+    assert.equal(await service.resolveResumeModel('codex', sessionId, 'gpt-6.3-astra'), 'gpt-6.3-astra');
   }
 });
 
@@ -763,9 +764,9 @@ test('Codey-managed Codex honors a requested model instead of provider-global st
 
   const resolved = await service.resolveSessionModel('codex', {
     sessionId: 'new-session',
-    requestedModel: 'gpt-6.2-astra',
+    requestedModel: 'gpt-6.3-astra',
   });
-  assert.equal(resolved.model, 'gpt-6.2-astra');
+  assert.equal(resolved.model, 'gpt-6.3-astra');
   assert.equal(resolved.source, 'session');
   assert.equal(await service.resolveResumeModel('codex', undefined), undefined);
   assert.equal((await service.resolveSessionModel('codex')).model, 'gpt-6.2-sol');

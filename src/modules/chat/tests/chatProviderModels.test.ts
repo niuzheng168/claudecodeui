@@ -4,10 +4,10 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 
 import { resetUserPreferences, writeUserPreference } from '@/shared/userSettings';
-import type { ProviderModelsDefinition } from '@/shared/types';
+import type { Project, ProviderModelsDefinition } from '@/shared/types';
 import { CODEY_MODEL_API_SETTINGS_CHANGED_EVENT } from '@/shared/constants';
 
-const providerApiMocks = vi.hoisted(() => ({ models: vi.fn(), deleteModel: vi.fn(), capabilities: vi.fn() }));
+const providerApiMocks = vi.hoisted(() => ({ models: vi.fn(), deleteModel: vi.fn(), capabilities: vi.fn(), projectSelection: vi.fn() }));
 
 const managedCodexModels: ProviderModelsDefinition = {
   DEFAULT: 'gpt-6.1-sol',
@@ -45,6 +45,7 @@ vi.mock('@/shared/api', () => ({
     providers: {
       models: providerApiMocks.models,
       capabilities: providerApiMocks.capabilities,
+      projectSelection: providerApiMocks.projectSelection,
       sessionActiveModel: () => okJson({ success: true, data: null }),
       setSessionActiveModel: () => okJson({ success: true, data: null }),
       setSessionActiveEffort: () => okJson({ success: true, data: null }),
@@ -55,12 +56,12 @@ vi.mock('@/shared/api', () => ({
   },
 }));
 
-const renderProviderState = async () => {
+const renderProviderState = async (selectedProject: Project | null = null) => {
   const { useChatProviderState } = await import(
     '@/modules/chat/hooks/useChatProviderState'
   );
   return renderHook(() =>
-    useChatProviderState({ selectedSession: null, selectedProject: null }),
+    useChatProviderState({ selectedSession: null, selectedProject }),
   );
 };
 
@@ -69,6 +70,7 @@ beforeEach(() => {
   providerApiMocks.models.mockReset().mockImplementation(() => okJson({ success: true, data: null }));
   providerApiMocks.deleteModel.mockReset().mockImplementation(() => okJson({ success: true, data: null }));
   providerApiMocks.capabilities.mockReset().mockImplementation(() => okJson({ success: true, data: null }));
+  providerApiMocks.projectSelection.mockReset().mockImplementation(() => okJson({ success: true, data: null }));
   // The preference store is a module-level singleton, so its in-memory copy
   // outlives localStorage.clear() and would leak one test's writes into the next.
   resetUserPreferences();
@@ -151,6 +153,33 @@ test('managed chat offers Astra, persists its selection, and restores it for the
     assert.equal(restored.result.current.providerModelsLoading, false);
   });
   assert.equal(restored.result.current.currentProviderModel, 'gpt-6-astra');
+});
+
+test.each([
+  { stored: null, inherited: null, expected: 'gpt-6.2-sol' },
+  { stored: 'gpt-6.2-astra', inherited: null, expected: 'gpt-6.3-astra' },
+  { stored: 'gpt-6.2-astra', inherited: null, keepOld: true, expected: 'gpt-6.2-astra' },
+  { stored: 'gpt-6.2-sol', inherited: 'gpt-6.2-astra', expected: 'gpt-6.3-astra' },
+  { stored: 'owner/gpt-6.2-astra', inherited: null, expected: 'owner/gpt-6.2-astra' },
+])('new Codex chats resolve browser ($stored) and project ($inherited) defaults to $expected', async ({ stored, inherited, keepOld, expected }) => {
+  vi.stubEnv('VITE_CODEY_MANAGED', 'true');
+  if (stored) localStorage.setItem('codex-model', stored);
+  providerApiMocks.models.mockImplementation((provider: string) => okJson({
+    success: true, data: provider === 'codex' ? { models: {
+      DEFAULT: 'gpt-6.2-sol', OPTIONS: [
+        { value: 'gpt-6.2-sol', label: 'Sol' },
+        { value: 'gpt-6.3-astra', label: 'Astra', replaces: ['gpt-6.2-astra'] },
+        ...(keepOld ? [{ value: 'gpt-6.2-astra', label: 'Custom Astra', isCustom: true }] : []),
+      ],
+    } } : null,
+  }));
+  providerApiMocks.projectSelection.mockImplementation(() => okJson({ success: true, data: { model: inherited } }));
+  const { result } = await renderProviderState(inherited ? { fullPath: '/repo' } as Project : null);
+  await waitFor(() => {
+    assert.equal(result.current.providerModelsLoading, false);
+    assert.equal(result.current.currentProviderModel, expected);
+  });
+  assert.equal(localStorage.getItem('codex-model'), inherited ? stored : expected);
 });
 
 test('shared UI does not offer legacy Claude login models or Claude-in-Codex rows on old nodes', async () => {

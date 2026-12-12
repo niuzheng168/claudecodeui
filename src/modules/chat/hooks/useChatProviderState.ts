@@ -34,7 +34,7 @@ const toProviderEffortOptions = (
 const fallbackDefaultModel: Record<LLMProvider, string> = {
   claude: isCodeyManagedDeployment() ? '' : 'default',
   cursor: 'gpt-5.3-codex',
-  codex: isCodeyManagedDeployment() ? 'gpt-6.1-sol' : 'gpt-5.6-sol',
+  codex: isCodeyManagedDeployment() ? '' : 'gpt-5.6-sol',
   opencode: 'anthropic/claude-sonnet-4-5',
   antigravity: 'gemini-4-carbon',
 };
@@ -62,6 +62,13 @@ const SESSION_SAVE_WAIT_MS = 10_000;
 
 /** localStorage key holding the user's default model for one provider. */
 const providerModelStorageKey = (provider: LLMProvider): string => `${provider}-model`;
+
+/** Only for new-chat defaults. An exact choice (including a custom row) wins over a node-declared successor. */
+const catalogPreference = (catalog: ProviderModelsDefinition | undefined, model: string | null | undefined): string | null => {
+  if (!catalog || !model) return null;
+  if (catalog.OPTIONS.some((option) => option.value === model)) return model;
+  return catalog.OPTIONS.find((option) => option.replaces?.includes(model))?.value ?? null;
+};
 
 /**
  * Fallback permission-mode matrix used only until the backend capability
@@ -421,11 +428,11 @@ export function useChatProviderState({
     const honorSelection = managed && (targetProvider === 'codex' || targetProvider === 'claude');
     const legacyAlias = (value: string) => managed && targetProvider === 'claude'
       && LEGACY_CLAUDE_MODEL_ALIASES.has(value);
-    if (stored && !legacyAlias(stored) && (honorSelection || def.OPTIONS.some((o) => o.value === stored))) {
-      return stored;
-    }
-    if (current && !legacyAlias(current) && (honorSelection || def.OPTIONS.some((o) => o.value === current))) {
-      return current;
+    for (const value of [stored, current]) {
+      if (!value || legacyAlias(value)) continue;
+      const listed = catalogPreference(def, value);
+      if (listed) return listed;
+      if (honorSelection) return value;
     }
     return def.DEFAULT;
   };
@@ -740,10 +747,7 @@ export function useChatProviderState({
   // Only a model the catalog lists is offered, so a deleted custom model is
   // never recorded on a new session. The effort belongs to that model, so it
   // goes when the model does (not listed, or replaced by the user's pick).
-  const projectModel = activeProjectSelection?.model
-    && providerModelCatalog[provider]?.OPTIONS.some((option) => option.value === activeProjectSelection.model)
-    ? activeProjectSelection.model
-    : null;
+  const projectModel = catalogPreference(providerModelCatalog[provider], activeProjectSelection?.model);
   const projectEffort = projectModel ? activeProjectSelection?.effort ?? null : null;
 
   // Picks belong to one new chat; a provider switch inside it keeps them.

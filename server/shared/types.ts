@@ -204,6 +204,8 @@ export type ProviderModelOption = {
   value: string;
   label: string;
   description?: string;
+  /** Retired IDs this node replaces in new-chat preferences, never in session history or requests. */
+  replaces?: string[];
   /** Stable SQLite row id used only by model-management actions. */
   recordId?: number;
   /** True for user-created rows; false for immutable CloudCLI defaults. */

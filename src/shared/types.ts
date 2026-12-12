@@ -61,6 +61,8 @@ export type ProviderModelOption = {
   value: string;
   label: string;
   description?: string;
+  /** Retired IDs this node replaces in new-chat preferences, never in session history or requests. */
+  replaces?: string[];
   recordId?: number;
   isCustom?: boolean;
   /** Tokens the model's context holds, when its catalog reports it. */

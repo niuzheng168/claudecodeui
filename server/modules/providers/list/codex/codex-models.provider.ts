@@ -182,9 +182,10 @@ export const CODEY_MANAGED_CODEX_MODELS: ProviderModelsDefinition = {
       },
     },
     {
-      value: 'gpt-6.2-astra',
-      label: 'GPT-6.2 Astra (872K context)',
-      description: 'Use GPT-6.2 Astra directly when supported by your upstream account.',
+      value: 'gpt-6.3-astra',
+      label: 'GPT-6.3 Astra (872K context)',
+      description: 'Use GPT-6.3 Astra directly when supported by your upstream account.',
+      replaces: ['gpt-6-astra', 'codex/gpt-6-astra', 'gpt-6.2-astra', 'codex/gpt-6.2-astra'],
       effort: {
         default: 'xhigh',
         values: [

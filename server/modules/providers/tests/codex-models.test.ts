@@ -31,7 +31,7 @@ test('Codey-managed nodes expose the current upstream model ID and context', () 
     catalog.OPTIONS.map(({ value, label }) => ({ value, label })),
     [
       { value: 'gpt-6.2-sol', label: 'GPT-6.2 Sol (872K context)' },
-      { value: 'gpt-6.2-astra', label: 'GPT-6.2 Astra (872K context)' },
+      { value: 'gpt-6.3-astra', label: 'GPT-6.3 Astra (872K context)' },
     ],
   );
   for (const option of catalog.OPTIONS) {
@@ -41,6 +41,7 @@ test('Codey-managed nodes expose the current upstream model ID and context', () 
       ['low', 'medium', 'high', 'xhigh', 'max'],
     );
   }
+  assert.ok(catalog.OPTIONS.find((option) => option.value === 'gpt-6.3-astra')?.replaces?.includes('gpt-6.2-astra'));
 });
 /**
  * Runs the Codex CLI that chats spawn, with a throwaway CODEX_HOME so no user
