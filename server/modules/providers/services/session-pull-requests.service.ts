@@ -15,6 +15,7 @@ import type {
   NormalizedMessage,
   PrAutoDriveState,
   PullRequestLiveStatus,
+  PullRequestPlatform,
   SessionPullRequest,
   SubagentActivity,
 } from '@/shared/index.js';
@@ -42,11 +43,12 @@ const SUBAGENT_TOOL_NAMES = new Set([
   'invoke_subagent',
 ]);
 
-const NON_CREATION_MCP_SEGMENTS = /(?:comment|review|thread|check|status|label|reviewer|work[_-]?item|iteration|property|reaction|issue)/i;
+const NON_CREATION_PR_SEGMENTS = /(?:comment|review|thread|check|status|label|reviewer|work[_-]?item|iteration|property|reaction|issue)/i;
 const CREATION_MCP_NAME = /(?:create|open|new)[_-]?(?:pull[_-]?request|pr)\b|\b(?:pull[_-]?request|pr)[_-]?create\b/i;
 const ANY_PR_MCP_NAME = /pull[_-]?request|\bpr\b/i;
 
-const READ_ONLY_SHELL_PR_CMD = /\b(?:gh\s+pr\s+(?:view|list|diff|checks|status|checkout|comment|review|merge|edit|close|reopen|ready)\b|az\s+repos\s+pr\s+(?:show|list|checkout|update|reviewer|work-item|policy|set-vote)\b)/i;
+const READ_ONLY_GH_PR_CMD = /\bgh\s+pr\s+(?:view|list|diff|checks|status|checkout|comment|review|merge|edit|close|reopen|ready)\b/i;
+const READ_ONLY_AZ_PR_CMD = /\baz\s+repos\s+pr\s+(?:show|list|checkout|update|reviewer|work-item|policy|set-vote)\b/i;
 const GH_PR_CREATE_CMD = /\bgh\s+pr\s+create\b/i;
 const AZ_PR_CREATE_CMD = /\baz\s+repos\s+pr\s+create\b/i;
 const HTTP_CLIENT_CMD = /\b(?:gh\s+api|az\s+devops\s+invoke|curl|http|fetch|invoke-restmethod|irm|python3?|node|pwsh)\b/i;
@@ -59,8 +61,13 @@ const CUSTOM_PR_CREATE_CMD = /\b(?:create|open|new|submit)[_-]?pr\b|\bpr[_-]?cre
 // A PR helper script (`ado_pr.py`, `create-pr.sh`) run with a source and a target branch creates a PR,
 // unless it is told which existing PR to change (`--update-pr 47502`).
 const PR_SCRIPT_NAME = /(?:^|[\s/'"=;&|(])(?:[\w.-]*[_-])?(?:pr|pull[_-]?request)(?:[_-][\w.-]*)?\.(?:py|sh|mjs|cjs|js|ts|ps1|rb)\b/i;
-// The same script with a `create` subcommand and positional arguments (`ado_pr.py create msdata Vienna vienna <src> <dst>`).
-const PR_SCRIPT_CREATE_SUBCOMMAND = new RegExp(`${PR_SCRIPT_NAME.source}\\s+(?:create|new|open|submit)(?=\\s|$)`, 'i');
+// `ado_pr.py create <org> ...` or `pr-ado.py <repo> create`, including the closing quote of `bash -lc '...'`.
+const PR_SCRIPT_CREATE_SUBCOMMAND = new RegExp(
+  `${PR_SCRIPT_NAME.source}["']?[ \\t]+(?:([a-z][\\w.-]*)[ \\t]+)?(?:create|new|open|submit)(?=[\\s"';&|]|$)`,
+  'gi',
+);
+const SHELL_HELPER_DEFINITION = /\bcat[ \t]+>[ \t]*["']?([^\s"';&|<>]+\.sh)["']?[ \t]+<<-?[ \t]*["'\\]*([\w-]+)["'\\]*[ \t]*$/;
+const SHELL_HELPER_CALL = /(?:^|[;&|'"(])[ \t]*(?:bash|sh|zsh)[ \t]+["']?([^\s"';&|<>]+\.sh)(?=[\s"';&|]|$)/gm;
 const SOURCE_BRANCH_FLAG = /(?:^|\s)--(?:source|source-branch|src|head)(?:=|\s)/;
 const TARGET_BRANCH_FLAG = /(?:^|\s)--(?:target|target-branch|dest|base)(?:=|\s)/;
 const EXISTING_PR_FLAG = /(?:^|\s)--(?:update|update[_-]?pr|pr[_-]?id|pull[_-]?request[_-]?id|id|number)(?:=|\s)/i;
@@ -92,10 +99,17 @@ const ADO_API_PR_URL_RE = /\b(https?:\/\/(?:dev\.azure\.com\/[^/\s?#"'<>\\]+|[A-
 const ADO_API_PR_SINGLE_RE = /^(https?:\/\/(?:dev\.azure\.com\/[^/\s]+|[a-z0-9-]+\.visualstudio\.com))(?:\/([^/\s]+))?\/_apis\/git\/repositories\/([^/\s]+)\/pullrequests\/([1-9]\d*)(?:[/?#].*)?$/i;
 
 const MARKDOWN_LINK_RE = /\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]+)\)/g;
+const BATCH_CREATION_REPORT = new RegExp([
+  /^[ \t*]*(?:我|本次)?(?:已|已经|成功)(?:创建|发布|提交|新建|发出)了?[ \t*]*(\d{1,3})[ \t*]*个[ \t*]*PRs?\b/.source,
+  /^[ \t*]*(?:(?:I|we)[ \t]+)?(?:created|opened|published|submitted)[ \t*]+(\d{1,3})[ \t*]+(?:PRs|pull requests)\b/.source,
+].join('|'), 'im');
+const STANDALONE_PR_URL = /^[ \t]*(https?:\/\/[^\s?#]+\/(?:pull|pullrequest)\/[1-9]\d*)[ \t]*$/gim;
 const URL_ARTIFACT_TOOL_NAMES = new Set(['create_file', 'write_to_file']);
 const TOOL_OUTPUT_TEXT_KEYS = ['output', 'stdout', 'stderr', 'text', 'content', 'result', 'message'] as const;
 
-type ToolCreationKind = 'github' | 'ado' | 'generic' | null;
+type PrToolKind = PullRequestPlatform | 'generic' | null;
+
+type PrShellHelpers = Map<string, PullRequestPlatform>;
 
 type ParsedPullRequest = SessionPullRequest & {
   dedupeKey: string;
@@ -501,7 +515,7 @@ function readCleanTitle(value: unknown): string | undefined {
 function extractPrsFromStructuredObject(
   value: unknown,
   hint: ToolHint,
-  options: { allowAnyGitHubHost?: boolean; createdAt?: string; remoteBase?: AdoBaseInfo | null; creationKind?: ToolCreationKind },
+  options: { allowAnyGitHubHost?: boolean; createdAt?: string; remoteBase?: AdoBaseInfo | null; creationKind?: PrToolKind },
   depth = 0,
 ): ParsedPullRequest[] {
   if (depth > 6 || !value || typeof value !== 'object') {
@@ -883,13 +897,54 @@ function extractToolHint(toolName: string, toolInput: unknown): ToolHint {
   };
 }
 
-function classifyToolCreation(toolName: string, toolInput: unknown): ToolCreationKind {
+function hasPrCreateSubcommand(command: string): boolean {
+  for (const [, selector] of command.matchAll(PR_SCRIPT_CREATE_SUBCOMMAND)) {
+    // `pr.py comment create`, `pr.py review submit` and `pr.py list open` act on existing PRs.
+    if (selector && (NON_CREATION_PR_SEGMENTS.test(selector) || /^(?:list|get|show|view|update|edit|search)$/i.test(selector))) {
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
+// A session may write a helper once, then run it separately for each repo. Only remember
+// creation-named shell scripts whose own heredoc contains a create command, never just a filename.
+function trackPrShellHelpers(command: string, helpers: PrShellHelpers): void {
+  if (!command.includes('<<') || !command.includes('.sh')) return;
+  const lines = command.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const definition = lines[i].match(SHELL_HELPER_DEFINITION);
+    if (!definition) continue;
+    const [, script, delimiter] = definition;
+    helpers.delete(script);
+    i++;
+    const start = i;
+    // A native `bash -lc` command may end with the closing shell quote on the delimiter line.
+    while (i < lines.length && lines[i].trim().replace(/["']$/, '') !== delimiter) i++;
+    if (i === lines.length || !/(?:^|[-_.])(?:create|open|new|submit)[-_.]/i.test(path.basename(script))) continue;
+    const body = lines.slice(start, i).join('\n');
+    if (GH_PR_CREATE_CMD.test(body)) helpers.set(script, 'github');
+    else if (AZ_PR_CREATE_CMD.test(body)) helpers.set(script, 'ado');
+  }
+}
+
+function readOnlyShellPrKind(command: string): PrToolKind {
+  const gh = READ_ONLY_GH_PR_CMD.test(command);
+  const az = READ_ONLY_AZ_PR_CMD.test(command);
+  if (gh && az) return 'generic';
+  if (gh) return 'github';
+  return az ? 'ado' : null;
+}
+
+function classifyToolCreation(toolName: string, toolInput: unknown, helpers: PrShellHelpers): PrToolKind {
   const lower = toolName.toLowerCase();
   if (SHELL_TOOL_NAMES.has(lower)) {
     const command = readShellCommand(toolInput);
     if (!command) {
       return null;
     }
+    trackPrShellHelpers(command, helpers);
     if (GH_PR_CREATE_CMD.test(command)) {
       return 'github';
     }
@@ -904,12 +959,18 @@ function classifyToolCreation(toolName: string, toolInput: unknown): ToolCreatio
         return 'ado';
       }
     }
-    if (!READ_ONLY_SHELL_PR_CMD.test(command) && CUSTOM_PR_CREATE_CMD.test(command)) {
-      return 'generic';
+    if (!readOnlyShellPrKind(command)) {
+      if (CUSTOM_PR_CREATE_CMD.test(command)) return 'generic';
+      if (helpers.size && !EXISTING_PR_FLAG.test(command)) {
+        for (const [, script] of command.matchAll(SHELL_HELPER_CALL)) {
+          const kind = helpers.get(script);
+          if (kind) return kind;
+        }
+      }
     }
     if (
       (
-        PR_SCRIPT_CREATE_SUBCOMMAND.test(command)
+        hasPrCreateSubcommand(command)
         || (PR_SCRIPT_NAME.test(command) && SOURCE_BRANCH_FLAG.test(command) && TARGET_BRANCH_FLAG.test(command))
       )
       && !EXISTING_PR_FLAG.test(command)
@@ -919,7 +980,7 @@ function classifyToolCreation(toolName: string, toolInput: unknown): ToolCreatio
     return null;
   }
 
-  if (CREATION_MCP_NAME.test(toolName) && !NON_CREATION_MCP_SEGMENTS.test(toolName)) {
+  if (CREATION_MCP_NAME.test(toolName) && !NON_CREATION_PR_SEGMENTS.test(toolName)) {
     if (/github/i.test(toolName)) {
       return 'github';
     }
@@ -930,15 +991,6 @@ function classifyToolCreation(toolName: string, toolInput: unknown): ToolCreatio
   }
 
   return null;
-}
-
-function isReadOnlyPrTool(toolName: string, toolInput: unknown): boolean {
-  const lower = toolName.toLowerCase();
-  if (SHELL_TOOL_NAMES.has(lower)) {
-    const command = readShellCommand(toolInput);
-    return Boolean(command && READ_ONLY_SHELL_PR_CMD.test(command));
-  }
-  return ANY_PR_MCP_NAME.test(toolName) && classifyToolCreation(toolName, toolInput) === null;
 }
 
 function stringifyPayloadText(payload: unknown): string {
@@ -955,8 +1007,28 @@ function stringifyPayloadText(payload: unknown): string {
   }
 }
 
+// A long, multi-repo report can put most links far from "已发布 **7 个 PR**".
+// Only take the first contiguous list/table of PRs, not references in following sections.
+function readBatchReport(text: string): { heading: string; keys: string[] } | null {
+  const claim = BATCH_CREATION_REPORT.exec(text);
+  if (!claim) return null;
+  const count = Number(claim[1] ?? claim[2]);
+  if (count < 2) return null;
+  const keys = new Set<string>();
+  for (const line of text.slice(claim.index + claim[0].length).split(/\r?\n/)) {
+    if (!/^\s*(?:\||(?:[-*+]|\d+[.)、])\s)/.test(line)) {
+      if (keys.size) break;
+      continue;
+    }
+    for (const pr of extractPrUrlsFromText(line)) keys.add(pr.dedupeKey);
+  }
+  if (!keys.size) return null;
+  return { heading: claim[0], keys: keys.size === count ? [...keys] : [] };
+}
+
 function collectToolInvocations(messages: NormalizedMessage[]): {
   invocations: ToolInvocation[];
+  batchClaims: Map<string, number>;
   userTexts: Array<{ text: string; timestamp?: string }>;
   assistantTexts: Array<{ text: string; timestamp?: string }>;
 } {
@@ -976,6 +1048,9 @@ function collectToolInvocations(messages: NormalizedMessage[]): {
   }
 
   const invocations: ToolInvocation[] = [];
+  // Native history can give an entire turn one timestamp. A report corroborates
+  // only earlier commands, so keep the exclusive tool index at each claim.
+  const batchClaims = new Map<string, number>();
   const userTexts: Array<{ text: string; timestamp?: string }> = [];
   const assistantTexts: Array<{ text: string; timestamp?: string }> = [];
 
@@ -984,7 +1059,14 @@ function collectToolInvocations(messages: NormalizedMessage[]): {
       if (message.role === 'user') {
         userTexts.push({ text: message.content, timestamp: message.timestamp });
       } else if (message.role === 'assistant') {
-        assistantTexts.push({ text: message.content, timestamp: message.timestamp });
+        const batch = readBatchReport(message.content);
+        if (batch) {
+          for (const key of batch.keys) batchClaims.set(key, invocations.length);
+        }
+        // Keep the links for enrichment, but don't let the single-PR proximity
+        // heuristic use a batch heading to claim unrelated links nearby.
+        const text = batch ? message.content.replace(batch.heading, '') : message.content;
+        assistantTexts.push({ text, timestamp: message.timestamp });
       }
     }
 
@@ -1028,7 +1110,7 @@ function collectToolInvocations(messages: NormalizedMessage[]): {
     }
   }
 
-  return { invocations, userTexts, assistantTexts };
+  return { invocations, batchClaims, userTexts, assistantTexts };
 }
 
 function isSameAdoPrWithGuidRepo(a: ParsedPullRequest, b: ParsedPullRequest): boolean {
@@ -1381,7 +1463,7 @@ export async function extractSessionPullRequestsFromMessages(
   messages: NormalizedMessage[],
   options: ExtractionOptions = {},
 ): Promise<SessionPullRequest[]> {
-  const { invocations, userTexts, assistantTexts } = collectToolInvocations(messages);
+  const { invocations, batchClaims, userTexts, assistantTexts } = collectToolInvocations(messages);
 
   const excludedKeys: ExcludedPrKeys = new Map();
   for (const { text, timestamp } of userTexts) {
@@ -1424,16 +1506,17 @@ export async function extractSessionPullRequestsFromMessages(
   };
 
   const urlArtifactCandidates: UrlArtifactPrCandidate[] = [];
+  const shellHelpers: PrShellHelpers = new Map();
   // Creations that printed a PR number but nothing that names the repository.
-  const unresolvedCreatedPrs = new Map<number, { creationKind: ToolCreationKind; createdAt?: string }>();
+  const unresolvedCreatedPrs = new Map<number, { creationKind: PrToolKind; createdAt?: string }>();
 
   // Pass 1: Direct PR creation tool calls and read-only PR tool exclusions.
-  for (const invocation of invocations) {
+  for (const [index, invocation] of invocations.entries()) {
     if (!invocation.hasResult || invocation.isError) {
       continue;
     }
 
-    const creationKind = classifyToolCreation(invocation.toolName, invocation.toolInput);
+    const creationKind = classifyToolCreation(invocation.toolName, invocation.toolInput, shellHelpers);
     const unwrappedTexts = extractUnwrappedToolResultTexts(invocation.resultContent, invocation.resultPayload);
     const combinedText = [
       ...unwrappedTexts,
@@ -1444,9 +1527,24 @@ export async function extractSessionPullRequestsFromMessages(
       .join('\n');
 
     if (creationKind === null) {
-      if (isReadOnlyPrTool(invocation.toolName, invocation.toolInput)) {
+      const command = SHELL_TOOL_NAMES.has(invocation.toolName.toLowerCase()) ? readShellCommand(invocation.toolInput) : '';
+      const readOnlyKind = command ? readOnlyShellPrKind(command) : ANY_PR_MCP_NAME.test(invocation.toolName) ? 'generic' : null;
+      if (readOnlyKind) {
         for (const pr of extractPrUrlsFromText(combinedText)) {
+          // `cat api.url; gh pr view ...` may finish before a parallel ADO creation.
+          // Don't let a GitHub check veto a separately corroborated ADO receipt, or vice versa.
+          if (batchClaims.has(pr.dedupeKey) && readOnlyKind !== 'generic' && readOnlyKind !== pr.platform) continue;
           excludePrKey(excludedKeys, pr.dedupeKey, invocation.timestamp);
+        }
+      } else if (batchClaims.size && command && !EXISTING_PR_FLAG.test(command)) {
+        // Unknown helper: a link in prose or the command itself is not a creation receipt.
+        // Require the same repository and number on its own output line and in the later report.
+        for (const [, url] of combinedText.matchAll(STANDALONE_PR_URL)) {
+          const pr = parseSinglePrUrl(url, { createdAt: invocation.timestamp });
+          if (pr && index < (batchClaims.get(pr.dedupeKey) ?? 0)
+            && !command.includes(url) && !isExcludedAt(excludedKeys, pr.dedupeKey, invocation.timestamp)) {
+            recordPr(pr);
+          }
         }
       }
       const urlArtifactCandidate = extractUrlArtifactPrCandidate(invocation);

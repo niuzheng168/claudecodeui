@@ -12,9 +12,8 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { closeConnection, initializeDatabase, sessionsDb, memoryArchiveDb } from '@/modules/database/index.js';
 import providerRouter from '@/modules/providers/provider.routes.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
-import type { IProvider } from '@/shared/interfaces.js';
-import type { BackgroundTaskSummary, WorkflowAgentActivity } from '@/shared/types.js';
 import { AppError, IS_PLATFORM } from '@/shared/index.js';
+import type { BackgroundTaskSummary, IProvider, SessionPullRequest, WorkflowAgentActivity } from '@/shared/index.js';
 
 async function withProviderServer(
   run: (baseUrl: string, workspacePath: string) => Promise<void>,
@@ -150,6 +149,46 @@ test('history boundaries reject malformed, repeated and oversized query paramete
       const response = await fetch(`${baseUrl}/api/providers/sessions/history-route-test/messages?${query}`);
       assert.equal(response.status, 400, query.slice(0, 80));
     }
+  });
+});
+
+test('session PR list returns all seven newly opened PRs across repositories, not the earlier design PR', async () => {
+  await withProviderServer(async (baseUrl, workspacePath) => {
+    const id = 'mixed-pr-session';
+    const transcript = path.join(path.dirname(workspacePath), `${id}.jsonl`);
+    const github = (repo: string) => `https://github.com/acme/${repo}/pull/42`;
+    const ado = (repo: string, number: number) => `https://dev.azure.com/acme/Voice/_git/${repo}/pullrequest/${number}`;
+    const design = ado('backend', 99);
+    const creations = [
+      ['cat >$L/gh-open.sh <<SH\ngh pr create --repo "$1"\nSH\nbash $L/gh-open.sh acme/specs', github('specs')],
+      ['bash $L/gh-open.sh acme/samples', github('samples')],
+      ['python3 $L/pr-ado.py O create', ado('orchestrator', 100)],
+      ['bash $L/gh-open.sh acme/python --draft', github('python')],
+      ['node ship.mjs js', github('js')],
+      ['python3 $L/pr-ado.py V create', ado('backend', 101)],
+      ['python3 $L/pr-ado.py P create && python3 $L/pr-ado.py P comment', ado('portal', 102)],
+    ];
+    // Native Codex can give every item in a turn the same timestamp. A later status
+    // check should not mask a URL already returned by the command that opened it.
+    const items = [['az repos pr show --id 99', design], ...creations, ['gh pr view 42', github('js')]]
+      .flatMap(([cmd, url], index) => [
+        { type: 'function_call', name: 'exec_command', call_id: `c${index}`, arguments: JSON.stringify({ cmd }) },
+        { type: 'function_call_output', call_id: `c${index}`, output: `${url}\n${JSON.stringify({ url, isDraft: cmd.includes('--draft') })}` },
+      ]);
+    const summary = [
+      '已发布 **7 个 PR**。', '', '| Repo | PR |', '|---|---|',
+      ...creations.map(([, url], i) => `| ${i} | [link](${url}) |`), '', `另见 [设计](${design})`,
+    ].join('\n');
+    const rows = [...items, { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: summary }] }];
+    await writeFile(transcript, rows.map(payload => JSON.stringify({
+      type: 'response_item', timestamp: '2026-12-14T12:00:00.000Z', payload,
+    })).join('\n') + '\n');
+    sessionsDb.createSession(id, 'codex', workspacePath, 'Mixed PRs', undefined, undefined, transcript);
+    const response = await fetch(`${baseUrl}/api/providers/sessions/${id}/pull-requests`);
+    assert.equal(response.status, 200);
+    const { data } = await response.json() as { data: { pullRequests: SessionPullRequest[] } };
+    assert.deepEqual(data.pullRequests.map(pr => pr.url), creations.map(([, url]) => url).reverse());
+    assert.deepEqual(data.pullRequests.filter(pr => pr.isDraft).map(pr => pr.url), [github('python')]);
   });
 });
 

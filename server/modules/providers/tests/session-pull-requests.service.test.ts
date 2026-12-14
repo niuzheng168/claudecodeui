@@ -892,6 +892,128 @@ test('lists PRs from a PR script "create" subcommand with positional arguments',
   assert.deepEqual(prs.map((pr) => pr.url), ['https://dev.azure.com/msdata/Vienna/_git/vienna/pullrequest/2410154']);
 });
 
+test('lists PRs created with a repository selector before the subcommand, not checks or comments', async () => {
+  const run = (args: string, id: number) => makeMessage({
+    provider: 'codex',
+    toolName: 'Bash',
+    toolInput: { command: `/bin/bash -lc 'set -e; python3 $L/pr-ado.py ${args}'` },
+    toolResult: { content: `https://dev.azure.com/acme/Voice/_git/api/pullrequest/${id}\n`, isError: false },
+  });
+
+  const prs = await extractSessionPullRequestsFromMessages([
+    run('API create', 101),
+    run('web create && python3 $L/pr-ado.py web comment', 102),
+    run('API status', 103),
+    run('API update', 104),
+    run('API create-thread', 105),
+    run('comment create', 106),
+    run('review submit', 107),
+    run('list open', 108),
+    run('API create --update-pr 109', 109),
+  ]);
+  assert.deepEqual(prs.map((pr) => pr.number), [102, 101]);
+});
+
+test('recognizes a shell helper reused to open PRs in several repositories in one session', async () => {
+  const run = (command: string, repo: string, id: number, isError = false) => {
+    const url = `https://github.com/acme/${repo}/pull/${id}`;
+    return makeMessage({
+      provider: 'codex',
+      toolName: 'Bash',
+      toolInput: { command: `/bin/bash -lc '${command}'` },
+      toolResult: { content: `${url}\n${JSON.stringify({ url, isDraft: repo === 'python' })}`, isError },
+    });
+  };
+  const define = (body: string) => [
+    `cat >$L/gh-open.sh <<'"'"'SH'"'"'`,
+    body,
+    'SH',
+  ].join('\n');
+  const more = run('bash $L/gh-open.sh PY acme/python main --draft', 'python', 42);
+  const prs = await extractSessionPullRequestsFromMessages([
+    run(`${define('gh pr create --repo "$2" --base "$3"')}\nbash $L/gh-open.sh S acme/specs main`, 'specs', 41),
+    more,
+    run('git push origin HEAD && bash "$L/gh-open.sh" JS acme/js main', 'js', 43),
+    run('bash $L/gh-open.sh X acme/other main', 'other', 44, true),
+    run('cat $L/gh-open.sh; gh pr view 45 --json url', 'old', 45),
+    run('bash /elsewhere/gh-open.sh', 'other', 46),
+    run(`${define('gh pr view "$1"')}\nbash $L/gh-open.sh 47`, 'old', 47),
+    run('bash $L/gh-open.sh 48', 'old', 48),
+  ]);
+  assert.deepEqual(prs.map((pr) => [pr.repository, pr.number, pr.isDraft]), [
+    ['acme/js', 43, false],
+    ['acme/python', 42, true],
+    ['acme/specs', 41, false],
+  ]);
+  assert.deepEqual(await extractSessionPullRequestsFromMessages([more]), []);
+});
+
+test('attributes a creation only to the helper whose own script contains the create command', async () => {
+  const run = (command: string, id?: number) => makeMessage({
+    toolName: 'Bash',
+    toolInput: { command },
+    toolResult: { content: id ? `https://dev.azure.com/acme/Voice/_git/api/pullrequest/${id}` : '', isError: false },
+  });
+  const prs = await extractSessionPullRequestsFromMessages([
+    run([
+      'cat > list-open.sh <<END',
+      'az repos pr list',
+      'END',
+      'cat > submit.sh <<END',
+      'az repos pr create --source-branch "$1" --target-branch main',
+      'END',
+    ].join('\n')),
+    run('sh list-open.sh', 60),
+    run('sh submit.sh feature', 61),
+    run('sh submit.sh --id 62', 62),
+  ]);
+  assert.deepEqual(prs.map((pr) => pr.number), [61]);
+});
+
+test('backs up unknown helpers with an explicit, counted PR list and matching successful output', async () => {
+  const github = 'https://github.com/acme/sdk/pull/34';
+  const ado = 'https://dev.azure.com/acme/Voice/_git/api/pullrequest/35';
+  const old = 'https://github.com/acme/design/pull/34';
+  const run = (output: string, command = 'python3 release.py', isError = false) => makeMessage({
+    toolName: 'Bash', toolInput: { command }, toolResult: { content: output, isError },
+  });
+  const report = (heading: string) => makeMessage({
+    kind: 'text',
+    role: 'assistant',
+    content: [
+      heading, '', '验证结果。'.repeat(80), '', '### PR 列表', '| 模块 | PR |', '|---|---|',
+      `| SDK | [34](${github}) |`, `| API | [35](${ado}) |`, '', `另一个会话的设计：[34](${old})。`,
+    ].join('\n'),
+  });
+  const announced = report('已发布 **2 个 PR**。');
+  const commands = [run(old), run(`pushed\n${github}\n`), run(ado)];
+  const urls = async (messages: NormalizedMessage[]) =>
+    (await extractSessionPullRequestsFromMessages(messages)).map(pr => pr.url);
+  assert.deepEqual(await urls([...commands, announced]), [ado, github]);
+  assert.deepEqual(await urls([...commands, report('Created 2 pull requests:')]), [ado, github]);
+  assert.deepEqual(await urls([...commands, report('已发布 3 个 PR。')]), []);
+  assert.deepEqual(await urls([...commands, report('检查了 2 个 PR。')]), []);
+  assert.deepEqual(await urls([...commands, report('尚未发布 2 个 PR。')]), []);
+  assert.deepEqual(await urls([run(old), announced, run(ado)]), []);
+  assert.deepEqual(await urls([run(github, 'gh pr view 34'), run(ado, 'python3 release.py', true), announced]), []);
+  // A parallel command can print the ADO URL from a file while checking GitHub.
+  // Only the GitHub link was the subject of that read-only check.
+  assert.deepEqual(await urls([
+    run(`${ado}\n${github}`, 'cat $L/api.url; gh pr view 34 --json url'),
+    run(ado), run(github), announced,
+  ]), [ado]);
+  assert.deepEqual(await urls([
+    makeMessage({ kind: 'text', role: 'user', content: ado }),
+    run(ado), run(`See ${github} for details`), announced,
+  ]), []);
+  // The ordinary nearby "已创建 PR" heuristic must not count every link in a short report.
+  const short = makeMessage({
+    kind: 'text', role: 'assistant',
+    content: `已创建 2 个 PR：\n- ${github}\n- ${ado}\n\n参考设计：${old}`,
+  });
+  assert.deepEqual(await urls([run(github), run(ado, `echo ${ado}`), run(old), short]), [github]);
+});
+
 test('keeps an announced PR whose link the user pastes or a read-only command prints only afterwards', async () => {
   const messages = [
     makeMessage({
