@@ -22,7 +22,7 @@ const FALLBACK_PROVIDER_EFFORT_VALUES: Partial<Record<LLMProvider, readonly stri
   // Superset used only before the model catalog loads. Per-model metadata
   // narrows this once available; including the GPT-5.6 tiers here prevents a
   // valid Max/Ultra selection from being reset during catalog hydration.
-  codex: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+  codex: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'],
   opencode: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
   antigravity: ['minimal', 'low', 'medium', 'high', 'extra_high'],
 };

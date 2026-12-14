@@ -194,6 +194,7 @@ export const CODEY_MANAGED_CODEX_MODELS: ProviderModelsDefinition = {
           { value: 'high' },
           { value: 'xhigh' },
           { value: 'max' },
+          { value: 'persistent' },
         ],
       },
     },

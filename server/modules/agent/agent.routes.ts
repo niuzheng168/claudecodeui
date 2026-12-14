@@ -681,7 +681,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    *
    * @param {string} effort - (Optional) Reasoning effort for providers/models that support it.
    *                          Claude supports: 'low', 'medium', 'high', 'xhigh', 'max' depending on model.
-   *                          Codex supports: 'low', 'medium', 'high', 'xhigh', 'max', 'ultra' depending on model.
+   *                          Codex supports: 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent' depending on model.
    *                          'default' or omission lets the provider decide.
    *
    * @param {string} permissionMode - (Optional) How the run's tool calls are approved. Default: "bypassPermissions".

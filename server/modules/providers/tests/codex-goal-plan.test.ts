@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 
+import { CODEY_MANAGED_CODEX_MODELS } from '@/modules/providers/list/codex/codex-models.provider.js';
 import { CodexSharedRuntime } from '@/modules/providers/list/codex/codex-shared-runtime.provider.js';
 import { CodexStdioPermissions } from '@/modules/providers/list/codex/codex-stdio-permissions.service.js';
 import { parseCodexGoalCommand, readCodexGoal } from '@/modules/providers/list/codex/codex-goal.service.js';
@@ -319,6 +320,21 @@ test('native Plan Mode uses built-in instructions/read-only sandbox and strips t
   assert.deepEqual(request.params.sandboxPolicy, { type: 'readOnly' });
   assert.ok(f.messages.some((message) => message.toolInput?.plan === 'A real plan'));
   assert.equal(f.fallbackCalls(), 0);
+});
+
+test('managed composer forwards persistent to native Astra turns only, without starting a goal', async () => {
+  for (const model of ['gpt-6.3-astra', 'gpt-6.2-sol']) {
+    const session = fixture();
+    session.context.getProviderModels = async () => CODEY_MANAGED_CODEX_MODELS;
+    session.context.resolveResumeModel = async () => model;
+    await session.run('Work on the task', { model, effort: 'persistent', codexPlanMode: false });
+    const turn = session.client.calls.find((call) => call.method === 'turn/start');
+    assert.ok(turn);
+    const expected = model === 'gpt-6.3-astra' ? 'persistent' : undefined;
+    assert.equal(turn.params.effort, expected);
+    assert.equal(turn.params.collaborationMode.settings.reasoning_effort, expected ?? null);
+    assert.equal(session.client.calls.some((call) => call.method === 'thread/goal/set'), false);
+  }
 });
 
 test('leaving Plan Mode explicitly sends default collaboration mode', async () => {

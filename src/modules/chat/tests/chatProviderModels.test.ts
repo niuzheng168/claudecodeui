@@ -155,6 +155,29 @@ test('managed chat offers Astra, persists its selection, and restores it for the
   assert.equal(restored.result.current.currentProviderModel, 'gpt-6-astra');
 });
 
+test('managed chat restores persistent while Astra loads and clears it when switching to Sol', async () => {
+  vi.stubEnv('VITE_CODEY_MANAGED', 'true');
+  localStorage.setItem('codex-model', 'gpt-6.3-astra');
+  localStorage.setItem('codex-effort', 'persistent');
+  const models: ProviderModelsDefinition = {
+    DEFAULT: 'gpt-6.2-sol',
+    OPTIONS: [
+      { value: 'gpt-6.2-sol', label: 'Sol', effort: { default: 'xhigh', values: [{ value: 'xhigh' }] } },
+      { value: 'gpt-6.3-astra', label: 'Astra', effort: { default: 'xhigh', values: [{ value: 'xhigh' }, { value: 'persistent' }] } },
+    ],
+  };
+  providerApiMocks.models.mockImplementation((provider: string) => okJson({
+    success: true, data: provider === 'codex' ? { models } : null,
+  }));
+  const { result } = await renderProviderState();
+  await waitFor(() => assert.equal(result.current.currentProviderModelOptions.length, 2));
+  assert.equal(result.current.currentProviderEffort, 'persistent');
+  assert.equal(result.current.currentProviderDefaultEffort, 'xhigh');
+  await act(async () => { await result.current.selectProviderModel('codex', 'gpt-6.2-sol'); });
+  assert.equal(result.current.currentProviderEffort, 'default');
+  assert.deepEqual(result.current.currentProviderEffortOptions.map(({ value }) => value), ['xhigh']);
+});
+
 test.each([
   { stored: null, inherited: null, expected: 'gpt-6.2-sol' },
   { stored: 'gpt-6.2-astra', inherited: null, expected: 'gpt-6.3-astra' },

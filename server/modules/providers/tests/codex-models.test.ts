@@ -38,7 +38,9 @@ test('Codey-managed nodes expose the current upstream model ID and context', () 
     assert.equal(option.effort?.default, 'xhigh');
     assert.deepEqual(
       option.effort?.values.map(({ value }) => value),
-      ['low', 'medium', 'high', 'xhigh', 'max'],
+      option.value === 'gpt-6.3-astra'
+        ? ['low', 'medium', 'high', 'xhigh', 'max', 'persistent']
+        : ['low', 'medium', 'high', 'xhigh', 'max'],
     );
   }
   assert.ok(catalog.OPTIONS.find((option) => option.value === 'gpt-6.3-astra')?.replaces?.includes('gpt-6.2-astra'));
