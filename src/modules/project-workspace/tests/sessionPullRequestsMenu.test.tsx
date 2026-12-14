@@ -119,6 +119,30 @@ test('does not render the PR menu when no session is selected', () => {
   assert.equal(sessionPullRequestsMock.mock.calls.length, 0);
 });
 
+test('keeps the PR popover inside a phone viewport and realigns it on rotation', async () => {
+  vi.stubGlobal('innerWidth', 384);
+  vi.stubGlobal('innerHeight', 788);
+  sessionPullRequestsMock.mockImplementation(async () =>
+    jsonResponse({ success: true, data: { pullRequests: [] } }),
+  );
+  renderHeader(SESSION);
+  // Opening the menu removes the tooltip wrapper and remounts the button.
+  const getTrigger = () => screen.getByRole('button', { name: /Pull requests created in this session/i });
+  getTrigger().getBoundingClientRect = () => new DOMRect(190, 48, 78, 32);
+  fireEvent.click(getTrigger());
+
+  const menu = await screen.findByRole('region', { name: /Session Pull Requests/i });
+  assert.equal(menu.style.left, '8px');
+  assert.equal(menu.style.width, '368px');
+
+  vi.stubGlobal('innerWidth', 788);
+  vi.stubGlobal('innerHeight', 384);
+  getTrigger().getBoundingClientRect = () => new DOMRect(590, 12, 78, 32);
+  fireEvent.resize(window);
+  assert.equal(parseFloat(menu.style.left) + parseFloat(menu.style.width), 668);
+  assert.equal(parseFloat(menu.style.top) + parseFloat(menu.style.maxHeight), 376);
+});
+
 test('renders the PR menu in the chat group of the tab bar and lists both GitHub and ADO PRs', async () => {
   sessionPullRequestsMock.mockImplementation(async () =>
     jsonResponse({

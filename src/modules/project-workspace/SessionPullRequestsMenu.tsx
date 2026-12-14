@@ -51,13 +51,18 @@ export type SessionPullRequestsState = ReturnType<typeof useSessionPullRequests>
 
 type PopoverCoords = {
   top: number;
-  right: number;
+  left: number;
+  width: number;
+  maxHeight: number;
 };
 
 type OpenMenuState = {
   sessionId: string;
   coords: PopoverCoords;
 };
+
+const VIEWPORT_MARGIN = 8;
+const POPOVER_MAX_WIDTH = 416;
 
 function PlatformIcon({ platform }: { platform: PullRequestPlatform }) {
   if (platform === 'github') {
@@ -156,9 +161,15 @@ export function SessionPullRequestsMenuView({
   const measureCoords = useCallback((): PopoverCoords | null => {
     const rect = triggerRef.current?.getBoundingClientRect();
     if (!rect) return null;
+    // The PR button sits mid-toolbar, so right alignment alone can push the menu off screen.
+    const width = Math.max(0, Math.min(POPOVER_MAX_WIDTH, window.innerWidth - 2 * VIEWPORT_MARGIN));
+    const right = Math.min(Math.round(rect.right), window.innerWidth - VIEWPORT_MARGIN);
+    const top = Math.round(rect.bottom + 6);
     return {
-      top: Math.round(rect.bottom + 6),
-      right: Math.max(8, Math.round(window.innerWidth - rect.right)),
+      top,
+      left: Math.max(VIEWPORT_MARGIN, right - width),
+      width,
+      maxHeight: Math.max(0, window.innerHeight - top - VIEWPORT_MARGIN),
     };
   }, []);
 
@@ -577,7 +588,7 @@ export function SessionPullRequestsMenuView({
                 </span>
               )}
             </div>
-            <p className="mt-1 line-clamp-2 text-sm font-medium leading-snug text-foreground group-hover:text-primary">
+            <p className="mt-1 line-clamp-2 break-words text-sm font-medium leading-snug text-foreground group-hover:text-primary">
               {displayTitle}
             </p>
             <div className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
@@ -835,10 +846,10 @@ export function SessionPullRequestsMenuView({
         id={popoverId}
         role="region"
         aria-label={t('sessionPullRequests.title', { defaultValue: 'Session Pull Requests' })}
-        style={{ top: `${coords.top}px`, right: `${coords.right}px` }}
-        className="fixed z-50 w-80 max-w-[calc(100vw-1rem)] overflow-hidden rounded-xl border border-border/80 bg-popover text-popover-foreground shadow-lg sm:w-[26rem]"
+        style={coords}
+        className="fixed z-50 flex flex-col overflow-hidden rounded-xl border border-border/80 bg-popover text-popover-foreground shadow-lg"
       >
-        <div className="flex items-center justify-between border-b border-border/60 px-3 py-2">
+        <div className="flex shrink-0 items-center justify-between border-b border-border/60 px-3 py-2">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
             <GitPullRequest className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
             <span>{t('sessionPullRequests.title', { defaultValue: 'Session Pull Requests' })}</span>
@@ -897,7 +908,7 @@ export function SessionPullRequestsMenuView({
             </p>
           </div>
         ) : (
-          <ul className="max-h-96 divide-y divide-border/50 overflow-y-auto">
+          <ul className="max-h-96 min-h-0 divide-y divide-border/50 overflow-y-auto overscroll-contain">
             {pullRequests.map(renderPullRequestRow)}
           </ul>
         )}
