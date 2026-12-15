@@ -151,6 +151,12 @@ type StoredReviewRequest = {
   messageUrl?: string | null;
   error?: string;
   attempts?: number;
+  /** The commit the request was about; a new one that needs approval asks again. */
+  headSha?: string | null;
+  /** A request reached the chat before, for an earlier commit or this one. */
+  askedBefore?: boolean;
+  /** This request was for a later commit, after an earlier one. */
+  again?: boolean;
 };
 
 function parseReviewRequestJson(raw: string | null | undefined): StoredReviewRequest {
@@ -173,6 +179,7 @@ function toReviewRequestState(row: PrAutoDriveRow): PrReviewRequestState | null 
     ...(stored.messageUrl ? { messageUrl: stored.messageUrl } : {}),
     ...(stored.error ? { error: stored.error } : {}),
     ...(typeof stored.attempts === 'number' ? { attempts: stored.attempts } : {}),
+    ...(stored.again ? { again: true } : {}),
   };
 }
 
@@ -783,11 +790,14 @@ type ReviewRequestPatch = {
 };
 
 /**
- * Once the PR waits for nothing but approval — open, not a draft, CI green,
- * no conflicts and no open threads — posts it to the user's Teams review chat
- * so the reviewers there approve it. Once per PR: a PR already in the chat
- * (posted by hand or by a drive in another session) is not posted again, and
- * a failed post is retried a few times, minutes apart.
+ * Whenever the PR needs a reviewer's approval — open, not a draft, approval
+ * missing, and nothing failing that the worker has to fix first (conflicts,
+ * failed CI, open threads); CI may still run — posts it to the user's Teams
+ * review chat. Once per head commit: a new commit that leaves the PR without
+ * approval (votes reset on push) asks again, saying so. The first request of
+ * a PR is skipped when the chat already links it (posted by hand); a commit
+ * another drive of the same PR already asked about is not asked twice. A
+ * failed post is retried a few times, minutes apart.
  */
 async function requestReviewWhenReady(
   row: PrAutoDriveRow,
@@ -798,19 +808,26 @@ async function requestReviewWhenReady(
   nowMs: number,
 ): Promise<ReviewRequestPatch> {
   if (!config.requestReview) return {};
-  if (row.review_request_state === 'sent' || row.review_request_state === 'already_posted') return {};
-  const ready = snapshot.prState === 'open'
+  const needsReview = snapshot.prState === 'open'
     && !snapshot.isDraft
     && !snapshot.hasConflicts
     && !snapshot.approvalSatisfied
     && summary.ciFailed === 0
-    && summary.ciPending === 0
     && summary.unresolvedComments === 0;
-  if (!ready) return {};
+  if (!needsReview) return {};
 
   const previous = parseReviewRequestJson(row.review_request_json);
-  const attempts = row.review_request_state === 'failed' ? previous.attempts ?? 1 : 0;
-  if (row.review_request_state === 'failed') {
+  const headSha = snapshot.headSha ?? previous.headSha ?? null;
+  const askedBefore = row.review_request_state === 'sent' || row.review_request_state === 'already_posted'
+    || Boolean(previous.askedBefore);
+  const sameCommit = (previous.headSha ?? null) === headSha;
+  if (row.review_request_state === 'sent' || row.review_request_state === 'already_posted') {
+    // Requests from before commits were recorded were about the commit there was then: keep it.
+    if (previous.headSha === undefined) return { reviewRequestJson: JSON.stringify({ ...previous, headSha, askedBefore: true }) };
+    if (sameCommit) return {};
+  }
+  const attempts = row.review_request_state === 'failed' && sameCommit ? previous.attempts ?? 1 : 0;
+  if (row.review_request_state === 'failed' && sameCommit) {
     const lastAt = row.review_request_at ? Date.parse(row.review_request_at) : NaN;
     if (attempts >= MAX_REVIEW_REQUEST_ATTEMPTS) return {};
     if (Number.isFinite(lastAt) && nowMs - lastAt < REVIEW_REQUEST_RETRY_MS) return {};
@@ -821,25 +838,30 @@ async function requestReviewWhenReady(
   const at = new Date(nowMs).toISOString();
 
   const earlier = prAutoDrivesDb.findSentReviewRequest(row.pr_url, row.id);
-  if (earlier) {
-    const stored = parseReviewRequestJson(earlier.review_request_json);
+  const earlierStored = earlier ? parseReviewRequestJson(earlier.review_request_json) : null;
+  if (earlier && earlierStored && (earlierStored.headSha ?? null) === headSha) {
     return {
       reviewRequestState: 'already_posted',
       reviewRequestAt: at,
       reviewRequestJson: JSON.stringify({
-        chatId: stored.chatId ?? chat.chatId,
-        chatTopic: stored.chatTopic ?? chat.topic,
-        messageUrl: stored.messageUrl ?? null,
+        chatId: earlierStored.chatId ?? chat.chatId,
+        chatTopic: earlierStored.chatTopic ?? chat.topic,
+        messageUrl: earlierStored.messageUrl ?? null,
+        headSha,
+        askedBefore: true,
       }),
     };
   }
 
+  // Asked before, here or in another session: this is a new commit that needs approval again.
+  const again = askedBefore || Boolean(earlier);
   try {
     const result = await (deps.requestReview ?? teamsReviewService.requestReview)(chat, {
       url: row.pr_url,
       platform: row.platform,
       number: row.pr_number,
       title: snapshot.title ?? row.title,
+      ...(again ? { again: true, headSha } : {}),
     });
     return {
       reviewRequestState: result.state,
@@ -848,6 +870,9 @@ async function requestReviewWhenReady(
         chatId: chat.chatId,
         chatTopic: chat.topic,
         ...(result.state === 'sent' ? { messageId: result.messageId, messageUrl: result.messageUrl } : {}),
+        headSha,
+        askedBefore: true,
+        ...(again ? { again: true } : {}),
         attempts: attempts + 1,
       }),
     };
@@ -861,6 +886,8 @@ async function requestReviewWhenReady(
         chatId: chat.chatId,
         chatTopic: chat.topic,
         error: message.slice(0, 300),
+        headSha,
+        askedBefore,
         attempts: attempts + 1,
       }),
     };

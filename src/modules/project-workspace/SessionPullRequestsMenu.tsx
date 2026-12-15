@@ -526,9 +526,11 @@ export function SessionPullRequestsMenuView({
         <p className={cn(lineClass, 'text-muted-foreground')}>
           <Send className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
           <span>
-            {request.state === 'sent'
-              ? t('sessionPullRequests.review.sent', { topic, defaultValue: `Review requested in Teams "${topic}"` })
-              : t('sessionPullRequests.review.alreadyPosted', { topic, defaultValue: `Already in Teams "${topic}"; not posted again` })}
+            {request.state === 'already_posted'
+              ? t('sessionPullRequests.review.alreadyPosted', { topic, defaultValue: `Already in Teams "${topic}"; not posted again` })
+              : request.again
+                ? t('sessionPullRequests.review.sentAgain', { topic, defaultValue: `New commits: review requested again in Teams "${topic}"` })
+                : t('sessionPullRequests.review.sent', { topic, defaultValue: `Review requested in Teams "${topic}"` })}
             {time ? ` · ${time}` : ''}
           </span>
           {request.messageUrl && (
@@ -559,7 +561,7 @@ export function SessionPullRequestsMenuView({
     return drive.config.requestReview ? (
       <p className={cn(lineClass, 'text-muted-foreground')}>
         <Users className="h-3 w-3 shrink-0" aria-hidden="true" />
-        <span>{t('sessionPullRequests.review.pending', { topic, defaultValue: `Once only approval is left, ask for review in Teams "${topic}"` })}</span>
+        <span>{t('sessionPullRequests.review.pending', { topic, defaultValue: `When it needs approval, ask for review in Teams "${topic}" (again after new commits)` })}</span>
         <button type="button" disabled={isBusy} onClick={() => { void setReviewRequest(prUrl, false); }} className={linkButtonClass}>
           {t('sessionPullRequests.review.skip', { defaultValue: "Don't post" })}
         </button>
@@ -696,7 +698,7 @@ export function SessionPullRequestsMenuView({
         {!chatEditing && (
           <p className="leading-snug">
             {t('sessionPullRequests.reviewChat.hint', {
-              defaultValue: 'Auto-Land posts each PR there once its CI passes and only approval is left.',
+              defaultValue: 'Auto-Land posts a PR there whenever it needs approval, and again when new commits need a fresh approval.',
             })}
           </p>
         )}

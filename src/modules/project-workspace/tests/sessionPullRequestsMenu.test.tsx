@@ -722,7 +722,7 @@ test('shows each drive\'s Teams review request and lets the user turn it off or 
   renderHeader(SESSION);
   fireEvent.click(await screen.findByRole('button', { name: /Pull requests created in this session \(2\)/i }));
 
-  await screen.findByText(/Once only approval is left, ask for review in Teams "Voice agent automated PR review"/);
+  await screen.findByText(/When it needs approval, ask for review in Teams "Voice agent automated PR review"/);
   const sent = screen.getByText(/Review requested in Teams "Voice agent automated PR review"/);
   assert.ok(sent);
   assert.equal(

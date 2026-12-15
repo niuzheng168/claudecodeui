@@ -2530,6 +2530,8 @@ export type PrReviewRequestState = {
   messageUrl?: string;
   error?: string;
   attempts?: number;
+  /** It asked again for a later commit, after an earlier request. */
+  again?: boolean;
 };
 
 /** Deployment tracking (深化落实) after a drive's PR merged; `tracking` keeps the drive active. */

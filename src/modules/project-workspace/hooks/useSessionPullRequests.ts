@@ -205,6 +205,7 @@ function parseReviewRequest(value: unknown): PrReviewRequestState | null {
     ...(isSafeHttpUrl(r.messageUrl) ? { messageUrl: r.messageUrl } : {}),
     ...(typeof r.error === 'string' && r.error.trim() ? { error: r.error } : {}),
     ...(typeof r.attempts === 'number' ? { attempts: r.attempts } : {}),
+    ...(r.again === true ? { again: true } : {}),
   };
 }
 

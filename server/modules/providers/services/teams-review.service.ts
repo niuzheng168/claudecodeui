@@ -27,6 +27,9 @@ export type ReviewRequestPr = {
   platform: PullRequestPlatform;
   number: number;
   title?: string | null;
+  /** Asked before for an earlier commit; the new `headSha` needs approval again. */
+  again?: boolean;
+  headSha?: string | null;
 };
 
 export type ReviewRequestResult =
@@ -222,10 +225,16 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
-/** The same message Teams makes of a pasted PR link: "Pull Request 123: title", linked. */
+/**
+ * The same message Teams makes of a pasted PR link: "Pull Request 123: title", linked.
+ * Asking again after new commits says so, as approvals may have been reset.
+ */
 export function buildReviewRequestHtml(pr: ReviewRequestPr): string {
   const title = pr.title?.trim();
-  return `<p><a href="${escapeHtml(pr.url)}">Pull Request ${pr.number}</a>${title ? `: ${escapeHtml(title)}` : ''}</p>`;
+  const link = `<p><a href="${escapeHtml(pr.url)}">Pull Request ${pr.number}</a>${title ? `: ${escapeHtml(title)}` : ''}</p>`;
+  if (!pr.again) return link;
+  const commit = pr.headSha && /^[0-9a-f]{7,64}$/i.test(pr.headSha) ? ` (${pr.headSha.slice(0, 8)})` : '';
+  return `${link}<p>Updated with new commits${commit}; approval needed again.</p>`;
 }
 
 /** The part of a PR URL a message about the same PR must contain, lower-cased. */
@@ -296,22 +305,26 @@ export const teamsReviewService = {
   },
 
   /**
-   * Posts the PR to the chat unless one of its recent messages already links
-   * it (the user may have posted it by hand). Throws when Teams can't be reached.
+   * Posts the PR to the chat. A first request is skipped when one of the
+   * chat's recent messages already links the PR (the user may have posted it
+   * by hand); asking again after new commits always posts. Throws when Teams
+   * can't be reached.
    */
   async requestReview(
     chat: PrReviewChat,
     pr: ReviewRequestPr,
     callTool: TeamsToolCaller = callAgencyTeamsTool,
   ): Promise<ReviewRequestResult> {
-    try {
-      const recent = await callTool('ListChatMessages', { chatId: chat.chatId, top: RECENT_MESSAGES_CHECKED }) as Record<string, unknown>;
-      if (messagesMentionPr(recent.messages ?? recent.value, pr)) {
-        return { state: 'already_posted' };
+    if (!pr.again) {
+      try {
+        const recent = await callTool('ListChatMessages', { chatId: chat.chatId, top: RECENT_MESSAGES_CHECKED }) as Record<string, unknown>;
+        if (messagesMentionPr(recent.messages ?? recent.value, pr)) {
+          return { state: 'already_posted' };
+        }
+      } catch (error) {
+        // Reading the chat is throttled at times; posting still works then.
+        console.warn('[TeamsReview] Could not read the review chat before posting:', error instanceof Error ? error.message : String(error));
       }
-    } catch (error) {
-      // Reading the chat is throttled at times; posting still works then.
-      console.warn('[TeamsReview] Could not read the review chat before posting:', error instanceof Error ? error.message : String(error));
     }
     const sent = await callTool('SendMessageToChat', {
       chatId: chat.chatId,

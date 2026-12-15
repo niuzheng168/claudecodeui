@@ -40,6 +40,13 @@ test('buildReviewRequestHtml posts the link the way Teams shows a pasted PR, esc
   );
 });
 
+test('buildReviewRequestHtml says when a new commit needs approval again', () => {
+  assert.equal(
+    buildReviewRequestHtml({ url: 'https://github.com/acme/codey/pull/7', platform: 'github', number: 7, title: 'Fix', again: true, headSha: '0123456789abcdef' }),
+    '<p><a href="https://github.com/acme/codey/pull/7">Pull Request 7</a>: Fix</p><p>Updated with new commits (01234567); approval needed again.</p>',
+  );
+});
+
 test('messagesMentionPr finds the PR in a pasted link or a review note, not a longer number', () => {
   const pasted = [{ body: { content: '<p><a href="https://dev.azure.com/msdata/Vienna/_git/vienna/pullrequest/2465805" rel="noreferrer">Pull Request 2465805</a></p>' } }];
   assert.equal(messagesMentionPr(pasted, ADO_PR), true);
@@ -91,6 +98,12 @@ test('requestReview posts the PR as HTML unless the chat already links it', asyn
   recent = [{ body: { content: `<a href="${ADO_PR.url}">Pull Request 2465805</a>` } }];
   assert.deepEqual(await teamsReviewService.requestReview(chat, ADO_PR, callTool), { state: 'already_posted' });
   assert.deepEqual(calls.map((call) => call.name), ['ListChatMessages']);
+
+  // Asking again after new commits posts even though the chat links the PR already.
+  calls.length = 0;
+  const again = await teamsReviewService.requestReview(chat, { ...ADO_PR, again: true, headSha: 'abcdef0123' }, callTool);
+  assert.equal(again.state, 'sent');
+  assert.deepEqual(calls.map((call) => call.name), ['SendMessageToChat']);
 
   // Reading the chat can be throttled; the post still goes out.
   calls.length = 0;

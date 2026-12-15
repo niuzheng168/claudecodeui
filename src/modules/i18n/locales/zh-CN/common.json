@@ -562,10 +562,11 @@
       "openMessage": "查看消息",
       "failed": "Teams 评审请求发送失败：{{error}}",
       "retrying": "（稍后自动重试）",
-      "pending": "CI 通过、只差审批时，在 Teams「{{topic}}」请求评审",
+      "pending": "需要审批时在 Teams「{{topic}}」请求评审（有新提交会再请求）",
       "skip": "不发",
       "off": "不在 Teams 请求评审",
-      "turnOn": "就绪后请求评审"
+      "turnOn": "就绪后请求评审",
+      "sentAgain": "有新提交，已在 Teams「{{topic}}」再次请求评审"
     },
     "reviewChat": {
       "label": "Teams 评审群：",
@@ -577,7 +578,7 @@
       "save": "保存",
       "pick": "有多个同名群聊，请选择：",
       "unavailable": "本机未安装 Agency，无法发送 Teams 消息。",
-      "hint": "统筹推进的 PR 在 CI 通过、只差审批时，会自动发到这个群请求评审。"
+      "hint": "统筹推进的 PR 需要审批时会自动发到这个群；有新提交需要重新审批时会再发。"
     }
   },
   "subagent": {

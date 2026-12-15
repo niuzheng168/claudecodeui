@@ -247,14 +247,14 @@ export const prAutoDrivesDb = {
     return null;
   },
 
-  /** Another drive of the same PR whose review request already reached the chat, if any. */
+  /** The latest review request another drive of the same PR got into the chat, if any. */
   findSentReviewRequest(prUrl: string, excludeId: string): PrAutoDriveRow | null {
     return (
       getConnection()
         .prepare(
           `SELECT ${COLUMNS} FROM pr_auto_drives
            WHERE lower(pr_url) = lower(?) AND id != ? AND review_request_state IN ('sent', 'already_posted')
-           ORDER BY review_request_at ASC
+           ORDER BY review_request_at DESC
            LIMIT 1`,
         )
         .get(prUrl, excludeId) as PrAutoDriveRow | undefined

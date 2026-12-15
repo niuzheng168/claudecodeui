@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { closeConnection, initializeDatabase, sessionsDb, userDb } from '@/modules/database/index.js';
+import { closeConnection, initializeDatabase, prAutoDrivesDb, sessionsDb, userDb } from '@/modules/database/index.js';
 import {
   buildPrDriveWakeupPrompt,
   clearPrInspectorCaches,
@@ -650,20 +650,20 @@ test('prAutoDriveService runs Antigravity drives in an Antigravity worker with b
 
 
 
-test('prAutoDriveService asks the Teams review chat once when only approval is left', async () => {
+test('prAutoDriveService asks the Teams review chat whenever a commit needs approval, once per commit', async () => {
   await withIsolatedDatabase(async (userId) => {
     const url = 'https://dev.azure.com/contoso/Platform/_git/orchestrator/pullrequest/88';
     const chat = { chatId: '19:review@thread.v2', topic: 'Voice agent automated PR review' };
-    const posts: Array<{ chatId: string; url: string; title?: string | null }> = [];
+    const posts: Array<{ url: string; title?: string | null; again?: boolean; headSha?: string | null }> = [];
     let nowMs = Date.parse('2026-12-15T08:00:00.000Z');
     let snapshot: PrInspectionSnapshot = {
       target: parsePullRequestTargetUrl(url)!,
       title: 'Attach calls',
       prState: 'open',
       isDraft: false,
-      headSha: 'sha-1',
+      headSha: 'aaaaaaa1',
       hasConflicts: false,
-      checks: [{ name: 'Unit gate', state: 'pending', isBlocking: true }],
+      checks: [{ name: 'Unit gate', state: 'failed', isBlocking: true }],
       unresolvedThreads: [],
       approvalSatisfied: false,
       autoMergeEnabled: true,
@@ -674,40 +674,58 @@ test('prAutoDriveService asks the Teams review chat once when only approval is l
       inspectPr: async () => snapshot,
       triggerAutoMerge: async () => ({ enabled: true, merged: false, detail: 'Enabled Azure DevOps auto-complete' }),
       runTurn: async () => ({ started: true as const, error: null }),
+      readReply: async () => ({ text: '<codey-pr-status state="pushed">fixed</codey-pr-status>', at: new Date(nowMs).toISOString() }),
       settleWhenTurnEnds: false,
       now: () => nowMs,
       reviewChatFor: () => chat,
-      requestReview: async (target: typeof chat, pr: { url: string; title?: string | null }) => {
-        posts.push({ chatId: target.chatId, url: pr.url, title: pr.title });
-        return { state: 'sent' as const, messageId: '1797', messageUrl: 'https://teams.microsoft.com/l/message/x/1797' };
+      requestReview: async (_target: typeof chat, pr: { url: string; title?: string | null; again?: boolean; headSha?: string | null }) => {
+        posts.push({ url: pr.url, title: pr.title, ...(pr.again ? { again: true, headSha: pr.headSha } : {}) });
+        return { state: 'sent' as const, messageId: String(posts.length), messageUrl: `https://teams.microsoft.com/l/message/x/${posts.length}` };
       },
     };
 
-    // CI still runs: not ready yet.
+    // CI failed: the worker fixes it first, nobody is asked yet.
     const started = await prAutoDriveService.startDrive({ userId, sessionId: SESSION_ID, prUrl: url }, deps);
     assert.equal(posts.length, 0);
-    assert.equal(started.reviewRequest, null);
     assert.equal(started.config.requestReview, true, 'on by default');
 
-    // CI green, approval missing: posted once.
+    // The fix is pushed and CI runs again: approval is what it needs now, CI may still run.
+    snapshot = { ...snapshot, headSha: 'bbbbbbb2', checks: [{ name: 'Unit gate', state: 'pending', isBlocking: true }] };
+    nowMs += 120_000;
+    const asked = await pollSinglePrAutoDrive(started.id, deps);
+    assert.deepEqual(posts, [{ url, title: 'Attach calls' }]);
+    assert.equal(asked?.reviewRequest?.state, 'sent');
+    assert.equal(asked?.reviewRequest?.messageUrl, 'https://teams.microsoft.com/l/message/x/1');
+
+    // Same commit, CI green now: not asked twice.
     snapshot = { ...snapshot, checks: [{ name: 'Unit gate', state: 'passed', isBlocking: true }] };
     nowMs += 60_000;
-    const ready = await pollSinglePrAutoDrive(started.id, deps);
-    assert.deepEqual(posts, [{ chatId: chat.chatId, url, title: 'Attach calls' }]);
-    assert.equal(ready?.reviewRequest?.state, 'sent');
-    assert.equal(ready?.reviewRequest?.chatTopic, chat.topic);
-    assert.equal(ready?.reviewRequest?.messageUrl, 'https://teams.microsoft.com/l/message/x/1797');
-    assert.equal(ready?.status, 'waiting_approval');
+    await pollSinglePrAutoDrive(started.id, deps);
+    assert.equal(posts.length, 1);
 
+    // Approved, then a new commit resets the votes: asked again, saying why.
+    snapshot = { ...snapshot, approvalSatisfied: true };
     nowMs += 60_000;
     await pollSinglePrAutoDrive(started.id, deps);
-    assert.equal(posts.length, 1, 'not posted twice');
+    assert.equal(posts.length, 1, 'approved: nothing to ask');
+    snapshot = { ...snapshot, headSha: 'ccccccc3', approvalSatisfied: false };
+    nowMs += 60_000;
+    const again = await pollSinglePrAutoDrive(started.id, deps);
+    assert.deepEqual(posts[1], { url, title: 'Attach calls', again: true, headSha: 'ccccccc3' });
+    assert.equal(again?.reviewRequest?.again, true);
 
-    // A drive of the same PR in another session finds it already in the chat.
+    // A new commit whose votes were kept needs nothing.
+    snapshot = { ...snapshot, headSha: 'ddddddd4', approvalSatisfied: true };
+    nowMs += 60_000;
+    await pollSinglePrAutoDrive(started.id, deps);
+    assert.equal(posts.length, 2);
+
+    // A drive of the same PR in another session finds that commit already asked about.
+    snapshot = { ...snapshot, headSha: 'ccccccc3', approvalSatisfied: false };
     const otherSession = 'pr-auto-drive-other-session';
     sessionsDb.createAppSession(otherSession, 'claude', tmpdir(), 'Other');
     const other = await prAutoDriveService.startDrive({ userId, sessionId: otherSession, prUrl: url }, deps);
-    assert.equal(posts.length, 1);
+    assert.equal(posts.length, 2);
     assert.equal(other.reviewRequest?.state, 'already_posted');
   });
 });
@@ -790,5 +808,55 @@ test('prAutoDriveService skips the review request when it is off, unset, or the 
     assert.equal(calls, 2);
     assert.equal(sent?.reviewRequest?.state, 'sent');
     assert.equal(sent?.reviewRequest?.attempts, 2);
+  });
+});
+
+test('a review request sent before commits were recorded is not repeated after the upgrade', async () => {
+  await withIsolatedDatabase(async (userId) => {
+    const url = 'https://github.com/acme/codey/pull/92';
+    const posts: string[] = [];
+    let nowMs = Date.parse('2026-12-15T09:00:00.000Z');
+    let snapshot: PrInspectionSnapshot = {
+      target: parsePullRequestTargetUrl(url)!,
+      title: 'Upgrade',
+      prState: 'open',
+      isDraft: true,
+      headSha: 'eeeeeee5',
+      hasConflicts: false,
+      checks: [],
+      unresolvedThreads: [],
+      approvalSatisfied: false,
+      autoMergeEnabled: false,
+      canMergeNow: false,
+    };
+    const deps = {
+      runtime: makeFakeRuntime(false),
+      inspectPr: async () => snapshot,
+      triggerAutoMerge: async () => ({ enabled: true, merged: false, detail: 'Enabled GitHub auto-merge' }),
+      runTurn: async () => ({ started: true as const, error: null }),
+      settleWhenTurnEnds: false,
+      now: () => nowMs,
+      reviewChatFor: () => ({ chatId: '19:review@thread.v2', topic: 'Reviews' }),
+      requestReview: async (_chat: unknown, pr: { headSha?: string | null }) => {
+        posts.push(pr.headSha ?? 'first');
+        return { state: 'sent' as const, messageId: null, messageUrl: null };
+      },
+    };
+    const started = await prAutoDriveService.startDrive({ userId, sessionId: SESSION_ID, prUrl: url }, deps);
+    // What 0.4.19 stored: sent, without the commit.
+    prAutoDrivesDb.updateInspection(started.id, {
+      reviewRequestState: 'sent',
+      reviewRequestAt: '2026-12-15T08:30:00.000Z',
+      reviewRequestJson: JSON.stringify({ chatId: '19:review@thread.v2', chatTopic: 'Reviews', attempts: 1 }),
+    });
+    snapshot = { ...snapshot, isDraft: false };
+    nowMs += 60_000;
+    await pollSinglePrAutoDrive(started.id, deps);
+    assert.deepEqual(posts, [], 'the commit asked about then is taken to be this one');
+
+    snapshot = { ...snapshot, headSha: 'fffffff6' };
+    nowMs += 60_000;
+    await pollSinglePrAutoDrive(started.id, deps);
+    assert.deepEqual(posts, ['fffffff6'], 'a later commit asks again');
   });
 });
