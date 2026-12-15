@@ -79,6 +79,8 @@ const ADO_API_PULLS_ENDPOINT_RE = /\bhttps?:\/\/(?:dev\.azure\.com\/[^/\s'"{}$<>
 const GITHUB_API_PULLS_ENDPOINT_RE = /\bhttps?:\/\/[A-Za-z0-9.-]+(?::\d+)?(?:\/api\/v3)?\/repos\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/pulls(?![\w/])/i;
 const AZ_TSV_ID_FIRST = /--query(?:=|\s+)["']?\[?\s*pullRequestId\b/i;
 const TSV_OUTPUT_FLAG = /(?:^|\s)(?:-o|--output)(?:=|\s+)tsv\b/;
+/** An unescaped `$(…)`, `${…}`, `$NAME` or backtick: text the shell replaces before the command runs. */
+const SHELL_EXPANSION = /(?<!\\)(?:\$[({A-Za-z_]|`)/;
 const CREATED_PR_NUMBER_RE = /\b(?:pull[\s_-]*request(?:[\s_-]*id)?|pr)\b["']?\s*(?:id|number)?\s*[:=]?\s*[#!]?([1-9]\d*)\b/i;
 
 const ASSISTANT_CREATION_SIGNAL = new RegExp(
@@ -819,6 +821,11 @@ function readCliFlagValue(command: string, flagNames: string[]): string | undefi
   );
   const match = command.match(pattern);
   if (!match) {
+    return undefined;
+  }
+  // Single quotes are literal; elsewhere `--title "$(head -1 PR.md)"` or `--repository $REPO`
+  // is what the shell expanded, not what the PR got, so it says nothing.
+  if (match[2] === undefined && SHELL_EXPANSION.test(match[1] ?? match[3] ?? '')) {
     return undefined;
   }
   const raw = match[1] !== undefined
@@ -1865,7 +1872,8 @@ export async function enrichPullRequestsWithStatus(
     if (fallback) {
       pr.status = fallback.status;
       pr.isDraft = fallback.status.isDraft;
-      if (fallback.title && !pr.title) {
+      // The platform's title is the PR's real one; the transcript's may be stale or a script's.
+      if (fallback.title) {
         pr.title = fallback.title;
       }
     }
@@ -1926,6 +1934,8 @@ const LOOKUP_EXTRACTION_CONCURRENCY = 3;
 const LOOKUP_BUDGET_MS = 20_000;
 /** A session whose transcript is not one file is read again after this long. */
 const UNFILED_INDEX_TTL_MS = 10 * 60_000;
+/** Bumped whenever extraction changes, so lists read by older code are read again. */
+const PR_INDEX_VERSION = 'v2';
 
 type SessionRecord = NonNullable<ReturnType<typeof sessionsDb.getSessionById>>;
 
@@ -1964,7 +1974,7 @@ export function mergeLinkedPullRequests(
 
 /** Names the transcript state a session's PR list was read from. */
 async function transcriptSignature(session: SessionRecord, nowMs = Date.now()): Promise<string> {
-  const parts = [session.provider, session.provider_session_id ?? '', session.updated_at ?? ''];
+  const parts = [PR_INDEX_VERSION, session.provider, session.provider_session_id ?? '', session.updated_at ?? ''];
   if (session.jsonl_path) {
     try {
       const stat = await fsp.stat(session.jsonl_path);
@@ -2175,7 +2185,8 @@ export const sessionPullRequestsService = {
         if (!unique.has(key)) unique.set(key, pr);
       }
     }
-    const enriched = await enrichPullRequestsWithStatus([...unique.values()], {
+    // Titles are left out so that only the platform's titles come back.
+    const enriched = await enrichPullRequestsWithStatus([...unique.values()].map(({ title: _title, ...pr }) => pr), {
       includeStatus: options.includeStatus,
       forceRefresh: options.forceRefresh,
       maxLiveChecks: MAX_LOOKUP_LIVE_CHECKS,
@@ -2193,7 +2204,7 @@ export const sessionPullRequestsService = {
           if (!known) return pr;
           return {
             ...pr,
-            ...(known.title && !pr.title ? { title: known.title } : {}),
+            ...(known.title ? { title: known.title } : {}),
             ...(known.status ? { status: known.status, isDraft: known.status.isDraft } : {}),
           };
         }),

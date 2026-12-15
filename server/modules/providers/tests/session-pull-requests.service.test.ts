@@ -54,6 +54,43 @@ test('extracts GitHub PR from gh pr create with title and draft flags', async ()
   ]);
 });
 
+test('does not take a title or repository the shell expands for the PR\'s own', async () => {
+  const messages = [
+    makeMessage({
+      id: 'm1',
+      timestamp: '2026-12-01T10:01:00.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: {
+        command: 'for key in specs; do gh pr create --repo Azure/azure-rest-api-specs --title "$(head -1 $L/$key-PR.md)" --body-file $L/$key-PR.md; done',
+      },
+      toolResult: { content: 'https://github.com/Azure/azure-rest-api-specs/pull/48995\n', isError: false },
+    }),
+    makeMessage({
+      id: 'm2',
+      timestamp: '2026-12-01T10:02:00.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: { command: "gh pr create --title 'Costs $5 less' --body x" },
+      toolResult: { content: 'https://github.com/acme/codey/pull/43\n', isError: false },
+    }),
+    makeMessage({
+      id: 'm3',
+      timestamp: '2026-12-01T10:03:00.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: { command: 'gh pr create --title "Escaped \\$HOME stays" --body x' },
+      toolResult: { content: 'https://github.com/acme/codey/pull/44\n', isError: false },
+    }),
+  ];
+
+  const prs = await extractSessionPullRequestsFromMessages(messages);
+  const titles = Object.fromEntries(prs.map((pr) => [pr.number, pr.title]));
+  assert.equal(titles[48995], undefined, 'the unexpanded $(head …) is not the title');
+  assert.equal(titles[43], 'Costs $5 less', 'single quotes are literal');
+  assert.equal(titles[44], 'Escaped $HOME stays', 'an escaped $ is literal');
+});
+
 test('extracts GitHub PR from gh api POST JSON and GitHub MCP create_pull_request', async () => {
   const messages = [
     makeMessage({

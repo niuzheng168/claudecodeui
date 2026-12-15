@@ -201,3 +201,15 @@ test('lookupSessions answers within its time budget and indexes slow transcripts
     assert.deepEqual(second[0]!.pullRequests.map((pr) => [pr.url, pr.source]), [[ADO_URL, undefined], [GITHUB_URL, 'linked']]);
   });
 });
+
+test('lookupSessions shows the platform\'s title over the one read from the transcript', async () => {
+  await withIsolatedDatabase(async () => {
+    const url = 'https://github.com/Azure/azure-rest-api-specs/pull/48995';
+    sessionPrIndexDb.putState(url.toLowerCase(), { title: 'Add the 2026-12-01 voice API version', status: status('open', '2026-12-15T05:00:00.000Z') });
+    const [found] = await sessionPullRequestsService.lookupSessions([SESSION_ID], {
+      extract: async () => [{ url, platform: 'github', number: 48995, title: 'A stale title' }],
+    });
+    assert.equal(found!.pullRequests[0]!.title, 'Add the 2026-12-01 voice API version');
+    assert.equal(found!.pullRequests[0]!.status?.state, 'open');
+  });
+});
