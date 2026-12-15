@@ -13,6 +13,8 @@ import type {
   PrDeployStageState,
   PrDeployState,
   PrDeployStatus,
+  PrReviewChat,
+  PrReviewRequestState,
   PullRequestLiveStatus,
   SessionPullRequest,
 } from '@/shared/types';
@@ -124,6 +126,7 @@ function parsePullRequests(value: unknown): SessionPullRequest[] {
       ...(typeof record.isDraft === 'boolean' ? { isDraft: record.isDraft } : {}),
       ...(typeof record.createdAt === 'string' && record.createdAt.trim() ? { createdAt: record.createdAt } : {}),
       ...(status ? { status } : {}),
+      ...(record.source === 'linked' ? { source: 'linked' as const } : {}),
     });
   }
   return parsed;
@@ -191,6 +194,20 @@ function parseDeploy(value: unknown): PrDeployState | null {
   };
 }
 
+function parseReviewRequest(value: unknown): PrReviewRequestState | null {
+  if (!value || typeof value !== 'object') return null;
+  const r = value as Record<string, unknown>;
+  if (r.state !== 'sent' && r.state !== 'already_posted' && r.state !== 'failed') return null;
+  return {
+    state: r.state,
+    at: typeof r.at === 'string' ? r.at : null,
+    ...(typeof r.chatTopic === 'string' && r.chatTopic.trim() ? { chatTopic: r.chatTopic } : {}),
+    ...(isSafeHttpUrl(r.messageUrl) ? { messageUrl: r.messageUrl } : {}),
+    ...(typeof r.error === 'string' && r.error.trim() ? { error: r.error } : {}),
+    ...(typeof r.attempts === 'number' ? { attempts: r.attempts } : {}),
+  };
+}
+
 function parseDrive(value: unknown): PrAutoDriveState | null {
   if (!value || typeof value !== 'object') return null;
   const r = value as Record<string, unknown>;
@@ -221,6 +238,7 @@ function parseDrive(value: unknown): PrAutoDriveState | null {
       resolveConflicts: cfg.resolveConflicts !== false,
       autoMerge: cfg.autoMerge !== false,
       trackDeployment: cfg.trackDeployment === true,
+      requestReview: cfg.requestReview !== false,
     },
     wakeups: typeof r.wakeups === 'number' ? r.wakeups : 0,
     maxWakeups: typeof r.maxWakeups === 'number' ? r.maxWakeups : 10,
@@ -231,6 +249,7 @@ function parseDrive(value: unknown): PrAutoDriveState | null {
     workerSessionId: typeof r.workerSessionId === 'string' && r.workerSessionId.trim() ? r.workerSessionId : null,
     workerBusy: r.workerBusy === true,
     deploy: parseDeploy(r.deploy),
+    reviewRequest: parseReviewRequest(r.reviewRequest),
     createdAt: typeof r.createdAt === 'string' ? r.createdAt : '',
     updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : '',
   };
@@ -244,6 +263,17 @@ function parseDrives(value: unknown): PrAutoDriveState[] {
     if (parsed) list.push(parsed);
   }
   return list;
+}
+
+async function readError(response: Response): Promise<string> {
+  const payload = await response.json().catch(() => null);
+  const message = payload?.error?.message || payload?.error || `HTTP ${response.status}`;
+  return String(message);
+}
+
+/** Splits pasted text into the links it holds: one per line, or separated by spaces or commas. */
+export function splitPullRequestLinks(text: string): string[] {
+  return [...new Set(text.split(/[\s,，;；]+/).map((part) => part.trim()).filter(Boolean))];
 }
 
 function hasPrResultSignal(event: Record<string, unknown>): boolean {
@@ -536,6 +566,76 @@ export function useSessionPullRequests(sessionId: string | null) {
     }
   }, [sessionId]);
 
+  const setReviewRequest = useCallback(async (prUrl: string, requestReview: boolean): Promise<boolean> => {
+    if (!sessionId) return false;
+    setActionState({ sessionId, busyPrUrl: prUrl, error: null });
+    try {
+      const response = await api.providers.setPrAutoDriveReviewRequest(sessionId, prUrl, requestReview);
+      if (!response.ok) {
+        setActionState({ sessionId, busyPrUrl: null, error: await readError(response) });
+        return false;
+      }
+      const payload = await response.json().catch(() => null);
+      const updated = parseDrive(payload?.data?.drive ?? payload?.drive);
+      if (updated) {
+        setSnapshot((previous) => {
+          if (!previous || previous.sessionId !== sessionId) return previous;
+          return { ...previous, drives: previous.drives.map((item) => (item.prUrl === updated.prUrl ? updated : item)) };
+        });
+      }
+      setActionState((prev) => (prev?.sessionId === sessionId ? { ...prev, busyPrUrl: null } : prev));
+      return true;
+    } catch (err) {
+      setActionState({
+        sessionId,
+        busyPrUrl: null,
+        error: err instanceof Error ? err.message : 'Failed to change the review request',
+      });
+      return false;
+    }
+  }, [sessionId]);
+
+  /** Links PRs to the session by hand; resolves to the inputs that were not PR links, or null on failure. */
+  const linkPullRequests = useCallback(async (urls: string[]): Promise<{ invalid: string[] } | null> => {
+    if (!sessionId || urls.length === 0) return null;
+    setActionState({ sessionId, busyPrUrl: null, error: null });
+    try {
+      const response = await api.providers.linkSessionPullRequests(sessionId, urls);
+      if (!response.ok) {
+        setActionState({ sessionId, busyPrUrl: null, error: await readError(response) });
+        return null;
+      }
+      const payload = await response.json().catch(() => null);
+      const invalid = payload?.data?.invalid ?? payload?.invalid;
+      refreshRef.current({ includeStatus: true });
+      return { invalid: Array.isArray(invalid) ? invalid.filter((item: unknown): item is string => typeof item === 'string') : [] };
+    } catch (err) {
+      setActionState({ sessionId, busyPrUrl: null, error: err instanceof Error ? err.message : 'Failed to link the pull requests' });
+      return null;
+    }
+  }, [sessionId]);
+
+  const unlinkPullRequest = useCallback(async (prUrl: string): Promise<boolean> => {
+    if (!sessionId) return false;
+    setActionState({ sessionId, busyPrUrl: prUrl, error: null });
+    try {
+      const response = await api.providers.unlinkSessionPullRequest(sessionId, prUrl);
+      if (!response.ok) {
+        setActionState({ sessionId, busyPrUrl: null, error: await readError(response) });
+        return false;
+      }
+      setSnapshot((previous) => {
+        if (!previous || previous.sessionId !== sessionId) return previous;
+        return { ...previous, pullRequests: previous.pullRequests.filter((pr) => !(pr.source === 'linked' && pr.url === prUrl)) };
+      });
+      setActionState((prev) => (prev?.sessionId === sessionId ? { ...prev, busyPrUrl: null } : prev));
+      return true;
+    } catch (err) {
+      setActionState({ sessionId, busyPrUrl: null, error: err instanceof Error ? err.message : 'Failed to unlink the pull request' });
+      return false;
+    }
+  }, [sessionId]);
+
   const current = sessionId && snapshot?.sessionId === sessionId ? snapshot : null;
   const currentAction = sessionId && actionState?.sessionId === sessionId ? actionState : null;
 
@@ -544,6 +644,9 @@ export function useSessionPullRequests(sessionId: string | null) {
     drives: current?.drives ?? [],
     /** 深化落实 needs a node that follows deployments; older nodes would silently ignore the flag. */
     canTrackDeployment: Boolean(current?.driveFeatures.includes('deploy-tracking')),
+    /** Older nodes can neither link PRs by hand nor post review requests; the menu hides both there. */
+    canLinkPullRequests: Boolean(current?.driveFeatures.includes('pr-links')),
+    canRequestReview: Boolean(current?.driveFeatures.includes('review-request')),
     loading: current?.loading ?? false,
     statusLoading: current?.statusLoading ?? false,
     error: current?.error ?? false,
@@ -553,5 +656,94 @@ export function useSessionPullRequests(sessionId: string | null) {
     startAutoDrive,
     stopAutoDrive,
     checkAutoDriveNow,
+    setReviewRequest,
+    linkPullRequests,
+    unlinkPullRequest,
   };
+}
+
+type ReviewChatSnapshot = {
+  chat: PrReviewChat | null;
+  /** Whether this node can post to Teams (Agency is installed). */
+  available: boolean;
+  loaded: boolean;
+};
+
+/**
+ * The Teams group chat that Auto-Land posts ready PRs to for review. It
+ * belongs to the user on this node, not to one session.
+ */
+export function usePrReviewChat(enabled: boolean) {
+  const [state, setState] = useState<ReviewChatSnapshot>({ chat: null, available: false, loaded: false });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!enabled) return undefined;
+    let cancelled = false;
+    api.providers.prReviewChat()
+      .then(async (response) => {
+        const payload = await response.json().catch(() => null);
+        if (cancelled || !response.ok || !payload) return;
+        const data = payload?.data ?? payload;
+        const chat = data?.chat;
+        setState({
+          chat: chat && typeof chat.chatId === 'string' ? { chatId: chat.chatId, topic: String(chat.topic ?? '') } : null,
+          available: data?.available === true,
+          loaded: true,
+        });
+      })
+      .catch(() => {
+        // Without it the menu just offers to set the chat.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled]);
+
+  /** Sets the chat by name; resolves to the chats to pick from when several have that name. */
+  const save = useCallback(async (topic: string, chatId?: string): Promise<PrReviewChat[] | null> => {
+    setSaving(true);
+    setError(null);
+    try {
+      const response = await api.providers.setPrReviewChat(topic, chatId);
+      if (!response.ok) {
+        setError(await readError(response));
+        return null;
+      }
+      const payload = await response.json().catch(() => null);
+      const data = payload?.data ?? payload;
+      if (Array.isArray(data?.candidates) && data.candidates.length > 1) {
+        return data.candidates.filter((item: unknown): item is PrReviewChat => Boolean(
+          item && typeof (item as PrReviewChat).chatId === 'string',
+        ));
+      }
+      if (data?.chat?.chatId) {
+        setState((previous) => ({ ...previous, chat: { chatId: data.chat.chatId, topic: String(data.chat.topic ?? topic) }, loaded: true }));
+      }
+      return [];
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to set the review chat');
+      return null;
+    } finally {
+      setSaving(false);
+    }
+  }, []);
+
+  const clear = useCallback(async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      const response = await api.providers.clearPrReviewChat();
+      if (!response.ok) {
+        setError(await readError(response));
+        return;
+      }
+      setState((previous) => ({ ...previous, chat: null }));
+    } finally {
+      setSaving(false);
+    }
+  }, []);
+
+  return { ...state, saving, error, save, clear };
 }

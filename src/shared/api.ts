@@ -633,9 +633,21 @@ export const api = {
           addressComments?: boolean;
           resolveConflicts?: boolean;
           autoMerge?: boolean;
+          trackDeployment?: boolean;
+          requestReview?: boolean;
         };
       },
     ) => post(`/api/providers/sessions/${encodeURIComponent(sessionId)}/pull-requests/auto-drive`, payload),
+    setPrAutoDriveReviewRequest: (sessionId: string, prUrl: string, requestReview: boolean) =>
+      patch(`/api/providers/sessions/${encodeURIComponent(sessionId)}/pull-requests/auto-drive`, { prUrl, requestReview }),
+    linkSessionPullRequests: (sessionId: string, urls: string[]) =>
+      post(`/api/providers/sessions/${encodeURIComponent(sessionId)}/pull-requests/links`, { urls }),
+    unlinkSessionPullRequest: (sessionId: string, prUrl: string) =>
+      del(`/api/providers/sessions/${encodeURIComponent(sessionId)}/pull-requests/links${query({ prUrl })}`),
+    prReviewChat: (options: ApiRequestOptions = {}) => get('/api/providers/pull-requests/review-chat', options),
+    setPrReviewChat: (topic: string, chatId?: string) =>
+      put('/api/providers/pull-requests/review-chat', chatId ? { topic, chatId } : { topic }),
+    clearPrReviewChat: () => del('/api/providers/pull-requests/review-chat'),
     checkPrAutoDrive: (sessionId: string, prUrl?: string) =>
       post(`/api/providers/sessions/${encodeURIComponent(sessionId)}/pull-requests/auto-drive/check`, prUrl ? { prUrl } : {}),
     stopPrAutoDrive: (sessionId: string, prUrl?: string) =>

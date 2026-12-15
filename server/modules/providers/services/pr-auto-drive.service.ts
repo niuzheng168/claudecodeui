@@ -1,5 +1,5 @@
 import { prAutoDrivesDb, sessionsDb } from '@/modules/database/index.js';
-import type { PrAutoDriveRow } from '@/modules/database/index.js';
+import type { PrAutoDriveRow, PrReviewRequestRowState } from '@/modules/database/index.js';
 import { claudeCodeRefusesBypassPermissions } from '@/modules/providers/services/codey-claude-gateway.service.js';
 import {
   buildDeployCheckPrompt,
@@ -21,6 +21,8 @@ import {
 } from '@/modules/providers/services/pr-inspector.service.js';
 import type { PrDriveWorkerContext, PrInspectionSnapshot, PrInspectorDeps } from '@/modules/providers/services/pr-inspector.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
+import { teamsReviewService } from '@/modules/providers/services/teams-review.service.js';
+import type { ReviewRequestPr, ReviewRequestResult } from '@/modules/providers/services/teams-review.service.js';
 import {
   CODEY_DEPLOY_VERIFY_SKILL,
   CODEY_PR_SHEPHERD_SKILL,
@@ -41,6 +43,8 @@ import type {
   PrAutoDriveStatus,
   PrAutoDriveSummary,
   PrDeployReport,
+  PrReviewChat,
+  PrReviewRequestState,
 } from '@/shared/index.js';
 import { AppError } from '@/shared/index.js';
 
@@ -63,6 +67,8 @@ const MAX_DEPLOY_CHECKS = 60;
 const MAX_DEPLOY_DAYS = 14;
 const MAX_DEPLOY_FAILURES = 3;
 const MAX_WORKER_TITLE_CHARS = 80;
+const MAX_REVIEW_REQUEST_ATTEMPTS = 3;
+const REVIEW_REQUEST_RETRY_MS = 5 * 60_000;
 const ACTIVE_PR_STATUSES: readonly PrAutoDriveStatus[] = ['watching', 'driving', 'waiting_approval'];
 
 export const DEFAULT_PR_AUTO_DRIVE_CONFIG: PrAutoDriveConfig = {
@@ -71,10 +77,15 @@ export const DEFAULT_PR_AUTO_DRIVE_CONFIG: PrAutoDriveConfig = {
   resolveConflicts: true,
   autoMerge: true,
   trackDeployment: false,
+  requestReview: true,
 };
 
-/** What the drive monitor offers on this node; the UI shows 深化落实 only when it is listed. */
-export const PR_AUTO_DRIVE_FEATURES = ['background-worker', 'deploy-tracking'] as const;
+/**
+ * What the drive monitor offers on this node; the UI shows 深化落实 only when
+ * `deploy-tracking` is listed, the Teams review request with `review-request`,
+ * and linking PRs by hand with `pr-links`.
+ */
+export const PR_AUTO_DRIVE_FEATURES = ['background-worker', 'deploy-tracking', 'review-request', 'pr-links'] as const;
 
 type PrAutoDriveDeps = {
   runtime?: ProviderRuntimeGateway;
@@ -87,6 +98,9 @@ type PrAutoDriveDeps = {
   readReply?: (workerSessionId: string) => Promise<WorkerReply>;
   /** Tests turn off reading the reply right after a turn ends and poll themselves. */
   settleWhenTurnEnds?: boolean;
+  /** The user's Teams review chat; tests set one without user preferences. */
+  reviewChatFor?: (userId: number) => PrReviewChat | null;
+  requestReview?: (chat: PrReviewChat, pr: ReviewRequestPr) => Promise<ReviewRequestResult>;
   now?: () => number;
   inspectorDeps?: PrInspectorDeps;
 };
@@ -128,6 +142,38 @@ function parseDeployReportJson(raw: string | null | undefined): PrDeployReport |
   } catch {
     return null;
   }
+}
+
+type StoredReviewRequest = {
+  chatId?: string;
+  chatTopic?: string;
+  messageId?: string | null;
+  messageUrl?: string | null;
+  error?: string;
+  attempts?: number;
+};
+
+function parseReviewRequestJson(raw: string | null | undefined): StoredReviewRequest {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as StoredReviewRequest;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function toReviewRequestState(row: PrAutoDriveRow): PrReviewRequestState | null {
+  if (!row.review_request_state) return null;
+  const stored = parseReviewRequestJson(row.review_request_json);
+  return {
+    state: row.review_request_state,
+    at: row.review_request_at,
+    ...(stored.chatTopic ? { chatTopic: stored.chatTopic } : {}),
+    ...(stored.messageUrl ? { messageUrl: stored.messageUrl } : {}),
+    ...(stored.error ? { error: stored.error } : {}),
+    ...(typeof stored.attempts === 'number' ? { attempts: stored.attempts } : {}),
+  };
 }
 
 function isSessionBusy(sessionId: string, runtime?: ProviderRuntimeGateway | null): boolean {
@@ -177,6 +223,7 @@ export function toPrAutoDriveState(
         checks: row.deploy_wakeups,
       }
       : null,
+    reviewRequest: toReviewRequestState(row),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -257,6 +304,7 @@ function normalizeConfigInput(raw?: Partial<PrAutoDriveConfig>): PrAutoDriveConf
     resolveConflicts: raw?.resolveConflicts !== false,
     autoMerge: raw?.autoMerge !== false,
     trackDeployment: raw?.trackDeployment === true,
+    requestReview: raw?.requestReview !== false,
   };
 }
 
@@ -646,6 +694,7 @@ async function drivePullRequest(
 
   // 3. No actionable blockers (no conflicts, no failed CI, no unresolved review threads).
   const hasPendingCi = summary.ciPending > 0;
+  const reviewPatch = await requestReviewWhenReady(row, snapshot, summary, config, deps, nowMs);
   // Azure DevOps auto-complete itself waits for every branch policy, builds
   // included, and a "Require a merge strategy" policy only passes once it is
   // set — so it is set as soon as nothing needs fixing. GitHub's auto-merge is
@@ -671,6 +720,7 @@ async function drivePullRequest(
           : 'watching';
       const updated = prAutoDrivesDb.updateInspection(row.id, {
         ...basePatch,
+        ...reviewPatch,
         status: nextStatus,
         lastFingerprint: null,
         lastSummary: nextSummary,
@@ -685,6 +735,7 @@ async function drivePullRequest(
       const message = error instanceof Error ? error.message : String(error);
       return applyPatch(row, {
         ...basePatch,
+        ...reviewPatch,
         status: !snapshot.approvalSatisfied ? 'waiting_approval' : 'watching',
         lastFingerprint: null,
         lastSummary: {
@@ -715,6 +766,7 @@ async function drivePullRequest(
 
   return applyPatch(row, {
     ...basePatch,
+    ...reviewPatch,
     status: nextStatus,
     lastFingerprint: null,
     lastSummary: {
@@ -722,6 +774,97 @@ async function drivePullRequest(
       detail: nextDetail,
     },
   });
+}
+
+type ReviewRequestPatch = {
+  reviewRequestState?: PrReviewRequestRowState;
+  reviewRequestAt?: string;
+  reviewRequestJson?: string;
+};
+
+/**
+ * Once the PR waits for nothing but approval — open, not a draft, CI green,
+ * no conflicts and no open threads — posts it to the user's Teams review chat
+ * so the reviewers there approve it. Once per PR: a PR already in the chat
+ * (posted by hand or by a drive in another session) is not posted again, and
+ * a failed post is retried a few times, minutes apart.
+ */
+async function requestReviewWhenReady(
+  row: PrAutoDriveRow,
+  snapshot: PrInspectionSnapshot,
+  summary: PrAutoDriveSummary,
+  config: PrAutoDriveConfig,
+  deps: PrAutoDriveDeps,
+  nowMs: number,
+): Promise<ReviewRequestPatch> {
+  if (!config.requestReview) return {};
+  if (row.review_request_state === 'sent' || row.review_request_state === 'already_posted') return {};
+  const ready = snapshot.prState === 'open'
+    && !snapshot.isDraft
+    && !snapshot.hasConflicts
+    && !snapshot.approvalSatisfied
+    && summary.ciFailed === 0
+    && summary.ciPending === 0
+    && summary.unresolvedComments === 0;
+  if (!ready) return {};
+
+  const previous = parseReviewRequestJson(row.review_request_json);
+  const attempts = row.review_request_state === 'failed' ? previous.attempts ?? 1 : 0;
+  if (row.review_request_state === 'failed') {
+    const lastAt = row.review_request_at ? Date.parse(row.review_request_at) : NaN;
+    if (attempts >= MAX_REVIEW_REQUEST_ATTEMPTS) return {};
+    if (Number.isFinite(lastAt) && nowMs - lastAt < REVIEW_REQUEST_RETRY_MS) return {};
+  }
+
+  const chat = (deps.reviewChatFor ?? teamsReviewService.getReviewChat)(row.user_id);
+  if (!chat) return {};
+  const at = new Date(nowMs).toISOString();
+
+  const earlier = prAutoDrivesDb.findSentReviewRequest(row.pr_url, row.id);
+  if (earlier) {
+    const stored = parseReviewRequestJson(earlier.review_request_json);
+    return {
+      reviewRequestState: 'already_posted',
+      reviewRequestAt: at,
+      reviewRequestJson: JSON.stringify({
+        chatId: stored.chatId ?? chat.chatId,
+        chatTopic: stored.chatTopic ?? chat.topic,
+        messageUrl: stored.messageUrl ?? null,
+      }),
+    };
+  }
+
+  try {
+    const result = await (deps.requestReview ?? teamsReviewService.requestReview)(chat, {
+      url: row.pr_url,
+      platform: row.platform,
+      number: row.pr_number,
+      title: snapshot.title ?? row.title,
+    });
+    return {
+      reviewRequestState: result.state,
+      reviewRequestAt: at,
+      reviewRequestJson: JSON.stringify({
+        chatId: chat.chatId,
+        chatTopic: chat.topic,
+        ...(result.state === 'sent' ? { messageId: result.messageId, messageUrl: result.messageUrl } : {}),
+        attempts: attempts + 1,
+      }),
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error('[PrAutoDrive] Teams review request failed:', message);
+    return {
+      reviewRequestState: 'failed',
+      reviewRequestAt: at,
+      reviewRequestJson: JSON.stringify({
+        chatId: chat.chatId,
+        chatTopic: chat.topic,
+        error: message.slice(0, 300),
+        attempts: attempts + 1,
+      }),
+    };
+  }
 }
 
 /** Why the worker cannot run on this node, or null when it can. */
@@ -829,6 +972,10 @@ export const prAutoDriveService = {
     return prAutoDrivesDb.listForSession(sessionId).map((row) => toPrAutoDriveState(row));
   },
 
+  listForSessions(sessionIds: string[]): PrAutoDriveState[] {
+    return prAutoDrivesDb.listForSessions(sessionIds).map((row) => toPrAutoDriveState(row));
+  },
+
   async startDrive(
     input: {
       userId: number;
@@ -905,6 +1052,33 @@ export const prAutoDriveService = {
       announcePrAutoDriveChanged(sessionId);
     }
     return stopped.map((row) => toPrAutoDriveState(row, runtime));
+  },
+
+  /** Turns the Teams review request on or off for one drive, without restarting it. */
+  setReviewRequest(sessionId: string, prUrl: string, requestReview: boolean, deps: PrAutoDriveDeps = {}): PrAutoDriveState {
+    const normalizedUrl = parsePullRequestTargetUrl(prUrl)?.url ?? prUrl.trim();
+    const row = prAutoDrivesDb.getBySessionAndPrUrl(sessionId, normalizedUrl);
+    if (!row) {
+      throw new AppError('This session does not drive that PR.', {
+        code: 'PR_AUTO_DRIVE_NOT_FOUND',
+        statusCode: 404,
+      });
+    }
+    const updated = prAutoDrivesDb.updateInspection(row.id, {
+      config: { ...parseConfig(row.config_json), requestReview },
+      // Turning it back on after a failed post tries again.
+      ...(requestReview && row.review_request_state === 'failed'
+        ? { reviewRequestState: null, reviewRequestAt: null, reviewRequestJson: null }
+        : {}),
+    }) ?? row;
+    announcePrAutoDriveChanged(sessionId);
+    // A PR that is ready already need not wait for the next poll.
+    if (requestReview && isPrActive(updated) && !updated.review_request_state) {
+      void pollSinglePrAutoDrive(row.id, deps).catch((error: unknown) => {
+        console.error('[PrAutoDrive] Poll after enabling the review request failed:', error instanceof Error ? error.message : String(error));
+      });
+    }
+    return toPrAutoDriveState(updated);
   },
 
   /** "Check now": inspects the PR at once, and runs a due-or-not deployment check when the worker is free. */

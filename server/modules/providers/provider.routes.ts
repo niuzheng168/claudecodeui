@@ -10,7 +10,12 @@ import { providerTokenUsageService } from '@/modules/providers/services/provider
 import { providerSkillsService } from '@/modules/providers/services/skills.service.js';
 import { sessionConversationsSearchService } from '@/modules/providers/services/session-conversations-search.service.js';
 import { sessionPullRequestsService } from '@/modules/providers/services/session-pull-requests.service.js';
-import { PR_AUTO_DRIVE_FEATURES, prAutoDriveService } from '@/modules/providers/services/pr-auto-drive.service.js';
+import {
+  PR_AUTO_DRIVE_FEATURES,
+  announcePrAutoDriveChanged,
+  prAutoDriveService,
+} from '@/modules/providers/services/pr-auto-drive.service.js';
+import { teamsReviewService } from '@/modules/providers/services/teams-review.service.js';
 import { sideQuestionsService } from '@/modules/providers/services/side-questions.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import type {
@@ -1151,11 +1156,67 @@ router.post(
           ...(typeof rawConfig.resolveConflicts === 'boolean' ? { resolveConflicts: rawConfig.resolveConflicts } : {}),
           ...(typeof rawConfig.autoMerge === 'boolean' ? { autoMerge: rawConfig.autoMerge } : {}),
           ...(typeof rawConfig.trackDeployment === 'boolean' ? { trackDeployment: rawConfig.trackDeployment } : {}),
+          ...(typeof rawConfig.requestReview === 'boolean' ? { requestReview: rawConfig.requestReview } : {}),
         }
         : undefined,
       maxWakeups: typeof body.maxWakeups === 'number' ? body.maxWakeups : undefined,
     });
     res.status(201).json(createApiSuccessResponse({ drive }));
+  }),
+);
+
+/** Turns one drive's Teams review request on or off. */
+router.patch(
+  '/sessions/:sessionId/pull-requests/auto-drive',
+  asyncHandler(async (req: Request, res: Response) => {
+    const sessionId = parseSessionId(req.params.sessionId);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const prUrl = typeof body.prUrl === 'string' ? body.prUrl.trim() : '';
+    if (!prUrl || typeof body.requestReview !== 'boolean') {
+      throw new AppError('prUrl and requestReview are required.', {
+        code: 'INVALID_REQUEST_BODY',
+        statusCode: 400,
+      });
+    }
+    const drive = prAutoDriveService.setReviewRequest(sessionId, prUrl, body.requestReview);
+    res.json(createApiSuccessResponse({ drive }));
+  }),
+);
+
+/** Links PRs to the session by hand (`urls`: one or more PR links). */
+router.post(
+  '/sessions/:sessionId/pull-requests/links',
+  asyncHandler(async (req: Request, res: Response) => {
+    const sessionId = parseSessionId(req.params.sessionId);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const urls = Array.isArray(body.urls)
+      ? body.urls.filter((url): url is string => typeof url === 'string')
+      : typeof body.url === 'string' ? [body.url] : [];
+    const userId = Number((req as Request & { user?: { id?: number | string } }).user?.id);
+    const result = await sessionPullRequestsService.linkPullRequests(
+      sessionId,
+      urls,
+      Number.isSafeInteger(userId) ? userId : null,
+    );
+    announcePrAutoDriveChanged(sessionId);
+    res.status(201).json(createApiSuccessResponse(result));
+  }),
+);
+
+router.delete(
+  '/sessions/:sessionId/pull-requests/links',
+  asyncHandler(async (req: Request, res: Response) => {
+    const sessionId = parseSessionId(req.params.sessionId);
+    const prUrl = readOptionalQueryString(req.query.prUrl)?.trim()
+      ?? (typeof (req.body as Record<string, unknown> | undefined)?.prUrl === 'string'
+        ? String((req.body as Record<string, unknown>).prUrl).trim()
+        : '');
+    if (!prUrl) {
+      throw new AppError('prUrl is required.', { code: 'INVALID_REQUEST_BODY', statusCode: 400 });
+    }
+    const removed = sessionPullRequestsService.unlinkPullRequest(sessionId, prUrl);
+    if (removed) announcePrAutoDriveChanged(sessionId);
+    res.json(createApiSuccessResponse({ removed }));
   }),
 );
 
@@ -1181,6 +1242,75 @@ router.delete(
         : undefined;
     const drives = await prAutoDriveService.stopDrive(sessionId, prUrl);
     res.json(createApiSuccessResponse({ drives }));
+  }),
+);
+
+/** Many sessions' PRs at once, for the Portal's project PR list. */
+router.post(
+  '/pull-requests/lookup',
+  asyncHandler(async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const sessionIds = Array.isArray(body.sessionIds)
+      ? body.sessionIds.filter((id): id is string => typeof id === 'string' && SESSION_ID_PATTERN.test(id.trim()))
+      : [];
+    if (sessionIds.length === 0 || sessionIds.length > 200) {
+      throw new AppError('sessionIds must list 1 to 200 session ids.', {
+        code: 'INVALID_REQUEST_BODY',
+        statusCode: 400,
+      });
+    }
+    const sessions = await sessionPullRequestsService.lookupSessions(sessionIds, {
+      includeStatus: body.includeStatus === true,
+      forceRefresh: body.refresh === true,
+      drives: prAutoDriveService.listForSessions(sessionIds),
+    });
+    res.json(createApiSuccessResponse({ sessions }));
+  }),
+);
+
+/** The Teams group chat ready PRs are posted to for review, and whether this node can post. */
+router.get(
+  '/pull-requests/review-chat',
+  asyncHandler(async (req: Request, res: Response) => {
+    const userId = readPinUserId(req);
+    res.json(createApiSuccessResponse({
+      chat: teamsReviewService.getReviewChat(userId),
+      available: await teamsReviewService.isAvailable(),
+    }));
+  }),
+);
+
+/** Sets the review chat by its name; several chats with that name come back as `candidates` to pick by id. */
+router.put(
+  '/pull-requests/review-chat',
+  asyncHandler(async (req: Request, res: Response) => {
+    const userId = readPinUserId(req);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const topic = typeof body.topic === 'string' ? body.topic.trim() : '';
+    const chatId = typeof body.chatId === 'string' ? body.chatId.trim() : '';
+    if (!topic || topic.length > 200) {
+      throw new AppError('The chat name is required.', { code: 'INVALID_REQUEST_BODY', statusCode: 400 });
+    }
+    const chats = await teamsReviewService.findChats(topic);
+    const chosen = chatId ? chats.filter((chat) => chat.chatId === chatId) : chats;
+    if (chosen.length === 0) {
+      throw new AppError(`No Teams group chat named "${topic}" was found.`, { code: 'TEAMS_CHAT_NOT_FOUND', statusCode: 404 });
+    }
+    if (chosen.length > 1) {
+      res.json(createApiSuccessResponse({ chat: null, candidates: chosen }));
+      return;
+    }
+    teamsReviewService.setReviewChat(userId, chosen[0]!);
+    res.json(createApiSuccessResponse({ chat: chosen[0] }));
+  }),
+);
+
+router.delete(
+  '/pull-requests/review-chat',
+  asyncHandler(async (req: Request, res: Response) => {
+    const userId = readPinUserId(req);
+    teamsReviewService.setReviewChat(userId, null);
+    res.json(createApiSuccessResponse({ chat: null }));
   }),
 );
 

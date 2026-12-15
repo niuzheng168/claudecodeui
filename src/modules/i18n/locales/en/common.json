@@ -119,7 +119,11 @@
     "rootOffline": "Node unavailable",
     "rootUnavailable": "Unable to open this directory. Check that it exists and the node is up to date.",
     "rootScopeHint": "Search and file operations apply to the selected root. Your session stays unchanged.",
-    "rootKind": { "folder": "Folder", "repository": "Repository", "worktree": "Worktree" },
+    "rootKind": {
+      "folder": "Folder",
+      "repository": "Repository",
+      "worktree": "Worktree"
+    },
     "loading": "Loading files...",
     "files": "Files",
     "simpleView": "Simple view",
@@ -459,7 +463,7 @@
     "ariaLabelWithCount": "Pull requests created in this session ({{count}})",
     "title": "Session Pull Requests",
     "empty": "No pull requests created in this session",
-    "emptyHint": "GitHub and Azure DevOps PRs created during this session appear here.",
+    "emptyHint": "GitHub and Azure DevOps PRs created during this session appear here. You can also link PRs below.",
     "loading": "Loading pull requests…",
     "checkingStatus": "Checking status…",
     "error": "Failed to load pull requests",
@@ -546,6 +550,37 @@
         "failed": "E2E failed",
         "skipped": "E2E skipped"
       }
+    },
+    "link": {
+      "placeholder": "Paste PR links to link them to this session",
+      "submit": "Link",
+      "invalid": "Not PR links: {{links}}",
+      "badge": "Linked",
+      "badgeHint": "Linked to this session by hand",
+      "remove": "Unlink from this session"
+    },
+    "review": {
+      "sent": "Review requested in Teams \"{{topic}}\"",
+      "alreadyPosted": "Already in Teams \"{{topic}}\"; not posted again",
+      "openMessage": "Open message",
+      "failed": "Teams review request failed: {{error}}",
+      "retrying": "(retrying shortly)",
+      "pending": "Once only approval is left, ask for review in Teams \"{{topic}}\"",
+      "skip": "Don't post",
+      "off": "Not asking for review in Teams",
+      "turnOn": "Ask when ready"
+    },
+    "reviewChat": {
+      "label": "Teams review chat:",
+      "none": "not set",
+      "set": "Set",
+      "change": "Change",
+      "clear": "Clear",
+      "placeholder": "Group chat name",
+      "save": "Save",
+      "pick": "Several chats have that name; pick one:",
+      "unavailable": "Agency is not installed on this machine, so it cannot post to Teams.",
+      "hint": "Auto-Land posts each PR there once its CI passes and only approval is left."
     }
   },
   "cancel": "Cancel",

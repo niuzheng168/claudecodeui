@@ -13,6 +13,11 @@ const sessionPullRequestsMock = vi.fn();
 const startPrAutoDriveMock = vi.fn();
 const stopPrAutoDriveMock = vi.fn();
 const checkPrAutoDriveMock = vi.fn();
+const linkPullRequestsMock = vi.fn();
+const unlinkPullRequestMock = vi.fn();
+const setReviewRequestMock = vi.fn();
+const reviewChatMock = vi.fn();
+const setReviewChatMock = vi.fn();
 const wsContextValue = {
   ws: null,
   isConnected: true,
@@ -47,6 +52,12 @@ vi.mock('@/shared/api', () => ({
       startPrAutoDrive: (...args: unknown[]) => startPrAutoDriveMock(...args),
       stopPrAutoDrive: (...args: unknown[]) => stopPrAutoDriveMock(...args),
       checkPrAutoDrive: (...args: unknown[]) => checkPrAutoDriveMock(...args),
+      linkSessionPullRequests: (...args: unknown[]) => linkPullRequestsMock(...args),
+      unlinkSessionPullRequest: (...args: unknown[]) => unlinkPullRequestMock(...args),
+      setPrAutoDriveReviewRequest: (...args: unknown[]) => setReviewRequestMock(...args),
+      prReviewChat: (...args: unknown[]) => reviewChatMock(...args),
+      setPrReviewChat: (...args: unknown[]) => setReviewChatMock(...args),
+      clearPrReviewChat: async () => new Response(JSON.stringify({ success: true, data: { chat: null } }), { status: 200 }),
       sessionChildren: async () => new Response(JSON.stringify({ success: true, data: { sessions: [] } }), { status: 200 }),
     },
   },
@@ -101,6 +112,12 @@ beforeEach(() => {
   startPrAutoDriveMock.mockReset();
   stopPrAutoDriveMock.mockReset();
   checkPrAutoDriveMock.mockReset();
+  linkPullRequestsMock.mockReset();
+  unlinkPullRequestMock.mockReset();
+  setReviewRequestMock.mockReset();
+  reviewChatMock.mockReset();
+  setReviewChatMock.mockReset();
+  reviewChatMock.mockImplementation(async () => jsonResponse({ success: true, data: { chat: null, available: true } }));
   vi.stubGlobal('ResizeObserver', class {
     observe() {}
     unobserve() {}
@@ -586,4 +603,141 @@ test('shows the rollout rings of a merged PR and opens its background session', 
 
   fireEvent.click(await screen.findByRole('button', { name: /Background session/i }));
   assert.deepEqual(opened, ['worker-950']);
+});
+
+test('links PRs to the session by hand, reports what was not a PR link, and unlinks them', async () => {
+  const linkedUrl = 'https://dev.azure.com/msdata/Vienna/_git/vienna/pullrequest/2500423';
+  let linked = false;
+  sessionPullRequestsMock.mockImplementation(async () =>
+    jsonResponse({
+      success: true,
+      data: {
+        pullRequests: linked
+          ? [{ url: linkedUrl, platform: 'ado', number: 2500423, title: 'MCP tools in delegation', repository: 'vienna', source: 'linked' }]
+          : [],
+        drives: [],
+        driveFeatures: ['background-worker', 'deploy-tracking', 'review-request', 'pr-links'],
+      },
+    }),
+  );
+  linkPullRequestsMock.mockImplementation(async () => {
+    linked = true;
+    return jsonResponse({ success: true, data: { linked: [linkedUrl], invalid: ['nope'] } }, 201);
+  });
+  unlinkPullRequestMock.mockImplementation(async () => {
+    linked = false;
+    return jsonResponse({ success: true, data: { removed: true } });
+  });
+
+  renderHeader(SESSION);
+  fireEvent.click(await screen.findByRole('button', { name: /Pull requests created in this session/i }));
+  const input = await screen.findByRole('textbox', { name: /Paste PR links/i });
+  fireEvent.change(input, { target: { value: `${linkedUrl}\nnope` } });
+  fireEvent.click(screen.getByRole('button', { name: /^Link$/ }));
+
+  await screen.findByText(/Not PR links: nope/);
+  assert.deepEqual(linkPullRequestsMock.mock.calls[0], [SESSION.id, [linkedUrl, 'nope']]);
+  await screen.findByRole('link', { name: /ADO #2500423 MCP tools in delegation/i });
+  assert.ok(screen.getByText('Linked'));
+  assert.equal((input as HTMLInputElement).value, '');
+
+  fireEvent.click(screen.getByRole('button', { name: /Unlink from this session/i }));
+  // Compare booleans: a failed assert.equal on a jsdom element inspects the whole window and runs out of memory.
+  await waitFor(() => {
+    assert.equal(screen.queryByRole('link', { name: /ADO #2500423/i }) === null, true);
+  });
+  assert.deepEqual(unlinkPullRequestMock.mock.calls[0], [SESSION.id, linkedUrl]);
+});
+
+test('hides linking and the Teams review chat on nodes that do not offer them', async () => {
+  sessionPullRequestsMock.mockImplementation(async () =>
+    jsonResponse({ success: true, data: { pullRequests: [], drives: [], driveFeatures: ['background-worker', 'deploy-tracking'] } }),
+  );
+  renderHeader(SESSION);
+  fireEvent.click(await screen.findByRole('button', { name: /Pull requests created in this session/i }));
+  await screen.findByText(/No pull requests created in this session/i);
+  assert.equal(screen.queryByRole('textbox', { name: /Paste PR links/i }) === null, true);
+  assert.equal(screen.queryByText(/Teams review chat/i) === null, true);
+  assert.equal(reviewChatMock.mock.calls.length, 0);
+});
+
+test('shows each drive\'s Teams review request and lets the user turn it off or set the chat', async () => {
+  const pendingUrl = 'https://dev.azure.com/contoso/Platform/_git/orchestrator/pullrequest/77';
+  const sentUrl = 'https://dev.azure.com/contoso/Platform/_git/orchestrator/pullrequest/78';
+  const drive = (prUrl: string, prNumber: number, extra: Record<string, unknown> = {}) => ({
+    id: `drive-${prNumber}`,
+    sessionId: SESSION.id,
+    prUrl,
+    platform: 'ado',
+    prNumber,
+    status: 'waiting_approval',
+    config: { fixCi: true, addressComments: true, resolveConflicts: true, autoMerge: true, trackDeployment: false, requestReview: true },
+    wakeups: 0,
+    maxWakeups: 10,
+    lastCheckedAt: '2026-12-15T08:00:00.000Z',
+    lastWakeupAt: null,
+    lastSummary: null,
+    lastError: null,
+    workerSessionId: null,
+    workerBusy: false,
+    deploy: null,
+    reviewRequest: null,
+    createdAt: '2026-12-15T08:00:00.000Z',
+    updatedAt: '2026-12-15T08:00:00.000Z',
+    ...extra,
+  });
+  sessionPullRequestsMock.mockImplementation(async () =>
+    jsonResponse({
+      success: true,
+      data: {
+        pullRequests: [
+          { url: pendingUrl, platform: 'ado', number: 77, title: 'Attach calls' },
+          { url: sentUrl, platform: 'ado', number: 78, title: 'Detach calls' },
+        ],
+        drives: [
+          drive(pendingUrl, 77),
+          drive(sentUrl, 78, {
+            reviewRequest: {
+              state: 'sent',
+              at: '2026-12-15T08:05:00.000Z',
+              chatTopic: 'Voice agent automated PR review',
+              messageUrl: 'https://teams.microsoft.com/l/message/19%3Areview%40thread.v2/1797',
+            },
+          }),
+        ],
+        driveFeatures: ['background-worker', 'deploy-tracking', 'review-request', 'pr-links'],
+      },
+    }),
+  );
+  reviewChatMock.mockImplementation(async () =>
+    jsonResponse({ success: true, data: { chat: { chatId: '19:review@thread.v2', topic: 'Voice agent automated PR review' }, available: true } }),
+  );
+  setReviewRequestMock.mockImplementation(async () =>
+    jsonResponse({ success: true, data: { drive: drive(pendingUrl, 77, { config: { fixCi: true, addressComments: true, resolveConflicts: true, autoMerge: true, trackDeployment: false, requestReview: false } }) } }),
+  );
+  setReviewChatMock.mockImplementation(async () =>
+    jsonResponse({ success: true, data: { chat: { chatId: '19:other@thread.v2', topic: 'Other reviews' } } }),
+  );
+
+  renderHeader(SESSION);
+  fireEvent.click(await screen.findByRole('button', { name: /Pull requests created in this session \(2\)/i }));
+
+  await screen.findByText(/Once only approval is left, ask for review in Teams "Voice agent automated PR review"/);
+  const sent = screen.getByText(/Review requested in Teams "Voice agent automated PR review"/);
+  assert.ok(sent);
+  assert.equal(
+    screen.getByRole('link', { name: /Open message/i }).getAttribute('href'),
+    'https://teams.microsoft.com/l/message/19%3Areview%40thread.v2/1797',
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: /Don't post/i }));
+  await screen.findByText(/Not asking for review in Teams/);
+  assert.deepEqual(setReviewRequestMock.mock.calls[0], [SESSION.id, pendingUrl, false]);
+
+  // The chat itself is set by name.
+  fireEvent.click(screen.getByRole('button', { name: /^Change$/ }));
+  fireEvent.change(screen.getByRole('textbox', { name: /Group chat name/i }), { target: { value: 'Other reviews' } });
+  fireEvent.click(screen.getByRole('button', { name: /^Save$/ }));
+  await screen.findByText('Other reviews');
+  assert.deepEqual(setReviewChatMock.mock.calls[0], ['Other reviews', undefined]);
 });

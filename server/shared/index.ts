@@ -119,9 +119,12 @@ export type {
   PrDeployStageState,
   PrDeployState,
   PrDeployStatus,
+  PrReviewChat,
+  PrReviewRequestState,
   PullRequestLiveStatus,
   PullRequestPlatform,
   SessionPullRequest,
+  SessionPullRequestsLookup,
 } from './types.js';
 // The workspace header lists the sessions started under the open one.
 export type { ChildSessionSummary } from './types.js';

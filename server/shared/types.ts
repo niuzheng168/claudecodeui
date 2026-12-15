@@ -2488,6 +2488,8 @@ export type SessionPullRequest = {
   isDraft?: boolean;
   createdAt?: string;
   status?: PullRequestLiveStatus;
+  /** `linked` when the user linked it to the session by hand; absent or `created` when the session made it. */
+  source?: 'created' | 'linked';
 };
 
 /** Lifecycle state of a backend-monitored PR auto-drive loop attached to a session. */
@@ -2508,6 +2510,26 @@ export type PrAutoDriveConfig = {
   autoMerge: boolean;
   /** 深化落实: after the merge, follow the rollout ring by ring and run E2E checks in each. */
   trackDeployment: boolean;
+  /** Once the PR only waits for approval, ask for a review in the user's Teams review chat (when one is set). */
+  requestReview: boolean;
+};
+
+/** The Teams group chat a user's ready PRs are posted to for review. */
+export type PrReviewChat = {
+  chatId: string;
+  topic: string;
+};
+
+/** What became of a drive's Teams review request. */
+export type PrReviewRequestState = {
+  /** `already_posted`: the PR was in the chat already (posted by hand or by another drive), so nothing was sent. */
+  state: 'sent' | 'already_posted' | 'failed';
+  at: string | null;
+  chatTopic?: string;
+  /** Opens the message in Teams. */
+  messageUrl?: string;
+  error?: string;
+  attempts?: number;
 };
 
 /** Deployment tracking (深化落实) after a drive's PR merged; `tracking` keeps the drive active. */
@@ -2585,7 +2607,21 @@ export type PrAutoDriveState = {
   workerBusy: boolean;
   /** Deployment tracking, once the PR merged with `trackDeployment` on. */
   deploy: PrDeployState | null;
+  /** The Teams review request, once one was attempted. */
+  reviewRequest: PrReviewRequestState | null;
   createdAt: string;
   updatedAt: string;
+};
+
+/** One session's PRs as `POST /api/providers/pull-requests/lookup` returns them for a project's PR list. */
+export type SessionPullRequestsLookup = {
+  sessionId: string;
+  /** False when this node has no such session. */
+  found: boolean;
+  /** Its transcript was still being read when the answer went out; only hand-made links are listed. */
+  pending?: boolean;
+  pullRequests: SessionPullRequest[];
+  /** The session's drives, so a PR can also list the background session that drives it. */
+  drives: Array<{ prUrl: string; status: PrAutoDriveStatus; workerSessionId: string | null }>;
 };
 

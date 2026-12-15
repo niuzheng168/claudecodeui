@@ -283,7 +283,7 @@
     "button": "PR",
     "ariaLabel": "目前會話建立的 PR",
     "ariaLabelWithCount": "目前會話建立的 PR（{{count}}）",
-    "title": "會話建立的 PR",
+    "title": "工作階段的 PR",
     "empty": "目前會話尚未建立 PR",
     "emptyHint": "此會話在 GitHub 或 Azure DevOps 建立的 PR 會自動列在這裡。",
     "loading": "正在載入 PR…",
@@ -372,6 +372,37 @@
         "failed": "E2E 失敗",
         "skipped": "E2E 跳過"
       }
+    },
+    "link": {
+      "placeholder": "貼上 PR 連結以關聯到此工作階段，可多個",
+      "submit": "關聯",
+      "invalid": "以下不是 PR 連結：{{links}}",
+      "badge": "手動關聯",
+      "badgeHint": "手動關聯到此工作階段的 PR",
+      "remove": "取消關聯"
+    },
+    "review": {
+      "sent": "已在 Teams「{{topic}}」請求審查",
+      "alreadyPosted": "Teams「{{topic}}」裡已有這個 PR，未重複發送",
+      "openMessage": "查看訊息",
+      "failed": "Teams 審查請求發送失敗：{{error}}",
+      "retrying": "（稍後自動重試）",
+      "pending": "CI 通過、只差核准時，在 Teams「{{topic}}」請求審查",
+      "skip": "不發",
+      "off": "不在 Teams 請求審查",
+      "turnOn": "就緒後請求審查"
+    },
+    "reviewChat": {
+      "label": "Teams 審查群組：",
+      "none": "未設定",
+      "set": "設定",
+      "change": "變更",
+      "clear": "清除",
+      "placeholder": "群組聊天名稱",
+      "save": "儲存",
+      "pick": "有多個同名群組，請選擇：",
+      "unavailable": "本機未安裝 Agency，無法發送 Teams 訊息。",
+      "hint": "統籌推進的 PR 在 CI 通過、只差核准時，會自動發到這個群組請求審查。"
     }
   },
   "workflow": {

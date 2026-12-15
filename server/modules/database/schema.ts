@@ -326,7 +326,10 @@ CREATE TABLE IF NOT EXISTS claude_desktop_archive (
  * `session_id`), so the owning session is never interrupted. With deployment
  * tracking (深化落实) the row stays active after the merge while
  * `deploy_status` is `tracking`: the worker checks the rollout on a schedule
- * and its reports land in `deploy_report_json`.
+ * and its reports land in `deploy_report_json`. Once the PR only waits for
+ * approval, a review request goes to the user's Teams review chat;
+ * `review_request_state` records whether it was sent (`review_request_json`
+ * holds the chat, the message and the last error).
  */
 export const PR_AUTO_DRIVES_TABLE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS pr_auto_drives (
@@ -360,11 +363,61 @@ CREATE TABLE IF NOT EXISTS pr_auto_drives (
     deploy_failures INTEGER NOT NULL DEFAULT 0,
     deploy_started_at DATETIME,
     deploy_next_check_at DATETIME,
+    review_request_state TEXT,
+    review_request_at DATETIME,
+    review_request_json TEXT,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(session_id, pr_url),
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
     FOREIGN KEY (session_id) REFERENCES sessions(session_id) ON DELETE CASCADE
+);
+`;
+
+/**
+ * Pull requests the user linked to a session by hand, next to the ones found
+ * in its transcript. `pr_url` is the canonical browser URL.
+ */
+export const SESSION_PR_LINKS_TABLE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS session_pr_links (
+    session_id TEXT NOT NULL,
+    pr_url TEXT NOT NULL,
+    platform TEXT NOT NULL CHECK (platform IN ('github', 'ado')),
+    pr_number INTEGER NOT NULL,
+    repository TEXT,
+    title TEXT,
+    user_id INTEGER,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (session_id, pr_url),
+    FOREIGN KEY (session_id) REFERENCES sessions(session_id) ON DELETE CASCADE ON UPDATE CASCADE
+);
+`;
+
+/**
+ * The PRs last found in each session's transcript, so a project's PR list
+ * does not re-read every transcript. `signature` names the transcript state
+ * the list was read from (file, mtime, size); a different one re-reads it.
+ */
+export const SESSION_PR_INDEX_TABLE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS session_pr_index (
+    session_id TEXT PRIMARY KEY NOT NULL,
+    signature TEXT NOT NULL,
+    pull_requests_json TEXT NOT NULL,
+    indexed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (session_id) REFERENCES sessions(session_id) ON DELETE CASCADE ON UPDATE CASCADE
+);
+`;
+
+/**
+ * Each PR's last known live status, keyed by its lower-cased URL. A merged or
+ * closed PR does not change again, so it is never asked about twice.
+ */
+export const PULL_REQUEST_STATES_TABLE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS pull_request_states (
+    pr_key TEXT PRIMARY KEY NOT NULL,
+    title TEXT,
+    status_json TEXT NOT NULL,
+    checked_at DATETIME NOT NULL
 );
 `;
 

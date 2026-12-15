@@ -35,4 +35,9 @@ export { scheduledMessagesDb } from './repositories/scheduled-messages.db.js';
 export type { ScheduledMessageRow, ScheduledMessageStatus } from './repositories/scheduled-messages.db.js';
 // prAutoDrivesDb: used by Providers to persist per-session PR auto-drive monitoring state.
 export { prAutoDrivesDb } from './repositories/pr-auto-drives.db.js';
-export type { PrAutoDriveRow } from './repositories/pr-auto-drives.db.js';
+export type { PrAutoDriveRow, PrReviewRequestRowState } from './repositories/pr-auto-drives.db.js';
+// sessionPrLinksDb / sessionPrIndexDb: used by Providers for PRs linked by hand and the per-session PR index.
+export { sessionPrLinksDb } from './repositories/session-pr-links.db.js';
+export type { SessionPrLinkRow } from './repositories/session-pr-links.db.js';
+export { sessionPrIndexDb } from './repositories/session-pr-index.db.js';
+export type { StoredPullRequestState } from './repositories/session-pr-index.db.js';

@@ -649,3 +649,146 @@ test('prAutoDriveService runs Antigravity drives in an Antigravity worker with b
 });
 
 
+
+test('prAutoDriveService asks the Teams review chat once when only approval is left', async () => {
+  await withIsolatedDatabase(async (userId) => {
+    const url = 'https://dev.azure.com/contoso/Platform/_git/orchestrator/pullrequest/88';
+    const chat = { chatId: '19:review@thread.v2', topic: 'Voice agent automated PR review' };
+    const posts: Array<{ chatId: string; url: string; title?: string | null }> = [];
+    let nowMs = Date.parse('2026-12-15T08:00:00.000Z');
+    let snapshot: PrInspectionSnapshot = {
+      target: parsePullRequestTargetUrl(url)!,
+      title: 'Attach calls',
+      prState: 'open',
+      isDraft: false,
+      headSha: 'sha-1',
+      hasConflicts: false,
+      checks: [{ name: 'Unit gate', state: 'pending', isBlocking: true }],
+      unresolvedThreads: [],
+      approvalSatisfied: false,
+      autoMergeEnabled: true,
+      canMergeNow: false,
+    };
+    const deps = {
+      runtime: makeFakeRuntime(false),
+      inspectPr: async () => snapshot,
+      triggerAutoMerge: async () => ({ enabled: true, merged: false, detail: 'Enabled Azure DevOps auto-complete' }),
+      runTurn: async () => ({ started: true as const, error: null }),
+      settleWhenTurnEnds: false,
+      now: () => nowMs,
+      reviewChatFor: () => chat,
+      requestReview: async (target: typeof chat, pr: { url: string; title?: string | null }) => {
+        posts.push({ chatId: target.chatId, url: pr.url, title: pr.title });
+        return { state: 'sent' as const, messageId: '1797', messageUrl: 'https://teams.microsoft.com/l/message/x/1797' };
+      },
+    };
+
+    // CI still runs: not ready yet.
+    const started = await prAutoDriveService.startDrive({ userId, sessionId: SESSION_ID, prUrl: url }, deps);
+    assert.equal(posts.length, 0);
+    assert.equal(started.reviewRequest, null);
+    assert.equal(started.config.requestReview, true, 'on by default');
+
+    // CI green, approval missing: posted once.
+    snapshot = { ...snapshot, checks: [{ name: 'Unit gate', state: 'passed', isBlocking: true }] };
+    nowMs += 60_000;
+    const ready = await pollSinglePrAutoDrive(started.id, deps);
+    assert.deepEqual(posts, [{ chatId: chat.chatId, url, title: 'Attach calls' }]);
+    assert.equal(ready?.reviewRequest?.state, 'sent');
+    assert.equal(ready?.reviewRequest?.chatTopic, chat.topic);
+    assert.equal(ready?.reviewRequest?.messageUrl, 'https://teams.microsoft.com/l/message/x/1797');
+    assert.equal(ready?.status, 'waiting_approval');
+
+    nowMs += 60_000;
+    await pollSinglePrAutoDrive(started.id, deps);
+    assert.equal(posts.length, 1, 'not posted twice');
+
+    // A drive of the same PR in another session finds it already in the chat.
+    const otherSession = 'pr-auto-drive-other-session';
+    sessionsDb.createAppSession(otherSession, 'claude', tmpdir(), 'Other');
+    const other = await prAutoDriveService.startDrive({ userId, sessionId: otherSession, prUrl: url }, deps);
+    assert.equal(posts.length, 1);
+    assert.equal(other.reviewRequest?.state, 'already_posted');
+  });
+});
+
+test('prAutoDriveService skips the review request when it is off, unset, or the PR is not ready, and retries failures', async () => {
+  await withIsolatedDatabase(async (userId) => {
+    const url = 'https://github.com/acme/codey/pull/91';
+    let nowMs = Date.parse('2026-12-15T08:00:00.000Z');
+    let snapshot: PrInspectionSnapshot = {
+      target: parsePullRequestTargetUrl(url)!,
+      title: 'Draft work',
+      prState: 'open',
+      isDraft: true,
+      headSha: 'sha-1',
+      hasConflicts: false,
+      checks: [{ name: 'ci', state: 'passed', isBlocking: true }],
+      unresolvedThreads: [],
+      approvalSatisfied: false,
+      autoMergeEnabled: false,
+      canMergeNow: false,
+    };
+    let chat: { chatId: string; topic: string } | null = null;
+    let failures = 1;
+    let calls = 0;
+    const deps = {
+      runtime: makeFakeRuntime(false),
+      inspectPr: async () => snapshot,
+      triggerAutoMerge: async () => ({ enabled: true, merged: false, detail: 'Enabled GitHub auto-merge' }),
+      runTurn: async () => ({ started: true as const, error: null }),
+      settleWhenTurnEnds: false,
+      now: () => nowMs,
+      reviewChatFor: () => chat,
+      requestReview: async () => {
+        calls += 1;
+        if (failures > 0) {
+          failures -= 1;
+          throw new Error('Agency exited (1). Check its Teams sign-in on this machine.');
+        }
+        return { state: 'sent' as const, messageId: null, messageUrl: null };
+      },
+    };
+
+    // A draft is not ready, even with a chat set.
+    chat = { chatId: '19:review@thread.v2', topic: 'Reviews' };
+    const started = await prAutoDriveService.startDrive({ userId, sessionId: SESSION_ID, prUrl: url }, deps);
+    assert.equal(calls, 0);
+
+    // Ready, but no chat set: nothing to do.
+    snapshot = { ...snapshot, isDraft: false };
+    chat = null;
+    nowMs += 60_000;
+    await pollSinglePrAutoDrive(started.id, deps);
+    assert.equal(calls, 0);
+
+    // Turned off for this PR: nothing either.
+    chat = { chatId: '19:review@thread.v2', topic: 'Reviews' };
+    const off = prAutoDriveService.setReviewRequest(SESSION_ID, url, false, deps);
+    assert.equal(off.config.requestReview, false);
+    nowMs += 60_000;
+    await pollSinglePrAutoDrive(started.id, deps);
+    assert.equal(calls, 0);
+
+    // Back on: the PR is looked at right away; the first post fails and is kept as failed.
+    nowMs += 60_000;
+    prAutoDriveService.setReviewRequest(SESSION_ID, url, true, deps);
+    for (let i = 0; i < 100 && !prAutoDriveService.listForSession(SESSION_ID)[0]?.reviewRequest; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    const failed = prAutoDriveService.listForSession(SESSION_ID)[0];
+    assert.equal(calls, 1);
+    assert.equal(failed?.reviewRequest?.state, 'failed');
+    assert.match(failed?.reviewRequest?.error ?? '', /Teams sign-in/);
+
+    // Too soon to try again; five minutes later it goes out.
+    nowMs += 60_000;
+    await pollSinglePrAutoDrive(started.id, deps);
+    assert.equal(calls, 1);
+    nowMs += 5 * 60_000;
+    const sent = await pollSinglePrAutoDrive(started.id, deps);
+    assert.equal(calls, 2);
+    assert.equal(sent?.reviewRequest?.state, 'sent');
+    assert.equal(sent?.reviewRequest?.attempts, 2);
+  });
+});

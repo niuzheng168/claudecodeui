@@ -1,9 +1,11 @@
 import { execFile } from 'node:child_process';
+import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
-import { sessionsDb } from '@/modules/database/index.js';
+import { prAutoDrivesDb, sessionPrIndexDb, sessionPrLinksDb, sessionsDb } from '@/modules/database/index.js';
+import type { SessionPrLinkRow } from '@/modules/database/index.js';
 import {
   buildLiveStatusFromDriveSummary,
   getCachedPullRequestStatus,
@@ -17,8 +19,10 @@ import type {
   PullRequestLiveStatus,
   PullRequestPlatform,
   SessionPullRequest,
+  SessionPullRequestsLookup,
   SubagentActivity,
 } from '@/shared/index.js';
+import { AppError } from '@/shared/index.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -1795,6 +1799,16 @@ function pickFresherStatus(
   return cached;
 }
 
+/** Where PR statuses outlive the in-memory cache (the database in production). */
+export type PullRequestStateStore = {
+  load: (keys: string[]) => Map<string, { title: string | null; status: PullRequestLiveStatus }>;
+  save: (key: string, state: { title?: string | null; status: PullRequestLiveStatus }) => void;
+};
+
+function isTerminalState(state: PullRequestLiveStatus['state']): boolean {
+  return state === 'merged' || state === 'closed';
+}
+
 export async function enrichPullRequestsWithStatus(
   pullRequests: SessionPullRequest[],
   options: {
@@ -1802,6 +1816,9 @@ export async function enrichPullRequestsWithStatus(
     forceRefresh?: boolean;
     cwd?: string;
     drives?: PrAutoDriveState[];
+    /** At most this many PRs are asked about live; the rest keep what is known. */
+    maxLiveChecks?: number;
+    states?: PullRequestStateStore;
     inspectStatus?: (
       prUrl: string,
       opts: { cwd?: string; forceRefresh?: boolean },
@@ -1823,11 +1840,24 @@ export async function enrichPullRequestsWithStatus(
 
   const enriched = pullRequests.map((pr) => ({ ...pr }));
   const indicesToInspect: number[] = [];
+  const maxLiveChecks = options.maxLiveChecks ?? MAX_LIVE_STATUS_PRS;
+  let storedStates = new Map<string, { title: string | null; status: PullRequestLiveStatus }>();
+  try {
+    storedStates = options.states?.load(enriched.map((pr) => normalizeStatusLookupKey(pr.url))) ?? storedStates;
+  } catch {
+    // Without stored statuses the PRs are asked about as before.
+  }
 
   for (let i = 0; i < enriched.length; i += 1) {
     const pr = enriched[i]!;
-    const drive = drivesByKey.get(normalizeStatusLookupKey(pr.url));
-    const cached = getCachedPullRequestStatus(pr.url, { allowStale: true });
+    const key = normalizeStatusLookupKey(pr.url);
+    const drive = drivesByKey.get(key);
+    const memory = getCachedPullRequestStatus(pr.url, { allowStale: true });
+    const stored = memory ? undefined : storedStates.get(key);
+    // A PR stored as merged or closed has its final status.
+    const cached = memory ?? (stored
+      ? { status: stored.status, ...(stored.title ? { title: stored.title } : {}), fresh: isTerminalState(stored.status.state) }
+      : null);
     const fallback = pickFresherStatus(
       cached ? { status: cached.status, ...(cached.title ? { title: cached.title } : {}) } : null,
       drive,
@@ -1840,7 +1870,7 @@ export async function enrichPullRequestsWithStatus(
       }
     }
 
-    if (options.includeStatus && i < MAX_LIVE_STATUS_PRS) {
+    if (options.includeStatus && indicesToInspect.length < maxLiveChecks) {
       if (options.forceRefresh || !cached?.fresh) {
         indicesToInspect.push(i);
       }
@@ -1867,6 +1897,11 @@ export async function enrichPullRequestsWithStatus(
               if (live.title) {
                 pr.title = live.title;
               }
+              try {
+                options.states?.save(normalizeStatusLookupKey(pr.url), { title: live.title ?? null, status: live.status });
+              } catch {
+                // The status still shows; it is only not remembered.
+              }
             }
           } catch {
             // Keep cached/drive fallback status if live inspection fails.
@@ -1879,8 +1914,95 @@ export async function enrichPullRequestsWithStatus(
   return enriched;
 }
 
+const MAX_LINKS_PER_REQUEST = 20;
+const LINK_TITLE_TIMEOUT_MS = 8_000;
+const MAX_LOOKUP_SESSIONS = 200;
+const MAX_LOOKUP_LIVE_CHECKS = 20;
+const LOOKUP_EXTRACTION_CONCURRENCY = 3;
 /**
- * Used by `provider.routes.ts` to list GitHub and Azure DevOps pull requests created by a session.
+ * Reading transcripts never seen before can take long; after this the answer
+ * goes out and the rest are marked `pending` while they are read on.
+ */
+const LOOKUP_BUDGET_MS = 20_000;
+/** A session whose transcript is not one file is read again after this long. */
+const UNFILED_INDEX_TTL_MS = 10 * 60_000;
+
+type SessionRecord = NonNullable<ReturnType<typeof sessionsDb.getSessionById>>;
+
+const databaseStateStore: PullRequestStateStore = {
+  load: (keys) => sessionPrIndexDb.getStates(keys),
+  save: (key, state) => sessionPrIndexDb.putState(key, state),
+};
+
+function sqliteTimeToIso(value: string): string {
+  return /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value) ? `${value.replace(' ', 'T')}Z` : value;
+}
+
+/** Appends the PRs linked by hand that the transcript did not already show, newest link first. */
+export function mergeLinkedPullRequests(
+  created: SessionPullRequest[],
+  links: SessionPrLinkRow[],
+): SessionPullRequest[] {
+  const known = new Set(created.map((pr) => normalizeStatusLookupKey(pr.url)));
+  const linked: SessionPullRequest[] = [];
+  for (const link of links) {
+    const key = normalizeStatusLookupKey(link.pr_url);
+    if (known.has(key)) continue;
+    known.add(key);
+    linked.push({
+      url: link.pr_url,
+      platform: link.platform,
+      number: link.pr_number,
+      ...(link.title ? { title: link.title } : {}),
+      ...(link.repository ? { repository: link.repository } : {}),
+      createdAt: sqliteTimeToIso(link.created_at),
+      source: 'linked',
+    });
+  }
+  return [...created, ...linked];
+}
+
+/** Names the transcript state a session's PR list was read from. */
+async function transcriptSignature(session: SessionRecord, nowMs = Date.now()): Promise<string> {
+  const parts = [session.provider, session.provider_session_id ?? '', session.updated_at ?? ''];
+  if (session.jsonl_path) {
+    try {
+      const stat = await fsp.stat(session.jsonl_path);
+      parts.push(session.jsonl_path, String(stat.mtimeMs), String(stat.size));
+      return parts.join('|');
+    } catch {
+      // Read it again after a while, as for sessions without a file.
+    }
+  }
+  parts.push('unfiled', String(Math.floor(nowMs / UNFILED_INDEX_TTL_MS)));
+  return parts.join('|');
+}
+
+/** The PRs a session's transcript shows it created. */
+async function extractCreatedPullRequests(sessionId: string, projectPath: string): Promise<SessionPullRequest[]> {
+  const history = await sessionsService.fetchHistory(sessionId, { limit: null, offset: 0 });
+  return extractSessionPullRequestsFromMessages(history.messages, {
+    getGitRemoteUrl: (commandCwd) => {
+      const targetDir = resolveShellDirectory(projectPath, commandCwd);
+      return targetDir ? resolveGitOriginRemote(targetDir) : null;
+    },
+  });
+}
+
+async function runLimited<T>(items: T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {
+  let cursor = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (cursor < items.length) {
+      const item = items[cursor]!;
+      cursor += 1;
+      await work(item);
+    }
+  }));
+}
+
+/**
+ * Used by `provider.routes.ts` to list GitHub and Azure DevOps pull requests created by a session,
+ * plus the ones the user linked to it by hand.
  */
 export const sessionPullRequestsService = {
   async listSessionPullRequests(
@@ -1891,24 +2013,191 @@ export const sessionPullRequestsService = {
       drives?: PrAutoDriveState[];
     } = {},
   ): Promise<{ pullRequests: SessionPullRequest[] }> {
-    const history = await sessionsService.fetchHistory(sessionId, { limit: null, offset: 0 });
     const session = sessionsDb.getSessionById(sessionId);
     const projectPath = session?.project_path?.trim() ?? '';
+    // Taken before reading, so a turn that lands meanwhile makes the next read start over.
+    const signature = session ? await transcriptSignature(session) : null;
+    const extracted = await extractCreatedPullRequests(sessionId, projectPath);
+    if (session && signature) {
+      try {
+        sessionPrIndexDb.put(sessionId, signature, extracted);
+      } catch (error) {
+        console.warn('[SessionPullRequests] Could not index the session PRs:', error instanceof Error ? error.message : String(error));
+      }
+    }
+    const linked = session ? mergeLinkedPullRequests(extracted, sessionPrLinksDb.listForSession(sessionId)) : extracted;
 
-    const extracted = await extractSessionPullRequestsFromMessages(history.messages, {
-      getGitRemoteUrl: (commandCwd) => {
-        const targetDir = resolveShellDirectory(projectPath, commandCwd);
-        return targetDir ? resolveGitOriginRemote(targetDir) : null;
-      },
-    });
-
-    const pullRequests = await enrichPullRequestsWithStatus(extracted, {
+    const pullRequests = await enrichPullRequestsWithStatus(linked, {
       includeStatus: options.includeStatus,
       forceRefresh: options.forceRefresh,
       cwd: projectPath || undefined,
       drives: options.drives,
+      states: session ? databaseStateStore : undefined,
     });
 
     return { pullRequests };
+  },
+
+  /** Links PRs to a session by hand; returns the canonical URLs linked and the inputs that were not PR links. */
+  async linkPullRequests(
+    sessionId: string,
+    urls: string[],
+    userId: number | null,
+    deps: { inspectStatus?: (prUrl: string, cwd?: string) => Promise<{ title?: string } | null> } = {},
+  ): Promise<{ linked: string[]; invalid: string[] }> {
+    const session = sessionsDb.getSessionById(sessionId);
+    if (!session) {
+      throw new AppError(`Session "${sessionId}" was not found.`, { code: 'SESSION_NOT_FOUND', statusCode: 404 });
+    }
+    const inputs = [...new Set(urls.map((url) => url.trim()).filter(Boolean))];
+    if (inputs.length === 0) {
+      throw new AppError('Paste at least one pull request link.', { code: 'INVALID_PR_URL', statusCode: 400 });
+    }
+    if (inputs.length > MAX_LINKS_PER_REQUEST) {
+      throw new AppError(`Link at most ${MAX_LINKS_PER_REQUEST} pull requests at a time.`, { code: 'TOO_MANY_PR_URLS', statusCode: 400 });
+    }
+    const invalid: string[] = [];
+    const targets = new Map<string, NonNullable<ReturnType<typeof parsePullRequestTargetUrl>>>();
+    for (const input of inputs) {
+      const parsed = parsePullRequestTargetUrl(input);
+      if (parsed) targets.set(parsed.url.toLowerCase(), parsed);
+      else invalid.push(input);
+    }
+    if (targets.size === 0) {
+      throw new AppError('Not a GitHub or Azure DevOps pull request link.', { code: 'INVALID_PR_URL', statusCode: 400 });
+    }
+
+    const cwd = session.project_path?.trim() || undefined;
+    const inspect = deps.inspectStatus
+      ?? ((prUrl: string, dir?: string) => inspectPullRequestStatus(prUrl, { cwd: dir, timeoutMs: LINK_TITLE_TIMEOUT_MS }));
+    const links = await Promise.all([...targets.values()].map(async (target) => {
+      let title: string | null = null;
+      try {
+        title = (await inspect(target.url, cwd))?.title?.trim() || null;
+      } catch {
+        // The title shows once the status is checked.
+      }
+      return {
+        prUrl: target.url,
+        platform: target.platform,
+        prNumber: target.number,
+        repository: target.repository,
+        title,
+      };
+    }));
+    sessionPrLinksDb.add(sessionId, links, userId);
+    return { linked: links.map((link) => link.prUrl), invalid };
+  },
+
+  unlinkPullRequest(sessionId: string, prUrl: string): boolean {
+    const url = parsePullRequestTargetUrl(prUrl)?.url ?? prUrl.trim();
+    return sessionPrLinksDb.remove(sessionId, url);
+  },
+
+  /**
+   * Many sessions' PRs at once, for a project's PR list: transcripts read
+   * before and unchanged since come from the index, and live status is
+   * checked for a bounded number of PRs. Sessions still being read when the
+   * time budget runs out come back `pending` (with their hand-made links) and
+   * are indexed in the background for the next request.
+   */
+  async lookupSessions(
+    sessionIds: string[],
+    options: {
+      includeStatus?: boolean;
+      forceRefresh?: boolean;
+      drives?: PrAutoDriveState[];
+      budgetMs?: number;
+      /** Tests read transcripts their own way. */
+      extract?: typeof extractCreatedPullRequests;
+    } = {},
+  ): Promise<SessionPullRequestsLookup[]> {
+    const ids = [...new Set(sessionIds.filter((id) => typeof id === 'string' && id.trim()).map((id) => id.trim()))]
+      .slice(0, MAX_LOOKUP_SESSIONS);
+    const results = new Map<string, SessionPullRequestsLookup & { error?: string }>();
+    const work = runLimited(ids, LOOKUP_EXTRACTION_CONCURRENCY, async (sessionId) => {
+      const session = sessionsDb.getSessionById(sessionId);
+      if (!session) {
+        results.set(sessionId, { sessionId, found: false, pullRequests: [], drives: [] });
+        return;
+      }
+      let created: SessionPullRequest[] = [];
+      let error: string | undefined;
+      try {
+        const signature = await transcriptSignature(session);
+        const indexed = sessionPrIndexDb.get(sessionId, signature);
+        if (indexed) {
+          created = indexed;
+        } else {
+          created = await (options.extract ?? extractCreatedPullRequests)(sessionId, session.project_path?.trim() ?? '');
+          sessionPrIndexDb.put(sessionId, signature, created);
+        }
+      } catch (caught) {
+        error = caught instanceof Error ? caught.message.slice(0, 200) : String(caught);
+      }
+      results.set(sessionId, {
+        sessionId,
+        found: true,
+        pullRequests: mergeLinkedPullRequests(created, sessionPrLinksDb.listForSession(sessionId)),
+        drives: prAutoDrivesDb.listForSession(sessionId).map((drive) => ({
+          prUrl: drive.pr_url,
+          status: drive.status,
+          workerSessionId: drive.worker_session_id,
+        })),
+        ...(error ? { error } : {}),
+      });
+    });
+    let budgetTimer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      work,
+      new Promise<void>((resolve) => { budgetTimer = setTimeout(resolve, options.budgetMs ?? LOOKUP_BUDGET_MS); }),
+    ]);
+    clearTimeout(budgetTimer);
+    void work.catch((error: unknown) => {
+      console.warn('[SessionPullRequests] Background indexing failed:', error instanceof Error ? error.message : String(error));
+    });
+    for (const sessionId of ids) {
+      if (results.has(sessionId)) continue;
+      results.set(sessionId, {
+        sessionId,
+        found: true,
+        pending: true,
+        pullRequests: mergeLinkedPullRequests([], sessionPrLinksDb.listForSession(sessionId)),
+        drives: [],
+      });
+    }
+
+    // Status once per PR, however many sessions it appears in.
+    const unique = new Map<string, SessionPullRequest>();
+    for (const result of results.values()) {
+      for (const pr of result.pullRequests) {
+        const key = normalizeStatusLookupKey(pr.url);
+        if (!unique.has(key)) unique.set(key, pr);
+      }
+    }
+    const enriched = await enrichPullRequestsWithStatus([...unique.values()], {
+      includeStatus: options.includeStatus,
+      forceRefresh: options.forceRefresh,
+      maxLiveChecks: MAX_LOOKUP_LIVE_CHECKS,
+      drives: options.drives,
+      states: databaseStateStore,
+    });
+    const statusByKey = new Map(enriched.map((pr) => [normalizeStatusLookupKey(pr.url), pr]));
+
+    return ids.map((sessionId) => {
+      const result = results.get(sessionId)!;
+      return {
+        ...result,
+        pullRequests: result.pullRequests.map((pr) => {
+          const known = statusByKey.get(normalizeStatusLookupKey(pr.url));
+          if (!known) return pr;
+          return {
+            ...pr,
+            ...(known.title && !pr.title ? { title: known.title } : {}),
+            ...(known.status ? { status: known.status, isDraft: known.status.isDraft } : {}),
+          };
+        }),
+      };
+    });
   },
 };

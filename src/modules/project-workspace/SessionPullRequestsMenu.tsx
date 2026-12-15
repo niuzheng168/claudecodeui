@@ -11,13 +11,17 @@ import {
   GitMerge,
   GitPullRequest,
   Hourglass,
+  Link2,
   Loader2,
   MessageSquare,
   MinusCircle,
   Play,
   RefreshCw,
   Rocket,
+  Send,
   Square,
+  Unlink,
+  Users,
   XCircle,
 } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -27,12 +31,15 @@ import { useTranslation } from 'react-i18next';
 import {
   ACTIVE_DRIVE_STATUSES,
   isDriveActive as driveHasWork,
+  splitPullRequestLinks,
+  usePrReviewChat,
   useSessionPullRequests,
 } from '@/modules/project-workspace/hooks/useSessionPullRequests';
 import type {
   PrAutoDriveState,
   PrDeployStage,
   PrDeployState,
+  PrReviewChat,
   PullRequestLiveStatus,
   PullRequestPlatform,
   SessionPullRequest,
@@ -126,11 +133,25 @@ export function SessionPullRequestsMenuView({
     startAutoDrive,
     stopAutoDrive,
     checkAutoDriveNow,
+    canLinkPullRequests,
+    canRequestReview,
+    setReviewRequest,
+    linkPullRequests,
+    unlinkPullRequest,
   } = state;
   // Tracks which session has the PR popover open along with its anchored viewport coordinates; keying by sessionId automatically closes it on session switches.
   const [openMenu, setOpenMenu] = useState<OpenMenuState | null>(null);
   // Tracks which PR URL was just copied so its row can show brief checkmark confirmation feedback.
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
+
+  // The links typed into the "link a PR" box, and the inputs the node said were not PR links.
+  const [linkInput, setLinkInput] = useState('');
+  const [linkBusy, setLinkBusy] = useState(false);
+  const [invalidLinks, setInvalidLinks] = useState<string[]>([]);
+  // Editing the Teams review chat: the name typed, and the chats to choose from when several share it.
+  const [chatEditing, setChatEditing] = useState(false);
+  const [chatInput, setChatInput] = useState('');
+  const [chatCandidates, setChatCandidates] = useState<PrReviewChat[]>([]);
 
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
@@ -139,6 +160,7 @@ export function SessionPullRequestsMenuView({
 
   const isOpen = openMenu?.sessionId === sessionId;
   const coords = isOpen ? openMenu.coords : null;
+  const reviewChat = usePrReviewChat(isOpen && canRequestReview);
 
   const drivesByKey = useMemo(() => {
     const map = new Map<string, PrAutoDriveState>();
@@ -463,6 +485,225 @@ export function SessionPullRequestsMenuView({
     );
   };
 
+  const handleLinkSubmit = async (event: { preventDefault: () => void }) => {
+    event.preventDefault();
+    const urls = splitPullRequestLinks(linkInput);
+    if (urls.length === 0 || linkBusy) return;
+    setLinkBusy(true);
+    setInvalidLinks([]);
+    const result = await linkPullRequests(urls);
+    setLinkBusy(false);
+    if (result) {
+      setLinkInput('');
+      setInvalidLinks(result.invalid);
+    }
+  };
+
+  const handleChatSubmit = async (event: React.FormEvent, chatId?: string) => {
+    event.preventDefault();
+    const topic = chatInput.trim();
+    if (!topic) return;
+    const candidates = await reviewChat.save(topic, chatId);
+    if (candidates && candidates.length > 1) {
+      setChatCandidates(candidates);
+      return;
+    }
+    if (candidates) {
+      setChatCandidates([]);
+      setChatEditing(false);
+    }
+  };
+
+  const renderReviewRequest = (drive: PrAutoDriveState, prUrl: string, isBusy: boolean) => {
+    if (!canRequestReview) return null;
+    const request = drive.reviewRequest;
+    const topic = request?.chatTopic || reviewChat.chat?.topic || '';
+    const lineClass = 'flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-snug';
+    const linkButtonClass = 'font-medium text-primary hover:underline disabled:opacity-50';
+    if (request?.state === 'sent' || request?.state === 'already_posted') {
+      const time = formatCreatedTime(request.at);
+      return (
+        <p className={cn(lineClass, 'text-muted-foreground')}>
+          <Send className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+          <span>
+            {request.state === 'sent'
+              ? t('sessionPullRequests.review.sent', { topic, defaultValue: `Review requested in Teams "${topic}"` })
+              : t('sessionPullRequests.review.alreadyPosted', { topic, defaultValue: `Already in Teams "${topic}"; not posted again` })}
+            {time ? ` · ${time}` : ''}
+          </span>
+          {request.messageUrl && (
+            <a href={request.messageUrl} target="_blank" rel="noopener noreferrer" className={linkButtonClass}>
+              {t('sessionPullRequests.review.openMessage', { defaultValue: 'Open message' })}
+            </a>
+          )}
+        </p>
+      );
+    }
+    if (!ACTIVE_DRIVE_STATUSES.has(drive.status) || !reviewChat.chat) return null;
+    if (request?.state === 'failed') {
+      const exhausted = (request.attempts ?? 1) >= 3;
+      return (
+        <p className={cn(lineClass, 'text-destructive')}>
+          <span className="line-clamp-2">
+            {t('sessionPullRequests.review.failed', { error: request.error ?? '', defaultValue: `Teams review request failed: ${request.error ?? ''}` })}
+            {exhausted ? '' : ` ${t('sessionPullRequests.review.retrying', { defaultValue: '(retrying shortly)' })}`}
+          </span>
+          {exhausted && (
+            <button type="button" disabled={isBusy} onClick={() => { void setReviewRequest(prUrl, true); }} className={linkButtonClass}>
+              {t('buttons.retry', { defaultValue: 'Retry' })}
+            </button>
+          )}
+        </p>
+      );
+    }
+    return drive.config.requestReview ? (
+      <p className={cn(lineClass, 'text-muted-foreground')}>
+        <Users className="h-3 w-3 shrink-0" aria-hidden="true" />
+        <span>{t('sessionPullRequests.review.pending', { topic, defaultValue: `Once only approval is left, ask for review in Teams "${topic}"` })}</span>
+        <button type="button" disabled={isBusy} onClick={() => { void setReviewRequest(prUrl, false); }} className={linkButtonClass}>
+          {t('sessionPullRequests.review.skip', { defaultValue: "Don't post" })}
+        </button>
+      </p>
+    ) : (
+      <p className={cn(lineClass, 'text-muted-foreground')}>
+        <Users className="h-3 w-3 shrink-0" aria-hidden="true" />
+        <span>{t('sessionPullRequests.review.off', { defaultValue: 'Not asking for review in Teams' })}</span>
+        <button type="button" disabled={isBusy} onClick={() => { void setReviewRequest(prUrl, true); }} className={linkButtonClass}>
+          {t('sessionPullRequests.review.turnOn', { defaultValue: 'Ask when ready' })}
+        </button>
+      </p>
+    );
+  };
+
+  const renderLinkForm = () => (
+    <form onSubmit={(event) => { void handleLinkSubmit(event); }} className="flex flex-col gap-1">
+      <div className="flex items-center gap-1.5">
+        <Link2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+        {/* A textarea, because a text input drops the line breaks between pasted links. */}
+        <textarea
+          rows={linkInput.includes('\n') ? 3 : 1}
+          value={linkInput}
+          onChange={(event) => setLinkInput(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              void handleLinkSubmit(event);
+            }
+          }}
+          placeholder={t('sessionPullRequests.link.placeholder', { defaultValue: 'Paste PR links to link them to this session' })}
+          aria-label={t('sessionPullRequests.link.placeholder', { defaultValue: 'Paste PR links to link them to this session' })}
+          className="min-h-7 min-w-0 flex-1 resize-none rounded-md border border-border/80 bg-background px-2 py-1 text-xs leading-[18px] text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-primary/60"
+        />
+        <button
+          type="submit"
+          disabled={linkBusy || !linkInput.trim()}
+          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-primary/35 bg-primary/10 px-2 text-[11px] font-medium text-primary transition-colors hover:bg-primary/15 disabled:opacity-50"
+        >
+          {linkBusy && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
+          <span>{t('sessionPullRequests.link.submit', { defaultValue: 'Link' })}</span>
+        </button>
+      </div>
+      {invalidLinks.length > 0 && (
+        <p className="line-clamp-2 text-[11px] text-destructive">
+          {t('sessionPullRequests.link.invalid', { links: invalidLinks.join(', '), defaultValue: `Not PR links: ${invalidLinks.join(', ')}` })}
+        </p>
+      )}
+    </form>
+  );
+
+  const renderReviewChatSetting = () => {
+    const chat = reviewChat.chat;
+    const buttonClass = 'font-medium text-primary hover:underline disabled:opacity-50';
+    return (
+      <div className="flex flex-col gap-1 text-[11px] text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+          <Users className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>{t('sessionPullRequests.reviewChat.label', { defaultValue: 'Teams review chat:' })}</span>
+          <span className={cn('min-w-0 truncate', chat ? 'font-medium text-foreground' : '')}>
+            {chat?.topic || (reviewChat.loaded ? t('sessionPullRequests.reviewChat.none', { defaultValue: 'not set' }) : '…')}
+          </span>
+          {!chatEditing && (
+            <button
+              type="button"
+              onClick={() => {
+                setChatEditing(true);
+                setChatInput(chat?.topic ?? '');
+                setChatCandidates([]);
+              }}
+              className={buttonClass}
+            >
+              {chat
+                ? t('sessionPullRequests.reviewChat.change', { defaultValue: 'Change' })
+                : t('sessionPullRequests.reviewChat.set', { defaultValue: 'Set' })}
+            </button>
+          )}
+          {chat && !chatEditing && (
+            <button type="button" disabled={reviewChat.saving} onClick={() => { void reviewChat.clear(); }} className={buttonClass}>
+              {t('sessionPullRequests.reviewChat.clear', { defaultValue: 'Clear' })}
+            </button>
+          )}
+        </div>
+        {chatEditing && (
+          <form onSubmit={(event) => { void handleChatSubmit(event); }} className="flex items-center gap-1.5">
+            <input
+              type="text"
+              value={chatInput}
+              onChange={(event) => setChatInput(event.target.value)}
+              placeholder={t('sessionPullRequests.reviewChat.placeholder', { defaultValue: 'Group chat name' })}
+              aria-label={t('sessionPullRequests.reviewChat.placeholder', { defaultValue: 'Group chat name' })}
+              className="h-7 min-w-0 flex-1 rounded-md border border-border/80 bg-background px-2 text-xs text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-primary/60"
+            />
+            <button
+              type="submit"
+              disabled={reviewChat.saving || !chatInput.trim()}
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-primary/35 bg-primary/10 px-2 text-[11px] font-medium text-primary transition-colors hover:bg-primary/15 disabled:opacity-50"
+            >
+              {reviewChat.saving && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
+              <span>{t('sessionPullRequests.reviewChat.save', { defaultValue: 'Save' })}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setChatEditing(false);
+                setChatCandidates([]);
+              }}
+              className="h-7 shrink-0 px-1 text-[11px] text-muted-foreground hover:text-foreground"
+            >
+              {t('buttons.cancel', { defaultValue: 'Cancel' })}
+            </button>
+          </form>
+        )}
+        {chatEditing && chatCandidates.length > 1 && (
+          <div className="flex flex-col gap-0.5">
+            <span>{t('sessionPullRequests.reviewChat.pick', { defaultValue: 'Several chats have that name; pick one:' })}</span>
+            {chatCandidates.map((candidate) => (
+              <button
+                key={candidate.chatId}
+                type="button"
+                onClick={(event) => { void handleChatSubmit(event, candidate.chatId); }}
+                className="truncate rounded px-1.5 py-0.5 text-left text-foreground hover:bg-accent"
+                title={candidate.chatId}
+              >
+                {candidate.topic} <span className="text-muted-foreground">({candidate.chatId.slice(3, 11)}…)</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {reviewChat.error && <p className="text-destructive">{reviewChat.error}</p>}
+        {reviewChat.loaded && !reviewChat.available && (
+          <p>{t('sessionPullRequests.reviewChat.unavailable', { defaultValue: 'Agency is not installed on this machine, so it cannot post to Teams.' })}</p>
+        )}
+        {!chatEditing && (
+          <p className="leading-snug">
+            {t('sessionPullRequests.reviewChat.hint', {
+              defaultValue: 'Auto-Land posts each PR there once its CI passes and only approval is left.',
+            })}
+          </p>
+        )}
+      </div>
+    );
+  };
+
   const count = pullRequests.length;
   const triggerAriaLabel = count > 0
     ? t('sessionPullRequests.ariaLabelWithCount', { count, defaultValue: `Pull requests created in this session (${count})` })
@@ -534,7 +775,10 @@ export function SessionPullRequestsMenuView({
       || showRounds;
     const isMerged = prState === 'merged' || drive?.status === 'merged';
     const canVerifyMerged = isMerged && canTrackDeployment && !isTrackingDeploy;
-    const hasFooterSection = hasTelemetry
+    const isLinked = pr.source === 'linked';
+    const reviewLine = drive ? renderReviewRequest(drive, pr.url, isBusy) : null;
+    const hasFooterSection = Boolean(reviewLine)
+      || hasTelemetry
       || Boolean(drive?.lastError)
       || Boolean(!drive?.lastError && drive?.lastSummary?.detail)
       || !isMergedOrClosed
@@ -568,6 +812,15 @@ export function SessionPullRequestsMenuView({
               <span className="font-mono text-xs font-semibold text-foreground/90">
                 #{pr.number}
               </span>
+              {isLinked && (
+                <span
+                  className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground"
+                  title={t('sessionPullRequests.link.badgeHint', { defaultValue: 'Linked to this session by hand' })}
+                >
+                  <Link2 className="h-2.5 w-2.5" aria-hidden="true" />
+                  <span>{t('sessionPullRequests.link.badge', { defaultValue: 'Linked' })}</span>
+                </span>
+              )}
               {renderPrStatusBadge(pr.platform, effectiveStatus, isDraft)}
               {showConflictBadge && (
                 <span className="inline-flex items-center gap-1 rounded bg-destructive/15 px-1.5 py-0.5 text-[10px] font-medium leading-none text-destructive">
@@ -609,6 +862,18 @@ export function SessionPullRequestsMenuView({
           >
             {isCopied ? <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
           </button>
+          {isLinked && (
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => { void unlinkPullRequest(pr.url); }}
+              aria-label={t('sessionPullRequests.link.remove', { defaultValue: 'Unlink from this session' })}
+              title={t('sessionPullRequests.link.remove', { defaultValue: 'Unlink from this session' })}
+              className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-background hover:text-destructive focus-visible:ring-2 focus-visible:ring-primary/60 disabled:opacity-50"
+            >
+              <Unlink className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
 
         {/* Live PR status telemetry and Auto-Drive one-click controls */}
@@ -692,6 +957,8 @@ export function SessionPullRequestsMenuView({
                 {drive.lastSummary.detail}
               </p>
             )}
+
+            {reviewLine}
 
             {(!isMergedOrClosed || isTrackingDeploy || canVerifyMerged || (onOpenSession && workerSessionId)) && (
               <div className="flex flex-wrap items-center gap-1.5">
@@ -911,6 +1178,13 @@ export function SessionPullRequestsMenuView({
           <ul className="max-h-96 min-h-0 divide-y divide-border/50 overflow-y-auto overscroll-contain">
             {pullRequests.map(renderPullRequestRow)}
           </ul>
+        )}
+
+        {(canLinkPullRequests || canRequestReview) && (
+          <div className="flex shrink-0 flex-col gap-2 border-t border-border/60 px-3 py-2">
+            {canLinkPullRequests && renderLinkForm()}
+            {canRequestReview && renderReviewChatSetting()}
+          </div>
         )}
       </div>,
       document.body,

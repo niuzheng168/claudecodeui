@@ -12,9 +12,12 @@ import {
   CODEY_INBOUND_MESSAGES_TABLE_SCHEMA_SQL,
   CLAUDE_DESKTOP_ARCHIVE_TABLE_SCHEMA_SQL,
   PR_AUTO_DRIVES_TABLE_SCHEMA_SQL,
+  PULL_REQUEST_STATES_TABLE_SCHEMA_SQL,
   SCHEDULED_MESSAGES_TABLE_SCHEMA_SQL,
   SESSIONS_TABLE_SCHEMA_SQL,
   SESSION_PINS_TABLE_SCHEMA_SQL,
+  SESSION_PR_INDEX_TABLE_SCHEMA_SQL,
+  SESSION_PR_LINKS_TABLE_SCHEMA_SQL,
   USER_PREFERENCES_TABLE_SCHEMA_SQL,
   USER_NOTIFICATION_PREFERENCES_TABLE_SCHEMA_SQL,
   VAPID_KEYS_TABLE_SCHEMA_SQL,
@@ -596,6 +599,9 @@ const addPrAutoDriveWorkerColumns = (db: Database): void => {
     ['deploy_failures', 'INTEGER NOT NULL DEFAULT 0'],
     ['deploy_started_at', 'DATETIME'],
     ['deploy_next_check_at', 'DATETIME'],
+    ['review_request_state', 'TEXT'],
+    ['review_request_at', 'DATETIME'],
+    ['review_request_json', 'TEXT'],
   ] as const) {
     addColumnToTableIfNotExists(db, 'pr_auto_drives', columnNames, name, definition);
   }
@@ -679,6 +685,9 @@ export const runMigrations = (db: Database) => {
     db.exec(SCHEDULED_MESSAGES_TABLE_SCHEMA_SQL);
     db.exec(PR_AUTO_DRIVES_TABLE_SCHEMA_SQL);
     addPrAutoDriveWorkerColumns(db);
+    db.exec(SESSION_PR_LINKS_TABLE_SCHEMA_SQL);
+    db.exec(SESSION_PR_INDEX_TABLE_SCHEMA_SQL);
+    db.exec(PULL_REQUEST_STATES_TABLE_SCHEMA_SQL);
 
     db.exec('CREATE INDEX IF NOT EXISTS idx_session_ids_lookup ON sessions(session_id)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_provider_session_id ON sessions(provider_session_id)');
@@ -691,6 +700,7 @@ export const runMigrations = (db: Database) => {
     db.exec('CREATE INDEX IF NOT EXISTS idx_scheduled_messages_session ON scheduled_messages(session_id)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_pr_auto_drives_status ON pr_auto_drives(status)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_pr_auto_drives_session ON pr_auto_drives(session_id)');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_pr_auto_drives_pr_url ON pr_auto_drives(pr_url)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_is_archived ON sessions(isArchived)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_projects_is_starred ON projects(isStarred)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_projects_is_archived ON projects(isArchived)');

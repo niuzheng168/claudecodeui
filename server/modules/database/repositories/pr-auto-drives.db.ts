@@ -13,6 +13,9 @@ import type {
 /** Which kind of turn the drive's background worker session is running: fixing the PR or checking the rollout. */
 export type PrAutoDriveWorkerTurn = 'pr' | 'deploy';
 
+/** Whether the Teams review request went out: sent by this drive, already in the chat, or failing. */
+export type PrReviewRequestRowState = 'sent' | 'already_posted' | 'failed';
+
 export type PrAutoDriveRow = {
   id: string;
   user_id: number;
@@ -42,6 +45,9 @@ export type PrAutoDriveRow = {
   deploy_failures: number;
   deploy_started_at: string | null;
   deploy_next_check_at: string | null;
+  review_request_state: PrReviewRequestRowState | null;
+  review_request_at: string | null;
+  review_request_json: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -75,6 +81,9 @@ const COLUMNS = [
   'deploy_failures',
   'deploy_started_at',
   'deploy_next_check_at',
+  'review_request_state',
+  'review_request_at',
+  'review_request_json',
   'created_at',
   'updated_at',
 ].join(', ');
@@ -108,6 +117,7 @@ export const prAutoDrivesDb = {
     if (existing) {
       // A restart keeps the worker session, so the same conversation carries on.
       // Asking for deployment tracking again starts it over once the PR is merged.
+      // A review request that failed is tried again; one that was sent stays sent.
       db.prepare(
         `UPDATE pr_auto_drives
          SET user_id = ?,
@@ -125,6 +135,7 @@ export const prAutoDrivesDb = {
              deploy_wakeups = CASE WHEN ? THEN 0 ELSE deploy_wakeups END,
              deploy_failures = CASE WHEN ? THEN 0 ELSE deploy_failures END,
              deploy_next_check_at = CASE WHEN ? THEN NULL ELSE deploy_next_check_at END,
+             review_request_state = CASE WHEN review_request_state = 'failed' THEN NULL ELSE review_request_state END,
              updated_at = CURRENT_TIMESTAMP
          WHERE id = ?`,
       ).run(
@@ -188,6 +199,14 @@ export const prAutoDrivesDb = {
       .all(sessionId) as PrAutoDriveRow[];
   },
 
+  listForSessions(sessionIds: string[]): PrAutoDriveRow[] {
+    if (sessionIds.length === 0) return [];
+    const select = getConnection().prepare(
+      `SELECT ${COLUMNS} FROM pr_auto_drives WHERE session_id = ? ORDER BY updated_at DESC, rowid DESC`,
+    );
+    return [...new Set(sessionIds)].flatMap((sessionId) => select.all(sessionId) as PrAutoDriveRow[]);
+  },
+
   listActive(): PrAutoDriveRow[] {
     return getConnection()
       .prepare(
@@ -226,6 +245,20 @@ export const prAutoDrivesDb = {
       }
     }
     return null;
+  },
+
+  /** Another drive of the same PR whose review request already reached the chat, if any. */
+  findSentReviewRequest(prUrl: string, excludeId: string): PrAutoDriveRow | null {
+    return (
+      getConnection()
+        .prepare(
+          `SELECT ${COLUMNS} FROM pr_auto_drives
+           WHERE lower(pr_url) = lower(?) AND id != ? AND review_request_state IN ('sent', 'already_posted')
+           ORDER BY review_request_at ASC
+           LIMIT 1`,
+        )
+        .get(prUrl, excludeId) as PrAutoDriveRow | undefined
+    ) ?? null;
   },
 
   /** Stops PR driving and rollout tracking; a merged PR stays merged. */
@@ -288,6 +321,10 @@ export const prAutoDrivesDb = {
       deployFailures?: number;
       deployStartedAt?: string | null;
       deployNextCheckAt?: string | null;
+      config?: PrAutoDriveConfig;
+      reviewRequestState?: PrReviewRequestRowState | null;
+      reviewRequestAt?: string | null;
+      reviewRequestJson?: string | null;
     },
   ): PrAutoDriveRow | null {
     const db = getConnection();
@@ -319,6 +356,10 @@ export const prAutoDrivesDb = {
     set('deploy_failures', patch.deployFailures);
     set('deploy_started_at', patch.deployStartedAt);
     set('deploy_next_check_at', patch.deployNextCheckAt);
+    set('config_json', patch.config === undefined ? undefined : JSON.stringify(patch.config));
+    set('review_request_state', patch.reviewRequestState);
+    set('review_request_at', patch.reviewRequestAt);
+    set('review_request_json', patch.reviewRequestJson);
     assignments.push('updated_at = CURRENT_TIMESTAMP');
 
     db.prepare(`UPDATE pr_auto_drives SET ${assignments.join(', ')} WHERE id = ?`).run(...values, id);
