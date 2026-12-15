@@ -61,6 +61,10 @@ export {
   closePrAutoDriveMonitor,
   initializePrAutoDriveMonitor,
 } from './services/pr-auto-drive.service.js';
+// PR reports: every node reports its sessions' PRs to the owner's main node
+// (through the Portal), whose registry answers a project's PR list.
+export { closePrReporter, initializePrReporter } from './services/pr-reporter.service.js';
+export { createPrRegistryRoutes } from './pr-registry.routes.js';
 // isDesktopTranscriptPath: used by Projects and WebSocket to flag Antigravity Desktop-owned sessions.
 export { isDesktopTranscriptPath } from './list/antigravity/antigravity-desktop-store.service.js';
 

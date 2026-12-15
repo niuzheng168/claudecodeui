@@ -1,4 +1,4 @@
-import { prAutoDrivesDb, sessionsDb } from '@/modules/database/index.js';
+import { prAutoDrivesDb, prReportOutboxDb, sessionsDb } from '@/modules/database/index.js';
 import type { PrAutoDriveRow, PrReviewRequestRowState } from '@/modules/database/index.js';
 import { claudeCodeRefusesBypassPermissions } from '@/modules/providers/services/codey-claude-gateway.service.js';
 import {
@@ -237,6 +237,12 @@ export function toPrAutoDriveState(
 }
 
 export function announcePrAutoDriveChanged(sessionId: string): void {
+  try {
+    // The main node's PR list shows the session's drives too.
+    prReportOutboxDb.markDirty([sessionId], Date.now(), true);
+  } catch {
+    // Reported with the session's next activity instead.
+  }
   const frame = JSON.stringify({
     kind: 'pr_auto_drive_changed',
     sessionId,

@@ -409,6 +409,51 @@ CREATE TABLE IF NOT EXISTS session_pr_index (
 `;
 
 /**
+ * What this node reported to the owner's main node (through the Portal) about
+ * each session's PRs. `dirty_at` (ms) is when something first may have
+ * changed them since the last report, `changed_at` the latest such change;
+ * both are cleared once a report went out. `seen_updated_at` is the session's
+ * `updated_at` when last looked at, so any later activity marks it again;
+ * `reported_hash` is what was reported, so an unchanged list is not sent.
+ */
+export const PR_REPORT_OUTBOX_TABLE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS pr_report_outbox (
+    session_id TEXT PRIMARY KEY NOT NULL,
+    dirty_at INTEGER,
+    changed_at INTEGER,
+    seen_updated_at TEXT,
+    reported_hash TEXT,
+    reported_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_pr_report_outbox_dirty ON pr_report_outbox(dirty_at);
+`;
+
+/**
+ * On the main node: the PRs every session of the owner's machines reported,
+ * one row per (owner, node, session) that has any, and per source node when
+ * it last reported and since when it has reported all its sessions. A session
+ * of a complete source without a row has no PRs.
+ */
+export const PR_REGISTRY_TABLES_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS pr_registry_sessions (
+    owner TEXT NOT NULL,
+    node_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    project_path TEXT,
+    payload_json TEXT NOT NULL,
+    reported_at INTEGER NOT NULL,
+    PRIMARY KEY (owner, node_id, session_id)
+);
+CREATE TABLE IF NOT EXISTS pr_registry_sources (
+    owner TEXT NOT NULL,
+    node_id TEXT NOT NULL,
+    reported_at INTEGER NOT NULL,
+    complete_at INTEGER,
+    PRIMARY KEY (owner, node_id)
+);
+`;
+
+/**
  * Each PR's last known live status, keyed by its lower-cased URL. A merged or
  * closed PR does not change again, so it is never asked about twice.
  */

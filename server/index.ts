@@ -13,9 +13,12 @@ import cors from 'cors';
 import { AppError, findApplicationRoot, getModuleDirectory, IS_PLATFORM, terminalTextStyles } from '@/shared/utils.js';
 import {
     closePrAutoDriveMonitor,
+    closePrReporter,
     closeSessionsWatcher,
     codexThreadStatus,
+    createPrRegistryRoutes,
     initializePrAutoDriveMonitor,
+    initializePrReporter,
     initializeSessionsWatcher,
     providerRuntimeService,
     reapOrphanedOpenCodeServers,
@@ -235,6 +238,7 @@ app.use('/api/scheduled-messages', authenticateToken, parseAuthenticatedBody, sc
 app.use('/api/codey/session-messages', authenticateToken, parseAuthenticatedBody, createSessionMessagesRoutes({ runtime: providerRuntimeService }));
 app.use('/api/codey/v1', authenticateToken, parseAuthenticatedBody, createCodeyV1Routes({ runtime: providerRuntimeService }));
 app.use('/api/codey/memory', authenticateToken, parseAuthenticatedBody, createProjectMemoryRoutes());
+app.use('/api/codey/pull-requests', authenticateToken, parseAuthenticatedBody, createPrRegistryRoutes());
 app.use('/api/codey/azure-devops', authenticateToken, parseAuthenticatedBody, createAzureDevOpsRoutes());
 
 // Agent API Routes (uses API key authentication)
@@ -460,6 +464,8 @@ async function startServer() {
             initializePrAutoDriveMonitor(providerRuntimeService);
             // On a Codey node, tells the Portal how the sessions here are doing.
             await initializeActivityReporter();
+            // On a Codey node, reports the sessions' PRs to the owner's main node.
+            await initializePrReporter();
             await initializeProjectMemory();
 
             // Start server-side plugin processes for enabled plugins
@@ -475,6 +481,7 @@ async function startServer() {
         const shutdownRuntimeServices = async () => {
             closePrAutoDriveMonitor();
             closeActivityReporter();
+            closePrReporter();
             closeProjectMemory();
             codexThreadStatus.close();
             try {

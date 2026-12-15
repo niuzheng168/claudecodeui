@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
-import { prAutoDrivesDb, sessionPrIndexDb, sessionPrLinksDb, sessionsDb } from '@/modules/database/index.js';
+import { prAutoDrivesDb, prReportOutboxDb, sessionPrIndexDb, sessionPrLinksDb, sessionsDb } from '@/modules/database/index.js';
 import type { SessionPrLinkRow } from '@/modules/database/index.js';
 import {
   buildLiveStatusFromDriveSummary,
@@ -1767,7 +1767,8 @@ export async function extractSessionPullRequestsFromMessages(
 const MAX_LIVE_STATUS_PRS = 10;
 const MAX_CONCURRENT_STATUS_CHECKS = 4;
 
-function normalizeStatusLookupKey(url: string): string {
+/** One key per PR however its URL is written, for statuses and de-duplication. */
+export function normalizeStatusLookupKey(url: string): string {
   const parsed = parsePullRequestTargetUrl(url);
   return (parsed?.url ?? url).trim().toLowerCase().replace(/\/+$/, '');
 }
@@ -1939,7 +1940,17 @@ const PR_INDEX_VERSION = 'v2';
 
 type SessionRecord = NonNullable<ReturnType<typeof sessionsDb.getSessionById>>;
 
-const databaseStateStore: PullRequestStateStore = {
+/** A session's PRs may have changed (a link, an Auto-Land drive): it is reported to the main node on the next tick. */
+export function markSessionPullRequestsChanged(sessionId: string): void {
+  try {
+    prReportOutboxDb.markDirty([sessionId], Date.now(), true);
+  } catch (error) {
+    console.warn('[PrReports] Could not mark a session for reporting:', error instanceof Error ? error.message : String(error));
+  }
+}
+
+/** PR statuses kept in this node's database. */
+export const databaseStateStore: PullRequestStateStore = {
   load: (keys) => sessionPrIndexDb.getStates(keys),
   save: (key, state) => sessionPrIndexDb.putState(key, state),
 };
@@ -2096,12 +2107,15 @@ export const sessionPullRequestsService = {
       };
     }));
     sessionPrLinksDb.add(sessionId, links, userId);
+    markSessionPullRequestsChanged(sessionId);
     return { linked: links.map((link) => link.prUrl), invalid };
   },
 
   unlinkPullRequest(sessionId: string, prUrl: string): boolean {
     const url = parsePullRequestTargetUrl(prUrl)?.url ?? prUrl.trim();
-    return sessionPrLinksDb.remove(sessionId, url);
+    const removed = sessionPrLinksDb.remove(sessionId, url);
+    if (removed) markSessionPullRequestsChanged(sessionId);
+    return removed;
   },
 
   /**

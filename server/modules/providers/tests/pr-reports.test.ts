@@ -1,0 +1,362 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+import express from 'express';
+
+import {
+  appConfigDb,
+  closeConnection,
+  getConnection,
+  initializeDatabase,
+  prRegistryDb,
+  prReportOutboxDb,
+  sessionsDb,
+} from '@/modules/database/index.js';
+import { createPrRegistryRoutes } from '@/modules/providers/pr-registry.routes.js';
+import { prRegistryService } from '@/modules/providers/services/pr-registry.service.js';
+import { buildReportEntry, PrReporter, reportEntryHash } from '@/modules/providers/services/pr-reporter.service.js';
+import type { PrReport } from '@/modules/providers/services/pr-reporter.service.js';
+import type { PullRequestLiveStatus, SessionPullRequest, SessionPullRequestsLookup } from '@/shared/index.js';
+
+const OWNER = 'acct-1';
+const SOURCE = 'n-0123456789abcdef01234567';
+const MAIN = 'n-fedcba9876543210fedcba98';
+const GITHUB_URL = 'https://github.com/acme/codey/pull/12';
+const ADO_URL = 'https://dev.azure.com/msdata/Vienna/_git/vienna/pullrequest/2500423';
+
+async function withIsolatedDatabase(runTest: (directory: string) => Promise<void>): Promise<void> {
+  const previousDatabasePath = process.env.DATABASE_PATH;
+  const tempDirectory = await mkdtemp(path.join(tmpdir(), 'pr-reports-'));
+  closeConnection();
+  process.env.DATABASE_PATH = path.join(tempDirectory, 'auth.db');
+  await writeFile(process.env.DATABASE_PATH, '');
+  await initializeDatabase();
+  try {
+    await runTest(tempDirectory);
+  } finally {
+    closeConnection();
+    if (previousDatabasePath === undefined) delete process.env.DATABASE_PATH;
+    else process.env.DATABASE_PATH = previousDatabasePath;
+    await rm(tempDirectory, { recursive: true, force: true });
+  }
+}
+
+function status(state: PullRequestLiveStatus['state'], checkedAt: string, ciPassed = 2): PullRequestLiveStatus {
+  return {
+    state,
+    isDraft: false,
+    hasConflicts: false,
+    ciPending: 0,
+    ciFailed: 0,
+    ciPassed,
+    unresolvedComments: 0,
+    approvalSatisfied: state === 'merged',
+    autoMergeEnabled: false,
+    checkedAt,
+  };
+}
+
+function lookupOf(prs: Record<string, SessionPullRequest[]>) {
+  const calls: string[][] = [];
+  const lookup = async (ids: string[]): Promise<SessionPullRequestsLookup[]> => {
+    calls.push(ids);
+    return ids.map((sessionId) => ({
+      sessionId,
+      found: true,
+      pullRequests: prs[sessionId] ?? [],
+      drives: [],
+    }));
+  };
+  return { calls, lookup };
+}
+
+/** A Portal that relays every report to this node's registry, as the main node. */
+function relayingPortal(mainNodeId = () => MAIN) {
+  const reports: PrReport[] = [];
+  const send = async (report: PrReport) => {
+    reports.push(report);
+    prRegistryService.store(OWNER, SOURCE, report.sessions, { complete: report.complete, reset: report.reset });
+    return { mainNodeId: mainNodeId() };
+  };
+  return { reports, send };
+}
+
+test('reportEntryHash names what an entry lists, not when its statuses were checked', () => {
+  const pr = { url: GITHUB_URL, platform: 'github' as const, number: 12, status: status('open', '2026-12-15T01:00:00.000Z') };
+  const entry = buildReportEntry('s1', { sessionId: 's1', found: true, pullRequests: [pr], drives: [] }, {
+    project_path: '/repo',
+    created_at: '2026-12-15 01:02:03',
+  });
+  assert.equal(entry.createdAt, '2026-12-15T01:02:03.000Z');
+  assert.equal(entry.projectPath, '/repo');
+  const rechecked = { ...entry, pullRequests: [{ ...pr, status: status('open', '2026-12-15T02:00:00.000Z') }] };
+  assert.equal(reportEntryHash(rechecked), reportEntryHash(entry));
+  const changed = { ...entry, pullRequests: [{ ...pr, status: status('open', '2026-12-15T02:00:00.000Z', 3) }] };
+  assert.notEqual(reportEntryHash(changed), reportEntryHash(entry));
+  assert.equal(reportEntryHash({ ...entry, pullRequests: [] }), null);
+  assert.equal(buildReportEntry('gone', undefined, null).pullRequests.length, 0);
+
+  // A list too long for one report loses its statuses, then its last PRs.
+  const many = Array.from({ length: 400 }, (_, index) => ({
+    url: `https://github.com/acme/codey/pull/${index + 1}`,
+    platform: 'github' as const,
+    number: index + 1,
+    title: 'x'.repeat(200),
+    status: status('open', '2026-12-15T01:00:00.000Z'),
+  }));
+  const trimmed = buildReportEntry('big', { sessionId: 'big', found: true, pullRequests: many, drives: [] }, null);
+  assert.ok(Buffer.byteLength(JSON.stringify(trimmed)) <= 40 * 1024);
+  assert.ok(trimmed.pullRequests.length > 50);
+  assert.ok(trimmed.pullRequests.every((pr) => pr.status === undefined));
+});
+
+test('a node reports sessions with PRs once they are quiet, then says it is complete', async () => {
+  await withIsolatedDatabase(async (directory) => {
+    sessionsDb.createAppSession('with-pr', 'claude', directory, 'Has a PR');
+    sessionsDb.createAppSession('no-pr', 'codex', directory, 'No PR');
+    let now = Date.parse('2026-12-15T08:00:00Z');
+    const prs: Record<string, SessionPullRequest[]> = {
+      'with-pr': [{ url: GITHUB_URL, platform: 'github', number: 12, title: 'Fix', status: status('open', '2026-12-15T07:00:00.000Z') }],
+    };
+    const { calls, lookup } = lookupOf(prs);
+    const portal = relayingPortal();
+    const reporter = new PrReporter({ send: portal.send, lookup, now: () => now });
+
+    // Seen for the first time: both wait for a quiet minute.
+    await reporter.tick();
+    assert.equal(calls.length, 0);
+    assert.equal(portal.reports.length, 0);
+
+    now += 61_000;
+    await reporter.tick();
+    assert.deepEqual(calls.map((ids) => [...ids].sort()), [['no-pr', 'with-pr']]);
+    // Only the session with PRs goes out; the first report asks the main node to start over.
+    assert.equal(portal.reports.length, 2);
+    assert.deepEqual(portal.reports[0]!.sessions.map((session) => session.sessionId), ['with-pr']);
+    assert.equal(portal.reports[0]!.reset, true);
+    assert.deepEqual(portal.reports[1], { sessions: [], complete: true, reset: false });
+    assert.equal(appConfigDb.get('pr_reports_main_node'), MAIN);
+
+    const sources = prRegistryDb.getSources(OWNER);
+    assert.equal(sources.length, 1);
+    assert.equal(sources[0]!.node_id, SOURCE);
+    assert.ok(sources[0]!.complete_at);
+
+    // Nothing changed: nothing is read or sent.
+    now += 61_000;
+    await reporter.tick();
+    assert.equal(calls.length, 1);
+    assert.equal(portal.reports.length, 2);
+
+    // A link made by hand is reported on the next tick; an unchanged list is not sent again.
+    prReportOutboxDb.markDirty(['with-pr'], now, true);
+    await reporter.tick();
+    assert.equal(calls.length, 2);
+    assert.equal(portal.reports.length, 2);
+
+    // The session's PR list changed after activity: it is sent once it has been quiet.
+    prs['with-pr'] = [...prs['with-pr']!, { url: ADO_URL, platform: 'ado', number: 2500423, source: 'linked' }];
+    getConnection().prepare("UPDATE sessions SET updated_at = '2026-12-15 09:00:00' WHERE session_id = 'with-pr'").run();
+    now += 61_000;
+    await reporter.tick();
+    assert.equal(portal.reports.length, 2, 'still busy');
+    now += 61_000;
+    await reporter.tick();
+    assert.equal(portal.reports.length, 3);
+    assert.equal(portal.reports[2]!.reset, false);
+    assert.deepEqual(portal.reports[2]!.sessions[0]!.pullRequests.map((pr) => pr.number), [12, 2500423]);
+
+    // A deleted session is sent empty, so the main node forgets it.
+    getConnection().prepare("DELETE FROM sessions WHERE session_id = 'with-pr'").run();
+    now += 61_000;
+    await reporter.tick();
+    now += 61_000;
+    await reporter.tick();
+    assert.equal(portal.reports.length, 4);
+    assert.deepEqual(portal.reports[3]!.sessions, [{ sessionId: 'with-pr', projectPath: null, pullRequests: [], drives: [] }]);
+    assert.deepEqual(prRegistryDb.getSessions(OWNER, [{ nodeId: SOURCE, sessionId: 'with-pr' }]), []);
+    const left = getConnection().prepare("SELECT COUNT(*) AS n FROM pr_report_outbox WHERE session_id = 'with-pr'").get() as { n: number };
+    assert.equal(left.n, 0);
+  });
+});
+
+test('a new main node gets everything again, starting over', async () => {
+  await withIsolatedDatabase(async (directory) => {
+    sessionsDb.createAppSession('with-pr', 'claude', directory, 'Has a PR');
+    let now = Date.parse('2026-12-15T08:00:00Z');
+    const { lookup } = lookupOf({ 'with-pr': [{ url: GITHUB_URL, platform: 'github', number: 12 }] });
+    let main = MAIN;
+    const portal = relayingPortal(() => main);
+    const reporter = new PrReporter({ send: portal.send, lookup, now: () => now });
+    await reporter.tick();
+    now += 61_000;
+    await reporter.tick();
+    assert.equal(portal.reports.length, 2);
+
+    // The account's main node changed; the hourly empty report learns of it.
+    main = 'n-111111111111111111111111';
+    now += 30 * 60_000;
+    await reporter.tick();
+    assert.equal(portal.reports.length, 2);
+    now += 31 * 60_000;
+    await reporter.tick();
+    assert.deepEqual(portal.reports[2], { sessions: [], complete: false, reset: false });
+    assert.equal(appConfigDb.get('pr_reports_main_node'), '');
+    // Then everything with PRs goes there again, the first report asking it to start over.
+    await reporter.tick();
+    const resent = portal.reports.slice(3);
+    assert.equal(resent[0]!.reset, true);
+    assert.deepEqual(resent[0]!.sessions.map((session) => session.sessionId), ['with-pr']);
+    assert.equal(appConfigDb.get('pr_reports_main_node'), main);
+    assert.equal(resent.at(-1)!.complete, true);
+  });
+});
+
+test('the reporter waits when the Portal has no main node or cannot reach it', async () => {
+  await withIsolatedDatabase(async (directory) => {
+    sessionsDb.createAppSession('with-pr', 'claude', directory, 'Has a PR');
+    let now = Date.parse('2026-12-15T08:00:00Z');
+    const { lookup } = lookupOf({ 'with-pr': [{ url: GITHUB_URL, platform: 'github', number: 12 }] });
+    const sent: PrReport[] = [];
+    let failure: { status?: number } | null = Object.assign(new Error('no main node'), { status: 409 });
+    const reporter = new PrReporter({
+      send: async (report) => {
+        sent.push(report);
+        if (failure) throw failure;
+        return { mainNodeId: MAIN };
+      },
+      lookup,
+      now: () => now,
+    });
+    await reporter.tick();
+    now += 61_000;
+    await reporter.tick();
+    assert.equal(sent.length, 1);
+    now += 10 * 60_000;
+    await reporter.tick();
+    assert.equal(sent.length, 1, 'paused for a quarter of an hour');
+    now += 6 * 60_000;
+    failure = Object.assign(new Error('main node offline'), { status: 503 });
+    await reporter.tick();
+    assert.equal(sent.length, 2);
+    now += 10_000;
+    await reporter.tick();
+    assert.equal(sent.length, 2, 'backs off');
+    now += 10_000;
+    failure = null;
+    await reporter.tick();
+    assert.equal(sent.length, 4);
+    assert.equal(sent.at(-1)!.complete, true);
+  });
+});
+
+test('the registry answers with the freshest status it knows or can check, for a bounded number of PRs', async () => {
+  await withIsolatedDatabase(async () => {
+    prRegistryService.store(OWNER, SOURCE, [
+      {
+        sessionId: 's1',
+        projectPath: '/repo',
+        pullRequests: [
+          { url: GITHUB_URL, platform: 'github', number: 12, title: 'From the transcript', status: status('open', '2026-12-15T07:00:00.000Z') },
+          { url: ADO_URL, platform: 'ado', number: 2500423, source: 'linked', status: status('merged', '2026-12-15T06:00:00.000Z') },
+        ],
+        drives: [{ prUrl: GITHUB_URL, status: 'watching', workerSessionId: 'worker-1' }],
+      },
+      { sessionId: 's2', projectPath: '/repo', pullRequests: [], drives: [] },
+    ], { complete: true, reset: false });
+
+    const inspected: string[] = [];
+    const result = await prRegistryService.query(OWNER, [
+      { nodeId: SOURCE, sessionId: 's1' },
+      { nodeId: SOURCE, sessionId: 's2' },
+      { nodeId: MAIN, sessionId: 's1' },
+    ], {
+      includeStatus: true,
+      inspectStatus: async (prUrl) => {
+        inspected.push(prUrl);
+        return { status: status('open', '2026-12-15T08:00:00.000Z', 5), title: 'Fix the thing' };
+      },
+    });
+    // The merged PR's status is final; only the open one is asked about.
+    assert.deepEqual(inspected, [GITHUB_URL]);
+    assert.equal(result.sessions.length, 1);
+    const [session] = result.sessions;
+    assert.equal(session!.nodeId, SOURCE);
+    assert.equal(session!.pullRequests[0]!.title, 'Fix the thing');
+    assert.equal(session!.pullRequests[0]!.status?.ciPassed, 5);
+    assert.equal(session!.pullRequests[1]!.status?.state, 'merged');
+    assert.equal(session!.pullRequests[1]!.source, 'linked');
+    assert.deepEqual(session!.drives, [{ prUrl: GITHUB_URL, status: 'watching', workerSessionId: 'worker-1' }]);
+    assert.equal(result.sources.length, 1);
+    assert.ok(result.sources[0]!.completeAt);
+
+    // Another owner sees nothing of it.
+    assert.deepEqual((await prRegistryService.query('acct-2', [{ nodeId: SOURCE, sessionId: 's1' }])).sessions, []);
+
+    // A source that starts over drops what it reported before and is not complete until it says so.
+    prRegistryService.store(OWNER, SOURCE, [], { complete: false, reset: true });
+    const after = await prRegistryService.query(OWNER, [{ nodeId: SOURCE, sessionId: 's1' }]);
+    assert.deepEqual(after.sessions, []);
+    assert.equal(after.sources[0]!.completeAt, null);
+  });
+});
+
+async function withRoutes(owner: string | null, runTest: (baseUrl: string) => Promise<void>): Promise<void> {
+  const app = express();
+  app.use(express.json());
+  app.use('/api/codey/pull-requests', createPrRegistryRoutes(prRegistryService, () => owner !== null, () => owner));
+  app.use((error: { statusCode?: number; message?: string }, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    res.status(error.statusCode ?? 500).json({ error: { message: error.message } });
+  });
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  try {
+    await runTest(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/codey/pull-requests`);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+test('registry routes take reports and queries from the owner only, and check what they get', async () => {
+  await withIsolatedDatabase(async () => {
+    await withRoutes(null, async (base) => {
+      assert.equal((await fetch(`${base}/info`)).status, 403);
+    });
+    await withRoutes(OWNER, async (base) => {
+      const put = (body: unknown) => fetch(`${base}/sessions`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      assert.equal((await put({ sourceNodeId: '../x', sessions: [] })).status, 400);
+      assert.equal((await put({ sourceNodeId: SOURCE, sessions: [{ sessionId: '' }] })).status, 400);
+      const stored = await put({
+        sourceNodeId: SOURCE,
+        complete: true,
+        sessions: [{
+          sessionId: 's1',
+          projectPath: '/repo',
+          pullRequests: [
+            { url: GITHUB_URL, platform: 'github', number: 12, extra: 'dropped' },
+            { url: 'javascript:alert(1)', platform: 'github', number: 1 },
+          ],
+          drives: [{ prUrl: GITHUB_URL, status: 'bogus' }],
+        }],
+      });
+      assert.equal(stored.status, 200);
+      const queried = await fetch(`${base}/query`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sessions: [{ nodeId: SOURCE, sessionId: 's1' }, { nodeId: 7, sessionId: 's1' }] }),
+      });
+      const body = await queried.json() as { sessions: Array<{ pullRequests: unknown[]; drives: unknown[] }> };
+      assert.equal(body.sessions.length, 1);
+      assert.deepEqual(body.sessions[0]!.pullRequests, [{ url: GITHUB_URL, platform: 'github', number: 12 }]);
+      assert.deepEqual(body.sessions[0]!.drives, []);
+    });
+  });
+});

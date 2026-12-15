@@ -41,3 +41,5 @@ export { sessionPrLinksDb } from './repositories/session-pr-links.db.js';
 export type { SessionPrLinkRow } from './repositories/session-pr-links.db.js';
 export { sessionPrIndexDb } from './repositories/session-pr-index.db.js';
 export type { StoredPullRequestState } from './repositories/session-pr-index.db.js';
+export { prRegistryDb, prReportOutboxDb } from './repositories/pr-reports.db.js';
+export type { PrRegistrySessionRow, PrRegistrySourceRow, PrReportOutboxRow } from './repositories/pr-reports.db.js';
