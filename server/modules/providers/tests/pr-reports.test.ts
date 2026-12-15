@@ -308,7 +308,7 @@ test('the registry answers with the freshest status it knows or can check, for a
 async function withRoutes(owner: string | null, runTest: (baseUrl: string) => Promise<void>): Promise<void> {
   const app = express();
   app.use(express.json());
-  app.use('/api/codey/pull-requests', createPrRegistryRoutes(prRegistryService, () => owner !== null, () => owner));
+  app.use('/api/codey/pull-requests', createPrRegistryRoutes(prRegistryService, () => owner !== null));
   app.use((error: { statusCode?: number; message?: string }, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     res.status(error.statusCode ?? 500).json({ error: { message: error.message } });
   });
