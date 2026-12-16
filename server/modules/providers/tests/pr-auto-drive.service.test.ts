@@ -461,7 +461,7 @@ test('a drive\'s progress for the project PR list: rounds, its latest word, the 
         state: 'tracking', summary: 'TIP verified', reportedAt: '2026-12-16T04:00:00.000Z',
         stages: [{ name: 'TIP', state: 'succeeded', e2e: 'passed', detail: 'y'.repeat(400), url: 'https://ci.example/7' }],
       },
-      mergeCommitSha: 'abc', startedAt: '2026-12-16T03:00:00.000Z', nextCheckAt: '2026-12-16T06:00:00.000Z', checks: 4,
+      mergeCommitSha: 'abc', startedAt: '2026-12-16T03:00:00.000Z', endsAt: '2026-12-23T03:00:00.000Z', nextCheckAt: '2026-12-16T06:00:00.000Z', checks: 4,
     },
     reviewRequest: { state: 'sent', at: '2026-12-16T02:00:00.000Z', chatTopic: 'Reviews', messageUrl: 'https://teams.example/m/1' },
     createdAt: '2026-12-16T01:00:00.000Z', updatedAt: '2026-12-16T05:00:00.000Z',
@@ -472,6 +472,7 @@ test('a drive\'s progress for the project PR list: rounds, its latest word, the 
   assert.equal(progress.failed, undefined);
   assert.deepEqual(progress.reviewRequest, { state: 'sent', at: '2026-12-16T02:00:00.000Z', chatTopic: 'Reviews', messageUrl: 'https://teams.example/m/1' });
   assert.equal(progress.deploy?.checks, 4);
+  assert.equal(progress.deploy?.endsAt, '2026-12-23T03:00:00.000Z');
   assert.equal(progress.deploy?.stages[0]?.detail?.length, 300);
   // What changes on every look is left out, so reports do not churn.
   assert.ok(!('lastCheckedAt' in progress) && !('workerBusy' in progress));

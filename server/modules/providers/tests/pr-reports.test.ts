@@ -361,6 +361,7 @@ test('the registry lists PRs of a time window, checks open ones first, and answe
         status: 'tracking',
         summary: 'Canary next',
         stages: [{ name: 'TIP', state: 'succeeded', e2e: 'passed', url: 'https://ci.example/1' }, { name: 'Bad', state: 'exploded' }],
+        endsAt: '2026-12-22T00:00:00Z',
         nextCheckAt: '2026-12-16T02:00:00.000Z',
         checks: 3,
       },
@@ -408,6 +409,7 @@ test('the registry lists PRs of a time window, checks open ones first, and answe
     assert.equal(drive!.progress?.wakeups, 2);
     assert.equal(drive!.progress?.reviewRequest?.messageUrl, undefined);
     assert.deepEqual(drive!.progress?.deploy?.stages, [{ name: 'TIP', state: 'succeeded', e2e: 'passed', url: 'https://ci.example/1' }]);
+    assert.equal(drive!.progress?.deploy?.endsAt, '2026-12-22T00:00:00.000Z');
 
     // No window: every PR, undated ones too.
     const all = await prRegistryService.query(OWNER, [{ nodeId: SOURCE, sessionId: 's1' }]);

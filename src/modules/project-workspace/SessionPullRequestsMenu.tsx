@@ -417,19 +417,18 @@ export function SessionPullRequestsMenuView({
   const renderDeployPanel = (deploy: PrDeployState) => {
     const stages = deploy.report?.stages ?? [];
     const nextCheck = deploy.status === 'tracking' ? formatCreatedTime(deploy.nextCheckAt) : '';
+    const until = deploy.status === 'tracking' ? formatCreatedTime(deploy.endsAt) : '';
+    const schedule = [
+      nextCheck ? t('sessionPullRequests.deploy.nextCheck', { time: nextCheck, defaultValue: `Next check ${nextCheck}` }) : '',
+      until ? t('sessionPullRequests.deploy.until', { time: until, defaultValue: `until ${until}` }) : '',
+    ].filter(Boolean).join(' · ');
     return (
       <div className="rounded-md border border-border/60 bg-muted/30 px-2 py-1.5">
         <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
           <Rocket className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
           <span className="font-medium text-foreground">{t('sessionPullRequests.deploy.title', { defaultValue: 'Rollout' })}</span>
           {renderDeployStatusBadge(deploy)}
-          <span className="ml-auto text-muted-foreground">
-            {nextCheck
-              ? t('sessionPullRequests.deploy.nextCheck', { time: nextCheck, defaultValue: `Next check ${nextCheck}` })
-              : deploy.checks > 0
-                ? t('sessionPullRequests.deploy.checks', { count: deploy.checks, defaultValue: `${deploy.checks} checks` })
-                : null}
-          </span>
+          {schedule && <span className="ml-auto text-muted-foreground">{schedule}</span>}
         </div>
         {deploy.report?.summary && (
           <p className="mt-1 line-clamp-2 text-[11px] leading-snug text-muted-foreground">{deploy.report.summary}</p>
@@ -1014,7 +1013,7 @@ export function SessionPullRequestsMenuView({
                       type="button"
                       disabled={isBusy}
                       title={t('sessionPullRequests.deploy.hint', {
-                        defaultValue: 'Follow the rollout (for example TIP → Canary → Prod) in a background session and run E2E checks in each ring',
+                        defaultValue: 'Follow the rollout (for example TIP → Canary → Prod) in a background session and run E2E checks in each ring; it checks every 2 hours, for up to a week',
                       })}
                       onClick={() => { void startAutoDrive(pr, { trackDeployment: true }); }}
                       className="inline-flex h-6 items-center gap-1 rounded-md border border-primary/35 bg-primary/10 px-2 text-[11px] font-medium text-primary transition-colors hover:bg-primary/15 disabled:opacity-50"
@@ -1056,7 +1055,7 @@ export function SessionPullRequestsMenuView({
                         type="button"
                         disabled={isBusy}
                         title={t('sessionPullRequests.deploy.hint', {
-                          defaultValue: 'Follow the rollout (for example TIP → Canary → Prod) in a background session and run E2E checks in each ring',
+                          defaultValue: 'Follow the rollout (for example TIP → Canary → Prod) in a background session and run E2E checks in each ring; it checks every 2 hours, for up to a week',
                         })}
                         onClick={() => { void startAutoDrive(pr, { ...drive.config, trackDeployment: true }); }}
                         className="inline-flex h-6 items-center gap-1 rounded-md border border-primary/35 bg-primary/10 px-2 text-[11px] font-medium text-primary transition-colors hover:bg-primary/15 disabled:opacity-50"
@@ -1088,7 +1087,7 @@ export function SessionPullRequestsMenuView({
                         type="button"
                         disabled={isBusy}
                         title={t('sessionPullRequests.deploy.hint', {
-                          defaultValue: 'Follow the rollout (for example TIP → Canary → Prod) in a background session and run E2E checks in each ring',
+                          defaultValue: 'Follow the rollout (for example TIP → Canary → Prod) in a background session and run E2E checks in each ring; it checks every 2 hours, for up to a week',
                         })}
                         onClick={() => { void startAutoDrive(pr, { trackDeployment: true }); }}
                         className="inline-flex h-6 items-center gap-1 rounded-md border border-primary/35 bg-primary/10 px-2 text-[11px] font-medium text-primary transition-colors hover:bg-primary/15 disabled:opacity-50"

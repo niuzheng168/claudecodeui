@@ -172,6 +172,11 @@ export type DeployCheckInput = {
   mergeCommitSha: string | null;
   check: number;
   startedAt: string | null;
+  /** When Codey stops following the rollout. */
+  endsAt: string | null;
+  /** How often Codey checks in, and the longest wait the worker may ask for. */
+  checkHours: number;
+  maxCheckHours: number;
   previous: PrDeployReport | null;
   /** How this repository deployed last time, from an earlier drive's worker. */
   knownMap: string | null;
@@ -202,7 +207,8 @@ export function buildDeployCheckPrompt(input: DeployCheckInput): string {
   }
   lines.push(
     '',
-    'This is one check-in: Codey wakes you again after the `nextCheckMinutes` you report, so don\'t wait for hours in this turn.',
+    `This is one check-in: Codey wakes you again in ${input.checkHours} hours, or later if \`nextCheckMinutes\` asks for it (at most ${input.maxCheckHours} hours), so don't wait for the rollout in this turn.`,
+    ...(input.endsAt ? [`Codey follows the rollout until ${input.endsAt}; after that the user decides whether to keep going.`] : []),
     'Don\'t approve gates, start or roll back production deployments, or change infrastructure.',
     'End your reply with exactly one `<codey-deploy-status>` block holding the JSON report the skill describes.',
     '</codey-deploy-verify>',

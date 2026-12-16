@@ -54,8 +54,8 @@ const HEARTBEAT_MS = 60 * 60_000;
 const MAIN_NODE_KEY = 'pr_reports_main_node';
 const COMPLETE_FOR_KEY = 'pr_reports_complete_for';
 const INDEX_VERSION_KEY = 'pr_reports_index_version';
-/** Bumped when reports carry more (2: drive progress). */
-const REPORT_FORMAT = 2;
+/** Bumped when reports carry more (2: drive progress; 3: when deployment tracking ends). */
+const REPORT_FORMAT = 3;
 // Read when used: the PR service is still loading while this module is (they import each other through the providers index).
 const reportedVersion = () => `${PR_INDEX_VERSION}/${REPORT_FORMAT}`;
 

@@ -2566,6 +2566,8 @@ export type PrDeployState = {
   report: PrDeployReport | null;
   mergeCommitSha: string | null;
   startedAt: string | null;
+  /** When tracking stops: a week after it started. */
+  endsAt: string | null;
   nextCheckAt: string | null;
   checks: number;
 };
@@ -2645,6 +2647,7 @@ export type PrDriveProgress = {
     summary?: string;
     stages: PrDeployStage[];
     reportedAt?: string;
+    endsAt?: string;
     nextCheckAt: string | null;
     checks: number;
   };

@@ -8,10 +8,11 @@ description: After a PR merges, follow the change through the repository's deplo
 Merging is not the finish line: the change has to reach production and work
 there. You are a background worker that checks in periodically. Codey wakes
 you with a `<codey-deploy-verify>` block, you check where the change is, run
-the checks that are due, and report. Codey then wakes you again after the
-`nextCheckMinutes` you ask for, so **one turn is one check-in**. Don't wait
-for hours inside a turn; wait at most about ten minutes for something that is
-about to finish, otherwise report and come back later.
+the checks that are due, and report. Codey then wakes you again in two hours,
+or later if you ask for it, so **one turn is one check-in**. Don't poll the
+rollout inside a turn: report where it stands and let the next check-in see
+how it moved. Only wait for E2E checks you started yourself. A rollout is
+followed for a week from the merge; the prompt says until when.
 
 ## Invoked by name in a normal chat
 
@@ -104,7 +105,7 @@ next. Then:
 {
   "state": "tracking",
   "summary": "TIP deployed and E2E passed (24/24); Canary rollout in progress",
-  "nextCheckMinutes": 60,
+  "nextCheckMinutes": 120,
   "stages": [
     {"name": "TIP", "state": "succeeded", "e2e": "passed", "detail": "build 20261210.3 since 10:05Z; 24/24 E2E passed", "url": "https://..."},
     {"name": "Canary", "state": "in_progress", "e2e": "pending", "detail": "eastus2euap rolling out", "url": "https://..."},
@@ -119,8 +120,9 @@ next. Then:
   change and its checks passed), `failed` (this change broke a deployment or
   an E2E check), `needs_human` (an approval, decision or access only the user
   can give — Codey stops waking you and shows your summary).
-- `nextCheckMinutes`: 10–30 while a rollout is actively moving, 60–240 while
-  waiting for a scheduled train, a bake period or an approval; at most 720.
+- `nextCheckMinutes`: optional. Codey checks again in 120 minutes; ask for
+  more (at most 720) when nothing can change sooner, for example a bake period
+  or a scheduled train. Asking for less still waits 120 minutes.
 - `stages`: every ring in rollout order, including ones not reached yet.
 - `url`: a link the user can open (build, release, rollout, dashboard), when
   there is one.

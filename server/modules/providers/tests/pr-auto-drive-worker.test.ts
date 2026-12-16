@@ -172,7 +172,7 @@ test('a worker that needs the user pauses the drive with its reason', async () =
   });
 });
 
-test('深化落实 follows the rollout after the merge on the worker\'s schedule until it reports success', async () => {
+test('深化落实 follows the rollout after the merge every two hours until it reports success', async () => {
   await withIsolatedDatabase(async (userId, directory) => {
     sessionsDb.createAppSession(PARENT_ID, 'claude', directory, 'Retry work');
     const target = parsePullRequestTargetUrl('https://dev.azure.com/contoso/Platform/_git/svc/pullrequest/950')!;
@@ -204,9 +204,12 @@ test('深化落实 follows the rollout after the merge on the worker\'s schedule
     assert.match(turns[0]!.content, /<codey-deploy-verify /);
     assert.match(turns[0]!.content, /Merge commit: abc1234/);
     assert.ok(turns[0]!.content.includes(codeyBundledSkillFile('codey-deploy-verify')!));
+    assert.match(turns[0]!.content, /wakes you again in 2 hours/);
+    assert.match(turns[0]!.content, /follows the rollout until 2026-12-17T08:00:00\.000Z/);
+    assert.equal(started.deploy?.endsAt, '2026-12-17T08:00:00.000Z');
     assert.equal(prAutoDrivesDb.listActive().length, 1);
 
-    // The worker reports TIP verified and asks to be woken in an hour.
+    // The worker reports TIP verified and asks to be woken in an hour: that is two.
     reply = deployBlock({
       state: 'tracking',
       summary: 'TIP verified, Canary rolling out',
@@ -225,11 +228,11 @@ test('深化落实 follows the rollout after the merge on the worker\'s schedule
     assert.equal(reported?.deploy?.report?.stages[1]?.state, 'in_progress');
     assert.equal(reported?.deploy?.report?.stages[1]?.url, undefined);
     assert.equal((reported?.deploy?.report as Record<string, unknown> | undefined)?.map, undefined, 'the map stays on the server');
-    assert.equal(reported?.deploy?.nextCheckAt, new Date(nowMs + 60 * 60_000).toISOString());
+    assert.equal(reported?.deploy?.nextCheckAt, new Date(nowMs + 120 * 60_000).toISOString());
     assert.equal(turns.length, 1);
 
     // Not due yet.
-    nowMs += 30 * 60_000;
+    nowMs += 90 * 60_000;
     await pollSinglePrAutoDrive(started.id, deps);
     assert.equal(turns.length, 1);
 
@@ -266,6 +269,76 @@ test('深化落实 follows the rollout after the merge on the worker\'s schedule
     assert.equal(turns.length, 3);
     assert.match(turns[2]!.content, /Deployment map an earlier check wrote/);
     assert.match(turns[2]!.content, /svc-official/);
+  });
+});
+
+test('深化落实 follows a rollout for a week: a last check at its end, then it stops however many checks it took', async () => {
+  await withIsolatedDatabase(async (userId, directory) => {
+    sessionsDb.createAppSession(PARENT_ID, 'codex', directory, 'Retry work');
+    const target = parsePullRequestTargetUrl('https://dev.azure.com/contoso/Platform/_git/svc/pullrequest/960')!;
+    const prompts: string[] = [];
+    const startMs = Date.parse('2026-12-10T08:00:00.000Z');
+    const endsAt = '2026-12-17T08:00:00.000Z';
+    let nowMs = startMs;
+    let reply = '';
+    const deps = {
+      runtime: makeRuntime(),
+      inspectPr: async () => openSnapshot(target, { prState: 'merged', checks: [], mergeCommitSha: 'abc1234' }),
+      triggerAutoMerge: async () => ({ enabled: true, merged: false, detail: 'noop' }),
+      runTurn: async (input: { content: string }) => {
+        prompts.push(input.content);
+        return { started: true as const, error: null };
+      },
+      readReply: async () => ({ text: reply, at: new Date(nowMs).toISOString() }),
+      settleWhenTurnEnds: false,
+      now: () => nowMs,
+    };
+    const tracking = (nextCheckMinutes?: number) => deployBlock({
+      state: 'tracking',
+      summary: 'Prod wave 2 of 5',
+      ...(nextCheckMinutes ? { nextCheckMinutes } : {}),
+      stages: [{ name: 'TIP', state: 'succeeded', e2e: 'passed' }, { name: 'Prod', state: 'in_progress' }],
+    });
+
+    const started = await prAutoDriveService.startDrive(
+      { userId, sessionId: PARENT_ID, prUrl: target.url, config: { trackDeployment: true } },
+      deps,
+    );
+    // Far more check-ins than the old cap of 60, all inside the week, keep it going.
+    reply = tracking();
+    for (let check = 1; check <= 70; check += 1) {
+      nowMs += 5 * 60_000;
+      const state = await pollSinglePrAutoDrive(started.id, deps);
+      assert.equal(state?.deploy?.status, 'tracking', `check ${check}`);
+      nowMs = Date.parse(state!.deploy!.nextCheckAt!);
+      await pollSinglePrAutoDrive(started.id, deps);
+    }
+    assert.equal(prompts.length, 71);
+
+    // Late in the week a long wait is cut to its end, where the last check runs.
+    nowMs = startMs + (6 * 24 + 20) * 3_600_000;
+    reply = tracking(720);
+    await pollSinglePrAutoDrive(started.id, deps);
+    const late = await pollSinglePrAutoDrive(started.id, deps);
+    assert.equal(late?.deploy?.nextCheckAt, endsAt);
+    nowMs = Date.parse(endsAt) + 30_000;
+    await pollSinglePrAutoDrive(started.id, deps);
+    assert.equal(prompts.length, 72);
+    nowMs += 5 * 60_000;
+    const over = await pollSinglePrAutoDrive(started.id, deps);
+    assert.equal(over?.deploy?.status, 'error');
+    assert.equal(over?.deploy?.nextCheckAt, null);
+    assert.equal(over?.deploy?.report?.summary, 'Prod wave 2 of 5', 'the last report stays');
+    assert.match(over?.lastError ?? '', /for 7 days/);
+    assert.equal(prAutoDrivesDb.listActive().length, 0);
+
+    // Starting it again follows the rollout for another week.
+    const again = await prAutoDriveService.startDrive(
+      { userId, sessionId: PARENT_ID, prUrl: target.url, config: { trackDeployment: true } },
+      deps,
+    );
+    assert.equal(again.deploy?.status, 'tracking');
+    assert.equal(again.deploy?.endsAt, new Date(nowMs + 7 * 86_400_000).toISOString());
   });
 });
 

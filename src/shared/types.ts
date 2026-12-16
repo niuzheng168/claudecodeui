@@ -2734,6 +2734,8 @@ export type PrDeployState = {
   report: PrDeployReport | null;
   mergeCommitSha: string | null;
   startedAt: string | null;
+  /** When tracking stops: a week after it started (absent from older nodes). */
+  endsAt: string | null;
   nextCheckAt: string | null;
   checks: number;
 };

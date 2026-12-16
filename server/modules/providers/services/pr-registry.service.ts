@@ -147,12 +147,14 @@ function readProgress(value: unknown): PrDriveProgress | undefined {
   if (isRecord(deploy) && DEPLOY_STATUSES.has(deploy.status as string)) {
     const summary = text(deploy.summary, 600);
     const reportedAt = isoTime(deploy.reportedAt);
+    const endsAt = isoTime(deploy.endsAt);
     progress.deploy = {
       status: deploy.status as NonNullable<PrDriveProgress['deploy']>['status'],
       ...(summary ? { summary } : {}),
       stages: (Array.isArray(deploy.stages) ? deploy.stages.slice(0, MAX_PROGRESS_STAGES) : [])
         .map(readStage).filter((stage): stage is PrDeployStage => stage !== null),
       ...(reportedAt ? { reportedAt } : {}),
+      ...(endsAt ? { endsAt } : {}),
       nextCheckAt: isoTime(deploy.nextCheckAt) ?? null,
       checks: count(deploy.checks),
     };

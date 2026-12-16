@@ -59,14 +59,17 @@ const TURN_START_RACE_MS = 100;
 const SETTLE_DELAY_MS = 1_500;
 /** Polls an idle worker's reply may lag behind before the turn counts as ending without one. */
 const MAX_SETTLE_ATTEMPTS = 3;
-const DEFAULT_DEPLOY_CHECK_MINUTES = 30;
-const MIN_DEPLOY_CHECK_MINUTES = 5;
+/** 深化落实 checks in every two hours; the worker may ask for longer when nothing can move sooner, not for sooner. */
+const DEFAULT_DEPLOY_CHECK_MINUTES = 120;
+const MIN_DEPLOY_CHECK_MINUTES = 120;
 const MAX_DEPLOY_CHECK_MINUTES = 720;
 const RETRY_DEPLOY_CHECK_MINUTES = 10;
 /** A check-in that ended without its report is asked for it again soon, while the worker still has the context. */
 const MISSING_REPORT_RETRY_MINUTES = 2;
-const MAX_DEPLOY_CHECKS = 60;
-const MAX_DEPLOY_DAYS = 14;
+/** A rollout is followed for a week from the merge; starting 深化落实 again starts another week. */
+const MAX_DEPLOY_DAYS = 7;
+/** Less than this left of the week and there is no last check at its end. */
+const LAST_DEPLOY_CHECK_GAP_MINUTES = 60;
 const MAX_DEPLOY_FAILURES = 3;
 const MAX_WORKER_TITLE_CHARS = 80;
 const MAX_REVIEW_REQUEST_ATTEMPTS = 3;
@@ -228,6 +231,7 @@ export function toPrAutoDriveState(
         report: report ? visibleReport as PrDeployReport : null,
         mergeCommitSha: row.merge_commit_sha,
         startedAt: row.deploy_started_at,
+        endsAt: deployEndsAt(row.deploy_started_at),
         nextCheckAt: row.deploy_status === 'tracking' ? row.deploy_next_check_at : null,
         checks: row.deploy_wakeups,
       }
@@ -282,6 +286,7 @@ export function toDriveProgress(drive: PrAutoDriveState): PrDriveProgress {
             };
           }),
           ...(report?.reportedAt ? { reportedAt: report.reportedAt } : {}),
+          ...(drive.deploy.endsAt ? { endsAt: drive.deploy.endsAt } : {}),
           nextCheckAt: drive.deploy.nextCheckAt,
           checks: drive.deploy.checks,
         },
@@ -491,6 +496,26 @@ function clampCheckMinutes(minutes: number | undefined): number {
   return Math.min(MAX_DEPLOY_CHECK_MINUTES, Math.max(MIN_DEPLOY_CHECK_MINUTES, Math.round(minutes)));
 }
 
+/** When 深化落实 stops following the rollout: a week after it started. */
+function deployEndsAt(startedAt: string | null): string | null {
+  const started = startedAt ? Date.parse(startedAt) : NaN;
+  return Number.isFinite(started) ? new Date(started + MAX_DEPLOY_DAYS * 86_400_000).toISOString() : null;
+}
+
+/**
+ * The next deployment check, `minutes` from now. One that would fall after the
+ * week is moved to its end; null when the week is over, or so nearly over
+ * that a last check would come right after this one.
+ */
+function nextDeployCheckAt(row: PrAutoDriveRow, nowMs: number, minutes: number): string | null {
+  const next = nowMs + minutes * 60_000;
+  const endsAt = Date.parse(deployEndsAt(row.deploy_started_at) ?? '');
+  if (!Number.isFinite(endsAt) || next <= endsAt) return new Date(next).toISOString();
+  return endsAt - nowMs >= LAST_DEPLOY_CHECK_GAP_MINUTES * 60_000 ? new Date(endsAt).toISOString() : null;
+}
+
+const DEPLOY_WEEK_OVER = `Followed the rollout for ${MAX_DEPLOY_DAYS} days without seeing it through. Start 深化落实 again to keep following it.`;
+
 /**
  * Reads the reply of a drive turn that has ended and acts on what the worker
  * reported: a deployment report schedules the next check, `needs_human`
@@ -528,29 +553,31 @@ async function settleWorkerTurn(
     const tracking = row.deploy_status === 'tracking';
     if (report) {
       const previousMap = parseDeployReportJson(row.deploy_report_json)?.map;
-      const nextStatus = report.state === 'tracking' ? 'tracking' : report.state;
-      const nextCheckAt = new Date(nowMs + clampCheckMinutes(report.nextCheckMinutes) * 60_000).toISOString();
+      const nextCheckAt = report.state === 'tracking'
+        ? nextDeployCheckAt(row, nowMs, clampCheckMinutes(report.nextCheckMinutes))
+        : null;
+      const weekOver = report.state === 'tracking' && !nextCheckAt;
       return prAutoDrivesDb.updateInspection(row.id, {
         workerTurn: null,
         deployReport: report.map || !previousMap ? report : { ...report, map: previousMap },
         deployFailures: 0,
-        lastError: null,
+        lastError: weekOver && tracking ? DEPLOY_WEEK_OVER : null,
         // The user may have stopped tracking while the check ran; that stands.
-        ...(tracking ? { deployStatus: nextStatus, deployNextCheckAt: nextStatus === 'tracking' ? nextCheckAt : null } : {}),
+        ...(tracking ? { deployStatus: weekOver ? 'error' as const : report.state, deployNextCheckAt: nextCheckAt } : {}),
       }) ?? row;
     }
     const failures = row.deploy_failures + 1;
-    const giveUp = failures >= MAX_DEPLOY_FAILURES;
+    const retryAt = failures < MAX_DEPLOY_FAILURES ? nextDeployCheckAt(row, nowMs, MISSING_REPORT_RETRY_MINUTES) : null;
     return prAutoDrivesDb.updateInspection(row.id, {
       workerTurn: null,
       deployFailures: failures,
-      lastError: giveUp
-        ? `The background worker ended ${failures} deployment checks in a row without a status report. Open its session to see why.`
-        : 'The background worker\'s last deployment check ended without a status report; checking again shortly.',
+      lastError: retryAt
+        ? 'The background worker\'s last deployment check ended without a status report; checking again shortly.'
+        : failures >= MAX_DEPLOY_FAILURES
+          ? `The background worker ended ${failures} deployment checks in a row without a status report. Open its session to see why.`
+          : `The background worker's last deployment check ended without a status report. ${DEPLOY_WEEK_OVER}`,
       ...(tracking
-        ? (giveUp
-          ? { deployStatus: 'error' as const, deployNextCheckAt: null }
-          : { deployNextCheckAt: new Date(nowMs + MISSING_REPORT_RETRY_MINUTES * 60_000).toISOString() })
+        ? (retryAt ? { deployNextCheckAt: retryAt } : { deployStatus: 'error' as const, deployNextCheckAt: null })
         : {}),
     }) ?? row;
   }
@@ -974,9 +1001,9 @@ function runtimeUnavailable(runtime: ProviderRuntimeGateway | undefined, parent:
 }
 
 /**
- * 深化落实: once the PR merged, wakes the worker on its schedule to follow the
- * change ring by ring and run E2E checks, until it reports the rollout done,
- * failed, or needing the user.
+ * 深化落实: once the PR merged, wakes the worker every two hours (later when it
+ * asks) to follow the change ring by ring and run E2E checks, until it reports
+ * the rollout done, failed, or needing the user, or a week has passed.
  */
 async function checkDeployment(
   row: PrAutoDriveRow,
@@ -987,19 +1014,9 @@ async function checkDeployment(
   if (row.deploy_status !== 'tracking') return toPrAutoDriveState(row, runtime);
   const nowMs = (deps.now ?? Date.now)();
   const dueAt = row.deploy_next_check_at ? Date.parse(row.deploy_next_check_at) : NaN;
+  // Checks are never scheduled past the week, so a due one still runs: the last
+  // one, at the week's end or once the machine is back, says where it stands.
   if (Number.isFinite(dueAt) && dueAt > nowMs) return toPrAutoDriveState(row, runtime);
-
-  const startedAt = row.deploy_started_at ? Date.parse(row.deploy_started_at) : NaN;
-  const overdue = Number.isFinite(startedAt) && nowMs - startedAt > MAX_DEPLOY_DAYS * 86_400_000;
-  if (row.deploy_wakeups >= MAX_DEPLOY_CHECKS || overdue) {
-    return applyPatch(row, {
-      deployStatus: 'error',
-      deployNextCheckAt: null,
-      lastError: overdue
-        ? `Stopped following the rollout after ${MAX_DEPLOY_DAYS} days. Start 深化落实 again to keep going.`
-        : `Stopped following the rollout after ${MAX_DEPLOY_CHECKS} checks. Start 深化落实 again to keep going.`,
-    });
-  }
 
   if (row.worker_session_id && isSessionBusy(row.worker_session_id, runtime)) {
     return toPrAutoDriveState(row, runtime);
@@ -1022,6 +1039,9 @@ async function checkDeployment(
     mergeCommitSha: row.merge_commit_sha,
     check: row.deploy_wakeups + 1,
     startedAt: row.deploy_started_at,
+    endsAt: deployEndsAt(row.deploy_started_at),
+    checkHours: DEFAULT_DEPLOY_CHECK_MINUTES / 60,
+    maxCheckHours: MAX_DEPLOY_CHECK_MINUTES / 60,
     previous,
     knownMap: previous?.map || !row.repository ? null : prAutoDrivesDb.findLatestDeployMap(row.repository, row.id),
     missedReport: row.deploy_failures > 0,
@@ -1033,10 +1053,10 @@ async function checkDeployment(
   });
   if (!result.started) {
     if (result.busy) return toPrAutoDriveState(row, runtime);
-    return applyPatch(row, {
-      deployNextCheckAt: new Date(nowMs + RETRY_DEPLOY_CHECK_MINUTES * 60_000).toISOString(),
-      lastError: result.error,
-    });
+    const retryAt = nextDeployCheckAt(row, nowMs, RETRY_DEPLOY_CHECK_MINUTES);
+    return applyPatch(row, retryAt
+      ? { deployNextCheckAt: retryAt, lastError: result.error }
+      : { deployStatus: 'error', deployNextCheckAt: null, lastError: `${result.error ?? 'The deployment check did not start.'} ${DEPLOY_WEEK_OVER}` });
   }
   return result.state;
 }

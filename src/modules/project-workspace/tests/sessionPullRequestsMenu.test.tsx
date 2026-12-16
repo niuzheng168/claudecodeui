@@ -517,7 +517,8 @@ function driveFixture(overrides: Record<string, unknown> = {}) {
       status: 'tracking',
       mergeCommitSha: 'abc1234',
       startedAt: '2026-12-10T08:00:00.000Z',
-      nextCheckAt: '2026-12-10T09:00:00.000Z',
+      endsAt: '2026-12-17T08:00:00.000Z',
+      nextCheckAt: '2026-12-10T10:00:00.000Z',
       checks: 1,
       report: {
         state: 'tracking',
@@ -591,6 +592,9 @@ test('shows the rollout rings of a merged PR and opens its background session', 
 
   await screen.findByText('Following rollout');
   screen.getByText('TIP verified, Canary rolling out');
+  // When it looks again and until when it follows the rollout; no count of checks.
+  screen.getByText(/^Next check .+ · until .+$/);
+  assert.equal(screen.queryByText(/\d+ checks/), null);
   const rings = screen.getByRole('list', { name: 'Deployment rings' });
   assert.match(rings.textContent ?? '', /TIP.*verified.*E2E passed/);
   assert.match(rings.textContent ?? '', /Canary.*rolling out/);

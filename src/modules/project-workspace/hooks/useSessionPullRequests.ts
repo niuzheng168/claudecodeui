@@ -189,6 +189,7 @@ function parseDeploy(value: unknown): PrDeployState | null {
     report: parseDeployReport(r.report),
     mergeCommitSha: typeof r.mergeCommitSha === 'string' ? r.mergeCommitSha : null,
     startedAt: typeof r.startedAt === 'string' ? r.startedAt : null,
+    endsAt: typeof r.endsAt === 'string' ? r.endsAt : null,
     nextCheckAt: typeof r.nextCheckAt === 'string' ? r.nextCheckAt : null,
     checks: typeof r.checks === 'number' ? r.checks : 0,
   };
