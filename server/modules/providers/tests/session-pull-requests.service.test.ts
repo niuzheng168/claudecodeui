@@ -546,6 +546,119 @@ test('extracts ADO PR from --query "{id:pullRequestId,url:url}" projection with 
   ]);
 });
 
+test('reads az repos pr create flags from the create call, not from mkdir -p before it', async () => {
+  const messages = [
+    makeMessage({
+      id: 'm1',
+      timestamp: '2026-12-16T04:02:14.194Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: {
+        command: [
+          "mkdir -p /tmp/pr-live-usage && cat > /tmp/pr-live-usage/description.md <<'EOF'",
+          '## Why',
+          '',
+          'Run it with -p 4 -r 2 --title Wrong.',
+          'EOF',
+          'cd /work/vienna-worktree && az repos pr create --organization https://dev.azure.com/msdata --project Vienna --repository vienna --source-branch zhn/live-usage --target-branch master --title "fix(voice): report GPT Live usage in whole seconds" --description "@/tmp/pr-live-usage/description.md" --query "{id:pullRequestId,status:status,isDraft:isDraft}" -o json 2>&1 | tail -15',
+        ].join('\n'),
+      },
+      toolResult: {
+        content: '{\n  "id": 2506352,\n  "isDraft": false,\n  "status": "active"\n}',
+        isError: false,
+      },
+    }),
+    makeMessage({
+      id: 'a1',
+      timestamp: '2026-12-16T04:03:27.050Z',
+      kind: 'text',
+      role: 'assistant',
+      content: 'PR 已创建：[Vienna PR 2506352: fix(voice): report GPT Live usage in whole seconds](https://msdata.visualstudio.com/Vienna/_git/vienna/pullrequest/2506352)',
+    }),
+  ];
+
+  const prs = await extractSessionPullRequestsFromMessages(messages, {
+    getGitRemoteUrl: () => 'https://msdata@dev.azure.com/msdata/Vienna/_git/vienna',
+  });
+
+  assert.deepEqual(prs, [
+    {
+      url: 'https://dev.azure.com/msdata/Vienna/_git/vienna/pullrequest/2506352',
+      platform: 'ado',
+      number: 2506352,
+      title: 'fix(voice): report GPT Live usage in whole seconds',
+      repository: 'vienna',
+      isDraft: false,
+      createdAt: '2026-12-16T04:02:14.194Z',
+    },
+  ]);
+});
+
+test('reads az -t as the target branch and -d as the description, not as title and draft', async () => {
+  const messages = [
+    makeMessage({
+      id: 'm1',
+      timestamp: '2026-12-16T05:00:00.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: {
+        command: 'az repos pr create --org https://dev.azure.com/contoso --project Speech --repository orchestrator -s zhn/retry -t main --title "Retry the attach" -d "Short description" -o tsv --query "[pullRequestId]"',
+      },
+      toolResult: { content: '49501', isError: false },
+    }),
+  ];
+
+  const prs = await extractSessionPullRequestsFromMessages(messages);
+
+  assert.deepEqual(prs, [
+    {
+      url: 'https://dev.azure.com/contoso/Speech/_git/orchestrator/pullrequest/49501',
+      platform: 'ado',
+      number: 49501,
+      title: 'Retry the attach',
+      repository: 'Speech/orchestrator',
+      createdAt: '2026-12-16T05:00:00.000Z',
+    },
+  ]);
+});
+
+test('keeps a gh pr create heredoc body and the flags after it in the create call', async () => {
+  const messages = [
+    makeMessage({
+      id: 'm1',
+      timestamp: '2026-12-16T05:10:00.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: {
+        command: [
+          'git push -u origin zhn/retry && gh pr create --base main --title "Add retries" --body "$(cat <<\'EOF\'',
+          '## Why',
+          "It's flaky; retries help | a lot",
+          '',
+          '1) first',
+          'EOF',
+          ')" --draft 2>&1 | tail -3',
+        ].join('\n'),
+      },
+      toolResult: { content: 'https://github.com/acme/app/pull/77', isError: false },
+    }),
+  ];
+
+  const prs = await extractSessionPullRequestsFromMessages(messages);
+
+  assert.deepEqual(prs, [
+    {
+      url: 'https://github.com/acme/app/pull/77',
+      platform: 'github',
+      number: 77,
+      title: 'Add retries',
+      repository: 'acme/app',
+      isDraft: true,
+      createdAt: '2026-12-16T05:10:00.000Z',
+    },
+  ]);
+});
+
 test('upgrades GUID-based ADO PR from Pass 1 when assistant cites the web URL without duplicating', async () => {
   const messages = [
     makeMessage({

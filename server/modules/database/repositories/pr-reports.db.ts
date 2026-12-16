@@ -54,6 +54,13 @@ export const prReportOutboxDb = {
     })();
   },
 
+  /** PRs are now read from transcripts differently: every session is looked at again once it is quiet. */
+  markAllDirty(nowMs: number): number {
+    return getConnection()
+      .prepare('UPDATE pr_report_outbox SET dirty_at = COALESCE(dirty_at, ?), changed_at = COALESCE(changed_at, ?)')
+      .run(nowMs, nowMs).changes;
+  },
+
   /** Dirty sessions quiet since `quietSince`, or dirty since `overdueSince` however busy, oldest first. */
   listDue(quietSince: number, overdueSince: number, limit: number): PrReportOutboxRow[] {
     return getConnection()

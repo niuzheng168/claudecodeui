@@ -216,6 +216,44 @@ test('a new main node gets everything again, starting over', async () => {
   });
 });
 
+test('lists reported before PRs were read differently are read again, and sent where they now differ', async () => {
+  await withIsolatedDatabase(async (directory) => {
+    sessionsDb.createAppSession('fixed', 'claude', directory, 'Wrong link before');
+    sessionsDb.createAppSession('same', 'claude', directory, 'Unchanged');
+    let now = Date.parse('2026-12-16T08:00:00Z');
+    const prs: Record<string, SessionPullRequest[]> = {
+      fixed: [{ url: 'https://dev.azure.com/msdata/%2Ftmp%2Fpr/_git/vienna/pullrequest/2500423', platform: 'ado', number: 2500423 }],
+      same: [{ url: GITHUB_URL, platform: 'github', number: 12 }],
+    };
+    const { calls, lookup } = lookupOf(prs);
+    const portal = relayingPortal();
+    const reporter = new PrReporter({ send: portal.send, lookup, now: () => now });
+    await reporter.tick();
+    now += 61_000;
+    await reporter.tick();
+    assert.equal(portal.reports.length, 2);
+    assert.equal(calls.length, 1);
+
+    // Upgraded from code that read the transcripts differently.
+    appConfigDb.set('pr_reports_index_version', 'v1');
+    prs.fixed = [{ url: ADO_URL, platform: 'ado', number: 2500423 }];
+    now += 61_000;
+    await reporter.tick();
+    assert.equal(calls.length, 1, 'waits for a quiet minute');
+    now += 61_000;
+    await reporter.tick();
+    assert.deepEqual([...calls[1]!].sort(), ['fixed', 'same']);
+    assert.equal(portal.reports.length, 3);
+    assert.deepEqual(portal.reports[2]!.sessions.map((session) => session.sessionId), ['fixed']);
+    const [registered] = prRegistryDb.getSessions(OWNER, [{ nodeId: SOURCE, sessionId: 'fixed' }]);
+    assert.deepEqual(JSON.parse(registered!.payload_json).pullRequests.map((pr: SessionPullRequest) => pr.url), [ADO_URL]);
+
+    now += 61_000;
+    await reporter.tick();
+    assert.equal(calls.length, 2);
+  });
+});
+
 test('the reporter waits when the Portal has no main node or cannot reach it', async () => {
   await withIsolatedDatabase(async (directory) => {
     sessionsDb.createAppSession('with-pr', 'claude', directory, 'Has a PR');

@@ -5,7 +5,7 @@ import { appConfigDb, prReportOutboxDb, sessionsDb } from '@/modules/database/in
 import type { PrReportOutboxRow } from '@/modules/database/index.js';
 import type { SessionPullRequest, SessionPullRequestsLookup } from '@/shared/index.js';
 
-import { sessionPullRequestsService } from './session-pull-requests.service.js';
+import { PR_INDEX_VERSION, sessionPullRequestsService } from './session-pull-requests.service.js';
 
 /**
  * Tells the owner's main node which PRs this machine's sessions created or
@@ -24,6 +24,9 @@ import { sessionPullRequestsService } from './session-pull-requests.service.js';
  * The Portal's reply names the main node. When it changes, the new one has
  * none of this machine's reports: everything with PRs is sent again, the
  * first report asking it to drop whatever it had from this machine.
+ *
+ * When PRs are read from transcripts differently (`PR_INDEX_VERSION`), every
+ * session is looked at again and the lists that now differ are sent.
  */
 
 const TICK_MS = 15_000;
@@ -49,6 +52,7 @@ const UNACCEPTABLE_STATUSES = new Set([400, 413]);
 const HEARTBEAT_MS = 60 * 60_000;
 const MAIN_NODE_KEY = 'pr_reports_main_node';
 const COMPLETE_FOR_KEY = 'pr_reports_complete_for';
+const INDEX_VERSION_KEY = 'pr_reports_index_version';
 
 type ReportedDrive = SessionPullRequestsLookup['drives'][number];
 
@@ -141,6 +145,10 @@ export class PrReporter {
     if (started >= this.nextSweepAt) {
       this.nextSweepAt = started + SWEEP_MS;
       prReportOutboxDb.sweep(started);
+      if (appConfigDb.get(INDEX_VERSION_KEY) !== PR_INDEX_VERSION) {
+        prReportOutboxDb.markAllDirty(started);
+        appConfigDb.set(INDEX_VERSION_KEY, PR_INDEX_VERSION);
+      }
     }
     while (this.now() - started < TICK_WORK_MS) {
       const now = this.now();

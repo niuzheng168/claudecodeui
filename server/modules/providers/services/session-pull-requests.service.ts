@@ -836,15 +836,94 @@ function readCliFlagValue(command: string, flagNames: string[]): string | undefi
   return readCleanTitle(raw);
 }
 
-function readCliDraftFlag(command: string): boolean | undefined {
+function readCliDraftFlag(command: string, shortFlag = true): boolean | undefined {
   const explicitBool = command.match(/(?:^|\s)--draft(?:=|\s+)(true|false)\b/i);
   if (explicitBool) {
     return explicitBool[1].toLowerCase() === 'true';
   }
-  if (/(?:^|\s)(?:--draft|-d)(?=\s|$|[;|&])/.test(command)) {
+  if ((shortFlag ? /(?:^|\s)(?:--draft|-d)(?=\s|$|[;|&])/ : /(?:^|\s)--draft(?=\s|$|[;|&])/).test(command)) {
     return true;
   }
   return undefined;
+}
+
+const HEREDOC_OPERATOR = /^<<-?[ \t]*\\?(["']?)([\w.-]+)\1/;
+
+// Where the simple command at `start` ends: the first `;`, `&`, `|` or newline outside quotes,
+// `$(…)` and heredoc bodies, so `--body "$(cat <<'EOF' … EOF)"` stays part of `gh pr create`.
+function simpleCommandEnd(command: string, start: number): number {
+  const closers: string[] = [];
+  const heredocs: string[] = [];
+  for (let i = start; i < command.length; i++) {
+    const ch = command[i];
+    const open = closers[closers.length - 1];
+    if (open === "'" || open === '`') {
+      if (ch === open) closers.pop();
+      continue;
+    }
+    if (ch === '\\') {
+      i++;
+      continue;
+    }
+    if (open === '"') {
+      if (ch === '"') closers.pop();
+      else if (ch === '$' && command[i + 1] === '(') {
+        closers.push(')');
+        i++;
+      }
+      continue;
+    }
+    if (ch === '\n' && heredocs.length && closers.length) {
+      let pos = i + 1;
+      while (heredocs.length && pos < command.length) {
+        const next = command.indexOf('\n', pos);
+        const line = command.slice(pos, next < 0 ? command.length : next);
+        const delimiter = line.match(/^[ \t]*([\w.-]+)[ \t]*(?=\)|$)/)?.[1];
+        if (delimiter === heredocs[0]) {
+          heredocs.shift();
+          if (!heredocs.length) {
+            pos += line.indexOf(delimiter) + delimiter.length;
+            break;
+          }
+        }
+        pos = next < 0 ? command.length : next + 1;
+      }
+      i = pos - 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      closers.push(ch);
+    } else if (ch === '(') {
+      closers.push(')');
+    } else if (ch === ')') {
+      if (open === ')') closers.pop();
+    } else if (ch === '<' && command[i + 1] === '<' && command[i + 2] !== '<') {
+      const operator = command.slice(i).match(HEREDOC_OPERATOR);
+      if (operator) {
+        heredocs.push(operator[2]);
+        i += operator[0].length - 1;
+      }
+    } else if (ch === '#' && (i === start || /\s/.test(command[i - 1]))) {
+      const next = command.indexOf('\n', i);
+      i = (next < 0 ? command.length : next) - 1;
+    } else if (!closers.length && (ch === ';' || ch === '|' || ch === '\n'
+      || (ch === '&' && command[i - 1] !== '>' && command[i + 1] !== '>'))) {
+      return i;
+    }
+  }
+  return command.length;
+}
+
+// The `az repos pr create` / `gh pr create` call itself, without the commands around it:
+// `mkdir -p /tmp/pr && az repos pr create --project Vienna` has project Vienna, not /tmp/pr.
+function readPrCreateInvocation(command: string): { cli?: 'az' | 'gh'; text: string } {
+  for (const [cli, pattern] of [['gh', GH_PR_CREATE_CMD], ['az', AZ_PR_CREATE_CMD]] as const) {
+    const match = pattern.exec(command);
+    if (match) {
+      return { cli, text: command.slice(match.index, simpleCommandEnd(command, match.index)) };
+    }
+  }
+  return { text: command };
 }
 
 function readShellCdDirectory(command: string): string | undefined {
@@ -879,12 +958,14 @@ function extractToolHint(toolName: string, toolInput: unknown): ToolHint {
     const commandCwd = cdDir
       ? (toolCwd ? resolveShellDirectory(toolCwd, cdDir) : cdDir)
       : toolCwd;
+    // In `az repos pr create`, -t is --target-branch and -d is --description.
+    const { cli, text } = readPrCreateInvocation(command);
     return {
-      title: readCliFlagValue(command, ['--title', '-t']),
-      isDraft: readCliDraftFlag(command),
-      adoOrg: readCliFlagValue(command, ['--organization', '--org']),
-      adoProject: readCliFlagValue(command, ['--project', '-p']),
-      adoRepo: readCliFlagValue(command, ['--repository', '-r']),
+      title: readCliFlagValue(text, cli === 'az' ? ['--title'] : ['--title', '-t']),
+      isDraft: readCliDraftFlag(text, cli !== 'az'),
+      adoOrg: readCliFlagValue(text, ['--organization', '--org']),
+      adoProject: readCliFlagValue(text, ['--project', '-p']),
+      adoRepo: readCliFlagValue(text, ['--repository', '-r']),
       commandCwd,
     };
   }
@@ -1641,9 +1722,10 @@ export async function extractSessionPullRequestsFromMessages(
     // Output with only the PR number: take the repository from the REST endpoint in the command,
     // else (ADO) from the CLI flags or git remote, else wait for the assistant to cite the URL.
     const command = readShellCommand(invocation.toolInput);
+    const createCall = readPrCreateInvocation(command);
     const created = readCreatedPrNumber(
       [...unwrappedTexts, invocation.resultContent],
-      AZ_PR_CREATE_CMD.test(command) && AZ_TSV_ID_FIRST.test(command) && TSV_OUTPUT_FLAG.test(command),
+      createCall.cli === 'az' && AZ_TSV_ID_FIRST.test(createCall.text) && TSV_OUTPUT_FLAG.test(createCall.text),
     );
     if (!created) {
       // Several all-digit lines (`3582` from a length check, then `2488217` from the script):
@@ -1935,8 +2017,8 @@ const LOOKUP_EXTRACTION_CONCURRENCY = 3;
 const LOOKUP_BUDGET_MS = 20_000;
 /** A session whose transcript is not one file is read again after this long. */
 const UNFILED_INDEX_TTL_MS = 10 * 60_000;
-/** Bumped whenever extraction changes, so lists read by older code are read again. */
-const PR_INDEX_VERSION = 'v2';
+/** Bumped whenever extraction changes, so lists read (and reported) by older code are read again. */
+export const PR_INDEX_VERSION = 'v3';
 
 type SessionRecord = NonNullable<ReturnType<typeof sessionsDb.getSessionById>>;
 
