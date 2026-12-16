@@ -57,6 +57,8 @@ export type PrReviewThreadItem = {
   isBot?: boolean;
 };
 
+export type GitHubMergeMethod = 'squash' | 'merge' | 'rebase';
+
 export type PrInspectionSnapshot = {
   target: ParsedPrTarget;
   title?: string;
@@ -75,6 +77,8 @@ export type PrInspectionSnapshot = {
   canMergeNow: boolean;
   /** The commit the merge put on the target branch, once merged; deployment tracking starts from it. */
   mergeCommitSha?: string;
+  /** GitHub: whether the repository allows auto-merge, and the merge methods it allows, preferred first. */
+  githubMerge?: { autoMergeAllowed: boolean; methods: GitHubMergeMethod[] };
   /** ADO internal IDs needed for enabling auto-complete or direct completion if desired. */
   adoMeta?: {
     projectId?: string;
@@ -254,6 +258,10 @@ function classifyGitHubCheck(item: Record<string, unknown>): PrCheckItem {
 const GITHUB_PR_GRAPHQL = `
 query($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {
+    autoMergeAllowed
+    squashMergeAllowed
+    mergeCommitAllowed
+    rebaseMergeAllowed
     pullRequest(number: $number) {
       title
       state
@@ -346,10 +354,11 @@ export async function inspectGitHubPr(
   );
 
   const payload = JSON.parse(stdout) as {
-    data?: { repository?: { pullRequest?: Record<string, unknown> } };
+    data?: { repository?: { pullRequest?: Record<string, unknown> } & Record<string, unknown> };
     errors?: Array<{ message?: string }>;
   };
-  const pr = payload.data?.repository?.pullRequest;
+  const repository = payload.data?.repository;
+  const pr = repository?.pullRequest;
   if (!pr) {
     const errMsg = payload.errors?.map((e) => e.message).filter(Boolean).join('; ') || 'Pull request not found';
     throw new Error(`GitHub PR inspection failed: ${errMsg}`);
@@ -427,6 +436,15 @@ export async function inspectGitHubPr(
     && approvalSatisfied
     && ['CLEAN', 'HAS_HOOKS', 'UNSTABLE'].includes(mergeStateStatus);
 
+  const allowedMethods = ([
+    ['squash', repository?.squashMergeAllowed],
+    ['merge', repository?.mergeCommitAllowed],
+    ['rebase', repository?.rebaseMergeAllowed],
+  ] as const).filter(([, allowed]) => allowed === true).map(([method]) => method);
+  const githubMerge = typeof repository?.autoMergeAllowed === 'boolean'
+    ? { autoMergeAllowed: repository.autoMergeAllowed, methods: allowedMethods }
+    : undefined;
+
   return {
     target,
     title: typeof pr.title === 'string' ? pr.title : undefined,
@@ -444,6 +462,7 @@ export async function inspectGitHubPr(
     autoMergeEnabled,
     canMergeNow,
     ...(prState === 'merged' && typeof mergeCommitOid === 'string' ? { mergeCommitSha: mergeCommitOid } : {}),
+    ...(githubMerge ? { githubMerge } : {}),
   };
 }
 
@@ -770,38 +789,39 @@ export async function triggerPrAutoMerge(
 ): Promise<{ enabled: boolean; merged: boolean; detail: string }> {
   const runCli = options.deps?.runCli ?? defaultRunCli;
   if (snapshot.target.platform === 'github') {
-    const args = [
-      'pr',
-      'merge',
-      snapshot.target.url,
-      '--squash',
-      '--delete-branch',
-      ...(snapshot.canMergeNow ? [] : ['--auto']),
-    ];
-    try {
-      await runCli('gh', args, options.cwd);
+    const settings = snapshot.githubMerge;
+    // Without auto-merge the drive merges the PR itself once GitHub lets it.
+    if (!snapshot.canMergeNow && settings?.autoMergeAllowed === false) {
       return {
-        enabled: true,
-        merged: snapshot.canMergeNow,
-        detail: snapshot.canMergeNow ? 'Merged via gh pr merge --squash' : 'Enabled GitHub auto-merge (--auto --squash)',
-      };
-    } catch (error) {
-      // Fallback to default merge strategy if squash is disallowed by repo policy.
-      const fallbackArgs = [
-        'pr',
-        'merge',
-        snapshot.target.url,
-        ...(snapshot.canMergeNow ? [] : ['--auto']),
-      ];
-      await runCli('gh', fallbackArgs, options.cwd);
-      return {
-        enabled: true,
-        merged: snapshot.canMergeNow,
-        detail: snapshot.canMergeNow
-          ? 'Merged via gh pr merge'
-          : `Enabled GitHub auto-merge after fallback (${error instanceof Error ? error.message.slice(0, 80) : 'retry'})`,
+        enabled: false,
+        merged: false,
+        detail: 'The repository does not allow auto-merge; the PR is merged once it is approved and mergeable.',
       };
     }
+    // Squash when the repository allows it; with unknown settings, a merge commit if squash is refused.
+    // Not running interactively, `gh pr merge` needs a method.
+    const methods: GitHubMergeMethod[] = settings?.methods.length ? settings.methods.slice(0, 1) : ['squash', 'merge'];
+    let firstError: unknown;
+    for (const method of methods) {
+      try {
+        await runCli('gh', [
+          'pr',
+          'merge',
+          snapshot.target.url,
+          `--${method}`,
+          '--delete-branch',
+          ...(snapshot.canMergeNow ? [] : ['--auto']),
+        ], options.cwd);
+        return {
+          enabled: true,
+          merged: snapshot.canMergeNow,
+          detail: snapshot.canMergeNow ? `Merged via gh pr merge --${method}` : `Enabled GitHub auto-merge (--auto --${method})`,
+        };
+      } catch (error) {
+        firstError ??= error;
+      }
+    }
+    throw firstError;
   }
 
   // Azure DevOps: use `az repos pr update --auto-complete true --squash true --delete-source-branch true`

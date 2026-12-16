@@ -13,6 +13,7 @@ import {
   inspectGitHubPr,
   inspectPullRequestStatus,
   parsePullRequestTargetUrl,
+  triggerPrAutoMerge,
 } from '@/modules/providers/services/pr-inspector.service.js';
 import type { PrInspectionSnapshot } from '@/modules/providers/services/pr-inspector.service.js';
 import {
@@ -359,6 +360,125 @@ test('prAutoDriveService sets Azure DevOps auto-complete while checks still run,
     const github = await prAutoDriveService.startDrive({ userId, sessionId: SESSION_ID, prUrl: githubUrl, title: 'Attach calls' }, deps);
     assert.equal(mergeCalls.length, 1, 'GitHub auto-merge still waits for green CI');
     assert.equal(github.lastSummary?.detail, 'Waiting on 1 CI check(s)…');
+  });
+});
+
+test('triggerPrAutoMerge uses a merge method the GitHub repository allows, and merges itself where auto-merge is off', async () => {
+  const githubUrl = 'https://github.com/microsoft/voice-agent/pull/173';
+  const snapshot = (overrides: Partial<PrInspectionSnapshot>): PrInspectionSnapshot => ({
+    target: parsePullRequestTargetUrl(githubUrl)!,
+    prState: 'open',
+    isDraft: false,
+    headSha: 'sha-1',
+    hasConflicts: false,
+    checks: [{ name: 'build', state: 'passed', isBlocking: true }],
+    unresolvedThreads: [],
+    approvalSatisfied: false,
+    autoMergeEnabled: false,
+    canMergeNow: false,
+    ...overrides,
+  });
+  const recorder = (fail: (args: string[]) => boolean = () => false) => {
+    const calls: string[][] = [];
+    const runCli = async (_file: string, args: string[]) => {
+      calls.push(args);
+      if (fail(args)) throw new Error(`refused: ${args.join(' ')}`);
+      return { stdout: '', stderr: '' };
+    };
+    return { calls, deps: { runCli } };
+  };
+  const noAutoMerge = (): PrInspectionSnapshot['githubMerge'] => ({ autoMergeAllowed: false, methods: ['squash', 'merge', 'rebase'] });
+
+  // Auto-merge is off in the repository: nothing to enable while it still needs approval.
+  const waiting = recorder();
+  const result = await triggerPrAutoMerge(snapshot({ githubMerge: noAutoMerge() }), { deps: waiting.deps });
+  assert.deepEqual(waiting.calls, []);
+  assert.equal(result.enabled, false);
+  assert.equal(result.merged, false);
+
+  // Approved and mergeable: merged directly.
+  const ready = recorder();
+  const merged = await triggerPrAutoMerge(snapshot({ approvalSatisfied: true, canMergeNow: true, githubMerge: noAutoMerge() }), { deps: ready.deps });
+  assert.deepEqual(ready.calls, [['pr', 'merge', githubUrl, '--squash', '--delete-branch']]);
+  assert.equal(merged.merged, true);
+
+  // Squash not allowed: the method the repository allows.
+  const rebaseOnly = recorder();
+  await triggerPrAutoMerge(snapshot({ githubMerge: { autoMergeAllowed: true, methods: ['rebase'] } }), { deps: rebaseOnly.deps });
+  assert.deepEqual(rebaseOnly.calls, [['pr', 'merge', githubUrl, '--rebase', '--delete-branch', '--auto']]);
+
+  // Settings unknown and squash refused: a merge commit, never `gh pr merge` without a method.
+  const refused = recorder((args) => args.includes('--squash'));
+  await triggerPrAutoMerge(snapshot({}), { deps: refused.deps });
+  assert.deepEqual(refused.calls.map((args) => args[3]), ['--squash', '--merge']);
+
+  // When every attempt fails, the first error is the one reported.
+  const failing = recorder(() => true);
+  await assert.rejects(triggerPrAutoMerge(snapshot({}), { deps: failing.deps }), /refused: pr merge \S+ --squash/);
+});
+
+test('inspectGitHubPr reads whether the repository allows auto-merge and which merge methods', async () => {
+  const target = parsePullRequestTargetUrl('https://github.com/microsoft/voice-agent/pull/173');
+  assert.ok(target && target.platform === 'github');
+  const repository = (settings: Record<string, unknown>) => ({
+    ...settings,
+    pullRequest: {
+      title: 'Show GPT Live Responses delegation',
+      state: 'OPEN',
+      isDraft: false,
+      headRefOid: 'sha-1',
+      mergeable: 'MERGEABLE',
+      mergeStateStatus: 'BLOCKED',
+      reviewDecision: 'REVIEW_REQUIRED',
+      autoMergeRequest: null,
+      commits: { nodes: [] },
+      reviewThreads: { nodes: [] },
+    },
+  });
+  const inspect = (settings: Record<string, unknown>) => inspectGitHubPr(target, {
+    deps: { runCli: async () => ({ stdout: JSON.stringify({ data: { repository: repository(settings) } }), stderr: '' }) },
+  });
+
+  const snapshot = await inspect({ autoMergeAllowed: false, squashMergeAllowed: false, mergeCommitAllowed: true, rebaseMergeAllowed: true });
+  assert.deepEqual(snapshot.githubMerge, { autoMergeAllowed: false, methods: ['merge', 'rebase'] });
+  assert.equal((await inspect({})).githubMerge, undefined);
+});
+
+test('a GitHub drive in a repository without auto-merge waits for approval without an error', async () => {
+  await withIsolatedDatabase(async (userId) => {
+    const githubUrl = 'https://github.com/microsoft/voice-agent/pull/173';
+    const calls: string[][] = [];
+    const deps = {
+      runtime: makeFakeRuntime(false),
+      inspectPr: async (): Promise<PrInspectionSnapshot> => ({
+        target: parsePullRequestTargetUrl(githubUrl)!,
+        title: 'Show GPT Live Responses delegation',
+        prState: 'open',
+        isDraft: false,
+        headSha: 'sha-1',
+        hasConflicts: false,
+        checks: [{ name: 'build', state: 'passed', isBlocking: true }],
+        unresolvedThreads: [],
+        approvalSatisfied: false,
+        autoMergeEnabled: false,
+        canMergeNow: false,
+        githubMerge: { autoMergeAllowed: false, methods: ['squash', 'merge', 'rebase'] },
+      }),
+      inspectorDeps: {
+        runCli: async (_file: string, args: string[]) => {
+          calls.push(args);
+          return { stdout: '', stderr: '' };
+        },
+      },
+      runTurn: async () => ({ started: true as const, error: null }),
+      settleWhenTurnEnds: false,
+    };
+
+    const drive = await prAutoDriveService.startDrive({ userId, sessionId: SESSION_ID, prUrl: githubUrl, title: 'Show GPT Live Responses delegation' }, deps);
+    assert.deepEqual(calls, []);
+    assert.equal(drive.status, 'waiting_approval');
+    assert.equal(drive.lastError, null);
+    assert.match(drive.lastSummary?.detail ?? '', /does not allow auto-merge/);
   });
 });
 
