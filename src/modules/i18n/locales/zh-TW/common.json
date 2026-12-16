@@ -387,11 +387,13 @@
       "openMessage": "查看訊息",
       "failed": "Teams 審查請求發送失敗：{{error}}",
       "retrying": "（稍後自動重試）",
-      "pending": "需要核准時在 Teams「{{topic}}」請求審查（有新提交會再請求）",
+      "pending": "CI 通過且需要核准時在 Teams「{{topic}}」請求審查（有新提交會再請求）",
       "skip": "不發",
       "off": "不在 Teams 請求審查",
       "turnOn": "就緒後請求審查",
-      "sentAgain": "有新提交，已在 Teams「{{topic}}」再次請求審查"
+      "sentAgain": "有新提交，已在 Teams「{{topic}}」再次請求審查",
+      "noChat": "本機沒有設定 Teams 審查群組，不會請人審查。",
+      "setChat": "去設定"
     },
     "reviewChat": {
       "label": "Teams 審查群組：",
@@ -403,7 +405,7 @@
       "save": "儲存",
       "pick": "有多個同名群組，請選擇：",
       "unavailable": "本機未安裝 Agency，無法發送 Teams 訊息。",
-      "hint": "統籌推進的 PR 需要核准時會自動發到這個群組；有新提交需要重新核准時會再發。"
+      "hint": "統籌推進的 PR CI 通過、需要核准時會自動發到這個群組；有新提交需要重新核准時會再發。"
     }
   },
   "workflow": {

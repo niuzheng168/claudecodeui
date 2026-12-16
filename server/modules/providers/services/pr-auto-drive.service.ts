@@ -43,8 +43,10 @@ import type {
   PrAutoDriveStatus,
   PrAutoDriveSummary,
   PrDeployReport,
+  PrDriveProgress,
   PrReviewChat,
   PrReviewRequestState,
+  SessionPullRequestsLookup,
 } from '@/shared/index.js';
 import { AppError } from '@/shared/index.js';
 
@@ -234,6 +236,66 @@ export function toPrAutoDriveState(
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+}
+
+const PROGRESS_TEXT = 300;
+const PROGRESS_STAGES = 16;
+
+const clip = (value: string | null | undefined, max = PROGRESS_TEXT): string | undefined =>
+  (value?.trim() ? value.trim().slice(0, max) : undefined);
+
+/** How far a drive got, for the project PR list; see `PrDriveProgress`. */
+export function toDriveProgress(drive: PrAutoDriveState): PrDriveProgress {
+  const detail = clip(drive.lastError) ?? clip(drive.lastSummary?.detail);
+  const request = drive.reviewRequest;
+  const report = drive.deploy?.report ?? null;
+  const summary = clip(report?.summary, 600);
+  return {
+    wakeups: drive.wakeups,
+    maxWakeups: drive.maxWakeups,
+    ...(detail ? { detail } : {}),
+    ...(drive.lastError ? { failed: true } : {}),
+    ...(request
+      ? {
+        reviewRequest: {
+          state: request.state,
+          at: request.at,
+          ...(request.chatTopic ? { chatTopic: request.chatTopic } : {}),
+          ...(request.messageUrl ? { messageUrl: request.messageUrl } : {}),
+          ...(request.again ? { again: true } : {}),
+        },
+      }
+      : {}),
+    ...(drive.deploy
+      ? {
+        deploy: {
+          status: drive.deploy.status,
+          ...(summary ? { summary } : {}),
+          stages: (report?.stages ?? []).slice(0, PROGRESS_STAGES).map((stage) => {
+            const stageDetail = clip(stage.detail);
+            return {
+              name: stage.name,
+              state: stage.state,
+              ...(stage.e2e ? { e2e: stage.e2e } : {}),
+              ...(stageDetail ? { detail: stageDetail } : {}),
+              ...(stage.url ? { url: stage.url } : {}),
+            };
+          }),
+          ...(report?.reportedAt ? { reportedAt: report.reportedAt } : {}),
+          nextCheckAt: drive.deploy.nextCheckAt,
+          checks: drive.deploy.checks,
+        },
+      }
+      : {}),
+  };
+}
+
+/** A session's drives as its PR report and the project PR lookup list them. */
+export function listReportedDrives(sessionId: string): SessionPullRequestsLookup['drives'] {
+  return prAutoDrivesDb.listForSession(sessionId).map((row) => {
+    const drive = toPrAutoDriveState(row);
+    return { prUrl: drive.prUrl, status: drive.status, workerSessionId: drive.workerSessionId, progress: toDriveProgress(drive) };
+  });
 }
 
 export function announcePrAutoDriveChanged(sessionId: string): void {
@@ -797,9 +859,9 @@ type ReviewRequestPatch = {
 
 /**
  * Whenever the PR needs a reviewer's approval — open, not a draft, approval
- * missing, and nothing failing that the worker has to fix first (conflicts,
- * failed CI, open threads); CI may still run — posts it to the user's Teams
- * review chat. Once per head commit: a new commit that leaves the PR without
+ * missing, CI passed, and nothing the worker has to fix first (conflicts,
+ * open threads) — posts it to the user's Teams review chat, so reviewers are
+ * asked about a commit that builds. Once per head commit: a new commit that leaves the PR without
  * approval (votes reset on push) asks again, saying so. The first request of
  * a PR is skipped when the chat already links it (posted by hand); a commit
  * another drive of the same PR already asked about is not asked twice. A
@@ -819,6 +881,7 @@ async function requestReviewWhenReady(
     && !snapshot.hasConflicts
     && !snapshot.approvalSatisfied
     && summary.ciFailed === 0
+    && summary.ciPending === 0
     && summary.unresolvedComments === 0;
   if (!needsReview) return {};
 

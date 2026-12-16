@@ -2624,6 +2624,29 @@ export type SessionPullRequestsLookup = {
   pending?: boolean;
   pullRequests: SessionPullRequest[];
   /** The session's drives, so a PR can also list the background session that drives it. */
-  drives: Array<{ prUrl: string; status: PrAutoDriveStatus; workerSessionId: string | null }>;
+  drives: Array<{ prUrl: string; status: PrAutoDriveStatus; workerSessionId: string | null; progress?: PrDriveProgress }>;
+};
+
+/**
+ * Where a drive stands, as a project's PR list shows it: Auto-Land rounds and
+ * its latest word, the Teams review request, and deployment tracking. Nothing
+ * that changes on every look (check times, a busy worker), so reports only go
+ * out when it moves.
+ */
+export type PrDriveProgress = {
+  wakeups: number;
+  maxWakeups: number;
+  /** The drive's error, or else what it is waiting for. */
+  detail?: string;
+  failed?: boolean;
+  reviewRequest?: Pick<PrReviewRequestState, 'state' | 'at' | 'chatTopic' | 'messageUrl' | 'again'>;
+  deploy?: {
+    status: PrDeployStatus;
+    summary?: string;
+    stages: PrDeployStage[];
+    reportedAt?: string;
+    nextCheckAt: string | null;
+    checks: number;
+  };
 };
 

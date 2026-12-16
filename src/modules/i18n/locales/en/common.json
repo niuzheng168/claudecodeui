@@ -565,11 +565,13 @@
       "openMessage": "Open message",
       "failed": "Teams review request failed: {{error}}",
       "retrying": "(retrying shortly)",
-      "pending": "When it needs approval, ask for review in Teams \"{{topic}}\" (again after new commits)",
+      "pending": "Once CI passes and it needs approval, ask for review in Teams \"{{topic}}\" (again after new commits)",
       "skip": "Don't post",
       "off": "Not asking for review in Teams",
       "turnOn": "Ask when ready",
-      "sentAgain": "New commits: review requested again in Teams \"{{topic}}\""
+      "sentAgain": "New commits: review requested again in Teams \"{{topic}}\"",
+      "noChat": "No Teams review chat is set on this machine, so nobody is asked to review.",
+      "setChat": "Set it"
     },
     "reviewChat": {
       "label": "Teams review chat:",
@@ -581,7 +583,7 @@
       "save": "Save",
       "pick": "Several chats have that name; pick one:",
       "unavailable": "Agency is not installed on this machine, so it cannot post to Teams.",
-      "hint": "Auto-Land posts a PR there whenever it needs approval, and again when new commits need a fresh approval."
+      "hint": "Auto-Land posts a PR there once its CI passes and it needs approval, and again when new commits need a fresh approval."
     }
   },
   "cancel": "Cancel",

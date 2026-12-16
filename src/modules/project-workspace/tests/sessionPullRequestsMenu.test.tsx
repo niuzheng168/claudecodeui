@@ -722,7 +722,7 @@ test('shows each drive\'s Teams review request and lets the user turn it off or 
   renderHeader(SESSION);
   fireEvent.click(await screen.findByRole('button', { name: /Pull requests created in this session \(2\)/i }));
 
-  await screen.findByText(/When it needs approval, ask for review in Teams "Voice agent automated PR review"/);
+  await screen.findByText(/Once CI passes and it needs approval, ask for review in Teams "Voice agent automated PR review"/);
   const sent = screen.getByText(/Review requested in Teams "Voice agent automated PR review"/);
   assert.ok(sent);
   assert.equal(
@@ -740,4 +740,29 @@ test('shows each drive\'s Teams review request and lets the user turn it off or 
   fireEvent.click(screen.getByRole('button', { name: /^Save$/ }));
   await screen.findByText('Other reviews');
   assert.deepEqual(setReviewChatMock.mock.calls[0], ['Other reviews', undefined]);
+});
+
+test('says on an active drive that nobody is asked to review while no Teams review chat is set', async () => {
+  const url = 'https://github.com/acme/codey/pull/91';
+  sessionPullRequestsMock.mockImplementation(async () =>
+    jsonResponse({
+      success: true,
+      data: {
+        pullRequests: [{ url, platform: 'github', number: 91, title: 'Retry attach' }],
+        drives: [{
+          id: 'drive-91', sessionId: SESSION.id, prUrl: url, platform: 'github', prNumber: 91, status: 'watching',
+          config: { fixCi: true, addressComments: true, resolveConflicts: true, autoMerge: true, trackDeployment: false, requestReview: true },
+          wakeups: 0, maxWakeups: 10, lastCheckedAt: null, lastWakeupAt: null, lastSummary: null, lastError: null,
+          workerSessionId: null, workerBusy: false, deploy: null, reviewRequest: null,
+          createdAt: '2026-12-16T08:00:00.000Z', updatedAt: '2026-12-16T08:00:00.000Z',
+        }],
+        driveFeatures: ['background-worker', 'deploy-tracking', 'review-request', 'pr-links'],
+      },
+    }),
+  );
+  renderHeader(SESSION);
+  fireEvent.click(await screen.findByRole('button', { name: /Pull requests created in this session \(1\)/i }));
+  await screen.findByText(/No Teams review chat is set on this machine/);
+  fireEvent.click(screen.getByRole('button', { name: /^Set it$/ }));
+  assert.ok(await screen.findByRole('textbox', { name: /Group chat name/i }));
 });

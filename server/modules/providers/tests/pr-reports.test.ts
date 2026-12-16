@@ -17,7 +17,7 @@ import {
   sessionsDb,
 } from '@/modules/database/index.js';
 import { createPrRegistryRoutes } from '@/modules/providers/pr-registry.routes.js';
-import { prRegistryService } from '@/modules/providers/services/pr-registry.service.js';
+import { prRegistryService, readReportedSessions } from '@/modules/providers/services/pr-registry.service.js';
 import { buildReportEntry, PrReporter, reportEntryHash } from '@/modules/providers/services/pr-reporter.service.js';
 import type { PrReport } from '@/modules/providers/services/pr-reporter.service.js';
 import type { PullRequestLiveStatus, SessionPullRequest, SessionPullRequestsLookup } from '@/shared/index.js';
@@ -341,6 +341,102 @@ test('the registry answers with the freshest status it knows or can check, for a
     assert.deepEqual(after.sessions, []);
     assert.equal(after.sources[0]!.completeAt, null);
   });
+});
+
+test('the registry lists PRs of a time window, checks open ones first, and answers before slow checks end', async () => {
+  await withIsolatedDatabase(async () => {
+    const pr = (number: number, createdAt: string | undefined, state?: PullRequestLiveStatus['state']): SessionPullRequest => ({
+      url: `https://github.com/acme/codey/pull/${number}`,
+      platform: 'github',
+      number,
+      ...(createdAt ? { createdAt } : {}),
+      ...(state ? { status: status(state, '2026-12-16T00:00:00.000Z') } : {}),
+    });
+    const progress = {
+      wakeups: 2,
+      maxWakeups: 10,
+      detail: 'Waiting on 1 CI check(s)…',
+      reviewRequest: { state: 'sent', at: '2026-12-16T01:00:00.000Z', chatTopic: 'Reviews', messageUrl: 'javascript:alert(1)' },
+      deploy: {
+        status: 'tracking',
+        summary: 'Canary next',
+        stages: [{ name: 'TIP', state: 'succeeded', e2e: 'passed', url: 'https://ci.example/1' }, { name: 'Bad', state: 'exploded' }],
+        nextCheckAt: '2026-12-16T02:00:00.000Z',
+        checks: 3,
+      },
+    };
+    prRegistryService.store(OWNER, SOURCE, readReportedSessions([
+      {
+        sessionId: 's1',
+        projectPath: '/repo',
+        pullRequests: [
+          pr(1, '2026-12-01T00:00:00.000Z', 'open'),
+          pr(2, '2026-12-14T00:00:00.000Z', 'merged'),
+          pr(3, '2026-12-15T00:00:00.000Z', 'open'),
+          pr(4, undefined, 'open'),
+          // Linked in another session later: the PR's first date counts.
+          { ...pr(1, '2026-12-15T12:00:00.000Z'), source: 'linked' },
+        ],
+        drives: [{ prUrl: pr(3, undefined).url, status: 'watching', workerSessionId: 'worker-1', progress }],
+      },
+    ]), { complete: true, reset: false });
+
+    const inspected: string[] = [];
+    let release: () => void = () => {};
+    const slow = new Promise<void>((resolve) => { release = resolve; });
+    const result = await prRegistryService.query(OWNER, [{ nodeId: SOURCE, sessionId: 's1' }], {
+      includeStatus: true,
+      forceRefresh: true,
+      createdAfter: Date.parse('2026-12-10T00:00:00.000Z'),
+      statusWaitMs: 50,
+      inspectStatus: async (prUrl) => {
+        inspected.push(prUrl);
+        if (prUrl.endsWith('/2')) await slow;
+        return { status: status('open', '2026-12-16T03:00:00.000Z', 7) };
+      },
+    });
+    release();
+    // PR 1 was first created before the window, PR 4 has no date; the open PR 3 is asked about first.
+    assert.deepEqual(result.sessions[0]!.pullRequests.map((entry) => entry.number), [2, 3]);
+    assert.deepEqual(inspected.map((url) => url.split('/').pop()), ['3', '2']);
+    // The merged PR's check did not finish in time: it keeps what was reported.
+    assert.equal(result.sessions[0]!.pullRequests[0]!.status?.state, 'merged');
+    assert.equal(result.sessions[0]!.pullRequests[1]!.status?.ciPassed, 7);
+
+    // Drive progress is kept, without links that are not http(s) or stages it does not know.
+    const [drive] = result.sessions[0]!.drives;
+    assert.equal(drive!.progress?.wakeups, 2);
+    assert.equal(drive!.progress?.reviewRequest?.messageUrl, undefined);
+    assert.deepEqual(drive!.progress?.deploy?.stages, [{ name: 'TIP', state: 'succeeded', e2e: 'passed', url: 'https://ci.example/1' }]);
+
+    // No window: every PR, undated ones too.
+    const all = await prRegistryService.query(OWNER, [{ nodeId: SOURCE, sessionId: 's1' }]);
+    assert.equal(all.sessions[0]!.pullRequests.length, 5);
+  });
+});
+
+test('a report too long for one entry loses its stage notes, then its drives\' progress, before any PR', () => {
+  const drives = Array.from({ length: 40 }, (_, index) => ({
+    prUrl: `https://github.com/acme/codey/pull/${index + 1}`,
+    status: 'watching' as const,
+    workerSessionId: null,
+    progress: {
+      wakeups: 1,
+      maxWakeups: 10,
+      deploy: {
+        status: 'tracking' as const,
+        stages: Array.from({ length: 4 }, (__, stage) => ({ name: `Ring ${stage}`, state: 'pending' as const, detail: 'x'.repeat(280) })),
+        nextCheckAt: null,
+        checks: 1,
+      },
+    },
+  }));
+  const pullRequests = [{ url: GITHUB_URL, platform: 'github' as const, number: 12 }];
+  const entry = buildReportEntry('s1', { sessionId: 's1', found: true, pullRequests, drives }, null);
+  assert.ok(Buffer.byteLength(JSON.stringify(entry)) <= 40 * 1024);
+  assert.equal(entry.pullRequests.length, 1);
+  assert.equal(entry.drives[0]!.progress?.deploy?.stages[0]!.detail, undefined);
+  assert.equal(entry.drives[0]!.progress?.deploy?.stages.length, 4);
 });
 
 async function withRoutes(owner: string | null, runTest: (baseUrl: string) => Promise<void>): Promise<void> {

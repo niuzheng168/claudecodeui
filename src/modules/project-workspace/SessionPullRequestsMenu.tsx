@@ -541,7 +541,28 @@ export function SessionPullRequestsMenuView({
         </p>
       );
     }
-    if (!ACTIVE_DRIVE_STATUSES.has(drive.status) || !reviewChat.chat) return null;
+    if (!ACTIVE_DRIVE_STATUSES.has(drive.status)) return null;
+    // Without a chat nobody is asked; say so where the request would show.
+    if (!reviewChat.chat) {
+      if (!reviewChat.loaded || !reviewChat.available || !drive.config.requestReview) return null;
+      return (
+        <p className={cn(lineClass, 'text-muted-foreground')}>
+          <Users className="h-3 w-3 shrink-0" aria-hidden="true" />
+          <span>{t('sessionPullRequests.review.noChat', { defaultValue: 'No Teams review chat is set on this machine, so nobody is asked to review.' })}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setChatEditing(true);
+              setChatInput('');
+              setChatCandidates([]);
+            }}
+            className={linkButtonClass}
+          >
+            {t('sessionPullRequests.review.setChat', { defaultValue: 'Set it' })}
+          </button>
+        </p>
+      );
+    }
     if (request?.state === 'failed') {
       const exhausted = (request.attempts ?? 1) >= 3;
       return (
@@ -561,7 +582,7 @@ export function SessionPullRequestsMenuView({
     return drive.config.requestReview ? (
       <p className={cn(lineClass, 'text-muted-foreground')}>
         <Users className="h-3 w-3 shrink-0" aria-hidden="true" />
-        <span>{t('sessionPullRequests.review.pending', { topic, defaultValue: `When it needs approval, ask for review in Teams "${topic}" (again after new commits)` })}</span>
+        <span>{t('sessionPullRequests.review.pending', { topic, defaultValue: `Once CI passes and it needs approval, ask for review in Teams "${topic}" (again after new commits)` })}</span>
         <button type="button" disabled={isBusy} onClick={() => { void setReviewRequest(prUrl, false); }} className={linkButtonClass}>
           {t('sessionPullRequests.review.skip', { defaultValue: "Don't post" })}
         </button>
@@ -698,7 +719,7 @@ export function SessionPullRequestsMenuView({
         {!chatEditing && (
           <p className="leading-snug">
             {t('sessionPullRequests.reviewChat.hint', {
-              defaultValue: 'Auto-Land posts a PR there whenever it needs approval, and again when new commits need a fresh approval.',
+              defaultValue: 'Auto-Land posts a PR there once its CI passes and it needs approval, and again when new commits need a fresh approval.',
             })}
           </p>
         )}

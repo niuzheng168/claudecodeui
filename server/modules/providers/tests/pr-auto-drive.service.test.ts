@@ -18,10 +18,13 @@ import {
 import type { PrInspectionSnapshot } from '@/modules/providers/services/pr-inspector.service.js';
 import {
   closePrAutoDriveMonitor,
+  listReportedDrives,
   pollSinglePrAutoDrive,
   prAutoDriveService,
   resolveDriveTurnOptions,
+  toDriveProgress,
 } from '@/modules/providers/services/pr-auto-drive.service.js';
+import type { PrAutoDriveState } from '@/shared/index.js';
 import { chatRunRegistry, connectedClients } from '@/modules/websocket/index.js';
 
 const SESSION_ID = 'pr-auto-drive-session';
@@ -444,6 +447,59 @@ test('inspectGitHubPr reads whether the repository allows auto-merge and which m
   assert.equal((await inspect({})).githubMerge, undefined);
 });
 
+test('a drive\'s progress for the project PR list: rounds, its latest word, the review request and deployment stages', async () => {
+  const base = {
+    id: 'd1', sessionId: SESSION_ID, prUrl: 'https://github.com/acme/codey/pull/5', platform: 'github', prNumber: 5,
+    status: 'watching', config: { fixCi: true, addressComments: true, resolveConflicts: true, autoMerge: true, trackDeployment: true, requestReview: true },
+    wakeups: 3, maxWakeups: 10, lastCheckedAt: '2026-12-16T05:00:00.000Z', lastWakeupAt: null,
+    lastSummary: { prState: 'open', isDraft: false, hasConflicts: false, ciPending: 1, ciFailed: 0, ciPassed: 2, unresolvedComments: 0,
+      approvalSatisfied: false, autoMergeEnabled: false, failingChecks: [], pendingChecks: ['e2e'], detail: 'Waiting on 1 CI check(s)…' },
+    lastError: null, workerSessionId: 'worker-1', workerBusy: true,
+    deploy: {
+      status: 'tracking',
+      report: {
+        state: 'tracking', summary: 'TIP verified', reportedAt: '2026-12-16T04:00:00.000Z',
+        stages: [{ name: 'TIP', state: 'succeeded', e2e: 'passed', detail: 'y'.repeat(400), url: 'https://ci.example/7' }],
+      },
+      mergeCommitSha: 'abc', startedAt: '2026-12-16T03:00:00.000Z', nextCheckAt: '2026-12-16T06:00:00.000Z', checks: 4,
+    },
+    reviewRequest: { state: 'sent', at: '2026-12-16T02:00:00.000Z', chatTopic: 'Reviews', messageUrl: 'https://teams.example/m/1' },
+    createdAt: '2026-12-16T01:00:00.000Z', updatedAt: '2026-12-16T05:00:00.000Z',
+  } as PrAutoDriveState;
+  const progress = toDriveProgress(base);
+  assert.equal(progress.wakeups, 3);
+  assert.equal(progress.detail, 'Waiting on 1 CI check(s)…');
+  assert.equal(progress.failed, undefined);
+  assert.deepEqual(progress.reviewRequest, { state: 'sent', at: '2026-12-16T02:00:00.000Z', chatTopic: 'Reviews', messageUrl: 'https://teams.example/m/1' });
+  assert.equal(progress.deploy?.checks, 4);
+  assert.equal(progress.deploy?.stages[0]?.detail?.length, 300);
+  // What changes on every look is left out, so reports do not churn.
+  assert.ok(!('lastCheckedAt' in progress) && !('workerBusy' in progress));
+  // An error is the drive's word, and says so.
+  assert.deepEqual(
+    [toDriveProgress({ ...base, lastError: 'Reached max auto-drive rounds (10).' }).detail, toDriveProgress({ ...base, lastError: 'x' }).failed],
+    ['Reached max auto-drive rounds (10).', true],
+  );
+
+  await withIsolatedDatabase(async (userId) => {
+    const url = 'https://github.com/acme/codey/pull/6';
+    await prAutoDriveService.startDrive({ userId, sessionId: SESSION_ID, prUrl: url }, {
+      runtime: makeFakeRuntime(false),
+      inspectPr: async () => ({
+        target: parsePullRequestTargetUrl(url)!, prState: 'open', isDraft: false, headSha: 'sha-1', hasConflicts: false,
+        checks: [{ name: 'ci', state: 'pending', isBlocking: true }], unresolvedThreads: [], approvalSatisfied: false,
+        autoMergeEnabled: false, canMergeNow: false,
+      }),
+      runTurn: async () => ({ started: true as const, error: null }),
+      settleWhenTurnEnds: false,
+    });
+    const [reported] = listReportedDrives(SESSION_ID);
+    assert.equal(reported?.prUrl, url);
+    assert.equal(reported?.status, 'watching');
+    assert.equal(reported?.progress?.detail, 'Waiting on 1 CI check(s)…');
+  });
+});
+
 test('a GitHub drive in a repository without auto-merge waits for approval without an error', async () => {
   await withIsolatedDatabase(async (userId) => {
     const githubUrl = 'https://github.com/microsoft/voice-agent/pull/173';
@@ -809,16 +865,19 @@ test('prAutoDriveService asks the Teams review chat whenever a commit needs appr
     assert.equal(posts.length, 0);
     assert.equal(started.config.requestReview, true, 'on by default');
 
-    // The fix is pushed and CI runs again: approval is what it needs now, CI may still run.
+    // The fix is pushed and CI runs again: reviewers are asked once it passes.
     snapshot = { ...snapshot, headSha: 'bbbbbbb2', checks: [{ name: 'Unit gate', state: 'pending', isBlocking: true }] };
     nowMs += 120_000;
+    await pollSinglePrAutoDrive(started.id, deps);
+    assert.equal(posts.length, 0, 'CI still runs');
+    snapshot = { ...snapshot, checks: [{ name: 'Unit gate', state: 'passed', isBlocking: true }] };
+    nowMs += 60_000;
     const asked = await pollSinglePrAutoDrive(started.id, deps);
     assert.deepEqual(posts, [{ url, title: 'Attach calls' }]);
     assert.equal(asked?.reviewRequest?.state, 'sent');
     assert.equal(asked?.reviewRequest?.messageUrl, 'https://teams.microsoft.com/l/message/x/1');
 
-    // Same commit, CI green now: not asked twice.
-    snapshot = { ...snapshot, checks: [{ name: 'Unit gate', state: 'passed', isBlocking: true }] };
+    // Same commit, looked at again: not asked twice.
     nowMs += 60_000;
     await pollSinglePrAutoDrive(started.id, deps);
     assert.equal(posts.length, 1);

@@ -119,6 +119,7 @@ export type {
   PrDeployStageState,
   PrDeployState,
   PrDeployStatus,
+  PrDriveProgress,
   PrReviewChat,
   PrReviewRequestState,
   PullRequestLiveStatus,

@@ -562,11 +562,13 @@
       "openMessage": "查看消息",
       "failed": "Teams 评审请求发送失败：{{error}}",
       "retrying": "（稍后自动重试）",
-      "pending": "需要审批时在 Teams「{{topic}}」请求评审（有新提交会再请求）",
+      "pending": "CI 通过且需要审批时在 Teams「{{topic}}」请求评审（有新提交会再请求）",
       "skip": "不发",
       "off": "不在 Teams 请求评审",
       "turnOn": "就绪后请求评审",
-      "sentAgain": "有新提交，已在 Teams「{{topic}}」再次请求评审"
+      "sentAgain": "有新提交，已在 Teams「{{topic}}」再次请求评审",
+      "noChat": "本机没有设置 Teams 评审群，不会请人评审。",
+      "setChat": "去设置"
     },
     "reviewChat": {
       "label": "Teams 评审群：",
@@ -578,7 +580,7 @@
       "save": "保存",
       "pick": "有多个同名群聊，请选择：",
       "unavailable": "本机未安装 Agency，无法发送 Teams 消息。",
-      "hint": "统筹推进的 PR 需要审批时会自动发到这个群；有新提交需要重新审批时会再发。"
+      "hint": "统筹推进的 PR CI 通过、需要审批时会自动发到这个群；有新提交需要重新审批时会再发。"
     }
   },
   "subagent": {

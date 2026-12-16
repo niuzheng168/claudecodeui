@@ -25,8 +25,9 @@ import { PR_INDEX_VERSION, sessionPullRequestsService } from './session-pull-req
  * none of this machine's reports: everything with PRs is sent again, the
  * first report asking it to drop whatever it had from this machine.
  *
- * When PRs are read from transcripts differently (`PR_INDEX_VERSION`), every
- * session is looked at again and the lists that now differ are sent.
+ * When PRs are read from transcripts differently (`PR_INDEX_VERSION`), or a
+ * report says more (`REPORT_FORMAT`), every session is looked at again and
+ * the lists that now differ are sent.
  */
 
 const TICK_MS = 15_000;
@@ -53,6 +54,10 @@ const HEARTBEAT_MS = 60 * 60_000;
 const MAIN_NODE_KEY = 'pr_reports_main_node';
 const COMPLETE_FOR_KEY = 'pr_reports_complete_for';
 const INDEX_VERSION_KEY = 'pr_reports_index_version';
+/** Bumped when reports carry more (2: drive progress). */
+const REPORT_FORMAT = 2;
+// Read when used: the PR service is still loading while this module is (they import each other through the providers index).
+const reportedVersion = () => `${PR_INDEX_VERSION}/${REPORT_FORMAT}`;
 
 type ReportedDrive = SessionPullRequestsLookup['drives'][number];
 
@@ -96,6 +101,21 @@ export function buildReportEntry(
   };
   if (bytes(entry) > MAX_SESSION_BYTES) {
     entry.pullRequests = entry.pullRequests.map(({ status: _status, ...pr }) => pr);
+  }
+  // Then the notes on deployment stages, then the drives' progress.
+  if (bytes(entry) > MAX_SESSION_BYTES) {
+    entry.drives = entry.drives.map((drive) => (drive.progress?.deploy
+      ? {
+        ...drive,
+        progress: {
+          ...drive.progress,
+          deploy: { ...drive.progress.deploy, stages: drive.progress.deploy.stages.map(({ detail: _detail, ...stage }) => stage) },
+        },
+      }
+      : drive));
+  }
+  if (bytes(entry) > MAX_SESSION_BYTES) {
+    entry.drives = entry.drives.map(({ progress: _progress, ...drive }) => drive);
   }
   while (entry.pullRequests.length > 0 && bytes(entry) > MAX_SESSION_BYTES) {
     entry.pullRequests = entry.pullRequests.slice(0, -1);
@@ -145,9 +165,9 @@ export class PrReporter {
     if (started >= this.nextSweepAt) {
       this.nextSweepAt = started + SWEEP_MS;
       prReportOutboxDb.sweep(started);
-      if (appConfigDb.get(INDEX_VERSION_KEY) !== PR_INDEX_VERSION) {
+      if (appConfigDb.get(INDEX_VERSION_KEY) !== reportedVersion()) {
         prReportOutboxDb.markAllDirty(started);
-        appConfigDb.set(INDEX_VERSION_KEY, PR_INDEX_VERSION);
+        appConfigDb.set(INDEX_VERSION_KEY, reportedVersion());
       }
     }
     while (this.now() - started < TICK_WORK_MS) {

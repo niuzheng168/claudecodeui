@@ -69,9 +69,12 @@ export function createPrRegistryRoutes(service = prRegistryService, isOwnerReque
         ? [{ nodeId: key.nodeId, sessionId: key.sessionId }]
         : [];
     });
+    const time = (value: unknown) => (typeof value === 'string' && Number.isFinite(Date.parse(value)) ? Date.parse(value) : undefined);
     res.json(await service.query(NODE_OWNER, keys, {
       includeStatus: body.includeStatus === true,
       forceRefresh: body.refresh === true,
+      createdAfter: time(body.createdAfter),
+      createdBefore: time(body.createdBefore),
     }));
   }));
 

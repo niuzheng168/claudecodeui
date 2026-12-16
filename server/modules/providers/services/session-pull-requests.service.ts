@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
-import { prAutoDrivesDb, prReportOutboxDb, sessionPrIndexDb, sessionPrLinksDb, sessionsDb } from '@/modules/database/index.js';
+import { prReportOutboxDb, sessionPrIndexDb, sessionPrLinksDb, sessionsDb } from '@/modules/database/index.js';
 import type { SessionPrLinkRow } from '@/modules/database/index.js';
 import {
   buildLiveStatusFromDriveSummary,
@@ -12,6 +12,7 @@ import {
   inspectPullRequestStatus,
   parsePullRequestTargetUrl,
 } from '@/modules/providers/services/pr-inspector.service.js';
+import { listReportedDrives } from '@/modules/providers/services/pr-auto-drive.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import type {
   NormalizedMessage,
@@ -1908,6 +1909,14 @@ export async function enrichPullRequestsWithStatus(
     drives?: PrAutoDriveState[];
     /** At most this many PRs are asked about live; the rest keep what is known. */
     maxLiveChecks?: number;
+    /** PRs asked about at once (default 4). */
+    concurrency?: number;
+    /**
+     * Answer after this long with what is known by then; the checks still
+     * running finish in the background and are remembered (`states`) for the
+     * next answer.
+     */
+    waitMs?: number;
     states?: PullRequestStateStore;
     inspectStatus?: (
       prUrl: string,
@@ -1970,8 +1979,8 @@ export async function enrichPullRequestsWithStatus(
 
   if (indicesToInspect.length > 0) {
     let cursor = 0;
-    const workerCount = Math.min(MAX_CONCURRENT_STATUS_CHECKS, indicesToInspect.length);
-    await Promise.all(
+    const workerCount = Math.min(options.concurrency ?? MAX_CONCURRENT_STATUS_CHECKS, indicesToInspect.length);
+    const checks = Promise.all(
       Array.from({ length: workerCount }, async () => {
         while (cursor < indicesToInspect.length) {
           const idx = indicesToInspect[cursor]!;
@@ -2000,6 +2009,18 @@ export async function enrichPullRequestsWithStatus(
         }
       }),
     );
+    if (options.waitMs === undefined) {
+      await checks;
+    } else {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const answered = await Promise.race([
+        checks.then(() => true),
+        new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), options.waitMs); }),
+      ]);
+      clearTimeout(timer);
+      // A copy, so checks finishing after the answer went out do not change it.
+      if (!answered) return enriched.map((pr) => ({ ...pr }));
+    }
   }
 
   return enriched;
@@ -2009,6 +2030,10 @@ const MAX_LINKS_PER_REQUEST = 20;
 const LINK_TITLE_TIMEOUT_MS = 8_000;
 const MAX_LOOKUP_SESSIONS = 200;
 const MAX_LOOKUP_LIVE_CHECKS = 20;
+const LOOKUP_STATUS_CONCURRENCY = 8;
+/** How long a lookup waits for live statuses; slower checks still finish and are remembered. */
+const LOOKUP_STATUS_WAIT_MS = 1_500;
+const LOOKUP_REFRESH_STATUS_WAIT_MS = 8_000;
 const LOOKUP_EXTRACTION_CONCURRENCY = 3;
 /**
  * Reading transcripts never seen before can take long; after this the answer
@@ -2245,11 +2270,7 @@ export const sessionPullRequestsService = {
         sessionId,
         found: true,
         pullRequests: mergeLinkedPullRequests(created, sessionPrLinksDb.listForSession(sessionId)),
-        drives: prAutoDrivesDb.listForSession(sessionId).map((drive) => ({
-          prUrl: drive.pr_url,
-          status: drive.status,
-          workerSessionId: drive.worker_session_id,
-        })),
+        drives: listReportedDrives(sessionId),
         ...(error ? { error } : {}),
       });
     });
@@ -2286,6 +2307,8 @@ export const sessionPullRequestsService = {
       includeStatus: options.includeStatus,
       forceRefresh: options.forceRefresh,
       maxLiveChecks: MAX_LOOKUP_LIVE_CHECKS,
+      concurrency: LOOKUP_STATUS_CONCURRENCY,
+      waitMs: options.forceRefresh ? LOOKUP_REFRESH_STATUS_WAIT_MS : LOOKUP_STATUS_WAIT_MS,
       drives: options.drives,
       states: databaseStateStore,
     });

@@ -1,6 +1,8 @@
 import { prRegistryDb } from '@/modules/database/index.js';
 import type {
   PrAutoDriveStatus,
+  PrDeployStage,
+  PrDriveProgress,
   PullRequestLiveStatus,
   SessionPullRequest,
   SessionPullRequestsLookup,
@@ -42,6 +44,10 @@ export type RegistryQueryResult = {
 };
 
 const MAX_QUERY_LIVE_CHECKS = 20;
+const QUERY_STATUS_CONCURRENCY = 8;
+/** How long a query waits for live statuses; slower checks still finish and are remembered. */
+const QUERY_STATUS_WAIT_MS = 1_500;
+const REFRESH_STATUS_WAIT_MS = 8_000;
 const MAX_REPORTED_SESSIONS = 500;
 const MAX_SESSION_PRS = 200;
 const MAX_SESSION_DRIVES = 50;
@@ -49,6 +55,11 @@ export const REGISTRY_SESSION_ID = /^[^\u0000-\u001f\u007f]{1,256}$/;
 export const REGISTRY_NODE_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 const STATES = new Set(['open', 'merged', 'closed', 'unknown']);
 const DRIVE_STATUSES = new Set<PrAutoDriveStatus>(['watching', 'driving', 'waiting_approval', 'merged', 'closed', 'stopped', 'error']);
+const REVIEW_STATES = new Set(['sent', 'already_posted', 'failed']);
+const DEPLOY_STATUSES = new Set(['tracking', 'succeeded', 'failed', 'needs_human', 'stopped', 'error']);
+const STAGE_STATES = new Set(['pending', 'in_progress', 'blocked', 'deployed', 'succeeded', 'failed', 'skipped']);
+const E2E_STATES = new Set(['pending', 'running', 'passed', 'failed', 'skipped', 'n/a']);
+const MAX_PROGRESS_STAGES = 16;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -99,11 +110,62 @@ function readPullRequest(value: unknown): SessionPullRequest | null {
   return pr;
 }
 
+const httpUrl = (value: unknown): string | undefined =>
+  (typeof value === 'string' && /^https?:\/\//i.test(value) && value.length <= 2048 ? value : undefined);
+
+function readStage(value: unknown): PrDeployStage | null {
+  const name = isRecord(value) ? text(value.name, 120) : undefined;
+  if (!isRecord(value) || !name || !STAGE_STATES.has(value.state as string)) return null;
+  const stage: PrDeployStage = { name, state: value.state as PrDeployStage['state'] };
+  const detail = text(value.detail, 300);
+  const url = httpUrl(value.url);
+  if (E2E_STATES.has(value.e2e as string)) stage.e2e = value.e2e as PrDeployStage['e2e'];
+  if (detail) stage.detail = detail;
+  if (url) stage.url = url;
+  return stage;
+}
+
+function readProgress(value: unknown): PrDriveProgress | undefined {
+  if (!isRecord(value)) return undefined;
+  const progress: PrDriveProgress = { wakeups: count(value.wakeups), maxWakeups: count(value.maxWakeups) };
+  const detail = text(value.detail, 300);
+  if (detail) progress.detail = detail;
+  if (value.failed === true) progress.failed = true;
+  const request = value.reviewRequest;
+  if (isRecord(request) && REVIEW_STATES.has(request.state as string)) {
+    const chatTopic = text(request.chatTopic, 200);
+    const messageUrl = httpUrl(request.messageUrl);
+    progress.reviewRequest = {
+      state: request.state as NonNullable<PrDriveProgress['reviewRequest']>['state'],
+      at: isoTime(request.at) ?? null,
+      ...(chatTopic ? { chatTopic } : {}),
+      ...(messageUrl ? { messageUrl } : {}),
+      ...(request.again === true ? { again: true } : {}),
+    };
+  }
+  const deploy = value.deploy;
+  if (isRecord(deploy) && DEPLOY_STATUSES.has(deploy.status as string)) {
+    const summary = text(deploy.summary, 600);
+    const reportedAt = isoTime(deploy.reportedAt);
+    progress.deploy = {
+      status: deploy.status as NonNullable<PrDriveProgress['deploy']>['status'],
+      ...(summary ? { summary } : {}),
+      stages: (Array.isArray(deploy.stages) ? deploy.stages.slice(0, MAX_PROGRESS_STAGES) : [])
+        .map(readStage).filter((stage): stage is PrDeployStage => stage !== null),
+      ...(reportedAt ? { reportedAt } : {}),
+      nextCheckAt: isoTime(deploy.nextCheckAt) ?? null,
+      checks: count(deploy.checks),
+    };
+  }
+  return progress;
+}
+
 function readDrive(value: unknown): ReportedDrive | null {
   if (!isRecord(value) || typeof value.prUrl !== 'string' || value.prUrl.length > 2048) return null;
   if (!DRIVE_STATUSES.has(value.status as PrAutoDriveStatus)) return null;
   const worker = typeof value.workerSessionId === 'string' && REGISTRY_SESSION_ID.test(value.workerSessionId) ? value.workerSessionId : null;
-  return { prUrl: value.prUrl, status: value.status as PrAutoDriveStatus, workerSessionId: worker };
+  const progress = readProgress(value.progress);
+  return { prUrl: value.prUrl, status: value.status as PrAutoDriveStatus, workerSessionId: worker, ...(progress ? { progress } : {}) };
 }
 
 /** A relayed report's sessions, keeping only known fields; throws on anything that is not a report. */
@@ -179,18 +241,26 @@ export const prRegistryService = {
     );
   },
 
-  /** The sessions' reported PRs, with statuses as fresh as this node knows or can check. */
+  /**
+   * The sessions' reported PRs, with statuses as fresh as this node knows or
+   * can check. With `createdAfter` / `createdBefore` (ms), only PRs first
+   * created or linked in that window; undated ones are left out then. Open PRs
+   * are checked first, newest first.
+   */
   async query(
     owner: string,
     keys: Array<{ nodeId: string; sessionId: string }>,
     options: {
       includeStatus?: boolean;
       forceRefresh?: boolean;
+      createdAfter?: number;
+      createdBefore?: number;
       /** Tests check statuses their own way. */
       inspectStatus?: InspectStatus;
+      statusWaitMs?: number;
     } = {},
   ): Promise<RegistryQueryResult> {
-    const rows = prRegistryDb.getSessions(owner, keys).map((row) => ({
+    let rows = prRegistryDb.getSessions(owner, keys).map((row) => ({
       nodeId: row.node_id,
       sessionId: row.session_id,
       ...readPayload(row.payload_json),
@@ -199,6 +269,7 @@ export const prRegistryService = {
     // Status once per PR, however many sessions list it; titles only from the platform.
     const unique = new Map<string, SessionPullRequest>();
     const reported = new Map<string, { title: string | null; status: PullRequestLiveStatus }>();
+    const firstCreated = new Map<string, number>();
     for (const row of rows) {
       for (const pr of row.pullRequests) {
         const key = normalizeStatusLookupKey(pr.url);
@@ -207,12 +278,36 @@ export const prRegistryService = {
         if (pr.status && checkedAtMs(pr.status) > checkedAtMs(known?.status)) {
           reported.set(key, { title: pr.title ?? null, status: pr.status });
         }
+        const created = Date.parse(pr.createdAt ?? '');
+        const earliest = firstCreated.get(key);
+        if (Number.isFinite(created) && (earliest === undefined || created < earliest)) firstCreated.set(key, created);
       }
     }
-    const enriched = await enrichPullRequestsWithStatus([...unique.values()], {
+    const { createdAfter, createdBefore } = options;
+    if (createdAfter !== undefined || createdBefore !== undefined) {
+      const inWindow = (key: string) => {
+        const created = firstCreated.get(key);
+        return created !== undefined && (createdAfter === undefined || created >= createdAfter)
+          && (createdBefore === undefined || created < createdBefore);
+      };
+      for (const key of unique.keys()) if (!inWindow(key)) unique.delete(key);
+      rows = rows
+        .map((row) => ({ ...row, pullRequests: row.pullRequests.filter((pr) => unique.has(normalizeStatusLookupKey(pr.url))) }))
+        .filter((row) => row.pullRequests.length > 0);
+    }
+    const settled = (key: string) => {
+      const state = reported.get(key)?.status.state;
+      return state === 'merged' || state === 'closed' ? 1 : 0;
+    };
+    const ordered = [...unique.entries()]
+      .sort(([a], [b]) => settled(a) - settled(b) || (firstCreated.get(b) ?? 0) - (firstCreated.get(a) ?? 0))
+      .map(([, pr]) => pr);
+    const enriched = await enrichPullRequestsWithStatus(ordered, {
       includeStatus: options.includeStatus,
       forceRefresh: options.forceRefresh,
       maxLiveChecks: MAX_QUERY_LIVE_CHECKS,
+      concurrency: QUERY_STATUS_CONCURRENCY,
+      waitMs: options.statusWaitMs ?? (options.forceRefresh ? REFRESH_STATUS_WAIT_MS : QUERY_STATUS_WAIT_MS),
       states: statusStoreWith(reported),
       ...(options.inspectStatus ? { inspectStatus: options.inspectStatus } : {}),
     });
