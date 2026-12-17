@@ -32,6 +32,11 @@ export type WorkbenchDirectory = {
   worktree: string;
   /** False while the machine cannot be reached: listed, but not offered. */
   available: boolean;
+  /**
+   * A new task folder of a Codey project on that machine: the folder is made for
+   * the session, so only the machine is picked.
+   */
+  task: boolean;
 };
 
 export type WorkbenchDirectories = {
@@ -71,7 +76,7 @@ let readyHolders = 0;
 
 function readDirectory(value: unknown): WorkbenchDirectory | null {
   if (!value || typeof value !== 'object') return null;
-  const { machine, name, path, worktree, available } = value as Record<string, unknown>;
+  const { machine, name, path, worktree, available, task } = value as Record<string, unknown>;
   if (typeof machine !== 'string' || typeof name !== 'string' || typeof path !== 'string') return null;
   return {
     machine,
@@ -79,6 +84,7 @@ function readDirectory(value: unknown): WorkbenchDirectory | null {
     path,
     worktree: typeof worktree === 'string' ? worktree : '',
     available: available !== false,
+    task: task === true,
   };
 }
 

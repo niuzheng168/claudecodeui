@@ -103,3 +103,40 @@ test('picking the current directory only closes the list', () => {
   assert.equal(postMessage.mock.calls.length, 0);
   assert.equal(isShown('Choose a directory'), false);
 });
+
+test('a project whose machines make task folders offers machines, not folders', () => {
+  const postMessage = vi.spyOn(window, 'postMessage').mockImplementation(() => {});
+  render(<WorkbenchDirectoryPicker />);
+  offer({
+    directories: [
+      { machine: 'zhn-jpe-2', name: '新任务', path: '/home/zhn/voice-agent/tasks', worktree: '', available: true, task: true },
+      { machine: 'zhn-jpe-3', name: '新任务 codey-task-0002', path: '/home/zhn/voice-agent/tasks/codey-task-0002', worktree: '', available: true, task: true },
+    ],
+    selected: 1,
+  });
+  assert.match(screen.getByRole('button').textContent ?? '', /zhn-jpe-3·新任务 codey-task-0002/);
+
+  fireEvent.click(screen.getByRole('button'));
+  screen.getByText('Choose a machine');
+  const dialog = screen.getByRole('dialog');
+  assert.equal(dialog.querySelectorAll('[cmdk-group-heading]').length, 0, 'one entry per machine needs no machine headings');
+  fireEvent.click(within(dialog).getByText('zhn-jpe-2'));
+  assert.deepEqual(postMessage.mock.calls, [[
+    { type: WORKBENCH_CHOOSE_DIRECTORY_MESSAGE, index: 0 },
+    window.location.origin,
+  ]]);
+});
+
+test('a task among folders keeps the folder list', () => {
+  render(<WorkbenchDirectoryPicker />);
+  offer({
+    directories: [
+      { machine: 'zhn-jpe-2', name: '新任务', path: '/home/zhn/voice-agent/tasks', worktree: '', available: true, task: true },
+      DIRECTORIES[2],
+    ],
+    selected: 0,
+  });
+  fireEvent.click(screen.getByRole('button'));
+  screen.getByText('Choose a directory');
+  assert.equal(screen.getByRole('dialog').querySelectorAll('[cmdk-group-heading]').length, 2);
+});

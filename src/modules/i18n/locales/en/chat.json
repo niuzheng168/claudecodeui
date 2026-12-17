@@ -460,7 +460,11 @@
     "description": "The machine and folder the new session starts in",
     "search": "Search machines and folders...",
     "noneFound": "No folders found.",
-    "unavailable": "Unavailable"
+    "unavailable": "Unavailable",
+    "chooseMachine": "Choose a machine",
+    "machineDescription": "The new session gets a task folder of its own on that machine",
+    "searchMachines": "Search machines...",
+    "noMachines": "No machines found."
   },
   "newSessionWorktree": {
     "title": "New worktree",

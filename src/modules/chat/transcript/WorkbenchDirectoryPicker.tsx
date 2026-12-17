@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { Check, ChevronDown, Folder, FolderGit2 } from "lucide-react";
+import { Check, ChevronDown, Folder, FolderGit2, Server } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -23,6 +23,7 @@ import {
 import { tokenSearchFilter } from "@/modules/chat/utils/commandSearch";
 
 function DirectoryIcon({ directory, className }: { directory: WorkbenchDirectory; className: string }) {
+  if (directory.task) return <Server className={className} />;
   return directory.worktree ? <FolderGit2 className={className} /> : <Folder className={className} />;
 }
 
@@ -30,7 +31,8 @@ function DirectoryIcon({ directory, className }: { directory: WorkbenchDirectory
  * Where the new session starts, when the Codey Workbench embeds this page and
  * offers more than one directory: a card under the model card, in its design,
  * opening the same kind of searchable list. Picking another directory hands it
- * back to the Workbench, which opens this page again there.
+ * back to the Workbench, which opens this page again there. When every offer is
+ * a new task folder, one per machine, the list is of machines.
  */
 export default function WorkbenchDirectoryPicker() {
   const { t } = useTranslation("chat");
@@ -59,6 +61,11 @@ export default function WorkbenchDirectoryPicker() {
   }
 
   const selected = offer.directories[offer.selected];
+  const machinesOnly = offer.directories.every((directory) => directory.task);
+  // One machine per entry: no machine headings over them.
+  const groups: typeof machines = machinesOnly
+    ? [["", offer.directories.map((directory, index) => ({ directory, index }))]]
+    : machines;
   const choose = (index: number) => {
     setPickerOpen(false);
     if (index !== offer.selected) {
@@ -100,30 +107,38 @@ export default function WorkbenchDirectoryPicker() {
         <DialogTitle>Directory Selector</DialogTitle>
         <div className="border-b border-border/60 bg-muted/20 px-4 py-3">
           <p className="text-sm font-semibold text-foreground">
-            {t("workbenchDirectory.choose", { defaultValue: "Choose a directory" })}
+            {machinesOnly
+              ? t("workbenchDirectory.chooseMachine", { defaultValue: "Choose a machine" })
+              : t("workbenchDirectory.choose", { defaultValue: "Choose a directory" })}
           </p>
           <p className="mt-0.5 text-[11px] text-muted-foreground">
-            {t("workbenchDirectory.description", {
-              defaultValue: "The machine and folder the new session starts in",
-            })}
+            {machinesOnly
+              ? t("workbenchDirectory.machineDescription", {
+                defaultValue: "The new session gets a task folder of its own on that machine",
+              })
+              : t("workbenchDirectory.description", {
+                defaultValue: "The machine and folder the new session starts in",
+              })}
           </p>
         </div>
         <Command filter={tokenSearchFilter}>
           <CommandInput
             value={search}
             onValueChange={setSearch}
-            placeholder={t("workbenchDirectory.search", {
-              defaultValue: "Search machines and folders...",
-            })}
+            placeholder={machinesOnly
+              ? t("workbenchDirectory.searchMachines", { defaultValue: "Search machines..." })
+              : t("workbenchDirectory.search", { defaultValue: "Search machines and folders..." })}
           />
           <CommandList className="max-h-[350px]">
             <CommandEmpty>
-              {t("workbenchDirectory.noneFound", { defaultValue: "No folders found." })}
+              {machinesOnly
+                ? t("workbenchDirectory.noMachines", { defaultValue: "No machines found." })
+                : t("workbenchDirectory.noneFound", { defaultValue: "No folders found." })}
             </CommandEmpty>
-            {machines.map(([machine, entries], groupIndex) => (
+            {groups.map(([machine, entries], groupIndex) => (
               <CommandGroup
                 key={machine}
-                heading={machine}
+                heading={machine || undefined}
                 className={groupIndex > 0 ? "border-t border-border/40" : undefined}
               >
                 {entries.map(({ directory, index }) => (
@@ -135,7 +150,7 @@ export default function WorkbenchDirectoryPicker() {
                   >
                     <DirectoryIcon directory={directory} className="h-4 w-4 shrink-0 text-muted-foreground" />
                     <div className="min-w-0 flex-1">
-                      <div className="truncate">{directory.worktree || directory.name}</div>
+                      <div className="truncate">{machinesOnly ? directory.machine : directory.worktree || directory.name}</div>
                       <div className="truncate font-mono text-[10px] text-muted-foreground">
                         {directory.path}
                       </div>
