@@ -6,6 +6,8 @@ import { codexThreadStatus, providerCapabilitiesService, providerModelsService, 
 import { turnOptions, watchStart } from '@/modules/session-messages/services/session-message-delivery.service.js';
 import { chatRunRegistry, runDetachedChatTurn } from '@/modules/websocket/index.js';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
+import { projectTaskService } from '@/modules/project-home/index.js';
+import type { TaskInput } from '@/modules/project-home/index.js';
 import { createTaskWorktreeProject } from '@/modules/worktrees/index.js';
 import type { LLMProvider, NormalizedMessage, ProviderModelsDefinition } from '@/shared/types.js';
 import { AppError, normalizeProjectPath, validateWorkspacePath } from '@/shared/index.js';
@@ -14,7 +16,9 @@ import { AppError, normalizeProjectPath, validateWorkspacePath } from '@/shared/
  * Starts a new session in a directory with a first message, for work the
  * Portal starts without a browser (codey/docs/codey-ado-intake.md §7): an
  * ADO work item the user chose to start. With a branch, the session runs in a
- * new worktree on that branch from the remote's default branch.
+ * new worktree on that branch from the remote's default branch; with a task,
+ * `path` is a project's main folder and the session runs in the task's folder
+ * there (codey/docs/codey-project-home.md §8), made the first time.
  *
  * The first message is the user's own request, not a message from another
  * session, so it goes to the agent as typed. The turn runs with the options
@@ -79,6 +83,8 @@ export type SessionStartInput = {
   text: string;
   /** A worktree branch to create, or null to run in `path` itself. */
   branch: string | null;
+  /** A task folder in the main folder `path` to run in, instead of `path` itself or a worktree. */
+  task?: TaskInput | null;
   /** The Codey project the session is for, so it gets the project's memory brief. */
   workbenchProjectId: string | null;
   /** Chosen from `startOptions`; null keeps what a session message's turn would get. */
@@ -104,6 +110,7 @@ type Dependencies = {
   directory: (requested: string) => Promise<string>;
   register: (projectPath: string) => Promise<void>;
   createWorktree: typeof createTaskWorktreeProject;
+  openTask?: (homePath: string, task: TaskInput) => Promise<{ path: string; branch: string }>;
   runTurn: typeof runDetachedChatTurn;
   options?: () => Promise<StartOptions>;
 };
@@ -172,7 +179,11 @@ export async function startSession(
   const root = await dependencies.directory(input.path);
   let path = root;
   let branch: string | null = null;
-  if (input.branch) {
+  if (input.task) {
+    const task = await (dependencies.openTask ?? ((home, value) => projectTaskService.open(home, value)))(root, input.task);
+    path = task.path;
+    branch = task.branch;
+  } else if (input.branch) {
     const worktree = await dependencies.createWorktree({ projectPath: root, branch: input.branch });
     path = worktree.worktreePath;
     branch = worktree.branch;

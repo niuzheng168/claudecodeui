@@ -3,6 +3,8 @@ import express from 'express';
 import type { Request, Response } from 'express';
 
 import { codeyInboundMessagesDb, sessionsDb } from '@/modules/database/index.js';
+import { readTaskInput } from '@/modules/project-home/index.js';
+import type { TaskInput } from '@/modules/project-home/index.js';
 import { applyClaudeArchiveChanges } from '@/modules/providers/index.js';
 import { abortSessionRun, answerSessionPermission, readSessionLive } from '@/modules/session-messages/services/session-live.service.js';
 import { deliverSessionMessage } from '@/modules/session-messages/services/session-message-delivery.service.js';
@@ -51,7 +53,7 @@ export function createCodeyV1Routes({ runtime, environment = process.env }: {
   const router = express.Router();
 
   router.get('/info', (_req: Request, res: Response) => {
-    const features = ['messages', 'sessions', 'session-archive', 'session-start', 'session-start-options', 'session-turn', 'session-live'];
+    const features = ['messages', 'sessions', 'session-archive', 'session-start', 'session-start-options', 'session-start-task', 'session-turn', 'session-live'];
     if (environment.CODEY_MACHINE_UPDATE_MODULE) features.push('machine-update');
     res.json(createApiSuccessResponse({ contract: CODEY_NODE_CONTRACT, features }));
   });
@@ -101,7 +103,7 @@ export function createCodeyV1Routes({ runtime, environment = process.env }: {
       }
       const body = (req.body ?? {}) as Record<string, unknown>;
       const invalidStart = (message: string) => new AppError(message, { code: 'SESSION_START_INVALID', statusCode: 400 });
-      if (Object.keys(body).some((key) => !['startId', 'path', 'provider', 'text', 'branch', 'workbenchProjectId', 'model', 'effort', 'permissionMode', 'parentSessionId'].includes(key))) {
+      if (Object.keys(body).some((key) => !['startId', 'path', 'provider', 'text', 'branch', 'task', 'workbenchProjectId', 'model', 'effort', 'permissionMode', 'parentSessionId'].includes(key))) {
         throw invalidStart('The request has unsupported fields.');
       }
       for (const name of ['model', 'effort', 'permissionMode'] as const) {
@@ -121,6 +123,15 @@ export function createCodeyV1Routes({ runtime, environment = process.env }: {
       }
       if (body.branch !== undefined && body.branch !== null && (typeof body.branch !== 'string' || body.branch.length > 200)) {
         throw invalidStart('branch is invalid.');
+      }
+      let task: TaskInput | null = null;
+      if (body.task !== undefined && body.task !== null) {
+        if (body.branch) throw invalidStart('A start has a branch or a task, not both.');
+        try {
+          task = readTaskInput(body.task);
+        } catch (error) {
+          throw invalidStart(error instanceof Error ? `task: ${error.message}.` : 'task is invalid.');
+        }
       }
       if (body.workbenchProjectId !== undefined && body.workbenchProjectId !== null
         && (typeof body.workbenchProjectId !== 'string' || !/^p-[a-f0-9]{16}$/.test(body.workbenchProjectId))) {
@@ -147,6 +158,7 @@ export function createCodeyV1Routes({ runtime, environment = process.env }: {
         result = await startSession({
           path: body.path, provider, text: body.text,
           branch: typeof body.branch === 'string' && body.branch ? body.branch : null,
+          task,
           workbenchProjectId: typeof body.workbenchProjectId === 'string' ? body.workbenchProjectId : null,
           model: typeof body.model === 'string' ? body.model : null,
           effort: typeof body.effort === 'string' ? body.effort : null,

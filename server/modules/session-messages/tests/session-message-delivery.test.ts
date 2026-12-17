@@ -242,7 +242,7 @@ test('the Portal\'s node API reports its contract, resolves sessions, and delive
     sessionsDb.createAppSession('app-1', 'codex', root, 'Review');
     sessionsDb.assignProviderSessionId('app-1', 'thread-1');
     assert.deepEqual((await get('/info')).body.data, {
-      contract: 1, features: ['messages', 'sessions', 'session-archive', 'session-start', 'session-start-options', 'session-turn', 'session-live'],
+      contract: 1, features: ['messages', 'sessions', 'session-archive', 'session-start', 'session-start-options', 'session-start-task', 'session-turn', 'session-live'],
     });
     const session = (await get('/sessions/thread-1')).body.data;
     assert.equal(session.sessionId, 'app-1');
@@ -334,6 +334,19 @@ test('a started session runs its first message as the user typed it, in a new wo
       { userId, runtime: runtime(runs) }, dependencies);
     assert.equal(plain.path, root);
     assert.equal(plain.branch, null);
+    assert.equal(worktrees.length, 1);
+
+    // A work item of a project with a main folder runs in its task folder there.
+    const tasks: unknown[] = [];
+    const task = { name: 'codey-ado-7', branch: 'codey/wi-7', title: 'Startup retry storm', link: null, project: null };
+    const inTask = await startSession({ path: root, provider: 'claude', text: 'third', branch: null, task, workbenchProjectId: null },
+      { userId, runtime: runtime(runs) }, { ...dependencies, openTask: async (home, value) => {
+        tasks.push([home, value]);
+        return { path: `${home}/tasks/${value.name}`, branch: value.branch };
+      } });
+    assert.deepEqual(tasks, [[root, task]]);
+    assert.deepEqual([inTask.path, inTask.branch], [`${root}/tasks/codey-ado-7`, 'codey/wi-7']);
+    assert.equal(sessionsDb.getSessionById(inTask.sessionId)?.project_path, inTask.path);
     assert.equal(worktrees.length, 1);
     await assert.rejects(startSession({ path: root, provider: 'claude', text: 'x', branch: null, workbenchProjectId: null },
       { userId, runtime: Object.assign(runtime(runs) as object, { hasRuntime: () => false }) as never }, dependencies), { code: 'SESSION_START_UNAVAILABLE' });
@@ -512,7 +525,10 @@ test('the session start route validates its input, exposes antigravity Carbon/Ne
     const start = { startId: 'start-0123456789', path: '/etc/codey', provider: 'claude', text: 'Fix it', branch: 'codey/wi-7' };
     for (const bad of [{ ...start, startId: 'x' }, { ...start, provider: 'cursor' }, { ...start, text: '' }, { ...start, extra: 1 },
       { ...start, workbenchProjectId: 'nope' }, { ...start, path: '' }, { ...start, model: '' }, { ...start, effort: 3 },
-      { ...start, permissionMode: 'x'.repeat(201) }]) {
+      { ...start, permissionMode: 'x'.repeat(201) }, { ...start, task: { name: 'codey-ado-7', branch: 'codey/wi-7' } },
+      { ...start, branch: null, task: { name: '../x', branch: 'codey/wi-7' } }, { ...start, branch: null, task: { name: 'codey-ado-7', branch: '-x' } },
+      { ...start, branch: null, task: { name: 'codey-ado-7', branch: 'codey/wi-7', link: 'http://x' } },
+      { ...start, branch: null, task: { name: 'codey-ado-7', branch: 'codey/wi-7', extra: 1 } }]) {
       assert.equal((await postTo('/sessions/start', bad)).status, 400, JSON.stringify(bad).slice(0, 80));
     }
     const refused = await postTo('/sessions/start', start);

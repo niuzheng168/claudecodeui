@@ -134,13 +134,18 @@ test('a failed or stalled clone leaves no folder, reports why, and is tried agai
   assert.match(stalled.repos[0].error ?? '', /没有进展/);
 });
 
-test('the routes take only { home, repos } and answer with the status', async (t) => {
+test('the routes take only { home, repos } or a task, and answer with the status or the task folder', async (t) => {
   const calls: unknown[] = [];
   const app = express();
   app.use(express.json());
+  const view = { path: '/h/va/tasks/codey-task-0001', name: 'codey-task-0001', branch: 'codey/task-0001', created: true, projectId: 'p1' };
   app.use('/api/project-home', createProjectHomeRoutes({
-    status: async (home, repos) => { calls.push(['status', home, repos]); return { path: '/h/va', exists: false, repos: [] }; },
-    prepare: async (home, repos) => { calls.push(['prepare', home, repos]); return { path: '/h/va', exists: true, repos: [] }; },
+    status: async (home, repos) => { calls.push(['status', home, repos]); return { path: '/h/va', exists: false, repos: [], tasks: true }; },
+    prepare: async (home, repos) => { calls.push(['prepare', home, repos]); return { path: '/h/va', exists: true, repos: [], tasks: true }; },
+    resolve: async (home) => `/h/${home.join('/')}`,
+  }, {
+    open: async (home, task) => { calls.push(['open', home, task]); return view; },
+    reusable: async (home) => { calls.push(['reusable', home]); return null; },
   }));
   app.use((error: { statusCode?: number }, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     res.status(error.statusCode ?? 500).json({ success: false });
@@ -152,9 +157,21 @@ test('the routes take only { home, repos } and answer with the status', async (t
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
   });
   const status = await post('status', { home: 'va', repos: [{ name: 'vienna', url: GITHUB }] });
-  assert.deepEqual(await status.json(), { success: true, data: { path: '/h/va', exists: false, repos: [] } });
+  assert.deepEqual(await status.json(), { success: true, data: { path: '/h/va', exists: false, repos: [], tasks: true } });
   assert.equal((await post('prepare', { home: 'va' })).status, 200);
-  assert.deepEqual(calls, [['status', ['va'], [{ name: 'vienna', url: GITHUB }]], ['prepare', ['va'], []]]);
+  assert.deepEqual(calls.splice(0), [['status', ['va'], [{ name: 'vienna', url: GITHUB }]], ['prepare', ['va'], []]]);
   assert.equal((await post('prepare', { home: 'va', path: '/etc' })).status, 400);
   assert.equal((await post('prepare', { home: '/etc' })).status, 400);
+
+  const opened = await post('tasks', { home: '~/va', name: 'codey-task-0001', branch: 'codey/task-0001' });
+  assert.deepEqual(await opened.json(), { success: true, data: view });
+  assert.deepEqual(await (await post('tasks/reusable', { home: 'va' })).json(), { success: true, data: { task: null } });
+  assert.deepEqual(calls.splice(0), [
+    ['open', '/h/va', { name: 'codey-task-0001', branch: 'codey/task-0001', title: null, link: null, project: null }], ['reusable', '/h/va'],
+  ]);
+  for (const bad of [{ home: 'va', name: '../etc', branch: 'b' }, { home: 'va', name: 'codey-task-1', branch: 'a..b' },
+    { home: 'va', name: 'codey-task-1', branch: 'b', path: '/etc' }, { home: '/etc', name: 'codey-task-1', branch: 'b' }]) {
+    assert.equal((await post('tasks', bad)).status, 400, JSON.stringify(bad));
+  }
+  assert.deepEqual(calls, []);
 });

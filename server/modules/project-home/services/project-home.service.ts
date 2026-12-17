@@ -30,7 +30,8 @@ export type HomeRepoStatus = {
   error?: string;
 };
 
-export type HomeStatus = { path: string; exists: boolean; repos: HomeRepoStatus[] };
+/** `tasks`: this machine makes task folders (`POST /tasks`); Workspaces before it do not say. */
+export type HomeStatus = { path: string; exists: boolean; repos: HomeRepoStatus[]; tasks: true };
 
 type CloneProcess = {
   stdout: NodeJS.ReadableStream | null;
@@ -139,13 +140,13 @@ function azureDevOpsToken(): Promise<string | null> {
 let adoToken: { value: string | null; expiresAt: number } | null = null;
 
 /**
- * How a clone signs in, on top of the credential helpers configured on the
- * machine (never instead of them). Azure DevOps over https gets the signed-in
+ * How a clone (or a task's fetch) signs in, on top of the credential helpers
+ * configured on the machine (never instead of them). Azure DevOps over https gets the signed-in
  * Azure CLI's token as a header scoped to that host; GitHub over https may also
  * ask `gh` after the machine's own helpers. Both go in env-only config, so
  * nothing is written into the clone's `.git/config`, its argv or its output.
  */
-async function defaultCredentials(url: string): Promise<NodeJS.ProcessEnv> {
+export async function gitCredentials(url: string): Promise<NodeJS.ProcessEnv> {
   if (!/^https:\/\//i.test(url)) return {};
   const host = hostOf(url);
   const entries: Array<[string, string]> = [];
@@ -177,7 +178,7 @@ const defaultDependencies: Dependencies = {
   spawnClone: (url, target, env) => spawn('git', ['clone', '--progress', '--', url, target], {
     stdio: ['ignore', 'pipe', 'pipe'], env, windowsHide: true,
   }) as unknown as CloneProcess,
-  credentials: defaultCredentials,
+  credentials: gitCredentials,
   readRemote: defaultReadRemote,
   idleMs: 3 * 60_000,
   concurrency: 2,
@@ -213,7 +214,7 @@ export class ProjectHomeService {
   async status(home: string[], repos: HomeRepo[]): Promise<HomeStatus> {
     const homePath = await this.resolve(home);
     const exists = Boolean((await statOrNull(homePath))?.isDirectory());
-    return { path: homePath, exists, repos: await Promise.all(repos.map((repo) => this.repoStatus(homePath, repo))) };
+    return { path: homePath, exists, repos: await Promise.all(repos.map((repo) => this.repoStatus(homePath, repo))), tasks: true };
   }
 
   /** Creates the main folder and starts cloning the repositories not there yet; answers with the status. */

@@ -4,3 +4,5 @@ export { worktreesRoutes } from './worktrees.module.js';
 export { resolveRelatedWorktreeRoot } from './worktrees.module.js';
 // Codey's background session start creates a fresh task worktree before the session.
 export { createTaskWorktreeProject } from './worktrees.module.js';
+// Project task folders check a task's branch name the same way.
+export { validateWorktreeBranchName } from './services/worktree-git.service.js';
