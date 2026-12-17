@@ -62,6 +62,7 @@ import { createCodeyV1Routes, createSessionMessagesRoutes } from './modules/sess
 import { closeActivityReporter, initializeActivityReporter } from './modules/activity/index.js';
 import { createProjectMemoryRoutes, initializeProjectMemory, closeProjectMemory } from './modules/project-memory/index.js';
 import { createAzureDevOpsRoutes } from './modules/azure-devops/index.js';
+import { createProjectHomeRoutes } from './modules/project-home/index.js';
 import browserUseRoutes from './modules/browser-use/browser-use.routes.js';
 import { assetsRoutes } from './modules/assets/index.js';
 import { fileTreeRoutes } from './modules/file-tree/index.js';
@@ -206,6 +207,9 @@ app.use('/api/git', authenticateToken, parseAuthenticatedBody, gitRoutes);
 
 // Git worktree management (protected)
 app.use('/api/worktrees', authenticateToken, parseAuthenticatedBody, worktreesRoutes);
+
+// A Codey project's main folder and the repositories cloned into it (protected)
+app.use('/api/project-home', authenticateToken, parseAuthenticatedBody, createProjectHomeRoutes());
 
 // TaskMaster API Routes (protected)
 app.use('/api/taskmaster', authenticateToken, parseAuthenticatedBody, taskmasterRoutes);

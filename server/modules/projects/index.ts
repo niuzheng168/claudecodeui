@@ -9,3 +9,5 @@ export { createProject } from './services/project-management.service.js';
 export { deleteOrArchiveProject, deleteSessionJsonlFilesForProjectPath } from './services/project-delete.service.js';
 // restoreArchivedProject: used by the worktrees module to re-activate an archived project when its worktree is reopened.
 export { restoreArchivedProject } from './services/project-delete.service.js';
+// readProjectRepository: used by the project-home module to tell a repository's own checkout from a folder inside another.
+export { readProjectRepository } from './services/project-repository.service.js';
