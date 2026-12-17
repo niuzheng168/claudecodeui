@@ -383,7 +383,9 @@
     "chooseMachine": "选择机器",
     "machineDescription": "新会话在这台机器上新开一个任务目录，要改的仓库在里面各建 worktree",
     "searchMachines": "搜索机器…",
-    "noMachines": "没有匹配的机器"
+    "noMachines": "没有匹配的机器",
+    "newTask": "新任务",
+    "existingFolder": "已有目录"
   },
   "newSessionWorktree": {
     "title": "新建 worktree",

@@ -104,7 +104,7 @@ test('picking the current directory only closes the list', () => {
   assert.equal(isShown('Choose a directory'), false);
 });
 
-test('a project whose machines make task folders offers machines, not folders', () => {
+test('a project whose machines only offer task folders picks machines without showing folder paths', () => {
   const postMessage = vi.spyOn(window, 'postMessage').mockImplementation(() => {});
   render(<WorkbenchDirectoryPicker />);
   offer({
@@ -114,12 +114,15 @@ test('a project whose machines make task folders offers machines, not folders', 
     ],
     selected: 1,
   });
-  assert.match(screen.getByRole('button').textContent ?? '', /zhn-jpe-3·新任务 codey-task-0002/);
+  const card = screen.getByRole('button');
+  assert.match(card.textContent ?? '', /zhn-jpe-3新任务 codey-task-0002/);
+  assert.equal(card.textContent?.includes('/home/zhn/voice-agent/tasks'), false, 'task card hides folder paths');
 
-  fireEvent.click(screen.getByRole('button'));
+  fireEvent.click(card);
   screen.getByText('Choose a machine');
   const dialog = screen.getByRole('dialog');
   assert.equal(dialog.querySelectorAll('[cmdk-group-heading]').length, 0, 'one entry per machine needs no machine headings');
+  assert.equal(dialog.textContent?.includes('/home/zhn/voice-agent/tasks'), false, 'machine picker hides folder paths');
   fireEvent.click(within(dialog).getByText('zhn-jpe-2'));
   assert.deepEqual(postMessage.mock.calls, [[
     { type: WORKBENCH_CHOOSE_DIRECTORY_MESSAGE, index: 0 },
@@ -127,16 +130,114 @@ test('a project whose machines make task folders offers machines, not folders', 
   ]]);
 });
 
-test('a task among folders keeps the folder list', () => {
+test('when both new tasks and existing folders are offered, the card first asks whether it is a new task', () => {
+  const postMessage = vi.spyOn(window, 'postMessage').mockImplementation(() => {});
+  const MIXED = [
+    { machine: 'zhn-jpe-2', name: '新任务 codey-task-0001', path: '/home/zhn/voice-agent/tasks', worktree: '', available: true, task: true },
+    { machine: 'zhn-jpe-3', name: '新任务', path: '/home/zhn/voice-agent/tasks', worktree: '', available: true, task: true },
+    { machine: 'zhn-jpe-2', name: 'voice-agent', path: '/home/zhn/voice-agent', worktree: '', available: true, task: false },
+    { machine: 'zhn-jpe-2', name: 'vienna', path: '/home/zhn/voice-agent/vienna', worktree: '', available: true, task: false },
+    { machine: 'zhn-jpe-3', name: 'vienna', path: '/home/zhn/voice-agent/vienna', worktree: '', available: true, task: false },
+  ];
+  render(<WorkbenchDirectoryPicker />);
+  offer({ directories: MIXED, selected: 0 });
+
+  const newTaskPill = screen.getByRole('button', { name: 'New task' });
+  const folderPill = screen.getByRole('button', { name: 'Existing folder' });
+  assert.equal(newTaskPill.getAttribute('aria-pressed'), 'true');
+  assert.equal(folderPill.getAttribute('aria-pressed'), 'false');
+
+  // In new-task mode, clicking the machine row opens a pure machine list with no paths.
+  const machineRow = screen.getByRole('button', { name: /zhn-jpe-2/ });
+  assert.equal(machineRow.textContent?.includes('/home/zhn/voice-agent/tasks'), false);
+  fireEvent.click(machineRow);
+  screen.getByText('Choose a machine');
+  let dialog = screen.getByRole('dialog');
+  assert.equal(dialog.querySelectorAll('[cmdk-group-heading]').length, 0);
+  assert.equal(dialog.textContent?.includes('/home/zhn/voice-agent/tasks'), false);
+  fireEvent.click(within(dialog).getByText('zhn-jpe-3'));
+  assert.deepEqual(postMessage.mock.calls.at(-1), [
+    { type: WORKBENCH_CHOOSE_DIRECTORY_MESSAGE, index: 1 },
+    window.location.origin,
+  ]);
+
+  // Switching to "Existing folder" directly opens the folder picker grouped by machine.
+  fireEvent.click(folderPill);
+  screen.getByText('Choose a directory');
+  dialog = screen.getByRole('dialog');
+  assert.equal(dialog.querySelectorAll('[cmdk-group-heading]').length, 2);
+  fireEvent.click(within(dialog).getAllByText('vienna')[0]);
+  assert.deepEqual(postMessage.mock.calls.at(-1), [
+    { type: WORKBENCH_CHOOSE_DIRECTORY_MESSAGE, index: 3 },
+    window.location.origin,
+  ]);
+
+  // Once a folder is selected, "Existing folder" is active and clicking "New task" opens the machine picker.
+  offer({ directories: MIXED, selected: 3 });
+  assert.equal(screen.getByRole('button', { name: 'New task' }).getAttribute('aria-pressed'), 'false');
+  assert.equal(screen.getByRole('button', { name: 'Existing folder' }).getAttribute('aria-pressed'), 'true');
+  const folderRow = screen.getByRole('button', { name: /zhn-jpe-2.*vienna/ });
+  assert.match(folderRow.textContent ?? '', /\/home\/zhn\/voice-agent\/vienna/);
+
+  fireEvent.click(screen.getByRole('button', { name: 'New task' }));
+  screen.getByText('Choose a machine');
+  dialog = screen.getByRole('dialog');
+  assert.equal(dialog.textContent?.includes('/home/zhn/voice-agent/tasks'), false);
+  fireEvent.click(within(dialog).getByText('zhn-jpe-2'));
+  assert.deepEqual(postMessage.mock.calls.at(-1), [
+    { type: WORKBENCH_CHOOSE_DIRECTORY_MESSAGE, index: 0 },
+    window.location.origin,
+  ]);
+});
+
+test('a single machine for new tasks hides the machine picker button and switches back in one click', () => {
+  const postMessage = vi.spyOn(window, 'postMessage').mockImplementation(() => {});
+  const SINGLE_TASK = [
+    { machine: 'zhn-jpe-2', name: '新任务 codey-task-0001', path: '/home/zhn/voice-agent/tasks', worktree: '', available: true, task: true },
+    { machine: 'zhn-jpe-2', name: 'voice-agent', path: '/home/zhn/voice-agent', worktree: '', available: true, task: false },
+    { machine: 'zhn-jpe-2', name: 'vienna', path: '/home/zhn/voice-agent/vienna', worktree: '', available: true, task: false },
+  ];
+  render(<WorkbenchDirectoryPicker />);
+  offer({ directories: SINGLE_TASK, selected: 0 });
+
+  // Only the two mode pills are buttons; the single task machine is displayed statically.
+  assert.equal(screen.getAllByRole('button').length, 2);
+  assert.ok(isShown('zhn-jpe-2'));
+
+  // Clicking "Existing folder" opens the folder picker.
+  fireEvent.click(screen.getByRole('button', { name: 'Existing folder' }));
+  screen.getByText('Choose a directory');
+  fireEvent.click(within(screen.getByRole('dialog')).getByText('vienna'));
+  assert.deepEqual(postMessage.mock.calls.at(-1), [
+    { type: WORKBENCH_CHOOSE_DIRECTORY_MESSAGE, index: 2 },
+    window.location.origin,
+  ]);
+
+  // Once in folder mode, clicking "New task" picks the single available machine immediately without opening a dialog.
+  offer({ directories: SINGLE_TASK, selected: 2 });
+  fireEvent.click(screen.getByRole('button', { name: 'New task' }));
+  assert.equal(screen.queryByRole('dialog'), null);
+  assert.deepEqual(postMessage.mock.calls.at(-1), [
+    { type: WORKBENCH_CHOOSE_DIRECTORY_MESSAGE, index: 0 },
+    window.location.origin,
+  ]);
+});
+
+test('a single existing folder switches to it in one click from new-task mode', () => {
+  const postMessage = vi.spyOn(window, 'postMessage').mockImplementation(() => {});
   render(<WorkbenchDirectoryPicker />);
   offer({
     directories: [
       { machine: 'zhn-jpe-2', name: '新任务', path: '/home/zhn/voice-agent/tasks', worktree: '', available: true, task: true },
-      DIRECTORIES[2],
+      { machine: 'zhn-jpe-3', name: '新任务', path: '/home/zhn/voice-agent/tasks', worktree: '', available: true, task: true },
+      DIRECTORIES[0],
     ],
     selected: 0,
   });
-  fireEvent.click(screen.getByRole('button'));
-  screen.getByText('Choose a directory');
-  assert.equal(screen.getByRole('dialog').querySelectorAll('[cmdk-group-heading]').length, 2);
+  fireEvent.click(screen.getByRole('button', { name: 'Existing folder' }));
+  assert.equal(screen.queryByRole('dialog'), null);
+  assert.deepEqual(postMessage.mock.calls, [[
+    { type: WORKBENCH_CHOOSE_DIRECTORY_MESSAGE, index: 2 },
+    window.location.origin,
+  ]]);
 });

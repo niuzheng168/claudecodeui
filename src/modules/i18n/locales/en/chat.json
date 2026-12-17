@@ -464,7 +464,9 @@
     "chooseMachine": "Choose a machine",
     "machineDescription": "The new session gets a task folder of its own on that machine",
     "searchMachines": "Search machines...",
-    "noMachines": "No machines found."
+    "noMachines": "No machines found.",
+    "newTask": "New task",
+    "existingFolder": "Existing folder"
   },
   "newSessionWorktree": {
     "title": "New worktree",
