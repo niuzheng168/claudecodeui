@@ -96,3 +96,82 @@ test('Copilot xhigh reasoning_effort is exposed as extra_high and forwarded as x
   await response.text();
   assert.equal(requests[0].reasoning_effort, 'xhigh');
 });
+
+test('open() reuses cached catalog and serves stale catalog without blocking on a slow /models refresh', async t => {
+  let modelCalls = 0;
+  let releaseStaleRefresh: ((value: Response) => void) | undefined;
+  const gateway = createAntigravityGateway({
+    environment,
+    fetch: async url => {
+      if (String(url).endsWith('/models')) {
+        modelCalls += 1;
+        if (modelCalls === 1) {
+          return Response.json({
+            data: [{
+              ...row('gemini-4-neon'),
+              capabilities: {
+                supports: { reasoning_effort: ['low', 'medium', 'high', 'xhigh'] },
+                limits: { max_context_window_tokens: 1_048_576 },
+              },
+            }],
+          });
+        }
+        return new Promise<Response>(resolve => {
+          releaseStaleRefresh = resolve;
+        });
+      }
+      throw new Error(`Unexpected fetch: ${String(url)}`);
+    },
+  });
+
+  const originalNow = Date.now;
+  let now = 2_000_000;
+  Date.now = () => now;
+  t.after(() => { Date.now = originalNow; });
+
+  const first = await gateway.open('gemini-4-neon', 'extra_high');
+  t.after(() => first.close());
+  assert.equal(modelCalls, 1);
+
+  // Within 60s TTL: open() must not hit /models again.
+  const second = await gateway.open('gemini-4-neon', 'extra_high');
+  t.after(() => second.close());
+  assert.equal(modelCalls, 1);
+
+  // Past 60s TTL: open() still succeeds immediately while /models refreshes in background.
+  now += 61_000;
+  const third = await gateway.open('gemini-4-neon', 'extra_high');
+  t.after(() => third.close());
+  assert.equal(modelCalls, 2);
+  assert.ok(releaseStaleRefresh, 'stale open() should trigger a background /models refresh');
+  releaseStaleRefresh!(Response.json({ data: [row('gemini-4-neon')] }));
+});
+
+test('getModels() reports timeout distinctly on cold cache and falls back to previous catalog on timeout', async () => {
+  const timeoutError = () => {
+    const err = new Error('The operation was aborted due to timeout');
+    err.name = 'TimeoutError';
+    return err;
+  };
+
+  const coldGateway = createAntigravityGateway({
+    environment,
+    fetch: async () => { throw timeoutError(); },
+  });
+  await assert.rejects(() => coldGateway.getModels(), /timed out while listing models/i);
+
+  let calls = 0;
+  const warmGateway = createAntigravityGateway({
+    environment,
+    fetch: async () => {
+      calls += 1;
+      if (calls === 1) return Response.json({ data: [row('gemini-4-neon')] });
+      throw timeoutError();
+    },
+  });
+  const initial = await warmGateway.getModels();
+  assert.deepEqual(initial.OPTIONS.map(m => m.value), ['gemini-4-neon']);
+  const fallback = await warmGateway.getModels();
+  assert.deepEqual(fallback.OPTIONS.map(m => m.value), ['gemini-4-neon']);
+});
+

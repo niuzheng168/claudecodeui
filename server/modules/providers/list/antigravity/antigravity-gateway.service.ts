@@ -8,6 +8,12 @@ const normalizeEffort = (value: string): string | undefined => {
   return CANONICAL_EFFORTS.has(canonical) ? canonical : undefined;
 };
 
+const CATALOG_TTL_MS = 60_000;
+const CATALOG_TIMEOUT_MS = 15_000;
+
+const isTimeoutError = (error: unknown): boolean =>
+  error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
+
 /** Auth, catalog and runtime share the same managed gateway, never ambient Google credentials. */
 export function createAntigravityGateway(dependencies: {
   environment?: () => NodeJS.ProcessEnv;
@@ -15,20 +21,41 @@ export function createAntigravityGateway(dependencies: {
 } = {}) {
   const environment = dependencies.environment ?? (() => process.env);
   const request = dependencies.fetch ?? globalThis.fetch;
-  // Usage/history reads must not refetch the catalog for every streamed step.
+  // Usage/history reads and session opens must not block on refetching /models
+  // once a valid catalog has already been discovered for the active gateway.
   let contextWindows = new Map<string, number>();
   let upstreamEfforts = new Map<string, Map<string, string>>();
+  let cachedCatalog: ProviderModelsDefinition | undefined;
+  let cachedCatalogConfigKey = '';
   let catalogReadAt = 0;
-  let catalogRequest: Promise<unknown> | undefined;
+  let catalogRequest: Promise<ProviderModelsDefinition | undefined> | undefined;
+
+  const configKey = (baseUrl: string, key: string) => `${baseUrl}\0${key}`;
+
+  function refreshCatalogInBackground(): Promise<ProviderModelsDefinition | undefined> {
+    catalogRequest ??= getModels().catch(() => undefined).finally(() => { catalogRequest = undefined; });
+    return catalogRequest;
+  }
+
   async function getModels(): Promise<ProviderModelsDefinition> {
     const { key, baseUrl } = readCodeyModelApiConfiguration(environment());
+    const currentConfigKey = configKey(baseUrl, key);
     let response: Response;
     try {
       response = await request(`${baseUrl}/models`, {
         headers: { Authorization: `Bearer ${key}` }, redirect: 'error',
-        signal: AbortSignal.timeout(10_000),
+        signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS),
       });
-    } catch { throw new Error('The Codey model API is unavailable. Check the Copilot proxy.'); }
+    } catch (error) {
+      if (isTimeoutError(error)) {
+        if (cachedCatalog && cachedCatalogConfigKey === currentConfigKey) {
+          console.warn('[Antigravity] The Codey model API timed out while listing models; using previous catalog.');
+          return cachedCatalog;
+        }
+        throw new Error('The Codey model API timed out while listing models. Check the Copilot proxy.');
+      }
+      throw new Error('The Codey model API is unavailable. Check the Copilot proxy.');
+    }
     if (!response.ok) throw new Error(`The Codey model API returned HTTP ${response.status}.`);
     const body = await readBoundedJsonResponse(response, 4 * 1024 * 1024).catch(() => null);
     if (!Array.isArray(body?.data)) throw new Error('Invalid Codey model catalog.');
@@ -65,8 +92,10 @@ export function createAntigravityGateway(dependencies: {
     options.sort((a, b) => Number(b.value === 'gemini-4-carbon') - Number(a.value === 'gemini-4-carbon'));
     contextWindows = new Map(options.flatMap(option => option.contextWindow ? [[option.value, option.contextWindow]] : []));
     upstreamEfforts = nextUpstreamEfforts;
+    cachedCatalog = { OPTIONS: options, DEFAULT: options[0]?.value ?? '', modelApiManaged: true };
+    cachedCatalogConfigKey = currentConfigKey;
     catalogReadAt = Date.now();
-    return { OPTIONS: options, DEFAULT: options[0]?.value ?? '', modelApiManaged: true };
+    return cachedCatalog;
   }
   return {
     isManaged: () => environment().CODEY_MANAGED === 'true',
@@ -74,14 +103,14 @@ export function createAntigravityGateway(dependencies: {
     async getContextWindow(model: string): Promise<number | undefined> {
       if (environment().CODEY_MANAGED !== 'true') return undefined;
       const cached = contextWindows.get(model);
-      if (Date.now() - catalogReadAt > 60_000) {
-        catalogRequest ??= getModels().catch(() => undefined).finally(() => { catalogRequest = undefined; });
+      if (Date.now() - catalogReadAt > CATALOG_TTL_MS) {
+        const pending = refreshCatalogInBackground();
         // Return a known cached context window immediately and refresh in the
         // background so history/usage reads never block on a slow /models call.
         if (cached !== undefined && catalogReadAt > 0) {
           return cached;
         }
-        await catalogRequest;
+        await pending;
       }
       return contextWindows.get(model);
     },
@@ -100,9 +129,25 @@ export function createAntigravityGateway(dependencies: {
       };
     },
     async open(model: string, effort?: string) {
-      const option = (await getModels()).OPTIONS.find(item => item.value === model);
-      if (!option) throw new Error(`The Copilot proxy does not offer ${model}. Check Copilot model access and proxy discovery; Google login is not required.`);
+      const config = readCodeyModelApiConfiguration(environment());
+      const currentConfigKey = configKey(config.baseUrl, config.key);
       const canonicalEffort = effort ? normalizeEffort(effort) : undefined;
+      let option: ProviderModelOption | undefined;
+      if (cachedCatalog && cachedCatalogConfigKey === currentConfigKey) {
+        const cachedOption = cachedCatalog.OPTIONS.find(item => item.value === model);
+        const cachedEffortValid = !effort
+          || Boolean(canonicalEffort && cachedOption?.effort?.values.some(value => value.value === canonicalEffort));
+        if (cachedOption && cachedEffortValid) {
+          option = cachedOption;
+          if (Date.now() - catalogReadAt > CATALOG_TTL_MS) {
+            void refreshCatalogInBackground();
+          }
+        }
+      }
+      if (!option) {
+        option = (await getModels()).OPTIONS.find(item => item.value === model);
+      }
+      if (!option) throw new Error(`The Copilot proxy does not offer ${model}. Check Copilot model access and proxy discovery; Google login is not required.`);
       if (effort && (!canonicalEffort || !option.effort?.values.some(value => value.value === canonicalEffort))) {
         throw new Error(`The Copilot proxy does not offer thinking level ${effort} for ${model}.`);
       }
@@ -110,7 +155,7 @@ export function createAntigravityGateway(dependencies: {
         ? upstreamEfforts.get(model)?.get(canonicalEffort) ?? canonicalEffort
         : undefined;
       return startAntigravityCopilotBridge({
-        ...readCodeyModelApiConfiguration(environment()), model, effort: upstreamEffort, fetch: request,
+        ...config, model, effort: upstreamEffort, fetch: request,
       });
     },
   };
