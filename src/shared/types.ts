@@ -2547,7 +2547,12 @@ export type SharedSessionRuntime = {
   mode: SharedSessionMode;
   approvals: SharedSessionApprovals;
   expiresAt: string | null;
+  /** Local web servers of the owner's machine shared with the viewer as port previews (`"9445s"`: HTTPS), or null. */
+  previews: SharedSessionPreviews | null;
 };
+
+/** The ports a shared session's grant also opens as port previews, until `expiresAt` (null: as long as the grant). */
+export type SharedSessionPreviews = { ports: string[]; expiresAt: string | null };
 
 /** `GET <api>`: the grant, the session it opens and both users' names; the shared page refreshes its parameters from it. */
 export type SharedSessionInfo = {

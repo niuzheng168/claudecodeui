@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, it, vi } from 'vitest';
 
 import '@/modules/i18n';
@@ -10,7 +10,8 @@ import type { NormalizedMessage, SharedSessionLive, SharedSessionRun } from '@/s
 const GRANT_ID = 'grt_0123456789abcdef01234567';
 const API_ROOT = `/api/v1/shared/${GRANT_ID}`;
 const SESSION_ID = 'session-1';
-const ADDRESS = `codey://n-fedcba9876543210fedcba98/${SESSION_ID}`;
+const NODE = 'n-fedcba9876543210fedcba98';
+const ADDRESS = `codey://${NODE}/${SESSION_ID}`;
 const HISTORY_PATH = `/shared-sessions/${GRANT_ID}/api/providers/sessions/${SESSION_ID}/messages`;
 
 const RUNTIME = {
@@ -395,6 +396,35 @@ describe('the shared session page', () => {
     assert.ok(screen.getByText('Renamed'));
     assert.ok(screen.getByText(/Your messages go straight to the agent/));
     assert.equal((screen.getByRole('textbox') as HTMLTextAreaElement).disabled, false);
+  });
+
+  it('links the pages the owner shares, and follows the owner changing them', async () => {
+    historyPages = [[]];
+    await openPage({ ...RUNTIME, previews: { ports: ['5173', '9445s', '0', 'x'], expiresAt: null } });
+    const pages = () => {
+      const nav = screen.queryByRole('navigation', { name: 'Pages bob shared' });
+      return nav ? within(nav).getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href'), link.getAttribute('target')]) : [];
+    };
+    assert.deepEqual(pages(), [
+      ['localhost:5173', `/preview/${NODE}/5173/`, '_blank'],
+      ['localhost:9445', `/preview/${NODE}/9445s/`, '_blank'],
+    ]);
+
+    const info = (previews: unknown) => ({
+      grant: { mode: 'confirm', approvals: 'user', expiresAt: null, previews },
+      session: { address: ADDRESS, sessionId: SESSION_ID, provider: 'claude', title: 'Parser review' },
+      owner: 'bob',
+      viewer: 'alice',
+    });
+    infoResponse = info({ ports: ['8000'], expiresAt: null });
+    await settle(60_000);
+    assert.deepEqual(pages(), [['localhost:8000', `/preview/${NODE}/8000/`, '_blank']]);
+    infoResponse = info({ ports: ['8000'], expiresAt: '2020-01-01T00:00:00.000Z' });
+    await settle(60_000);
+    assert.deepEqual(pages(), [], 'no links once the sharing ended');
+    infoResponse = info(null);
+    await settle(60_000);
+    assert.deepEqual(pages(), []);
   });
 
   it('refuses page parameters without an API root', async () => {

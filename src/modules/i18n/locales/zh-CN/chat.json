@@ -685,6 +685,7 @@
     "header": {
       "untitled": "共享的会话",
       "sharedBy": "{{owner}} 共享给你",
+      "previews": "{{owner}} 共享的网页",
       "modeConfirm": "消息需要 {{owner}} 确认",
       "modeAuto": "消息直接交给 agent",
       "expires": "有效期至 {{date}}"

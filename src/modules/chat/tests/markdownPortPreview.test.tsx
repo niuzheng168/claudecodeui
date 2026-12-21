@@ -5,12 +5,13 @@ import '@/modules/i18n';
 import { Markdown } from '@/modules/chat/transcript/Markdown';
 import { getPortPreviewHref, parsePortPreviewInput } from '@/shared/utils';
 
-type DeploymentWindow = Window & { __CLOUDCLI_BASE_PATH__?: string };
+type DeploymentWindow = Window & { __CLOUDCLI_BASE_PATH__?: string; __CODEY_SHARED_SESSION__?: { address?: string } };
 const NODE = 'n-0123456789abcdef01234567';
 
 afterEach(() => {
   cleanup();
   delete (window as DeploymentWindow).__CLOUDCLI_BASE_PATH__;
+  delete (window as DeploymentWindow).__CODEY_SHARED_SESSION__;
 });
 
 test('a Codey Workspace opens this machine\'s localhost addresses as port previews', () => {
@@ -26,6 +27,15 @@ test('a Codey Workspace opens this machine\'s localhost addresses as port previe
     'ftp://localhost:21/', 'localhost:5173', 'src/main.ts', '', undefined]) {
     expect(getPortPreviewHref(other)).toBeNull();
   }
+});
+
+test('on a session another user shared, localhost is the owner\'s machine', () => {
+  (window as DeploymentWindow).__CLOUDCLI_BASE_PATH__ = '/shared-sessions/grt_0123456789abcdef01234567/';
+  expect(getPortPreviewHref('http://localhost:5173/')).toBeNull();
+  (window as DeploymentWindow).__CODEY_SHARED_SESSION__ = { address: `codey://${NODE}/session-1` };
+  expect(getPortPreviewHref('http://localhost:5173/app')).toBe(`/preview/${NODE}/5173/app`);
+  (window as DeploymentWindow).__CODEY_SHARED_SESSION__ = { address: 'codey://elsewhere/session-1' };
+  expect(getPortPreviewHref('http://localhost:5173/')).toBeNull();
 });
 
 test('outside Codey a localhost link stays as it is', () => {

@@ -568,13 +568,26 @@ export const getCodeySessionAddress = (sessionId: string): string | null => {
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '0.0.0.0']);
 
 /**
+ * On a session another user shared, `localhost` is the owner's machine. The
+ * Portal opens only the ports the owner shared with the viewer and says so for
+ * the rest, so every such link goes there.
+ */
+const sharedSessionNode = (): string | null => {
+  const shared = typeof window !== 'undefined'
+    ? (window as Window & { __CODEY_SHARED_SESSION__?: { address?: unknown } }).__CODEY_SHARED_SESSION__
+    : undefined;
+  return typeof shared?.address === 'string' ? /^codey:\/\/(n-[a-f0-9]{24})\//.exec(shared.address)?.[1] ?? null : null;
+};
+
+/**
  * A link to a web server on this machine (`http://localhost:5173/…`), as an
- * agent prints it, opened from a Codey Workspace: the Portal's port preview
- * `/preview/<node>/<port>[s]/…`, which reaches it from any browser. Null for
- * other links and outside Codey, where `localhost` is already this machine.
+ * agent prints it, opened from a Codey Workspace or a shared session's page:
+ * the Portal's port preview `/preview/<node>/<port>[s]/…`, which reaches it
+ * from any browser. Null for other links and outside Codey, where
+ * `localhost` is already this machine.
  */
 export const getPortPreviewHref = (href: string | undefined | null): string | null => {
-  const nodeId = getDeploymentBasePath().match(/^\/cloudcli\/([a-z0-9][a-z0-9-]{0,31})\/$/)?.[1];
+  const nodeId = getDeploymentBasePath().match(/^\/cloudcli\/([a-z0-9][a-z0-9-]{0,31})\/$/)?.[1] ?? sharedSessionNode();
   if (!nodeId || !href) return null;
   let url: URL;
   try {

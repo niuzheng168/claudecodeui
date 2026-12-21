@@ -25,7 +25,10 @@ import { useSharedSessionLive } from '@/modules/shared-session/hooks/useSharedSe
 import SharedSessionComposer from '@/modules/shared-session/SharedSessionComposer';
 import SharedSessionHeader from '@/modules/shared-session/SharedSessionHeader';
 import SharedSessionOutbox from '@/modules/shared-session/SharedSessionOutbox';
+import { readSharedSessionPreviews } from '@/modules/shared-session/sharedSessionPreviews';
 
+/** How often the page rereads its grant, which may have changed (the ports it shares, say). */
+const SHARED_INFO_REFRESH_MS = 60_000;
 /** Within this distance of the bottom the transcript keeps following new rows. */
 const FOLLOW_BOTTOM_PX = 80;
 /** A login that expired reloads the page once (the Portal then asks for a login); not again within this window. */
@@ -59,6 +62,7 @@ function applySharedSessionInfo(current: SharedSessionRuntime, info: SharedSessi
     mode: mode === 'auto' || mode === 'confirm' ? mode : current.mode,
     approvals: approvals === 'user' || approvals === 'owner' ? approvals : current.approvals,
     expiresAt: info.grant && 'expiresAt' in info.grant ? text(info.grant.expiresAt) : current.expiresAt,
+    previews: info.grant && 'previews' in info.grant ? readSharedSessionPreviews(info.grant.previews) : current.previews,
   };
 }
 
@@ -173,7 +177,7 @@ export default function SharedSessionPage({ runtime }: { runtime: SharedSessionR
 
   useEffect(() => {
     let cancelled = false;
-    void (async () => {
+    const refresh = async () => {
       try {
         const info = await readPortalJson<SharedSessionInfo>(await api.sharedSession.info(runtime.api));
         if (!cancelled && info && typeof info === 'object') {
@@ -185,9 +189,13 @@ export default function SharedSessionPage({ runtime }: { runtime: SharedSessionR
         }
         // Anything else: the injected parameters stand.
       }
-    })();
+    };
+    void refresh();
+    // The owner may change the ports they share while the page is open.
+    const timer = window.setInterval(() => void refresh(), SHARED_INFO_REFRESH_MS);
     return () => {
       cancelled = true;
+      window.clearInterval(timer);
     };
   }, [loseAccess, runtime.api]);
 
@@ -402,6 +410,8 @@ export default function SharedSessionPage({ runtime }: { runtime: SharedSessionR
             provider={session.provider}
             mode={session.mode}
             expiresAt={session.expiresAt}
+            address={session.address}
+            previews={session.previews}
           />
 
           {(statusNotice || pollError) && (

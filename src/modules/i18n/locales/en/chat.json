@@ -775,6 +775,7 @@
     "header": {
       "untitled": "Shared session",
       "sharedBy": "{{owner}} shared this with you",
+      "previews": "Pages {{owner}} shared",
       "modeConfirm": "Your messages wait for {{owner}} to confirm",
       "modeAuto": "Your messages go straight to the agent",
       "expires": "Until {{date}}"
