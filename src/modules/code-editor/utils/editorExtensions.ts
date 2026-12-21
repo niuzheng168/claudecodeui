@@ -6,10 +6,41 @@ import { StreamLanguage } from '@codemirror/language';
 import { markdown } from '@codemirror/lang-markdown';
 import { python } from '@codemirror/lang-python';
 import { getChunks } from '@codemirror/merge';
-import { EditorView, ViewPlugin } from '@codemirror/view';
+import { StateEffect, StateField } from '@codemirror/state';
+import { Decoration, EditorView, ViewPlugin } from '@codemirror/view';
+import type { DecorationSet } from '@codemirror/view';
 import { showMinimap } from '@replit/codemirror-minimap';
 
 import type { CodeEditorFile } from '@/shared/types';
+
+/** Dispatched with a line start offset to flash-highlight a jump target, or `null` to clear. */
+export const setGotoLineHighlightEffect = StateEffect.define<number | null>();
+
+const gotoLineDecoration = Decoration.line({ class: 'cm-goto-line-flash' });
+
+const gotoLineHighlightField = StateField.define<DecorationSet>({
+  create() {
+    return Decoration.none;
+  },
+  update(decorations, transaction) {
+    let next = decorations.map(transaction.changes);
+    for (const effect of transaction.effects) {
+      if (effect.is(setGotoLineHighlightEffect)) {
+        const pos = effect.value;
+        if (pos === null || pos < 0 || pos > transaction.state.doc.length) {
+          next = Decoration.none;
+        } else {
+          const line = transaction.state.doc.lineAt(pos);
+          next = Decoration.set([gotoLineDecoration.range(line.from)]);
+        }
+      }
+    }
+    return next;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+
+export const createLineHighlightExtension = () => [gotoLineHighlightField];
 
 // Lightweight lexer for `.env` files (including `.env.*` variants).
 const envLanguage = StreamLanguage.define({

@@ -11,7 +11,9 @@ import FileTreeLoadingState from '@/modules/file-tree/FileTreeLoadingState';
 type ProjectFileTreeProps = {
   selectedProject: Project;
   sessionId?: string;
-  onFileOpen: (filePath: string, project: Project) => void;
+  onFileOpen: (filePath: string, project: Project, options?: { preview?: boolean }) => void;
+  onFileRenamed?: (oldPath: string, newPath: string, project: Project) => void;
+  onFileDeleted?: (filePath: string, project: Project) => void;
   revealDirectory?: DirectoryRevealRequest | null;
 };
 
@@ -35,9 +37,11 @@ function rootForDirectory(context: WorkbenchFileContext, path: string): Workbenc
 }
 
 /** Resolves only a visited root. A missing/stale checkout is never recreated by browsing it. */
-function RootFiles({ root, onFileOpen, revealDirectory }: {
+function RootFiles({ root, onFileOpen, onFileRenamed, onFileDeleted, revealDirectory }: {
   root: WorkbenchFileRoot;
   onFileOpen: ProjectFileTreeProps['onFileOpen'];
+  onFileRenamed?: ProjectFileTreeProps['onFileRenamed'];
+  onFileDeleted?: ProjectFileTreeProps['onFileDeleted'];
   revealDirectory?: DirectoryRevealRequest | null;
 }) {
   const { t } = useTranslation();
@@ -85,12 +89,24 @@ function RootFiles({ root, onFileOpen, revealDirectory }: {
     fileApiBasePath: root.basePath,
     fileRootLabel: [root.machine, root.name, root.branch].filter(Boolean).join(' · '),
   };
-  return <FileTree selectedProject={project} onFileOpen={(path) => onFileOpen(path, project)} revealDirectory={revealDirectory} />;
+  return (
+    <FileTree
+      selectedProject={project}
+      onFileOpen={(path, options) => (
+        options ? onFileOpen(path, project, options) : onFileOpen(path, project)
+      )}
+      onFileRenamed={onFileRenamed ? (oldPath, newPath) => onFileRenamed(oldPath, newPath, project) : undefined}
+      onFileDeleted={onFileDeleted ? (filePath) => onFileDeleted(filePath, project) : undefined}
+      revealDirectory={revealDirectory}
+    />
+  );
 }
 
-function ProjectRoots({ context, onFileOpen, revealDirectory }: {
+function ProjectRoots({ context, onFileOpen, onFileRenamed, onFileDeleted, revealDirectory }: {
   context: WorkbenchFileContext;
   onFileOpen: ProjectFileTreeProps['onFileOpen'];
+  onFileRenamed?: ProjectFileTreeProps['onFileRenamed'];
+  onFileDeleted?: ProjectFileTreeProps['onFileDeleted'];
   revealDirectory?: DirectoryRevealRequest | null;
 }) {
   const { t } = useTranslation();
@@ -151,7 +167,15 @@ function ProjectRoots({ context, onFileOpen, revealDirectory }: {
       {context.roots.filter((root) => visited.has(root.id) || root.id === active.id).map((root) => (
         <div key={root.id} className={root.id === active.id ? 'min-h-0 flex-1' : 'hidden'}>
           {root.available
-            ? <RootFiles root={root} onFileOpen={onFileOpen} revealDirectory={root.id === revealRoot?.id ? revealDirectory : null} />
+            ? (
+              <RootFiles
+                root={root}
+                onFileOpen={onFileOpen}
+                onFileRenamed={onFileRenamed}
+                onFileDeleted={onFileDeleted}
+                revealDirectory={root.id === revealRoot?.id ? revealDirectory : null}
+              />
+            )
             : <p className="p-3 text-sm text-muted-foreground">{t('fileTree.rootOffline')}</p>}
         </div>
       ))}
@@ -160,14 +184,41 @@ function ProjectRoots({ context, onFileOpen, revealDirectory }: {
 }
 
 /** Project-workspace uses this explorer for all project roots while chat keeps its original working directory. */
-export function ProjectFileTree({ selectedProject, sessionId, onFileOpen, revealDirectory }: ProjectFileTreeProps) {
+export function ProjectFileTree({
+  selectedProject,
+  sessionId,
+  onFileOpen,
+  onFileRenamed,
+  onFileDeleted,
+  revealDirectory,
+}: ProjectFileTreeProps) {
   const context = useWorkbenchFiles();
   const current = context?.roots.find((root) => root.id === context.currentRootId);
   // Parent and frame navigation are asynchronous. Never show another session's roots during the hand-off.
   const matches = context && current && context.sessionId === (sessionId || '')
     && pathKey(current.path) === pathKey(selectedProject.path || selectedProject.fullPath);
   if (!matches) {
-    return <FileTree key={selectedProject.projectId} selectedProject={selectedProject} onFileOpen={(path) => onFileOpen(path, selectedProject)} revealDirectory={revealDirectory} />;
+    return (
+      <FileTree
+        key={selectedProject.projectId}
+        selectedProject={selectedProject}
+        onFileOpen={(path, options) => (
+          options ? onFileOpen(path, selectedProject, options) : onFileOpen(path, selectedProject)
+        )}
+        onFileRenamed={onFileRenamed ? (oldPath, newPath) => onFileRenamed(oldPath, newPath, selectedProject) : undefined}
+        onFileDeleted={onFileDeleted ? (filePath) => onFileDeleted(filePath, selectedProject) : undefined}
+        revealDirectory={revealDirectory}
+      />
+    );
   }
-  return <ProjectRoots key={`${context.projectId}:${context.sessionId}:${context.currentRootId}`} context={context} onFileOpen={onFileOpen} revealDirectory={revealDirectory} />;
+  return (
+    <ProjectRoots
+      key={`${context.projectId}:${context.sessionId}:${context.currentRootId}`}
+      context={context}
+      onFileOpen={onFileOpen}
+      onFileRenamed={onFileRenamed}
+      onFileDeleted={onFileDeleted}
+      revealDirectory={revealDirectory}
+    />
+  );
 }

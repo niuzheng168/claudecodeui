@@ -6,6 +6,8 @@ import { IS_PLATFORM, clearSessionHistoryCache, isCodeyPortalSso, returnToCodeyL
 import { api, readApiErrorMessage } from '@/shared/api';
 import { AUTH_SESSION_EXPIRED_EVENT, AUTH_TOKEN_REFRESHED_EVENT, AUTH_TOKEN_STORAGE_KEY, getAuthTokenRefreshDelay, isValidRefreshedToken, storeAuthToken } from '@/shared/authToken';
 import { hydrateChatDrafts, resetChatDrafts } from '@/shared/chatDrafts';
+import { useNodeTransport } from '@/shared/transport';
+import type { WorkbenchRuntimePrincipal } from '@/shared/transport';
 import { hydrateUserPreferences, resetUserPreferences } from '@/shared/userSettings';
 /** The signed-in account held by AuthContext - a required `username` plus an optional id and any additional fields the auth API returns - and should be read through `useAuth()` rather than re-derived from raw auth responses. */
 type AuthUser = {
@@ -56,8 +58,10 @@ type AuthContextValue = {
   refreshOnboardingStatus: () => Promise<void>;
 };
 
-type AuthProviderProps = {
+export type AuthProviderProps = {
   children: ReactNode;
+  /** When injected by Unified React Shell, skips per-node `/api/auth/status` round trips. */
+  portalPrincipal?: WorkbenchRuntimePrincipal | null;
 };
 
 async function parseJsonSafely<T>(response: Response): Promise<T | null> {
@@ -90,11 +94,15 @@ export function useAuth(): AuthContextValue {
 }
 
 /** Used by App to expose the session, and its login/logout actions, to every module through useAuth. */
-export function AuthProvider({ children }: AuthProviderProps) {
+export function AuthProvider({ children, portalPrincipal }: AuthProviderProps) {
   const { t } = useTranslation('auth');
-  const [user, setUser] = useState<AuthUser | null>(null);
-  const [token, setToken] = useState<string | null>(() => readStoredToken());
-  const [isLoading, setIsLoading] = useState(true);
+  const transport = useNodeTransport();
+  const hasPortalPrincipal = Boolean(portalPrincipal);
+  const [user, setUser] = useState<AuthUser | null>(() => (
+    portalPrincipal ? { id: portalPrincipal.id, username: portalPrincipal.username, role: portalPrincipal.role } : null
+  ));
+  const [token, setToken] = useState<string | null>(() => (hasPortalPrincipal ? null : readStoredToken()));
+  const [isLoading, setIsLoading] = useState(() => !hasPortalPrincipal);
   const [needsSetup, setNeedsSetup] = useState(false);
   const [hasCompletedOnboarding, setHasCompletedOnboarding] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -105,10 +113,16 @@ export function AuthProvider({ children }: AuthProviderProps) {
     clearStoredToken();
     // Otherwise the next person to sign in on this device would start out
     // looking at the previous user's theme, language, permissions and drafts.
-    resetUserPreferences();
-    resetChatDrafts();
-    clearSessionHistoryCache();
-  }, []);
+    if (hasPortalPrincipal && transport.nodeId !== 'standalone') {
+      transport.preferences.reset();
+      transport.drafts.reset();
+      clearSessionHistoryCache(transport.basePath);
+    } else {
+      resetUserPreferences();
+      resetChatDrafts();
+      clearSessionHistoryCache();
+    }
+  }, [hasPortalPrincipal, transport]);
 
   // Preferences live in auth.db, so they can only be fetched once there is a
   // user to fetch them for. Until this resolves, every reader falls back to the
@@ -118,9 +132,14 @@ export function AuthProvider({ children }: AuthProviderProps) {
     if (!userKey) {
       return;
     }
+    if (hasPortalPrincipal && transport.nodeId !== 'standalone') {
+      void transport.preferences.hydrate();
+      void transport.drafts.hydrate();
+      return;
+    }
     void hydrateUserPreferences();
     void hydrateChatDrafts();
-  }, [userKey]);
+  }, [hasPortalPrincipal, transport, userKey]);
 
   const checkOnboardingStatus = useCallback(async () => {
     try {
@@ -256,6 +275,19 @@ export function AuthProvider({ children }: AuthProviderProps) {
   }, [checkOnboardingStatus, clearSession]);
 
   useEffect(() => {
+    if (portalPrincipal) {
+      setUser({
+        id: portalPrincipal.id,
+        username: portalPrincipal.username,
+        role: portalPrincipal.role,
+      });
+      setToken(null);
+      setNeedsSetup(false);
+      setHasCompletedOnboarding(true);
+      setIsLoading(false);
+      return;
+    }
+
     if (IS_PLATFORM) {
       setUser({ username: 'platform-user' });
       setNeedsSetup(false);
@@ -266,7 +298,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     }
 
     void checkAuthStatus();
-  }, [checkAuthStatus, checkOnboardingStatus]);
+  }, [checkAuthStatus, checkOnboardingStatus, portalPrincipal]);
 
   useEffect(() => {
     if (IS_PLATFORM || !token || !user) {
@@ -388,7 +420,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   }, [clearSession]);
 
   useEffect(() => {
-    if (!isCodeyPortalSso() || !user) return undefined;
+    if (hasPortalPrincipal || !isCodeyPortalSso() || !user) return undefined;
     const check = () => {
       if (document.visibilityState !== 'visible') return;
       void api.auth.portalSession().then((response) => {
@@ -404,7 +436,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', check);
     };
-  }, [clearSession, user]);
+  }, [clearSession, hasPortalPrincipal, user]);
 
   const contextValue = useMemo<AuthContextValue>(
     () => ({

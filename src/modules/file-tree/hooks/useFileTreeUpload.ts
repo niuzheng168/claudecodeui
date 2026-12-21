@@ -3,9 +3,9 @@ import type { DragEvent } from 'react';
 
 import { IS_PLATFORM } from '@/shared/utils';
 import type { FileTreeUploadProgressState, Project } from '@/shared/types';
-import { api } from '@/shared/api';
 import { expireAuthSession, getStoredAuthToken, storeAuthToken } from '@/shared/authToken';
 import { MAX_FILE_UPLOAD_SIZE_BYTES, MAX_FILE_UPLOAD_SIZE_LABEL } from '@/shared/constants';
+import { useNodeTransport, useNodeTransportRegistry } from '@/shared/transport';
 
 type UseFileTreeUploadOptions = {
   selectedProject: Project | null;
@@ -96,18 +96,18 @@ const buildUploadFormData = (files: File[], targetPath: string) => {
 };
 
 const uploadFormDataWithProgress = (
-  projectId: string,
+  uploadUrl: string,
   formData: FormData,
   onProgress: (progress: number) => void,
-  apiBasePath?: string,
+  isPortalSso: boolean,
 ) =>
   new Promise<UploadResponse>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
 
-    xhr.open('POST', api.uploadFilesUrl(projectId, apiBasePath));
+    xhr.open('POST', uploadUrl);
 
-    const token = getStoredAuthToken();
-    if (!IS_PLATFORM && token) {
+    const token = isPortalSso ? null : getStoredAuthToken();
+    if (!IS_PLATFORM && !isPortalSso && token) {
       xhr.setRequestHeader('Authorization', `Bearer ${token}`);
     }
 
@@ -241,6 +241,8 @@ export const useFileTreeUpload = ({
   onRefresh,
   showToast,
 }: UseFileTreeUploadOptions) => {
+  const transport = useNodeTransport();
+  const registry = useNodeTransportRegistry();
   const [isDragOver, setIsDragOver] = useState(false);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [operationLoading, setOperationLoading] = useState(false);
@@ -319,8 +321,14 @@ export const useFileTreeUpload = ({
       let latestProgress = 0;
 
       try {
-        const response = await uploadFormDataWithProgress(
+        const targetNodeId = (selectedProject as Project & { nodeId?: string }).nodeId;
+        const targetTransport = targetNodeId && registry ? registry.getTransport(targetNodeId) : transport;
+        const uploadUrl = targetTransport.api.uploadFilesUrl(
           selectedProject.projectId,
+          targetNodeId ? undefined : selectedProject.fileApiBasePath,
+        );
+        const response = await uploadFormDataWithProgress(
+          uploadUrl,
           buildUploadFormData(files, targetPath),
           (progress) => {
             latestProgress = progress;
@@ -330,7 +338,7 @@ export const useFileTreeUpload = ({
                 : current,
             );
           },
-          selectedProject.fileApiBasePath,
+          targetTransport.isPortalSso,
         );
 
         const uploadedCount =
@@ -363,10 +371,12 @@ export const useFileTreeUpload = ({
     [
       clearProgressTimer,
       onRefresh,
+      registry,
       scheduleProgressClear,
       selectedProject,
       setUploadError,
       showToast,
+      transport,
     ],
   );
 

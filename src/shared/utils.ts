@@ -136,7 +136,11 @@ export function isCodeyManagedDeployment(): boolean {
 
 /** Auth, API and WebSocket modules use cookie-backed Codey SSO, never a local JWT. */
 export function isCodeyPortalSso(): boolean {
-  return import.meta.env?.VITE_CODEY_PORTAL_SSO === 'true';
+  if (import.meta.env?.VITE_CODEY_PORTAL_SSO === 'true') {
+    return true;
+  }
+  return typeof window !== 'undefined'
+    && Boolean((window as Window & { __CODEY_WORKBENCH__?: unknown }).__CODEY_WORKBENCH__);
 }
 
 /** Auth failures in either an iframe or a standalone Workspace return to Codey login. */
@@ -189,30 +193,56 @@ export function resolveEnabledProvider(
 //----------------- DEPLOYMENT PATHS ------------
 
 /**
+ * Normalizes a deployment path prefix to either `'/'` or `'/segment/'`.
+ */
+export function normalizeDeploymentBasePath(configuredBase: string): string {
+  const normalized = `/${String(configuredBase || '/').trim().replace(/^\/+|\/+$/g, '')}`;
+  return normalized === '/' ? '/' : `${normalized}/`;
+}
+
+let activeNodeBasePathOverride: string | null = null;
+
+/**
+ * Sets the active node gateway base path (e.g. `/cloudcli/<nodeId>/`) when the
+ * Unified React Shell switches active workspace slots, so legacy callers of the
+ * top-level `api` singleton inside the active workspace transparently target the
+ * active node instead of `/workbench/`. Pass `null` to clear.
+ */
+export function setActiveNodeBasePath(basePath: string | null): void {
+  activeNodeBasePathOverride = basePath ? normalizeDeploymentBasePath(basePath) : null;
+}
+
+/** Returns the active node base path override, or null when using window/env defaults. */
+export function getActiveNodeBasePath(): string | null {
+  return activeNodeBasePathOverride;
+}
+
+/**
  * Returns the public path prefix that hosts this CloudCLI instance. Codey sets
  * it to `/cloudcli/<node>/`; ordinary self-hosted installs keep `/`.
  */
 export function getDeploymentBasePath(): string {
+  if (activeNodeBasePathOverride) {
+    return activeNodeBasePathOverride;
+  }
   const runtimeBase =
     typeof window !== 'undefined'
       ? (window as Window & { __CLOUDCLI_BASE_PATH__?: string }).__CLOUDCLI_BASE_PATH__
       : '';
-  const configuredBase = String(runtimeBase || import.meta.env?.BASE_URL || '/').trim();
-  const normalized = `/${configuredBase.replace(/^\/+|\/+$/g, '')}`;
-  return normalized === '/' ? '/' : `${normalized}/`;
+  return normalizeDeploymentBasePath(String(runtimeBase || import.meta.env?.BASE_URL || '/'));
 }
 
 /**
- * Prefixes an application-owned root-relative URL with the active deployment
- * path. Absolute/external URLs are returned unchanged, and an already-prefixed
- * URL is not prefixed twice.
+ * Pure base-path URL resolver used by per-node transports and standalone helpers.
+ * Absolute/external URLs are returned unchanged, and already-prefixed URLs are
+ * not prefixed twice.
  */
-export function withDeploymentBasePath(value: string): string {
+export function resolveBasePathUrl(basePath: string, value: string): string {
   if (!value || /^[a-z][a-z\d+.-]*:/i.test(value) || value.startsWith('//')) {
     return value;
   }
 
-  const base = getDeploymentBasePath();
+  const base = normalizeDeploymentBasePath(basePath);
   const path = `/${value.replace(/^\/+/, '')}`;
   if (base === '/') {
     return path;
@@ -222,6 +252,15 @@ export function withDeploymentBasePath(value: string): string {
   return path === baseWithoutTrailingSlash || path.startsWith(`${baseWithoutTrailingSlash}/`)
     ? path
     : `${baseWithoutTrailingSlash}${path}`;
+}
+
+/**
+ * Prefixes an application-owned root-relative URL with the active deployment
+ * path. Absolute/external URLs are returned unchanged, and an already-prefixed
+ * URL is not prefixed twice.
+ */
+export function withDeploymentBasePath(value: string): string {
+  return resolveBasePathUrl(getDeploymentBasePath(), value);
 }
 
 /**
@@ -236,12 +275,19 @@ export function withFrontendAssetBasePath(value: string): string {
 }
 
 /**
+ * Pure storage key namespacer for a specific node/deployment base path.
+ */
+export function scopedStorageKey(basePath: string, key: string): string {
+  const base = normalizeDeploymentBasePath(basePath);
+  return base === '/' ? key : `${key}:${base.replace(/^\/|\/$/g, '')}`;
+}
+
+/**
  * Namespaces browser persistence by deployment path so two Codey node
  * workspaces hosted on the same origin cannot overwrite each other's login.
  */
 export function deploymentStorageKey(key: string): string {
-  const base = getDeploymentBasePath();
-  return base === '/' ? key : `${key}:${base.replace(/^\/|\/$/g, '')}`;
+  return scopedStorageKey(getDeploymentBasePath(), key);
 }
 
 // ---------------------------
@@ -608,8 +654,8 @@ type CacheRecord = { key: string; owner: string; value: CachedSessionHistory; sa
 let epoch = 0;
 const resetListeners = new Set<() => void>();
 
-function databaseName(): string {
-  return deploymentStorageKey('session-history-v1');
+function databaseName(basePath?: string): string {
+  return basePath ? scopedStorageKey(basePath, 'session-history-v1') : deploymentStorageKey('session-history-v1');
 }
 
 function generation(name: string): string {
@@ -701,13 +747,28 @@ function historyReopenWindow(value: CachedSessionHistory): { value: CachedSessio
   };
 }
 
+export type SessionHistoryCacheOptions = {
+  nodeId?: string;
+  basePath?: string;
+};
+
+export type NodeSessionHistoryCache = {
+  dispose: () => void;
+  read: (sessionId: string) => Promise<CachedSessionHistory | null>;
+  write: (value: CachedSessionHistory) => Promise<void>;
+  onReset: (listener: () => void) => () => void;
+};
+
 /**
  * Used by chat's session store. Cached transcripts are partitioned by the active
  * node deployment and authenticated account. Storage refusal/quota/corruption
  * must degrade to memory/network, never prevent opening a conversation.
  */
-export function createSessionHistoryCache(owner: string | null) {
-  const name = databaseName();
+export function createSessionHistoryCache(
+  owner: string | null,
+  options?: SessionHistoryCacheOptions,
+): NodeSessionHistoryCache {
+  const name = databaseName(options?.basePath);
   const createdEpoch = epoch;
   const createdGeneration = generation(name);
   let disposed = false;
@@ -716,7 +777,11 @@ export function createSessionHistoryCache(owner: string | null) {
   let writeQueue = Promise.resolve();
   const latestWrite = new Map<string, symbol>();
   const active = () => !disposed && owner !== null && createdEpoch === epoch && generation(name) === createdGeneration;
-  const keyFor = (sessionId: string) => JSON.stringify([createdGeneration, owner, sessionId]);
+  const keyFor = (sessionId: string) => (
+    options?.nodeId
+      ? JSON.stringify([createdGeneration, options.nodeId, owner, sessionId])
+      : JSON.stringify([createdGeneration, owner, sessionId])
+  );
 
   async function transaction<T>(
     mode: IDBTransactionMode,
@@ -820,8 +885,8 @@ export function createSessionHistoryCache(owner: string | null) {
 }
 
 /** Auth clears node-local transcript data on logout/expiry and fences in-flight old-account writes. */
-export function clearSessionHistoryCache(): void {
-  const name = databaseName();
+export function clearSessionHistoryCache(basePath?: string): void {
+  const name = databaseName(basePath);
   // Tombstone synchronously before a redirect/unload. Even if the asynchronous
   // database clear is interrupted, the next login cannot resurrect old records.
   try { localStorage.setItem(`${name}:generation`, `${Date.now()}-${Math.random()}`); }

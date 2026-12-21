@@ -16,11 +16,13 @@ type EditorToolbarLabels = {
 type CreateEditorToolbarPanelParams = {
   file: CodeEditorFile;
   showDiff: boolean;
-  isSidebar: boolean;
-  isExpanded: boolean;
+  isSidebar?: boolean;
+  isExpanded?: boolean;
+  /** In multi-tab shell, Pop Out / Expand live in EditorTabBar so this panel only mounts for diff navigation. */
+  embeddedInTabShell?: boolean;
   onToggleDiff: () => void;
-  onPopOut: (() => void) | null;
-  onToggleExpand: (() => void) | null;
+  onPopOut?: (() => void) | null;
+  onToggleExpand?: (() => void) | null;
   labels: EditorToolbarLabels;
 };
 
@@ -52,14 +54,20 @@ const escapeHtml = (value: string): string => (
 export const createEditorToolbarPanelExtension = ({
   file,
   showDiff,
-  isSidebar,
-  isExpanded,
+  isSidebar = false,
+  isExpanded = false,
+  embeddedInTabShell = false,
   onToggleDiff,
-  onPopOut,
-  onToggleExpand,
+  onPopOut = null,
+  onToggleExpand = null,
   labels,
 }: CreateEditorToolbarPanelParams) => {
-  const hasToolbarButtons = Boolean(file.diffInfo || (isSidebar && onPopOut) || (isSidebar && onToggleExpand));
+  const showWindowButtons = !embeddedInTabShell && isSidebar;
+  const hasToolbarButtons = Boolean(
+    file.diffInfo
+    || (showWindowButtons && onPopOut)
+    || (showWindowButtons && onToggleExpand),
+  );
   if (!hasToolbarButtons) {
     return [];
   }
@@ -86,7 +94,6 @@ export const createEditorToolbarPanelExtension = ({
         collapse: escapeHtml(labels.collapse),
         expand: escapeHtml(labels.expand),
       };
-      // Icons are static SVG path fragments controlled by this module.
       const diffVisibilityIcon = getDiffVisibilityIcon(showDiff);
       const expandIcon = getExpandIcon(isExpanded);
 
@@ -122,7 +129,7 @@ export const createEditorToolbarPanelExtension = ({
         `;
       }
 
-      if (isSidebar && onPopOut) {
+      if (showWindowButtons && onPopOut) {
         toolbarHtml += `
           <button class="cm-toolbar-btn cm-popout-btn" title="Open in modal">
             <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -132,7 +139,7 @@ export const createEditorToolbarPanelExtension = ({
         `;
       }
 
-      if (isSidebar && onToggleExpand) {
+      if (showWindowButtons && onToggleExpand) {
         toolbarHtml += `
           <button class="cm-toolbar-btn cm-expand-btn" title="${isExpanded ? escapedLabels.collapse : escapedLabels.expand}">
             <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24">

@@ -59,7 +59,7 @@ const RENDERED_EDITOR_WIDTH = 1234;
 
 /** Wires the hook to the sidebar the way WorkspaceMain does for the Files tab. */
 function FilesTabHarness() {
-  const sidebar = useEditorSidebar({ selectedProject: project, isMobile: false });
+  const sidebar = useEditorSidebar({ selectedProject: project, isMobile: false, storage: null });
   const { handleFileOpen } = sidebar;
 
   useEffect(() => {
@@ -69,14 +69,13 @@ function FilesTabHarness() {
   return (
     <div>
       <EditorSidebar
-        editingFile={sidebar.editingFile}
+        controller={sidebar.tabsController}
         isMobile={false}
         editorExpanded={sidebar.editorExpanded}
         editorWidth={sidebar.editorWidth}
         hasManualWidth={sidebar.hasManualWidth}
         resizeHandleRef={sidebar.resizeHandleRef}
         onResizeStart={sidebar.handleResizeStart}
-        onCloseEditor={sidebar.handleCloseEditor}
         onToggleEditorExpand={sidebar.handleToggleEditorExpand}
         projectPath="/repo"
         fillSpace

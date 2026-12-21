@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useAuth } from '@/modules/auth';
 import { IS_PLATFORM, isCodeyPortalSso, withDeploymentBasePath } from '@/shared/utils';
 import { expireAuthSession, isAuthTokenExpired } from '@/shared/authToken';
+import type { NodeConnectionStatus, NodeTransport } from '@/shared/transport';
 import type { ServerEvent } from '@/shared/types';
 
 
@@ -271,8 +272,72 @@ const useWebSocketProviderState = (): WebSocketContextType => {
   return value;
 };
 
-/** Mounted once by App; owns the single chat websocket that the chat, project-workspace and task-master modules subscribe to. */
-export const WebSocketProvider = ({ children }: { children: React.ReactNode }) => {
+const useTransportWebSocketState = (transport: NodeTransport): WebSocketContextType => {
+  const { chatSocket } = transport;
+  const [socketState, setSocketState] = useState<{ status: NodeConnectionStatus; ws: WebSocket | null }>(() => ({
+    status: chatSocket.getStatus(),
+    ws: chatSocket.getSocket(),
+  }));
+
+  useEffect(() => {
+    const unsubscribeStatus = chatSocket.subscribeStatus((status, ws) => {
+      setSocketState({ status, ws });
+    });
+    const release = chatSocket.acquire();
+    setSocketState({ status: chatSocket.getStatus(), ws: chatSocket.getSocket() });
+    return () => {
+      unsubscribeStatus();
+      release();
+    };
+  }, [chatSocket]);
+
+  const sendMessage = useCallback((message: unknown) => {
+    if (!chatSocket.send(message)) {
+      console.warn('WebSocket not connected');
+    }
+  }, [chatSocket]);
+
+  const subscribe = useCallback((listener: ServerEventListener) => {
+    return chatSocket.subscribe(listener);
+  }, [chatSocket]);
+
+  const reconnect = useCallback(() => {
+    chatSocket.reconnect();
+  }, [chatSocket]);
+
+  const connectionStatus: ConnectionStatus =
+    socketState.status === 'connected'
+      ? 'connected'
+      : socketState.status === 'disconnected'
+        ? 'disconnected'
+        : 'connecting';
+
+  return useMemo(() => ({
+    ws: socketState.ws,
+    sendMessage,
+    subscribe,
+    isConnected: socketState.ws !== null && socketState.status === 'connected',
+    connectionStatus,
+    reconnect,
+  }), [connectionStatus, reconnect, sendMessage, socketState.status, socketState.ws, subscribe]);
+};
+
+const TransportWebSocketProvider = ({
+  transport,
+  children,
+}: {
+  transport: NodeTransport;
+  children: React.ReactNode;
+}) => {
+  const webSocketData = useTransportWebSocketState(transport);
+  return (
+    <WebSocketContext.Provider value={webSocketData}>
+      {children}
+    </WebSocketContext.Provider>
+  );
+};
+
+const StandaloneWebSocketProvider = ({ children }: { children: React.ReactNode }) => {
   const webSocketData = useWebSocketProviderState();
 
   return (
@@ -280,6 +345,24 @@ export const WebSocketProvider = ({ children }: { children: React.ReactNode }) =
       {children}
     </WebSocketContext.Provider>
   );
+};
+
+/**
+ * Mounted once by App (standalone) or per RetainedWorkspaceSlot (Unified Shell).
+ * When given a pooled `NodeTransport`, bridges `transport.chatSocket` directly
+ * instead of opening a duplicate per-workspace WebSocket.
+ */
+export const WebSocketProvider = ({
+  children,
+  transport,
+}: {
+  children: React.ReactNode;
+  transport?: NodeTransport;
+}) => {
+  if (transport && transport.nodeId !== 'standalone') {
+    return <TransportWebSocketProvider transport={transport}>{children}</TransportWebSocketProvider>;
+  }
+  return <StandaloneWebSocketProvider>{children}</StandaloneWebSocketProvider>;
 };
 
 export default WebSocketContext;

@@ -55,7 +55,7 @@ type Dependencies = {
   now: () => Date;
 };
 
-export const TASK_NAME = /^codey-(?:task|ado)-[0-9]{1,12}$/;
+export const TASK_NAME = /^codey-(?:task|ado|auto)-[0-9]{1,12}$/;
 const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const CONTROL = /[\u0000-\u001f\u007f]/;
 /** What Codey writes into a task folder; a folder holding nothing else has not been worked in. */
@@ -79,7 +79,7 @@ export function readTaskInput(value: unknown): TaskInput {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalid('Expected a task');
   const input = value as Record<string, unknown>;
   if (Object.keys(input).some((key) => !['name', 'branch', 'title', 'link', 'project'].includes(key))) throw invalid('The task has unsupported fields');
-  if (typeof input.name !== 'string' || !TASK_NAME.test(input.name)) throw invalid('name must be codey-task-<n> or codey-ado-<n>');
+  if (typeof input.name !== 'string' || !TASK_NAME.test(input.name)) throw invalid('name must be codey-task-<n>, codey-ado-<n>, or codey-auto-<n>');
   if (typeof input.branch !== 'string' || input.branch.length > 200) throw invalid('branch is invalid');
   let branch: string;
   try {

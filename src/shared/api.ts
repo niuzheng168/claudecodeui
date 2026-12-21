@@ -3,7 +3,7 @@ import {
   getStoredAuthToken,
   storeAuthToken,
 } from '@/shared/authToken';
-import { IS_PLATFORM, withDeploymentBasePath } from '@/shared/utils';
+import { IS_PLATFORM, isCodeyPortalSso, withDeploymentBasePath } from '@/shared/utils';
 import { readVoiceConfig, voiceConfigHeaders } from '@/shared/voiceConfig';
 import type { CodeyProxySettingsUpdate, CodeyVoicePreferences, ComposerCompletionRequest, QueuedMessageOperation, SessionHistoryRequest, StoredQueuedMessage, VoiceRewriteMessage } from '@/shared/types';
 
@@ -13,62 +13,110 @@ export type ApiRequestOptions = Omit<RequestInit, 'headers'> & {
   headers?: Record<string, string>;
   /** Override only file-root requests with another same-origin Codey node gateway. */
   apiBasePath?: string;
+  /** Optional explicit Portal node ID to route cross-machine file-root requests through its transport. */
+  nodeId?: string;
 };
 
-function scopedApiUrl(url: string, apiBasePath?: string): string {
-  if (!apiBasePath) return withDeploymentBasePath(url);
-  if (!/^\/cloudcli\/[a-zA-Z0-9_-]+\/$/.test(apiBasePath) || !url.startsWith('/api/')) {
+export type NodeFetchFn = (url: string, options?: ApiRequestOptions) => Promise<Response>;
+
+const VALID_GATEWAY_BASE_PATH = /^\/cloudcli\/[a-zA-Z0-9_-]+\/$/;
+const VALID_NODE_ID = /^[a-zA-Z0-9_-]+$/;
+
+function validateScopedApiUrl(url: string, apiBasePath: string): string {
+  if (!VALID_GATEWAY_BASE_PATH.test(apiBasePath) || !url.startsWith('/api/')) {
     throw new Error('Invalid file API scope');
   }
   return `${apiBasePath}${url.slice(1)}`;
 }
 
-// Utility function for authenticated API calls
-export const authenticatedFetch = (
-  url: string,
-  options: ApiRequestOptions = {},
-): Promise<Response> => {
-  const { apiBasePath, ...requestOptions } = options;
-  const token = getStoredAuthToken();
+function createScopedApiUrl(resolveUrl: (path: string) => string) {
+  return (url: string, apiBasePath?: string): string => {
+    if (!apiBasePath) return resolveUrl(url);
+    return validateScopedApiUrl(url, apiBasePath);
+  };
+}
 
-  const defaultHeaders: Record<string, string> = {};
-
-  // Only set Content-Type for non-FormData requests
-  if (!(options.body instanceof FormData)) {
-    defaultHeaders['Content-Type'] = 'application/json';
-  }
-
-  if (!IS_PLATFORM && token) {
-    defaultHeaders['Authorization'] = `Bearer ${token}`;
-  }
-
-  return fetch(scopedApiUrl(url, apiBasePath), {
-    ...requestOptions,
-    // Every response here can carry X-Refreshed-Token or X-Auth-Error, and a
-    // served-from-cache response replays the headers it was stored with. Those
-    // headers describe one moment in one session, so they must never be reused:
-    // a stale X-Refreshed-Token overwrote the current token with an expired one
-    // on every start, which then got discarded as expired.
-    cache: 'no-store',
-    headers: {
-      ...defaultHeaders,
-      ...options.headers,
-    },
-  }).then((response) => {
-    const refreshedToken = response.headers.get('X-Refreshed-Token');
-    if (refreshedToken) {
-      storeAuthToken(refreshedToken);
-    }
-    // Belt and braces for any path that still reaches a cached response: only a
-    // real rejection ends the session. Note that a revalidated response surfaces
-    // its stored status (typically 200), not the 304 from the wire, so the
-    // header alone says nothing about the current request.
-    if (response.status === 401 && response.headers.get('X-Auth-Error')) {
-      expireAuthSession();
-    }
-    return response;
-  });
+export type AuthenticatedFetchConfig = {
+  resolveUrl?: (path: string) => string;
+  isPortalSso?: boolean;
+  resolveNodeFetch?: (nodeId: string) => NodeFetchFn | null;
 };
+
+/** Creates a node-scoped authenticated fetch function; default export uses the global standalone base path. */
+export function createAuthenticatedFetch(config: AuthenticatedFetchConfig = {}): NodeFetchFn {
+  const resolveUrl = config.resolveUrl ?? withDeploymentBasePath;
+  const scopedUrl = createScopedApiUrl(resolveUrl);
+
+  return (url: string, options: ApiRequestOptions = {}): Promise<Response> => {
+    const { apiBasePath, nodeId, ...requestOptions } = options;
+
+    if (nodeId !== undefined) {
+      if (!VALID_NODE_ID.test(nodeId)) {
+        throw new Error('Invalid file API scope');
+      }
+      const delegatedFetch = config.resolveNodeFetch?.(nodeId);
+      if (delegatedFetch) {
+        return delegatedFetch(url, { ...requestOptions, apiBasePath });
+      }
+      return fetch(validateScopedApiUrl(url, `/cloudcli/${nodeId}/`), {
+        ...requestOptions,
+        credentials: requestOptions.credentials ?? 'same-origin',
+        cache: 'no-store',
+        headers: {
+          ...(!(options.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}),
+          ...options.headers,
+        },
+      });
+    }
+
+    const isPortalSso = config.isPortalSso ?? isCodeyPortalSso();
+    const token = isPortalSso ? null : getStoredAuthToken();
+
+    const defaultHeaders: Record<string, string> = {};
+
+    // Only set Content-Type for non-FormData requests
+    if (!(options.body instanceof FormData)) {
+      defaultHeaders['Content-Type'] = 'application/json';
+    }
+
+    if (!IS_PLATFORM && !isPortalSso && token) {
+      defaultHeaders['Authorization'] = `Bearer ${token}`;
+    }
+
+    return fetch(scopedUrl(url, apiBasePath), {
+      ...requestOptions,
+      ...(isPortalSso && !requestOptions.credentials ? { credentials: 'same-origin' } : {}),
+      // Every response here can carry X-Refreshed-Token or X-Auth-Error, and a
+      // served-from-cache response replays the headers it was stored with. Those
+      // headers describe one moment in one session, so they must never be reused:
+      // a stale X-Refreshed-Token overwrote the current token with an expired one
+      // on every start, which then got discarded as expired.
+      cache: 'no-store',
+      headers: {
+        ...defaultHeaders,
+        ...options.headers,
+      },
+    }).then((response) => {
+      if (!isPortalSso) {
+        const refreshedToken = response.headers.get('X-Refreshed-Token');
+        if (refreshedToken) {
+          storeAuthToken(refreshedToken);
+        }
+        // Belt and braces for any path that still reaches a cached response: only a
+        // real rejection ends the session. Note that a revalidated response surfaces
+        // its stored status (typically 200), not the 304 from the wire, so the
+        // header alone says nothing about the current request.
+        if (response.status === 401 && response.headers.get('X-Auth-Error')) {
+          expireAuthSession();
+        }
+      }
+      return response;
+    });
+  };
+}
+
+// Utility function for authenticated API calls
+export const authenticatedFetch: NodeFetchFn = createAuthenticatedFetch();
 
 // ─── Request helpers ────────────────────────────────────────────────────────
 // Every endpoint below goes through these so verb, JSON encoding and query
@@ -189,25 +237,18 @@ export async function readPortalJson<T>(response: Response): Promise<T | null> {
   return body as T;
 }
 
-const get = (url: string, options: ApiRequestOptions = {}) => authenticatedFetch(url, options);
-
-const withBody =
-  (method: string) =>
-    (url: string, body?: unknown, options: ApiRequestOptions = {}) =>
-      authenticatedFetch(url, {
-        method,
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        ...options,
-      });
-
-const post = withBody('POST');
-const put = withBody('PUT');
-const patch = withBody('PATCH');
-const del = withBody('DELETE');
-
 // ─── URL builders ───────────────────────────────────────────────────────────
 // Exported for the consumers that cannot go through `authenticatedFetch`:
 // `EventSource` and `XMLHttpRequest` need a bare URL.
+
+const sessionMessagesPath = (
+  sessionId: string,
+  { limit = null, offset = 0, snapshotId, before, after, syncCursor, beforeCursor }: SessionHistoryRequest = {},
+): string =>
+  `/api/providers/sessions/${encodeURIComponent(sessionId)}/messages${query({
+    ...(limit === null || limit === undefined ? {} : { limit, offset: offset ?? 0 }),
+    snapshotId, before, after, syncCursor, beforeCursor,
+  })}`;
 
 /**
  * Persisted messages for one session. Omitting `limit` requests the whole
@@ -216,16 +257,8 @@ const del = withBody('DELETE');
  */
 export const sessionMessagesUrl = (
   sessionId: string,
-  { limit = null, offset = 0, snapshotId, before, after, syncCursor, beforeCursor }: SessionHistoryRequest = {},
-): string => {
-  const base = withDeploymentBasePath(
-    `/api/providers/sessions/${encodeURIComponent(sessionId)}/messages`,
-  );
-  return `${base}${query({
-    ...(limit === null || limit === undefined ? {} : { limit, offset: offset ?? 0 }),
-    snapshotId, before, after, syncCursor, beforeCursor,
-  })}`;
-};
+  pagination: SessionHistoryRequest = {},
+): string => withDeploymentBasePath(sessionMessagesPath(sessionId, pagination));
 
 /**
  * A request to the Codey Portal's own API rather than to this node: an
@@ -264,109 +297,149 @@ const pluginAssetPath = (pluginName: string, assetFile: string) =>
 // Every `/api/...` path the frontend talks to is declared here; components
 // import a named method instead of assembling URLs of their own.
 
-export const api = {
-  // A session another Codey user shared with this reader (codey
-  // docs/codey-shared-sessions.md §5). Every path hangs off the grant's API
-  // root, `/api/v1/shared/<grantId>`, which the Portal hands the page; read
-  // the responses with readPortalJson.
-  sharedSession: {
-    info: (apiRoot: string) => portalFetch(apiRoot),
-    /** The current run and its events after `afterSeq` when `runId` is still the current run; from its start otherwise. */
-    live: (apiRoot: string, position: { runId?: string | null; afterSeq?: number } = {}) =>
-      portalFetch(`${apiRoot}/live${query(position.runId
-        ? { afterSeq: position.afterSeq ?? 0, runId: position.runId }
-        : {})}`),
-    stop: (apiRoot: string, runId: string) =>
-      portalFetch(`${apiRoot}/stop`, { method: 'POST', body: { runId } }),
-    answerPermission: (
-      apiRoot: string,
-      requestId: string,
-      answer: { runId: string; allow: boolean; updatedInput?: unknown; message?: string },
-    ) => portalFetch(`${apiRoot}/permissions/${encodeURIComponent(requestId)}`, { method: 'POST', body: answer }),
-    /** The Idempotency-Key makes a retried send land once. */
-    sendMessage: (apiRoot: string, message: { to: string; text: string }, idempotencyKey: string) =>
-      portalFetch(portalMessagesUrl(apiRoot), {
+export type CreateNodeApiOptions = {
+  isPortalSso?: boolean;
+};
+
+/**
+ * Builds a typed CloudCLI API client bound to a specific node's fetch and URL resolver.
+ * The top-level `api` export delegates to this factory using standalone globals.
+ */
+export function createNodeApi(
+  fetchFn: NodeFetchFn,
+  resolveUrl: (path: string) => string = withDeploymentBasePath,
+  options: CreateNodeApiOptions = {},
+) {
+  const scopedUrl = createScopedApiUrl(resolveUrl);
+  const tokenForQuery = () => (options.isPortalSso ? null : getStoredAuthToken());
+
+  const get = (url: string, requestOptions: ApiRequestOptions = {}) => fetchFn(url, requestOptions);
+
+  const withBody =
+    (method: string) =>
+      (url: string, body?: unknown, requestOptions: ApiRequestOptions = {}) =>
+        fetchFn(url, {
+          method,
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          ...requestOptions,
+        });
+
+  const post = withBody('POST');
+  const put = withBody('PUT');
+  const patch = withBody('PATCH');
+  const del = withBody('DELETE');
+
+  return {
+    // A session another Codey user shared with this reader (codey
+    // docs/codey-shared-sessions.md §5). Every path hangs off the grant's API
+    // root, `/api/v1/shared/<grantId>`, which the Portal hands the page; read
+    // the responses with readPortalJson.
+    sharedSession: {
+      info: (apiRoot: string) => portalFetch(apiRoot),
+      /** The current run and its events after `afterSeq` when `runId` is still the current run; from its start otherwise. */
+      live: (apiRoot: string, position: { runId?: string | null; afterSeq?: number } = {}) =>
+        portalFetch(`${apiRoot}/live${query(position.runId
+          ? { afterSeq: position.afterSeq ?? 0, runId: position.runId }
+          : {})}`),
+      stop: (apiRoot: string, runId: string) =>
+        portalFetch(`${apiRoot}/stop`, { method: 'POST', body: { runId } }),
+      answerPermission: (
+        apiRoot: string,
+        requestId: string,
+        answer: { runId: string; allow: boolean; updatedInput?: unknown; message?: string },
+      ) => portalFetch(`${apiRoot}/permissions/${encodeURIComponent(requestId)}`, { method: 'POST', body: answer }),
+      /** The Idempotency-Key makes a retried send land once. */
+      sendMessage: (apiRoot: string, message: { to: string; text: string }, idempotencyKey: string) =>
+        portalFetch(portalMessagesUrl(apiRoot), {
+          method: 'POST',
+          body: message,
+          headers: { 'Idempotency-Key': idempotencyKey },
+        }),
+    },
+
+    // Auth endpoints (no token required)
+    auth: {
+      portalSession: () => fetch('/portal-auth/session', { cache: 'no-store', credentials: 'same-origin' }),
+      portalLogout: () => fetch('/portal-auth/logout', { method: 'POST', credentials: 'same-origin' }),
+      status: () => fetch(resolveUrl('/api/auth/status')),
+      login: (username: string, password: string) => fetch(resolveUrl('/api/auth/login'), {
         method: 'POST',
-        body: message,
-        headers: { 'Idempotency-Key': idempotencyKey },
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
       }),
-  },
+      register: (username: string, password: string) => fetch(resolveUrl('/api/auth/register'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      }),
+      refresh: () => post('/api/auth/refresh'),
+      user: () => get('/api/auth/user'),
+    },
 
-  // Auth endpoints (no token required)
-  auth: {
-    portalSession: () => fetch('/portal-auth/session', { cache: 'no-store', credentials: 'same-origin' }),
-    portalLogout: () => fetch('/portal-auth/logout', { method: 'POST', credentials: 'same-origin' }),
-    status: () => fetch(withDeploymentBasePath('/api/auth/status')),
-    login: (username: string, password: string) => fetch(withDeploymentBasePath('/api/auth/login'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password }),
-    }),
-    register: (username: string, password: string) => fetch(withDeploymentBasePath('/api/auth/register'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password }),
-    }),
-    refresh: () => post('/api/auth/refresh'),
-    user: () => get('/api/auth/user'),
-  },
+    // Codey v1 control plane endpoints exposed by nodes
+    codeyV1: {
+      info: () => get('/api/codey/v1/info'),
+      startOptions: () => get('/api/codey/v1/sessions/start-options'),
+    },
 
-  // Protected endpoints
-  // config endpoint removed - no longer needed (frontend uses window.location)
-  // After the projectName → projectId migration the path/query identifier is
-  // the DB-assigned `projectId`; parameter names reflect that for clarity.
-  projects: () => get('/api/projects'),
-  archivedProjects: () => get('/api/projects/archived'),
-  projectSessions: (
-    projectId: string,
-    { limit = 20, offset = 0 }: { limit?: number; offset?: number } = {},
-    options: ApiRequestOptions = {},
-  ) =>
-    get(
-      `/api/projects/${encodeURIComponent(projectId)}/sessions${query({ limit, offset })}`,
-      options,
-    ),
-  projectTaskmaster: (projectId: string) =>
-    get(`/api/projects/${encodeURIComponent(projectId)}/taskmaster`),
-  renameProject: (projectId: string, displayName: string) =>
-    put(`/api/projects/${projectId}/rename`, { displayName }),
-  restoreProject: (projectId: string) =>
-    post(`/api/projects/${encodeURIComponent(projectId)}/restore`),
-  // `hardDelete` => server `?force=true` (remove DB row + session transcripts + sessions rows for path;
-  // refused with 409 while the project holds native Codex history).
-  deleteProject: (projectId: string, hardDelete = false) =>
-    del(`/api/projects/${projectId}${query({ force: hardDelete })}`),
-  createProject: (projectData: unknown) => post('/api/projects/create-project', projectData),
-  // Resolves/registers an existing directory only; never mkdir or unarchive while browsing.
-  resolveFileProject: (path: string, options: ApiRequestOptions = {}) =>
-    post('/api/projects/resolve-directory', { path }, options),
-  migrateLegacyProjectStars: (projectIds: string[]) =>
-    post('/api/projects/migrate-legacy-stars', { projectIds }),
-  toggleProjectStar: (projectId: string) =>
-    post(`/api/projects/${encodeURIComponent(projectId)}/toggle-star`),
-  // A clone is two requests: the details (GitHub token included) go in this
-  // POST body, and the returned `cloneId` is all the progress stream's URL
-  // carries — URLs land in access logs, proxy logs and browser history.
-  startProjectClone: (cloneRequest: {
-    path: string;
-    githubUrl: string;
-    githubTokenId: number | null;
-    newGithubToken: string | null;
-  }) => post('/api/projects/clone', cloneRequest),
-  // EventSource cannot send an Authorization header, so the token rides along as
-  // a query parameter on the streaming endpoints below.
-  cloneProjectProgressUrl: ({ cloneId }: { cloneId: string }) =>
-    withDeploymentBasePath(
-      `/api/projects/clone-progress${query({ cloneId, token: getStoredAuthToken() })}`,
-    ),
-  searchConversationsUrl: (searchQuery: string, limit = 50) =>
-    withDeploymentBasePath(
-      `/api/providers/search/sessions${query({
-        q: searchQuery,
-        limit,
-        token: getStoredAuthToken(),
-      })}`,
-    ),
+    // Protected endpoints
+    // config endpoint removed - no longer needed (frontend uses window.location)
+    // After the projectName → projectId migration the path/query identifier is
+    // the DB-assigned `projectId`; parameter names reflect that for clarity.
+    projects: () => get('/api/projects'),
+    archivedProjects: () => get('/api/projects/archived'),
+    projectSessions: (
+      projectId: string,
+      { limit = 20, offset = 0 }: { limit?: number; offset?: number } = {},
+      requestOptions: ApiRequestOptions = {},
+    ) =>
+      get(
+        `/api/projects/${encodeURIComponent(projectId)}/sessions${query({ limit, offset })}`,
+        requestOptions,
+      ),
+    projectTaskmaster: (projectId: string) =>
+      get(`/api/projects/${encodeURIComponent(projectId)}/taskmaster`),
+    renameProject: (projectId: string, displayName: string) =>
+      put(`/api/projects/${projectId}/rename`, { displayName }),
+    restoreProject: (projectId: string) =>
+      post(`/api/projects/${encodeURIComponent(projectId)}/restore`),
+    // `hardDelete` => server `?force=true` (remove DB row + session transcripts + sessions rows for path;
+    // refused with 409 while the project holds native Codex history).
+    deleteProject: (projectId: string, hardDelete = false) =>
+      del(`/api/projects/${projectId}${query({ force: hardDelete })}`),
+    createProject: (projectData: unknown) => post('/api/projects/create-project', projectData),
+    // Resolves/registers an existing directory only; never mkdir or unarchive while browsing.
+    resolveFileProject: (path: string, requestOptions: ApiRequestOptions = {}) =>
+      post('/api/projects/resolve-directory', { path }, requestOptions),
+    migrateLegacyProjectStars: (projectIds: string[]) =>
+      post('/api/projects/migrate-legacy-stars', { projectIds }),
+    toggleProjectStar: (projectId: string) =>
+      post(`/api/projects/${encodeURIComponent(projectId)}/toggle-star`),
+    // A clone is two requests: the details (GitHub token included) go in this
+    // POST body, and the returned `cloneId` is all the progress stream's URL
+    // carries — URLs land in access logs, proxy logs and browser history.
+    startProjectClone: (cloneRequest: {
+      path: string;
+      githubUrl: string;
+      githubTokenId: number | null;
+      newGithubToken: string | null;
+    }) => post('/api/projects/clone', cloneRequest),
+    // EventSource cannot send an Authorization header, so the token rides along as
+    // a query parameter on the streaming endpoints below.
+    cloneProjectProgressUrl: ({ cloneId }: { cloneId: string }) =>
+      resolveUrl(
+        `/api/projects/clone-progress${query({ cloneId, token: tokenForQuery() })}`,
+      ),
+    searchConversationsUrl: (searchQuery: string, limit = 50) =>
+      resolveUrl(
+        `/api/providers/search/sessions${query({
+          q: searchQuery,
+          limit,
+          token: tokenForQuery(),
+        })}`,
+      ),
+    sessionMessagesUrl: (sessionId: string, pagination: SessionHistoryRequest = {}) =>
+      resolveUrl(sessionMessagesPath(sessionId, pagination)),
 
   // Session endpoints. Provider/project metadata are resolved by the backend
   // from the session id.
@@ -479,7 +552,7 @@ export const api = {
 
   // Progress uploads use XHR, bypassing authenticatedFetch's runtime node prefix.
   uploadFilesUrl: (projectId: string, apiBasePath?: string) =>
-    scopedApiUrl(`/api/file-tree/projects/${encodeURIComponent(projectId)}/files/upload`, apiBasePath),
+    scopedUrl(`/api/file-tree/projects/${encodeURIComponent(projectId)}/files/upload`, apiBasePath),
 
   // Browse filesystem for project suggestions
   browseFilesystem: (dirPath: string | null = null) =>
@@ -602,8 +675,8 @@ export const api = {
     sessionMessages: (
       sessionId: string,
       pagination: SessionHistoryRequest = {},
-      options: ApiRequestOptions = {},
-    ) => get(sessionMessagesUrl(sessionId, pagination), options),
+      requestOptions: ApiRequestOptions = {},
+    ) => get(sessionMessagesPath(sessionId, pagination), requestOptions),
     sessionTokenUsage: (sessionId: string) =>
       get(`/api/providers/sessions/${encodeURIComponent(sessionId)}/token-usage`),
     // The sessions started under this one; a node from before 0.4.15 answers with its SPA page.
@@ -706,7 +779,7 @@ export const api = {
   // Chat attachments, stored globally under ~/.cloudcli/assets
   assets: {
     uploadFiles: (formData: FormData, requestId?: string) =>
-      authenticatedFetch('/api/assets/files', {
+      fetchFn('/api/assets/files', {
         method: 'POST',
         headers: requestId ? { 'X-Upload-Request-ID': requestId } : {},
         body: formData,
@@ -818,7 +891,7 @@ export const api = {
     // Exposed so the icon cache can key on the resolved asset path.
     assetUrl: pluginAssetPath,
     rpc: (pluginName: string, method: string, path: string, body?: unknown) =>
-      authenticatedFetch(
+      fetchFn(
         `/api/plugins/${encodeURIComponent(pluginName)}/rpc/${String(path).replace(/^\//, '')}`,
         {
           method: method || 'GET',
@@ -853,30 +926,35 @@ export const api = {
     codeyRewrite: (
       body: { transcript: string; history: VoiceRewriteMessage[]; language: string },
       signal: AbortSignal,
-    ) => authenticatedFetch('/api/voice/codey/rewrite', {
+    ) => fetchFn('/api/voice/codey/rewrite', {
       method: 'POST', credentials: 'same-origin', mode: 'same-origin', redirect: 'error', cache: 'no-store', signal,
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     }),
     codeyTranscribe: (audio: Blob, preferences: CodeyVoicePreferences, signal: AbortSignal) =>
-      authenticatedFetch(`/api/voice/codey/transcribe${query(preferences)}`, {
+      fetchFn(`/api/voice/codey/transcribe${query(preferences)}`, {
         method: 'POST', credentials: 'same-origin', cache: 'no-store',
         headers: { 'Content-Type': 'audio/wav' }, body: audio, signal,
       }),
     health: () => get('/api/voice/health'),
     transcribe: (formData: FormData, headers: Record<string, string> = {}, signal?: AbortSignal) =>
-      authenticatedFetch('/api/voice/transcribe', {
+      fetchFn('/api/voice/transcribe', {
         method: 'POST',
         headers,
         body: formData,
         signal,
       }),
-    tts: (text: string, options: ApiRequestOptions = {}) => post('/api/voice/tts', { text }, options),
+    tts: (text: string, requestOptions: ApiRequestOptions = {}) => post('/api/voice/tts', { text }, requestOptions),
   },
 
   system: {
     update: () => post('/api/system/update'),
   },
-};
+  };
+}
+
+export type NodeApiClient = ReturnType<typeof createNodeApi>;
+
+export const api: NodeApiClient = createNodeApi(authenticatedFetch, withDeploymentBasePath);
 
 // ---------------------------
 

@@ -51,6 +51,9 @@ type ProjectsStateProviderProps = {
   subscribe: (listener: (event: ServerEvent) => void) => () => void;
   isMobile: boolean;
   isSessionProcessing: IsSessionProcessing;
+  embedded?: boolean;
+  initialProjectId?: string | null;
+  initialWorkbenchProjectId?: string | null;
 };
 
 const ProjectSidebarContext = createContext<ProjectSidebarState | null>(null);
@@ -59,7 +62,7 @@ const ProjectCommandContext = createContext<ProjectCommandState | null>(null);
 const ProjectEffectsContext = createContext<ProjectEffectsState | null>(null);
 const ProjectActiveSessionContext = createContext<ProjectActiveSessionState | null>(null);
 
-/** Rendered by ProjectWorkspaceRoute to own the workspace's project and session state and expose it through this module's context hooks. */
+/** Rendered by ProjectWorkspaceRoute or EmbeddedWorkspace to own the workspace's project and session state and expose it through this module's context hooks. */
 export function ProjectsStateProvider({
   children,
   sessionId,
@@ -67,6 +70,9 @@ export function ProjectsStateProvider({
   subscribe,
   isMobile,
   isSessionProcessing,
+  embedded,
+  initialProjectId,
+  initialWorkbenchProjectId,
 }: ProjectsStateProviderProps) {
   const state = useProjectsState({
     sessionId,
@@ -74,6 +80,9 @@ export function ProjectsStateProvider({
     subscribe,
     isMobile,
     isSessionProcessing,
+    embedded,
+    initialProjectId,
+    initialWorkbenchProjectId,
   });
 
   const sidebarState = useMemo<ProjectSidebarState>(

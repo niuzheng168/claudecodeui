@@ -264,6 +264,13 @@ export interface IProviderSkills {
  * `ProviderMcpServer` records used by routes and frontend state.
  */
 export interface IProviderMcp {
+  /**
+   * Whether this adapter manages a CloudCLI-editable MCP config file.
+   * Defaults to `true` when omitted; noop adapters (such as generic ACP
+   * dialects without a managed config adapter) set `false` so all-provider
+   * fanout helpers skip them instead of reporting bogus write failures.
+   */
+  readonly supportsManagedConfig?: boolean;
   listServers(options?: { workspacePath?: string }): Promise<Record<McpScope, ProviderMcpServer[]>>;
   listServersForScope(scope: McpScope, options?: { workspacePath?: string }): Promise<ProviderMcpServer[]>;
   upsertServer(input: UpsertProviderMcpServerInput): Promise<ProviderMcpServer>;

@@ -77,8 +77,16 @@ function readAcceptedMessage(value: unknown, text: string): SharedSessionOutgoin
   };
 }
 
-/** A full-page notice for a grant that no longer opens this page. */
-function SharedSessionNotice({ access, grantId }: { access: Exclude<PageAccess, 'open'>; grantId: string }) {
+/** A full-page (or inline embedded) notice for a grant that no longer opens this page. */
+function SharedSessionNotice({
+  access,
+  grantId,
+  embedded = false,
+}: {
+  access: Exclude<PageAccess, 'open'>;
+  grantId: string;
+  embedded?: boolean;
+}) {
   const { t } = useTranslation('chat');
 
   // An expired login reloads once, so the Portal can ask for a new one; the
@@ -98,7 +106,12 @@ function SharedSessionNotice({ access, grantId }: { access: Exclude<PageAccess, 
   }, [access, grantId]);
 
   return (
-    <div className="fixed inset-0 flex items-center justify-center bg-background p-6" role="alert">
+    <div
+      className={embedded
+        ? 'relative flex h-full w-full items-center justify-center bg-background p-6'
+        : 'fixed inset-0 flex items-center justify-center bg-background p-6'}
+      role="alert"
+    >
       <div className="max-w-sm text-center">
         <LockIcon className="mx-auto mb-3 h-8 w-8 text-muted-foreground" aria-hidden />
         {access === 'ended' ? (
@@ -138,7 +151,13 @@ function SharedSessionNotice({ access, grantId }: { access: Exclude<PageAccess, 
  * answer. Rendered by SharedSessionApp; there is no file tree, terminal,
  * settings or session switching, and nothing here talks to a node directly.
  */
-export default function SharedSessionPage({ runtime }: { runtime: SharedSessionRuntime }) {
+export default function SharedSessionPage({
+  runtime,
+  embedded = false,
+}: {
+  runtime: SharedSessionRuntime;
+  embedded?: boolean;
+}) {
   const { t } = useTranslation('chat');
   const { showThinking, showRawParameters, sendByCtrlEnter } = useUiPreferences();
   // The page parameters, refreshed from `GET <api>`: the owner may have shared again with another mode since the page was served.
@@ -376,7 +395,7 @@ export default function SharedSessionPage({ runtime }: { runtime: SharedSessionR
   );
 
   if (access !== 'open') {
-    return <SharedSessionNotice access={access} grantId={session.grantId} />;
+    return <SharedSessionNotice access={access} grantId={session.grantId} embedded={embedded} />;
   }
 
   const ownerName = session.owner;
@@ -395,7 +414,10 @@ export default function SharedSessionPage({ runtime }: { runtime: SharedSessionR
   return (
     <TranscriptViewerContext.Provider value={viewer}>
       <PermissionContext.Provider value={permissionContextValue}>
-        <div className="fixed inset-0 flex flex-col bg-background text-foreground">
+        <div className={embedded
+          ? 'relative flex h-full w-full flex-col bg-background text-foreground'
+          : 'fixed inset-0 flex flex-col bg-background text-foreground'}
+        >
           <SharedSessionHeader
             title={session.title}
             ownerName={ownerName}

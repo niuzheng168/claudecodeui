@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import { useWebSocket } from '@/shared/context/WebSocketContext';
 import type {
   PrAutoDriveConfig,
@@ -291,6 +291,7 @@ function hasPrResultSignal(event: Record<string, unknown>): boolean {
  * GitHub and Azure DevOps pull requests and PR Auto-Drive monitors for the active session.
  */
 export function useSessionPullRequests(sessionId: string | null) {
+  const nodeApi = useNodeApi();
   const { subscribe } = useWebSocket();
   // Holds the latest fetched PR list and auto-drive monitors keyed by sessionId so switching sessions never leaks state.
   const [snapshot, setSnapshot] = useState<PullRequestsSnapshot | null>(null);
@@ -329,7 +330,7 @@ export function useSessionPullRequests(sessionId: string | null) {
           ...(options.includeStatus ? { includeStatus: true } : {}),
           ...(options.forceRefresh ? { refresh: true } : {}),
         };
-        const response = await api.providers.sessionPullRequests(targetSessionId, requestOptions);
+        const response = await nodeApi.providers.sessionPullRequests(targetSessionId, requestOptions);
         const payload = await response.json().catch(() => null);
         if (disposed) return;
 
@@ -459,7 +460,7 @@ export function useSessionPullRequests(sessionId: string | null) {
       unsubscribe();
       refreshRef.current = () => {};
     };
-  }, [sessionId, subscribe]);
+  }, [nodeApi, sessionId, subscribe]);
 
   const refresh = useCallback((options?: RefreshPullRequestsOptions) => {
     refreshRef.current(options);
@@ -472,7 +473,7 @@ export function useSessionPullRequests(sessionId: string | null) {
     if (!sessionId) return false;
     setActionState({ sessionId, busyPrUrl: pr.url, error: null });
     try {
-      const response = await api.providers.startPrAutoDrive(sessionId, {
+      const response = await nodeApi.providers.startPrAutoDrive(sessionId, {
         prUrl: pr.url,
         title: pr.title,
         repository: pr.repository,
@@ -502,13 +503,13 @@ export function useSessionPullRequests(sessionId: string | null) {
       });
       return false;
     }
-  }, [sessionId]);
+  }, [nodeApi, sessionId]);
 
   const stopAutoDrive = useCallback(async (prUrl: string): Promise<boolean> => {
     if (!sessionId) return false;
     setActionState({ sessionId, busyPrUrl: prUrl, error: null });
     try {
-      const response = await api.providers.stopPrAutoDrive(sessionId, prUrl);
+      const response = await nodeApi.providers.stopPrAutoDrive(sessionId, prUrl);
       const payload = await response.json().catch(() => null);
       if (!response.ok) {
         const message = payload?.error?.message || payload?.error || `HTTP ${response.status}`;
@@ -534,13 +535,13 @@ export function useSessionPullRequests(sessionId: string | null) {
       });
       return false;
     }
-  }, [sessionId]);
+  }, [nodeApi, sessionId]);
 
   const checkAutoDriveNow = useCallback(async (prUrl: string): Promise<boolean> => {
     if (!sessionId) return false;
     setActionState({ sessionId, busyPrUrl: prUrl, error: null });
     try {
-      const response = await api.providers.checkPrAutoDrive(sessionId, prUrl);
+      const response = await nodeApi.providers.checkPrAutoDrive(sessionId, prUrl);
       const payload = await response.json().catch(() => null);
       if (!response.ok) {
         const message = payload?.error?.message || payload?.error || `HTTP ${response.status}`;
@@ -566,13 +567,13 @@ export function useSessionPullRequests(sessionId: string | null) {
       });
       return false;
     }
-  }, [sessionId]);
+  }, [nodeApi, sessionId]);
 
   const setReviewRequest = useCallback(async (prUrl: string, requestReview: boolean): Promise<boolean> => {
     if (!sessionId) return false;
     setActionState({ sessionId, busyPrUrl: prUrl, error: null });
     try {
-      const response = await api.providers.setPrAutoDriveReviewRequest(sessionId, prUrl, requestReview);
+      const response = await nodeApi.providers.setPrAutoDriveReviewRequest(sessionId, prUrl, requestReview);
       if (!response.ok) {
         setActionState({ sessionId, busyPrUrl: null, error: await readError(response) });
         return false;
@@ -595,14 +596,14 @@ export function useSessionPullRequests(sessionId: string | null) {
       });
       return false;
     }
-  }, [sessionId]);
+  }, [nodeApi, sessionId]);
 
   /** Links PRs to the session by hand; resolves to the inputs that were not PR links, or null on failure. */
   const linkPullRequests = useCallback(async (urls: string[]): Promise<{ invalid: string[] } | null> => {
     if (!sessionId || urls.length === 0) return null;
     setActionState({ sessionId, busyPrUrl: null, error: null });
     try {
-      const response = await api.providers.linkSessionPullRequests(sessionId, urls);
+      const response = await nodeApi.providers.linkSessionPullRequests(sessionId, urls);
       if (!response.ok) {
         setActionState({ sessionId, busyPrUrl: null, error: await readError(response) });
         return null;
@@ -615,13 +616,13 @@ export function useSessionPullRequests(sessionId: string | null) {
       setActionState({ sessionId, busyPrUrl: null, error: err instanceof Error ? err.message : 'Failed to link the pull requests' });
       return null;
     }
-  }, [sessionId]);
+  }, [nodeApi, sessionId]);
 
   const unlinkPullRequest = useCallback(async (prUrl: string): Promise<boolean> => {
     if (!sessionId) return false;
     setActionState({ sessionId, busyPrUrl: prUrl, error: null });
     try {
-      const response = await api.providers.unlinkSessionPullRequest(sessionId, prUrl);
+      const response = await nodeApi.providers.unlinkSessionPullRequest(sessionId, prUrl);
       if (!response.ok) {
         setActionState({ sessionId, busyPrUrl: null, error: await readError(response) });
         return false;
@@ -636,7 +637,7 @@ export function useSessionPullRequests(sessionId: string | null) {
       setActionState({ sessionId, busyPrUrl: null, error: err instanceof Error ? err.message : 'Failed to unlink the pull request' });
       return false;
     }
-  }, [sessionId]);
+  }, [nodeApi, sessionId]);
 
   const current = sessionId && snapshot?.sessionId === sessionId ? snapshot : null;
   const currentAction = sessionId && actionState?.sessionId === sessionId ? actionState : null;
@@ -676,6 +677,7 @@ type ReviewChatSnapshot = {
  * belongs to the user on this node, not to one session.
  */
 export function usePrReviewChat(enabled: boolean) {
+  const nodeApi = useNodeApi();
   const [state, setState] = useState<ReviewChatSnapshot>({ chat: null, available: false, loaded: false });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -683,7 +685,7 @@ export function usePrReviewChat(enabled: boolean) {
   useEffect(() => {
     if (!enabled) return undefined;
     let cancelled = false;
-    api.providers.prReviewChat()
+    nodeApi.providers.prReviewChat()
       .then(async (response) => {
         const payload = await response.json().catch(() => null);
         if (cancelled || !response.ok || !payload) return;
@@ -701,14 +703,14 @@ export function usePrReviewChat(enabled: boolean) {
     return () => {
       cancelled = true;
     };
-  }, [enabled]);
+  }, [enabled, nodeApi]);
 
   /** Sets the chat by name; resolves to the chats to pick from when several have that name. */
   const save = useCallback(async (topic: string, chatId?: string): Promise<PrReviewChat[] | null> => {
     setSaving(true);
     setError(null);
     try {
-      const response = await api.providers.setPrReviewChat(topic, chatId);
+      const response = await nodeApi.providers.setPrReviewChat(topic, chatId);
       if (!response.ok) {
         setError(await readError(response));
         return null;
@@ -730,13 +732,13 @@ export function usePrReviewChat(enabled: boolean) {
     } finally {
       setSaving(false);
     }
-  }, []);
+  }, [nodeApi]);
 
   const clear = useCallback(async () => {
     setSaving(true);
     setError(null);
     try {
-      const response = await api.providers.clearPrReviewChat();
+      const response = await nodeApi.providers.clearPrReviewChat();
       if (!response.ok) {
         setError(await readError(response));
         return;
@@ -745,7 +747,7 @@ export function usePrReviewChat(enabled: boolean) {
     } finally {
       setSaving(false);
     }
-  }, []);
+  }, [nodeApi]);
 
   return { ...state, saving, error, save, clear };
 }

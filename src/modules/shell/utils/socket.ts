@@ -1,3 +1,4 @@
+import type { NodeTransport } from '@/shared/transport';
 import { IS_PLATFORM, isCodeyPortalSso, withDeploymentBasePath } from '@/shared/utils';
 import { getStoredAuthToken } from '@/shared/authToken';
 
@@ -42,7 +43,17 @@ type ShellIncomingMessage =
   | { type: 'claude_theme'; colorScheme?: string }
   | { type: string; [key: string]: unknown };
 
-export function getShellWebSocketUrl(): string | null {
+export function getShellWebSocketUrl(
+  transport?: Pick<NodeTransport, 'resolveWsUrl'>,
+): string | null {
+  if (transport) {
+    const resolved = transport.resolveWsUrl('/shell');
+    if (!resolved) {
+      console.error('No authentication token found for Shell WebSocket connection');
+    }
+    return resolved;
+  }
+
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const socketPath = withDeploymentBasePath('/shell');
 

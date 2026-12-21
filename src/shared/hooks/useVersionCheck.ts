@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react';
 
 import { APP_VERSION } from '@/shared/constants';
+import { useNodeTransport } from '@/shared/transport';
 import type { InstallMode, ReleaseInfo } from '@/shared/types';
-import { isCodeyManagedDeployment, withDeploymentBasePath } from '@/shared/utils';
+import { isCodeyManagedDeployment } from '@/shared/utils';
 
 /**
  * Compare two semantic version strings
@@ -26,6 +27,7 @@ const compareVersions = (v1: string, v2: string) => {
 
 export const useVersionCheck = (owner: string, repo: string) => {
   const isManagedByCodey = isCodeyManagedDeployment();
+  const transport = useNodeTransport();
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const [latestVersion, setLatestVersion] = useState<string | null>(null);
   const [releaseInfo, setReleaseInfo] = useState<ReleaseInfo | null>(null);
@@ -34,9 +36,12 @@ export const useVersionCheck = (owner: string, repo: string) => {
   const [restartRequired, setRestartRequired] = useState(false);
 
   useEffect(() => {
+    if (typeof window !== 'undefined' && (window as Window & { __CODEY_WORKBENCH__?: unknown }).__CODEY_WORKBENCH__) {
+      return;
+    }
     const fetchHealth = async () => {
       try {
-        const response = await fetch(withDeploymentBasePath('/health'));
+        const response = await fetch(transport.resolveUrl('/health'));
         const data = await response.json();
         if (data.installMode === 'npm' || data.installMode === 'git') {
           setInstallMode(data.installMode);
@@ -55,7 +60,7 @@ export const useVersionCheck = (owner: string, repo: string) => {
       }
     };
     fetchHealth();
-  }, []);
+  }, [transport]);
 
   useEffect(() => {
     if (isManagedByCodey) {

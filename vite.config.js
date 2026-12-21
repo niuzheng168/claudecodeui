@@ -26,6 +26,24 @@ export default defineConfig(({ mode }) => {
   // TODO: Remove support for legacy PORT variables in all locations in a future major release, leaving only SERVER_PORT.
   const serverPort = env.SERVER_PORT || env.PORT || 3001
 
+  const portalUrl = String(env.VITE_PORTAL_URL || '').trim().replace(/\/+$/, '')
+  const portalProxy = portalUrl
+    ? {
+        '/api/workbench': portalUrl,
+        '/api/settings': portalUrl,
+        '/api/v1': portalUrl,
+        '/api/admin': portalUrl,
+        '/api/node-data': portalUrl,
+        '/api/cloudcli': portalUrl,
+        '/portal-auth': portalUrl,
+        '/cloudcli': {
+          target: portalUrl,
+          ws: true
+        },
+        '/shared-sessions': portalUrl
+      }
+    : {}
+
   return {
     base,
     plugins: [react()],
@@ -41,6 +59,7 @@ export default defineConfig(({ mode }) => {
       host,
       port: parseInt(env.VITE_PORT) || 5173,
       proxy: {
+        ...portalProxy,
         '/api': `http://${proxyHost}:${serverPort}`,
         '/ws': {
           target: `ws://${proxyHost}:${serverPort}`,

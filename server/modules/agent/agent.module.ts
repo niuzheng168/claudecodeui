@@ -12,7 +12,13 @@ import {
   sessionsDb,
   userDb,
 } from '@/modules/database/index.js';
-import { providerModelsService, sessionsService } from '@/modules/providers/index.js';
+import {
+  acpDialectRegistry,
+  acpSharedServerPool,
+  providerCapabilitiesService,
+  providerModelsService,
+  sessionsService,
+} from '@/modules/providers/index.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
 import type { LLMProvider } from '@/shared/types.js';
 import { IS_PLATFORM } from '@/shared/utils.js';
@@ -21,12 +27,12 @@ import { createAgentRouter } from './agent.routes.js';
 
 type AgentExternalDependencies = Pick<
   Parameters<typeof createAgentRouter>[0],
-  'queryClaude' | 'queryCursor' | 'queryCodex' | 'queryOpenCode' | 'queryAntigravity'
+  'runtime' | 'capabilities' | 'acpPool' | 'acpDialects' | 'queryClaude' | 'queryCursor' | 'queryCodex' | 'queryOpenCode' | 'queryAntigravity'
 >;
 
 /**
- * Assembles the production Agent router while accepting provider runners from
- * the centralized provider runtime service.
+ * Assembles the production Agent router while accepting provider runtime
+ * dispatch from the centralized provider runtime service.
  */
 export function createAgentModule(externalDependencies: AgentExternalDependencies) {
   return createAgentRouter({
@@ -49,6 +55,9 @@ export function createAgentModule(externalDependencies: AgentExternalDependencie
         projectsDb.createProjectPath(projectPath, customName),
     },
     models: providerModelsService,
+    capabilities: providerCapabilitiesService,
+    acpPool: acpSharedServerPool,
+    acpDialects: acpDialectRegistry,
     sessions: {
       getSessionById: (sessionId) => sessionsDb.getSessionById(sessionId),
       getSessionByProviderSessionId: (providerSessionId) => sessionsDb.getSessionByProviderSessionId(providerSessionId),

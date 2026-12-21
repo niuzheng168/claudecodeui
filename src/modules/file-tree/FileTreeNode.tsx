@@ -1,3 +1,4 @@
+import { createContext, useContext } from 'react';
 import type { DragEvent, ReactNode, RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronRight, Folder, FolderOpen, Upload } from 'lucide-react';
@@ -8,6 +9,25 @@ import { Input } from '@/shared/ui';
 import FileContextMenu from '@/modules/file-tree/FileContextMenu';
 import FileTreeStatusRow from '@/modules/file-tree/FileTreeStatusRow';
 
+type FileTreeDoubleClickHandler = (item: FileTreeNodeType) => void;
+
+const FileTreeDoubleClickContext = createContext<FileTreeDoubleClickHandler | null>(null);
+
+/** Provides double-click handling to nested FileTreeNode rows without threading extra props through intermediate layout lists. */
+export function FileTreeDoubleClickProvider({
+  onItemDoubleClick,
+  children,
+}: {
+  onItemDoubleClick: FileTreeDoubleClickHandler | null;
+  children: ReactNode;
+}) {
+  return (
+    <FileTreeDoubleClickContext.Provider value={onItemDoubleClick}>
+      {children}
+    </FileTreeDoubleClickContext.Provider>
+  );
+}
+
 type FileTreeNodeProps = {
   item: FileTreeNodeType;
   level: number;
@@ -16,6 +36,7 @@ type FileTreeNodeProps = {
   // Folders whose entries are loading, failed to load, or were cut short, by path.
   directoryStatuses: ReadonlyMap<string, FileTreeDirectoryStatus>;
   onItemClick: (item: FileTreeNodeType) => void;
+  onItemDoubleClick?: (item: FileTreeNodeType) => void;
   renderFileIcon: (filename: string) => ReactNode;
   formatFileSize: (bytes?: number) => string;
   formatRelativeTime: (date?: string) => string;
@@ -83,6 +104,7 @@ export default function FileTreeNode({
   expandedDirs,
   directoryStatuses,
   onItemClick,
+  onItemDoubleClick,
   renderFileIcon,
   formatFileSize,
   formatRelativeTime,
@@ -105,6 +127,8 @@ export default function FileTreeNode({
   operationLoading,
 }: FileTreeNodeProps) {
   const { t } = useTranslation();
+  const contextDoubleClick = useContext(FileTreeDoubleClickContext);
+  const doubleClickHandler = onItemDoubleClick ?? contextDoubleClick;
   const isDirectory = item.type === 'directory';
   const isOpen = isDirectory && expandedDirs.has(item.path);
   const hasChildren = Boolean(isDirectory && item.children && item.children.length > 0);
@@ -186,6 +210,11 @@ export default function FileTreeNode({
       className={rowClassName}
       style={{ paddingLeft: `${level * 16 + 4}px` }}
       onClick={() => onItemClick(item)}
+      onDoubleClick={
+        !isDirectory && doubleClickHandler
+          ? () => doubleClickHandler(item)
+          : undefined
+      }
       onDragOver={onItemDragOver ? (event) => onItemDragOver(event, dragTargetPath) : undefined}
     >
       {viewMode === 'detailed' ? (

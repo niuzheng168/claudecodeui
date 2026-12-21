@@ -168,12 +168,69 @@ export type QueuedMessageOperation = {
 // ---------------------------
 //----------------- PROVIDER MESSAGE MODEL ------------
 /**
- * Providers supported by the unified server runtime.
- *
- * Use this as the source of truth whenever a function or payload needs to identify
- * a specific LLM integration.
+ * Core providers statically defined in the baseline capability and registry maps.
  */
-export type LLMProvider = 'claude' | 'codex' | 'cursor' | 'opencode' | 'antigravity';
+export type CoreLLMProvider = 'claude' | 'codex' | 'cursor' | 'opencode' | 'antigravity';
+
+/**
+ * Built-in providers including native adapters and built-in ACP CLI dialects.
+ */
+export type BuiltinLLMProvider = CoreLLMProvider | 'gemini' | 'copilot' | 'kiro';
+
+/**
+ * User-registered custom ACP provider identifiers (`acp-<name>`).
+ */
+export type CustomAcpProvider = `acp-${string}`;
+
+/**
+ * Providers supported by the unified server runtime (built-in native adapters,
+ * built-in ACP dialects `gemini`/`copilot`/`kiro`, and custom `acp-*` agents).
+ * Uses template-literal widening for the dynamic ACP dialects so existing
+ * `Record<LLMProvider, ...>` maps and control-flow narrowing stay strictly valid
+ * while still rejecting arbitrary non-provider strings.
+ */
+export type LLMProvider =
+  | CoreLLMProvider
+  | `gemini${string}`
+  | `copilot${string}`
+  | `kiro${string}`
+  | CustomAcpProvider;
+
+/**
+ * Backend-owned description of what one provider integration supports.
+ */
+export type ProviderCapabilities = {
+  provider: LLMProvider;
+  /** Permission modes the provider runtime understands, in cycle order. */
+  permissionModes: string[];
+  defaultPermissionMode: string;
+  /** Whether image attachments can be included in a chat.send. */
+  supportsImages: boolean;
+  /** Whether general file attachments can be included in a chat.send. */
+  supportsFiles: boolean;
+  /** Whether an in-flight run can be cancelled via chat.abort. */
+  supportsAbort: boolean;
+  /** Whether interactive tool permission prompts can reach the UI. */
+  supportsPermissionRequests: boolean;
+  /** Whether the token-usage endpoint has data for this provider. */
+  supportsTokenUsage: boolean;
+  /** Whether the provider runtime can accept model-level reasoning effort. */
+  supportsEffort: boolean;
+  /** Reasoning-effort levels the runtime can pass on, weakest first. */
+  effortLevels: string[];
+  /** Whether an already-sent message can be replaced. */
+  supportsMessageEditing: boolean;
+  /** Whether a session's transcript can be branched into an independent one. */
+  supportsSessionForking: boolean;
+  /** Whether the provider can answer a question on the side. */
+  supportsSideQuestions: boolean;
+  /** Whether a message can be sent into a running turn (`chat.steer`). */
+  supportsSteering: boolean;
+  /** Whether a message sent while only background work runs can proceed without stopping it. */
+  supportsSendingOverBackgroundWork: boolean;
+  /** Whether a session's context can be cleared while keeping earlier history readable. */
+  supportsContextClearing: boolean;
+};
 
 /**
  * Usage snapshot shared by provider runtimes, history readers and the usage
@@ -2417,7 +2474,7 @@ export type SessionSummary = {
  */
 export type SessionSummaryRequest = {
   sessionId: string;
-  provider: 'claude' | 'codex';
+  provider: LLMProvider;
   reason: SessionSummaryReason;
   /** When it was triggered; becomes the summary's `at`. */
   at: number;

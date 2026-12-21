@@ -118,6 +118,9 @@ function ensureInitialized(): void {
 
 export function isEmbeddedInWorkbench(): boolean {
   if (typeof window === 'undefined') return false;
+  if ((window as Window & { __CODEY_WORKBENCH__?: unknown }).__CODEY_WORKBENCH__) {
+    return true;
+  }
   try {
     return window.self !== window.top;
   } catch {

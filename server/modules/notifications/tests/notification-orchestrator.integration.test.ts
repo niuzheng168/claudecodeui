@@ -12,6 +12,7 @@ import {
 
 import {
   buildNotificationPayload,
+  setProviderDisplayNameResolver,
 } from '../services/notification-orchestrator.service.js';
 
 async function withIsolatedDatabase(runTest: () => void | Promise<void>): Promise<void> {
@@ -52,4 +53,44 @@ test('notification payload uses the app session id for a provider session id', a
     assert.equal(payload.data.sessionId, 'app-session-1');
     assert.match(payload.data.tag, /app-session-1/);
   });
+});
+
+test('notification payload formats display names for all built-in and custom ACP providers', () => {
+  const cases: Array<[string, string]> = [
+    ['opencode', 'OpenCode'],
+    ['antigravity', 'Google Antigravity'],
+    ['gemini', 'Gemini CLI'],
+    ['copilot', 'GitHub Copilot'],
+    ['kiro', 'Kiro CLI'],
+    ['system', 'System'],
+  ];
+
+  for (const [provider, expectedLabel] of cases) {
+    const payload = buildNotificationPayload({
+      provider,
+      sessionId: null,
+      kind: 'stop',
+      code: 'run.stopped',
+      meta: { stopReason: 'completed' },
+    });
+    assert.ok(
+      payload.body.startsWith(`${expectedLabel}: `),
+      `expected body "${payload.body}" to start with "${expectedLabel}: "`,
+    );
+  }
+
+  // Dynamic resolver wired by providerRegistry supplies custom ACP agent display names
+  setProviderDisplayNameResolver((provider) => (provider === 'acp-goose' ? 'Goose Agent' : null));
+  try {
+    const customPayload = buildNotificationPayload({
+      provider: 'acp-goose',
+      sessionId: null,
+      kind: 'stop',
+      code: 'run.stopped',
+      meta: { stopReason: 'completed' },
+    });
+    assert.ok(customPayload.body.startsWith('Goose Agent: '));
+  } finally {
+    setProviderDisplayNameResolver(null);
+  }
 });

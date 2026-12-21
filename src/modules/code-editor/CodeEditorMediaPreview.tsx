@@ -1,17 +1,20 @@
 import { useEffect, useState } from 'react';
 
-import { api } from '@/shared/api';
-import type { CodeEditorFile,PreviewKind } from '@/shared/types';
+import type { CodeEditorFile, PreviewKind } from '@/shared/types';
+import type { EditorFileClient } from '@/modules/code-editor/types/editorTabs';
+import { defaultEditorFileClient } from '@/modules/code-editor/utils/defaultFileClient';
 import { getPreviewMimeType } from '@/modules/code-editor/utils/previewableFile';
 
 type CodeEditorMediaPreviewProps = {
   file: CodeEditorFile;
   kind: PreviewKind;
-  // DB projectId used to build the raw-content URL; falls back to projectPath
-  // for older callers, mirroring useCodeEditorDocument.
   projectId?: string;
   isSidebar: boolean;
   isFullscreen: boolean;
+  /** When embedded inside EditorSidebar's tab shell, omit the outer modal wrapper. */
+  embeddedInTabShell?: boolean;
+  /** Optional DI transport client (Track 1 Unified Shell). */
+  fileClient?: EditorFileClient;
   onClose: () => void;
   onToggleFullscreen: () => void;
   labels: {
@@ -30,17 +33,18 @@ const PDF_HEADER_SCAN_BYTES = 1024;
 
 const looksLikePdf = async (blob: Blob): Promise<boolean> => {
   const header = await blob.slice(0, PDF_HEADER_SCAN_BYTES).arrayBuffer();
-  // PDFs must contain the "%PDF-" marker at the very start of the file.
   return new TextDecoder('latin1').decode(header).includes('%PDF-');
 };
 
-/** Rendered by CodeEditor inside the code-editor module to preview image and PDF files instead of opening them as text. */
+/** Rendered by CodeEditor / CodeEditorView to preview image, PDF, audio, and video files inline. */
 export default function CodeEditorMediaPreview({
   file,
   kind,
   projectId,
   isSidebar,
   isFullscreen,
+  embeddedInTabShell = false,
+  fileClient = defaultEditorFileClient,
   onClose,
   onToggleFullscreen,
   labels,
@@ -48,19 +52,12 @@ export default function CodeEditorMediaPreview({
   const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  // Identifies which file the current `url` was loaded for. Rendering is gated on
-  // this so a blob from a previously-opened file can never show under the new
-  // file (the editor reuses this component instance across files).
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
-  const sourceKey = `${file.fileApiBasePath ?? ''}:${projectId ?? ''}:${file.path}:${kind}`;
+  const sourceKey = `${file.nodeId ?? ''}:${file.fileApiBasePath ?? ''}:${projectId ?? ''}:${file.path}:${kind}`;
 
   useEffect(() => {
     if (!projectId) {
-      setUrl(null);
-      setLoadedKey(null);
-      setError(labels.error);
-      setLoading(false);
-      return;
+      return undefined;
     }
 
     let objectUrl: string | null = null;
@@ -72,31 +69,27 @@ export default function CodeEditorMediaPreview({
         setError(null);
         setUrl(null);
 
-        // The content endpoint requires the auth header, so we fetch the bytes
-        // ourselves and hand the media element a blob URL instead of a bare src.
-        // Fetching a blob (rather than streaming) also lets <video>/<audio> seek.
-        const response = await api.readFileBlob(projectId, file.path, { signal: controller.signal, apiBasePath: file.fileApiBasePath });
+        const response = await fileClient.readFileBlob(
+          {
+            projectId,
+            nodeId: file.nodeId,
+            fileApiBasePath: file.fileApiBasePath,
+          },
+          file.path,
+          controller.signal,
+        );
 
         if (!response.ok) {
           throw new Error(`Request failed with status ${response.status}`);
         }
 
         const blob = await response.blob();
-
-        // Pick the MIME type to expose to the browser. Preserve a valid
-        // Content-Type from the server, but supply an extension-specific
-        // default when it is missing or generic (application/octet-stream),
-        // otherwise formats like webm/ogg/flac/svg won't render.
         const fallbackMime = getPreviewMimeType(file.name);
         const isGenericType = !blob.type || blob.type === 'application/octet-stream';
         const isMislabeledVideo = kind === 'video' && Boolean(fallbackMime) && !blob.type.startsWith('video/');
         let outType = isGenericType || isMislabeledVideo ? (fallbackMime ?? blob.type) : blob.type;
 
         if (kind === 'pdf') {
-          // The PDF renders in a same-origin <iframe>, so verify the bytes are
-          // really a PDF and pin the type to application/pdf. That forces the
-          // browser's PDF handler and prevents a mislabeled HTML/SVG file from
-          // executing scripts in the app's origin.
           if (!(await looksLikePdf(blob))) {
             throw new Error('File is not a valid PDF');
           }
@@ -106,9 +99,6 @@ export default function CodeEditorMediaPreview({
         const typed = outType && outType !== blob.type ? new Blob([blob], { type: outType }) : blob;
         objectUrl = URL.createObjectURL(typed);
 
-        // The cleanup may have already run (deps changed during an await), in
-        // which case it revoked nothing because objectUrl was still null. Don't
-        // publish a URL the cleanup will never revoke — drop it ourselves.
         if (controller.signal.aborted) {
           URL.revokeObjectURL(objectUrl);
           objectUrl = null;
@@ -128,7 +118,7 @@ export default function CodeEditorMediaPreview({
       }
     };
 
-    loadMedia();
+    void loadMedia();
 
     return () => {
       controller.abort();
@@ -136,16 +126,11 @@ export default function CodeEditorMediaPreview({
         URL.revokeObjectURL(objectUrl);
       }
     };
-  }, [file.path, file.name, file.fileApiBasePath, projectId, kind, sourceKey, labels.error]);
+  }, [file.path, file.name, file.nodeId, file.fileApiBasePath, fileClient, projectId, kind, sourceKey, labels.error]);
 
-  // Only expose the blob once it matches the file currently being shown, so a
-  // stale URL from the previous file is never rendered during a switch.
-  const currentUrl = url && loadedKey === sourceKey ? url : null;
-
-  // SVGs render safely inline via <img> (scripts don't execute there), but the
-  // open-in-new-tab link is a top-level navigation. A blob URL inherits the
-  // app's origin, so a user-controlled SVG with an embedded <script> would run
-  // as same-origin script. Withhold the new-tab action for SVGs.
+  const effectiveLoading = Boolean(projectId) && loading;
+  const currentUrl = projectId && url && loadedKey === sourceKey ? url : null;
+  const effectiveError = projectId ? error : labels.error;
   const isSvg = getPreviewMimeType(file.name) === 'image/svg+xml';
   const canOpenInNewTab = Boolean(currentUrl) && !isSvg;
 
@@ -161,10 +146,6 @@ export default function CodeEditorMediaPreview({
           />
         );
       case 'pdf':
-        // Not sandboxed on purpose: the browser's built-in PDF viewer refuses to
-        // load inside a sandboxed frame (any `sandbox` value yields a broken
-        // viewer). Script execution is instead prevented upstream by validating
-        // the PDF magic bytes and pinning the blob's MIME type to application/pdf.
         return <iframe src={currentUrl} title={file.name} className="h-full w-full border-0 bg-white" />;
       case 'video':
         return (
@@ -187,16 +168,16 @@ export default function CodeEditorMediaPreview({
   };
 
   const previewBody = (
-    <div className="relative flex h-full w-full flex-col items-center justify-center bg-muted/30 p-2">
-      {loading && (
+    <div className="relative flex h-full min-h-0 w-full flex-1 flex-col items-center justify-center bg-muted/30 p-2">
+      {effectiveLoading && (
         <div className="text-sm text-muted-foreground">{labels.loading}</div>
       )}
 
-      {!loading && currentUrl && renderMedia()}
+      {!effectiveLoading && currentUrl && renderMedia()}
 
-      {!loading && !currentUrl && (
+      {!effectiveLoading && !currentUrl && (
         <div className="flex flex-col items-center gap-3 p-8 text-center text-muted-foreground">
-          <p className="text-sm">{error || labels.error}</p>
+          <p className="text-sm">{effectiveError || labels.error}</p>
           <p className="break-all text-xs">{file.path}</p>
         </div>
       )}
@@ -253,18 +234,24 @@ export default function CodeEditorMediaPreview({
   );
 
   const header = (
-    <div className="flex flex-shrink-0 items-center justify-between border-b border-border px-3 py-1.5">
+    <div className="flex shrink-0 items-center justify-between border-b border-border px-3 py-1.5">
       <div className="min-w-0 flex-1">
-        <h3 className="truncate text-sm font-medium text-gray-900 dark:text-white">{file.name}</h3>
-        {file.fileRootLabel && <p className="truncate text-xs text-muted-foreground" title={file.path}>{file.fileRootLabel} · {file.path}</p>}
+        <h3 className="truncate text-sm font-medium text-gray-900 dark:text-white">
+          {embeddedInTabShell ? file.path : file.name}
+        </h3>
+        {!embeddedInTabShell && file.fileRootLabel && (
+          <p className="truncate text-xs text-muted-foreground" title={file.path}>
+            {file.fileRootLabel} · {file.path}
+          </p>
+        )}
       </div>
       {headerActions}
     </div>
   );
 
-  if (isSidebar) {
+  if (embeddedInTabShell || isSidebar) {
     return (
-      <div className="flex h-full w-full flex-col bg-background">
+      <div className="flex h-full min-h-0 w-full flex-1 flex-col bg-background">
         {header}
         {previewBody}
       </div>

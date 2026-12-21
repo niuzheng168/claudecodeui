@@ -30,7 +30,8 @@
   "footer": {
     "lines": "行数：",
     "characters": "字符数：",
-    "shortcuts": "按 Ctrl+S 保存 • Esc 关闭"
+    "shortcuts": "按 Ctrl+S 保存 • Esc 关闭",
+    "multiTabShortcuts": "Ctrl+S 保存 · Alt+[/] 切换标签 · Alt+W 关闭"
   },
   "binaryFile": {
     "title": "二进制文件",
@@ -47,5 +48,38 @@
   "unsavedChanges": {
     "confirmClose": "您有未保存的更改。关闭此文件并放弃这些更改？",
     "indicator": "未保存的更改"
+  },
+  "tabs": {
+    "tabList": "已打开的文件",
+    "allTabs": "所有打开的标签",
+    "pin": "固定标签",
+    "unpin": "取消固定",
+    "keepOpen": "保持打开",
+    "close": "关闭",
+    "closeOthers": "关闭其他",
+    "closeToRight": "关闭右侧",
+    "closeSaved": "关闭已保存",
+    "closeAll": "全部关闭",
+    "copyRelativePath": "复制相对路径",
+    "reloadFromDisk": "从磁盘重新加载",
+    "editSourceFile": "编辑源文件",
+    "diffBadge": "差异",
+    "popOut": "在弹窗中打开",
+    "dockBack": "停靠回侧边栏",
+    "deletedOnDisk": "文件已在磁盘上被删除",
+    "deletedOnDiskNotice": "此文件已在磁盘上被删除。保存将重新创建该文件，或关闭此标签。"
+  },
+  "unsavedDialog": {
+    "singleTitle": "是否保存对 \"{{fileName}}\" 的更改？",
+    "singleBody": "如果不保存，您的更改将会丢失。",
+    "replaceDiffTitle": "加载新差异前是否保存对 \"{{fileName}}\" 的更改？",
+    "batchTitle": "是否保存 {{count}} 个未保存文件的更改？",
+    "batchBody": "如果不保存而直接关闭，以下文件中的更改将会丢失。",
+    "saveAndClose": "保存并关闭",
+    "saveAndReload": "保存并继续",
+    "saveAllAndClose": "全部保存并关闭",
+    "discard": "放弃更改",
+    "discardAll": "全部放弃",
+    "cancel": "取消"
   }
 }

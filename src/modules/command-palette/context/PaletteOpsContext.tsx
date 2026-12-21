@@ -5,7 +5,7 @@ export type PaletteOps = {
   openFile: (path: string) => void;
   // Opens a file in the editor side panel without changing the active tab
   // (used by in-chat file links so they behave like the inline edit view).
-  openFileInEditor: (path: string, line?: number | null) => void;
+  openFileInEditor: (path: string, line?: number | null, col?: number | null) => void;
   // Directories cannot be read as text: they open in the file tree instead.
   openDirectory: (path: string) => void;
   openSettings: (tab?: string) => void;
@@ -42,8 +42,14 @@ export function usePaletteOps(): PaletteOps {
   return useMemo<PaletteOps>(
     () => ({
       openFile: (path) => (ref?.current.openFile ?? defaultOps.openFile)(path),
-      openFileInEditor: (path, line) =>
-        (ref?.current.openFileInEditor ?? defaultOps.openFileInEditor)(path, line),
+      openFileInEditor: (path, line, col) => {
+        const handler = ref?.current.openFileInEditor ?? defaultOps.openFileInEditor;
+        if (col !== undefined) {
+          handler(path, line, col);
+        } else {
+          handler(path, line);
+        }
+      },
       openDirectory: (path) => (ref?.current.openDirectory ?? defaultOps.openDirectory)(path),
       openSettings: (tab) => (ref?.current.openSettings ?? defaultOps.openSettings)(tab),
       refreshProjects: () => (ref?.current.refreshProjects ?? defaultOps.refreshProjects)(),

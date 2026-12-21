@@ -1,4 +1,3 @@
-import { errorMessage } from '@/shared/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { providerModelsService } from '@/modules/providers/services/provider-models.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
@@ -7,7 +6,7 @@ import { claudeSessionTitleService } from '@/modules/providers/list/claude/claud
 import { antigravitySessionTitleService } from '@/modules/providers/list/antigravity/antigravity-session-title.service.js';
 import { codeyClaudeGateway } from '@/modules/providers/services/codey-claude-gateway.service.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
-import { AppError, readObjectRecord } from '@/shared/index.js';
+import { AppError, errorMessage, readObjectRecord } from '@/shared/index.js';
 import type {
   AnyRecord,
   IProvider,
@@ -157,6 +156,10 @@ export function createProviderRuntimeService(
       } catch {
         return false;
       }
+    },
+
+    listProviderIds(): LLMProvider[] {
+      return dependencies.listProviders().map((provider) => provider.id);
     },
 
     getRunner(provider: LLMProvider): ProviderRunFunction {

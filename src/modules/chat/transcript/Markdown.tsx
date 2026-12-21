@@ -36,12 +36,17 @@ type MarkdownProps = {
 const isExternalHref = (href?: string): boolean =>
   !!href && (/^(https?:|mailto:|tel:|data:)/i.test(href) || href.startsWith('#'));
 
-// Read the trailing `:line` / `:line:col` suffix so the editor can reveal it.
-// Both this and stripLineSuffix are anchored at the end, so callers pass an
-// already-trimmed reference.
-const lineFromRef = (value: string): number | null => {
-  const match = value.match(/:(\d+)(?::\d+)?$/);
-  return match ? Number(match[1]) : null;
+// Read the trailing `:line` / `:line:col` suffix so the editor can reveal exact
+// line and column. Anchored at the end, so callers pass an already-trimmed reference.
+const locationFromRef = (value: string): { line: number; col: number | null } | null => {
+  const match = value.match(/:(\d+)(?::(\d+))?$/);
+  if (!match) {
+    return null;
+  }
+  return {
+    line: Number(match[1]),
+    col: match[2] !== undefined ? Number(match[2]) : null,
+  };
 };
 
 // Strip a trailing `:line` / `:line:col` suffix (e.g. `src/foo.ts:130`).
@@ -411,9 +416,13 @@ function MarkdownBodyRenderer({ children, breaks = false }: Omit<MarkdownProps, 
         // an encoded colon (`%3A12`) stays part of the filename.
         const linkRef = linkText.trim();
         const hrefPath = filePathFromHref(href);
+        const hrefLocation = locationFromRef(href ?? '');
+        const linkLocation = locationFromRef(linkRef);
         const fileRef = looksLikeFilePath(hrefPath)
-          ? { path: hrefPath, line: lineFromRef(href ?? '') }
-          : looksLikeFilePath(linkRef) ? { path: stripLineSuffix(linkRef), line: lineFromRef(linkRef) } : undefined;
+          ? { path: hrefPath, line: hrefLocation?.line ?? null, col: hrefLocation?.col ?? null }
+          : looksLikeFilePath(linkRef)
+            ? { path: stripLineSuffix(linkRef), line: linkLocation?.line ?? null, col: linkLocation?.col ?? null }
+            : undefined;
 
         if (fileRef && !isExternalHref(href)) {
           return (
@@ -426,7 +435,11 @@ function MarkdownBodyRenderer({ children, breaks = false }: Omit<MarkdownProps, 
                   openDirectory(fileRef.path);
                   return;
                 }
-                openFileInEditor(fileRef.path, fileRef.line);
+                if (fileRef.col !== null) {
+                  openFileInEditor(fileRef.path, fileRef.line, fileRef.col);
+                } else {
+                  openFileInEditor(fileRef.path, fileRef.line);
+                }
               }}
             >
               {linkChildren}

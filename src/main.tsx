@@ -30,13 +30,23 @@ if (!rootElement) {
   throw new Error('Unable to mount the app: #root is missing from the document')
 }
 
-// The Codey Portal serves a session another user shared with the reader from
-// this same template and sets these page parameters (codey
-// docs/codey-shared-sessions.md §6). That page is only the shared session: no
-// service worker, no router, and none of the workspace app is loaded.
-const sharedSession = (window as Window & { __CODEY_SHARED_SESSION__?: unknown }).__CODEY_SHARED_SESSION__
+// Tri-mode entrypoint served from one immutable UI bundle:
+//   1. `window.__CODEY_WORKBENCH__` -> Portal Unified React Shell (`/workbench`)
+//   2. `window.__CODEY_SHARED_SESSION__` -> Portal Shared Session reader page
+//   3. default -> Standalone / Legacy-iframe CloudCLI node workspace
+// Each mode loads its own lazy chunk so none pays another mode's bundle cost.
+const runtimeWindow = window as Window & {
+  __CODEY_WORKBENCH__?: unknown
+  __CODEY_SHARED_SESSION__?: unknown
+}
+const workbenchRuntime = runtimeWindow.__CODEY_WORKBENCH__
+const sharedSession = runtimeWindow.__CODEY_SHARED_SESSION__
 
-if (sharedSession) {
+if (workbenchRuntime) {
+  void import('@/modules/workbench-shell').then(({ mountWorkbenchShell }) => {
+    mountWorkbenchShell(rootElement, workbenchRuntime)
+  })
+} else if (sharedSession) {
   void import('@/modules/shared-session').then(({ mountSharedSessionPage }) => {
     mountSharedSessionPage(rootElement, sharedSession)
   })
@@ -53,7 +63,7 @@ if (sharedSession) {
   // the module here also keeps those until the app shows them.
   markWorkbenchFrame()
 
-  // The app is its own chunk so the shared-session page does not download it.
+  // The app is its own chunk so the shared-session and workbench-shell pages do not download it.
   void import('@/App').then(({ default: App }) => {
     ReactDOM.createRoot(rootElement).render(
       <React.StrictMode>

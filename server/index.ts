@@ -12,6 +12,7 @@ import cors from 'cors';
 
 import { AppError, findApplicationRoot, getModuleDirectory, IS_PLATFORM, terminalTextStyles } from '@/shared/utils.js';
 import {
+    acpSharedServerPool,
     closePrAutoDriveMonitor,
     closePrReporter,
     closeSessionsWatcher,
@@ -21,7 +22,7 @@ import {
     initializePrReporter,
     initializeSessionsWatcher,
     providerRuntimeService,
-    reapOrphanedOpenCodeServers,
+    reapOrphanedAcpServers,
     sessionsService,
 } from '@/modules/providers/index.js';
 import { chatRunRegistry, createWebSocketServer } from '@/modules/websocket/index.js';
@@ -58,6 +59,7 @@ import {
     initializeScheduledMessageDispatcher,
     scheduledMessagesRoutes,
 } from './modules/scheduled-messages/index.js';
+import { createAutomationsRoutes } from './modules/automations/index.js';
 import { createCodeyV1Routes, createSessionMessagesRoutes } from './modules/session-messages/index.js';
 import { closeActivityReporter, initializeActivityReporter } from './modules/activity/index.js';
 import { createProjectMemoryRoutes, initializeProjectMemory, closeProjectMemory } from './modules/project-memory/index.js';
@@ -106,19 +108,12 @@ const server = portalTls
     : http.createServer(app);
 const queryClaude = providerRuntimeService.getRunner('claude');
 const queryCursor = providerRuntimeService.getRunner('cursor');
-const queryCodex = providerRuntimeService.getRunner('codex');
-const queryOpenCode = providerRuntimeService.getRunner('opencode');
-const queryAntigravity = providerRuntimeService.getRunner('antigravity');
 const gitRoutes = createGitModule({
     queryClaude,
     queryCursor,
 });
 const agentRoutes = createAgentModule({
-    queryClaude,
-    queryCursor,
-    queryCodex,
-    queryOpenCode,
-    queryAntigravity,
+    runtime: providerRuntimeService,
 });
 
 // Single WebSocket server that handles chat, shell, and plugin proxy paths.
@@ -239,6 +234,7 @@ app.use('/api/browser-use', authenticateToken, parseAuthenticatedBody, browserUs
 // Unified provider MCP routes (protected)
 app.use('/api/providers', authenticateToken, parseAuthenticatedBody, providerRoutes);
 app.use('/api/scheduled-messages', authenticateToken, parseAuthenticatedBody, scheduledMessagesRoutes);
+app.use('/api/automations', authenticateToken, parseAuthenticatedBody, createAutomationsRoutes({ runtime: providerRuntimeService }));
 app.use('/api/codey/session-messages', authenticateToken, parseAuthenticatedBody, createSessionMessagesRoutes({ runtime: providerRuntimeService }));
 app.use('/api/codey/v1', authenticateToken, parseAuthenticatedBody, createCodeyV1Routes({ runtime: providerRuntimeService }));
 app.use('/api/codey/memory', authenticateToken, parseAuthenticatedBody, createProjectMemoryRoutes());
@@ -433,16 +429,16 @@ async function startServer() {
             // Updates and reinstalls replace the release path and token baked
             // into provider MCP configs; repair them in the background.
             void browserUseService.reconcileAgentMcp();
-            // OpenCode turn servers a killed CloudCLI process left behind keep
-            // running until stopped; this is the first chance to do so.
-            void reapOrphanedOpenCodeServers()
+            // Shared ACP agent servers (and legacy OpenCode turn servers) left
+            // behind by a killed CloudCLI process keep running until stopped.
+            void reapOrphanedAcpServers()
                 .then((count) => {
                     if (count > 0) {
-                        console.log(`${terminalTextStyles.info('[INFO]')} Stopped ${count} OpenCode server(s) left running by an earlier CloudCLI process`);
+                        console.log(`${terminalTextStyles.info('[INFO]')} Stopped ${count} orphaned ACP server(s) left running by an earlier CloudCLI process`);
                     }
                 })
                 .catch((error) => {
-                    console.warn('[WARN] Could not check for leftover OpenCode servers:', getErrorMessage(error));
+                    console.warn('[WARN] Could not check for leftover ACP servers:', getErrorMessage(error));
                 });
 
             // Ephemeral side-chat sessions survive only while their UI drawer
@@ -488,6 +484,11 @@ async function startServer() {
             closePrReporter();
             closeProjectMemory();
             codexThreadStatus.close();
+            try {
+                await acpSharedServerPool.shutdownAll();
+            } catch (err) {
+                console.error('[ACP] Error stopping shared ACP servers during shutdown:', getErrorMessage(err));
+            }
             try {
                 await browserUseService.stopAllSessions();
             } catch (err) {

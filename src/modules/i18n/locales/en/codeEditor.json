@@ -30,7 +30,8 @@
   "footer": {
     "lines": "Lines:",
     "characters": "Characters:",
-    "shortcuts": "Press Ctrl+S to save • Esc to close"
+    "shortcuts": "Press Ctrl+S to save • Esc to close",
+    "multiTabShortcuts": "Ctrl+S save · Alt+[/] switch · Alt+W close"
   },
   "binaryFile": {
     "title": "Binary File",
@@ -47,5 +48,38 @@
   "unsavedChanges": {
     "confirmClose": "You have unsaved changes. Close this file and discard them?",
     "indicator": "Unsaved changes"
+  },
+  "tabs": {
+    "tabList": "Open files",
+    "allTabs": "All open tabs",
+    "pin": "Pin Tab",
+    "unpin": "Unpin Tab",
+    "keepOpen": "Keep Open",
+    "close": "Close",
+    "closeOthers": "Close Others",
+    "closeToRight": "Close to the Right",
+    "closeSaved": "Close Saved",
+    "closeAll": "Close All",
+    "copyRelativePath": "Copy Relative Path",
+    "reloadFromDisk": "Reload from Disk",
+    "editSourceFile": "Edit source file",
+    "diffBadge": "Diff",
+    "popOut": "Open in modal",
+    "dockBack": "Dock to sidebar",
+    "deletedOnDisk": "File was deleted on disk",
+    "deletedOnDiskNotice": "This file was deleted on disk. Save to recreate it or close the tab."
+  },
+  "unsavedDialog": {
+    "singleTitle": "Save changes to \"{{fileName}}\"?",
+    "singleBody": "Your changes will be lost if you don't save them.",
+    "replaceDiffTitle": "Save changes to \"{{fileName}}\" before loading new diff?",
+    "batchTitle": "Save changes to {{count}} unsaved files?",
+    "batchBody": "Your changes in the files below will be lost if you close without saving.",
+    "saveAndClose": "Save & Close",
+    "saveAndReload": "Save & Continue",
+    "saveAllAndClose": "Save All & Close",
+    "discard": "Discard",
+    "discardAll": "Discard All",
+    "cancel": "Cancel"
   }
 }

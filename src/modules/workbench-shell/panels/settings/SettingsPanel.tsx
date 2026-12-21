@@ -1,0 +1,203 @@
+import { useState } from 'react';
+import { ArrowUpRight, RotateCcw, Server, Settings as SettingsIcon, Shield } from 'lucide-react';
+
+import type { PortalApiClient } from '@/modules/workbench-shell/api/portalApi';
+import type { NotifyFn } from '@/modules/workbench-shell/panels/project/projectPanelUtils';
+import { MachinesSection } from '@/modules/workbench-shell/panels/settings/MachinesSection';
+import { SecuritySection } from '@/modules/workbench-shell/panels/settings/SecuritySection';
+import type { SecurityPrincipalSummary } from '@/modules/workbench-shell/panels/settings/SecuritySection';
+import type { WorkbenchMachineSummary } from '@/modules/workbench-shell/store';
+import { Badge } from '@/shared/ui';
+import { cn } from '@/shared/utils';
+
+export type SettingsSectionFilter = 'all' | 'machines' | 'security';
+
+export type SettingsPanelProps = {
+  /** Unified Portal API client. */
+  portalApi: PortalApiClient;
+  /** Optional account machines; falls back to `WorkbenchStoreContext`. */
+  machines?: readonly WorkbenchMachineSummary[];
+  /** Optional primary node ID; falls back to store / `/api/workbench/main-node`. */
+  mainNodeId?: string | null;
+  /** Optional logged-in account principal metadata. */
+  principal?: SecurityPrincipalSummary | null;
+  /** Explicit URL for the Legacy Workbench escape hatch. Defaults to `'/workbench?legacy=1'`. */
+  legacyFallbackUrl?: string;
+  /** Optional UI release identifier shown in the header. */
+  uiRelease?: string;
+  /** Initial visible section when uncontrolled (`'all' | 'machines' | 'security'`). Defaults to `'all'`. */
+  initialSection?: SettingsSectionFilter;
+  /** Optional controlled active section filter. */
+  section?: SettingsSectionFilter;
+  /** Invoked when the user switches section filter pills. */
+  onSectionChange?: (section: SettingsSectionFilter) => void;
+  /** Invoked after primary node designation changes. */
+  onMainNodeChange?: (nodeId: string | null) => void;
+  /** Invoked when the user triggers a machine status refresh. */
+  onRefreshMachines?: () => Promise<void> | void;
+  /** Optional global toast notifier. */
+  onNotify?: NotifyFn;
+  className?: string;
+};
+
+const SECTION_PILLS: ReadonlyArray<{
+  id: SettingsSectionFilter;
+  label: string;
+}> = [
+  { id: 'all', label: '全部' },
+  { id: 'machines', label: '机器与主节点' },
+  { id: 'security', label: '账号与安全' },
+];
+
+/**
+ * Unified React Shell Settings Panel.
+ * Combines account primary node & machines inventory (`MachinesSection`),
+ * account/login security (`SecuritySection`), and an explicit escape hatch
+ * to switch back to the Legacy Workbench (`/workbench?legacy=1`).
+ */
+export function SettingsPanel({
+  portalApi,
+  machines,
+  mainNodeId,
+  principal,
+  legacyFallbackUrl = '/workbench?legacy=1',
+  uiRelease,
+  initialSection = 'all',
+  section: controlledSection,
+  onSectionChange,
+  onMainNodeChange,
+  onRefreshMachines,
+  onNotify,
+  className,
+}: SettingsPanelProps) {
+  const [uncontrolledSection, setUncontrolledSection] =
+    useState<SettingsSectionFilter>(initialSection);
+  const activeSection = controlledSection ?? uncontrolledSection;
+
+  const handleSectionSelect = (next: SettingsSectionFilter) => {
+    if (controlledSection === undefined) {
+      setUncontrolledSection(next);
+    }
+    onSectionChange?.(next);
+  };
+
+  const showMachines = activeSection === 'all' || activeSection === 'machines';
+  const showSecurity = activeSection === 'all' || activeSection === 'security';
+
+  return (
+    <div
+      className={cn('mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-6 sm:px-6', className)}
+      data-testid="settings-panel"
+    >
+      {/* ── Panel Header ── */}
+      <header className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-4">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <SettingsIcon className="size-5 text-muted-foreground" aria-hidden="true" />
+            <h1 className="text-xl font-semibold tracking-tight text-foreground">设置</h1>
+            {uiRelease && (
+              <Badge variant="outline" className="font-mono text-xs">
+                {uiRelease}
+              </Badge>
+            )}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            管理主节点、机器健康状态与远程更新，以及账号登录安全与 API 访问令牌。
+          </p>
+        </div>
+
+        <a
+          href={legacyFallbackUrl}
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+          data-testid="legacy-workbench-link-header"
+        >
+          <RotateCcw className="size-3.5 text-muted-foreground" aria-hidden="true" />
+          切换到旧版工作台
+          <ArrowUpRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
+        </a>
+      </header>
+
+      {/* ── Section Filter Pills ── */}
+      <div
+        className="flex flex-wrap items-center gap-1.5"
+        role="tablist"
+        aria-label="设置分区"
+      >
+        {SECTION_PILLS.map((pill) => {
+          const selected = activeSection === pill.id;
+          return (
+            <button
+              key={pill.id}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              onClick={() => handleSectionSelect(pill.id)}
+              className={cn(
+                'inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors',
+                selected
+                  ? 'border-primary bg-primary text-primary-foreground'
+                  : 'border-border bg-background text-muted-foreground hover:bg-accent hover:text-accent-foreground',
+              )}
+              data-testid={`settings-section-pill-${pill.id}`}
+            >
+              {pill.id === 'machines' && <Server className="size-3.5" aria-hidden="true" />}
+              {pill.id === 'security' && <Shield className="size-3.5" aria-hidden="true" />}
+              {pill.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* ── Machines & Primary Node Section ── */}
+      {showMachines && (
+        <MachinesSection
+          portalApi={portalApi}
+          machines={machines}
+          mainNodeId={mainNodeId}
+          onMainNodeChange={onMainNodeChange}
+          onRefreshMachines={onRefreshMachines}
+          onNotify={onNotify}
+        />
+      )}
+
+      {/* ── Security & Account Section ── */}
+      {showSecurity && (
+        <SecuritySection
+          portalApi={portalApi}
+          principal={principal}
+          legacyFallbackUrl={legacyFallbackUrl}
+          onNotify={onNotify}
+        />
+      )}
+
+      {/* ── Explicit Legacy Workbench Escape Hatch Card ── */}
+      <section
+        className="rounded-xl border border-dashed border-border bg-muted/20 p-5"
+        aria-labelledby="settings-legacy-escape-heading"
+        data-testid="legacy-workbench-escape-card"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1">
+            <h2
+              id="settings-legacy-escape-heading"
+              className="text-sm font-semibold text-foreground"
+            >
+              旧版工作台回退入口
+            </h2>
+            <p className="text-xs text-muted-foreground">
+              如果遇到新版界面兼容问题，或需要使用尚未迁移的旧版向导，可以随时切回旧版工作台（不会丢失任何会话或项目数据）。
+            </p>
+          </div>
+          <a
+            href={legacyFallbackUrl}
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border bg-card px-3.5 text-xs font-medium text-foreground shadow-sm transition-colors hover:bg-accent hover:text-accent-foreground"
+            data-testid="legacy-workbench-link-footer"
+          >
+            切换到旧版工作台（Legacy Workbench）
+            <ArrowUpRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
+          </a>
+        </div>
+      </section>
+    </div>
+  );
+}

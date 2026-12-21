@@ -1,4 +1,5 @@
 import { pathToFileURL } from 'node:url';
+
 import express from 'express';
 import type { Request, Response } from 'express';
 
@@ -8,8 +9,7 @@ import type { TaskInput } from '@/modules/project-home/index.js';
 import { applyClaudeArchiveChanges } from '@/modules/providers/index.js';
 import { abortSessionRun, answerSessionPermission, readSessionLive } from '@/modules/session-messages/services/session-live.service.js';
 import { deliverSessionMessage } from '@/modules/session-messages/services/session-message-delivery.service.js';
-import { continueSession, lastReply, START_PROVIDERS, startOptions, startSession } from '@/modules/session-messages/services/session-start.service.js';
-import type { StartProvider } from '@/modules/session-messages/services/session-start.service.js';
+import { continueSession, lastReply, PROVIDER_ID, startOptions, startSession } from '@/modules/session-messages/services/session-start.service.js';
 import type { SessionMessageResult } from '@/modules/session-messages/services/session-message-delivery.service.js';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
 import { AppError, asyncHandler, createApiSuccessResponse } from '@/shared/utils.js';
@@ -26,7 +26,6 @@ const RUN_ID = /^[A-Za-z0-9_-]{8,80}$/;
 const REQUEST_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 const MAX_PERMISSION_MESSAGE_CHARS = 4_000;
 const ADDRESS = /^codey:\/\/n-[a-f0-9]{24}\/[A-Za-z0-9._:-]{1,160}$/;
-const PROVIDERS = new Set(['claude', 'codex', 'cursor', 'gemini', 'opencode', 'antigravity']);
 const STATUS: Record<SessionMessageResult['status'], string> = { started: 'started', queued: 'queued', delivered: 'handed_off' };
 
 function invalid(message: string): AppError {
@@ -53,7 +52,7 @@ export function createCodeyV1Routes({ runtime, environment = process.env }: {
   const router = express.Router();
 
   router.get('/info', (_req: Request, res: Response) => {
-    const features = ['messages', 'sessions', 'session-archive', 'session-start', 'session-start-options', 'session-start-task', 'session-turn', 'session-live'];
+    const features = ['messages', 'sessions', 'session-archive', 'session-start', 'session-start-options', 'session-start-task', 'session-turn', 'session-live', 'automations'];
     if (environment.CODEY_MACHINE_UPDATE_MODULE) features.push('machine-update');
     res.json(createApiSuccessResponse({ contract: CODEY_NODE_CONTRACT, features }));
   });
@@ -114,10 +113,10 @@ export function createCodeyV1Routes({ runtime, environment = process.env }: {
       }
       if (typeof body.startId !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(body.startId)) throw invalidStart('startId is invalid.');
       if (typeof body.path !== 'string' || !body.path.trim() || body.path.length > 1024) throw invalidStart('path is invalid.');
-      if (typeof body.provider !== 'string' || !(START_PROVIDERS as readonly string[]).includes(body.provider)) {
-        throw invalidStart('provider must be claude, codex, or antigravity.');
+      if (typeof body.provider !== 'string' || !PROVIDER_ID.test(body.provider)) {
+        throw invalidStart('provider is invalid.');
       }
-      const provider = body.provider as StartProvider;
+      const provider = body.provider;
       if (typeof body.text !== 'string' || !body.text.trim() || body.text.length > MAX_TEXT_CHARS) {
         throw invalidStart(`text must be 1–${MAX_TEXT_CHARS} characters.`);
       }
@@ -342,7 +341,7 @@ export function createCodeyV1Routes({ runtime, environment = process.env }: {
       if (body.approved !== undefined && typeof body.approved !== 'boolean') throw invalid('approved is invalid.');
       if (body.reply !== undefined && typeof body.reply !== 'boolean') throw invalid('reply is invalid.');
       const provider = optionalText(from.provider, 'from.provider');
-      if (provider && !PROVIDERS.has(provider)) throw invalid('from.provider is invalid.');
+      if (provider && !PROVIDER_ID.test(provider)) throw invalid('from.provider is invalid.');
       const input = {
         sessionId: body.sessionId,
         message: body.text,

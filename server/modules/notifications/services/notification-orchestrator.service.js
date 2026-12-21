@@ -10,12 +10,52 @@ const KIND_TO_PREF_KEY = {
   error: 'error'
 };
 
-const PROVIDER_LABELS = {
+const DEFAULT_PROVIDER_LABELS = {
   claude: 'Claude',
-  cursor: 'Cursor',
   codex: 'Codex',
+  cursor: 'Cursor',
+  opencode: 'OpenCode',
+  antigravity: 'Google Antigravity',
+  gemini: 'Gemini CLI',
+  copilot: 'GitHub Copilot',
+  kiro: 'Kiro CLI',
   system: 'System'
 };
+
+/** @type {((provider: string) => string | null | undefined) | null} */
+let providerDisplayNameResolver = null;
+
+/**
+ * Registers a dynamic provider display-name lookup (wired by `providerRegistry`)
+ * without creating an ESM circular import from `notifications` to `providers`.
+ * @param {((provider: string) => string | null | undefined) | null} resolver
+ */
+function setProviderDisplayNameResolver(resolver) {
+  providerDisplayNameResolver = typeof resolver === 'function' ? resolver : null;
+}
+
+function resolveProviderLabel(provider) {
+  if (!provider || typeof provider !== 'string') {
+    return 'Assistant';
+  }
+  const trimmed = provider.trim();
+  if (!trimmed) {
+    return 'Assistant';
+  }
+  if (trimmed === 'system') {
+    return 'System';
+  }
+  if (providerDisplayNameResolver) {
+    const resolved = providerDisplayNameResolver(trimmed);
+    if (resolved) {
+      return resolved;
+    }
+  }
+  if (DEFAULT_PROVIDER_LABELS[trimmed]) {
+    return DEFAULT_PROVIDER_LABELS[trimmed];
+  }
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+}
 
 const recentEventKeys = new Map();
 const DEDUPE_WINDOW_MS = 20000;
@@ -161,7 +201,7 @@ function buildNotificationPayload(event) {
     'agent.notification': normalizedEvent.meta?.message ? String(normalizedEvent.meta.message) : 'You have a new notification',
     'push.enabled': 'Push notifications are now enabled!'
   };
-  const providerLabel = PROVIDER_LABELS[normalizedEvent.provider] || 'Assistant';
+  const providerLabel = resolveProviderLabel(normalizedEvent.provider);
   const sessionName = resolveSessionName(normalizedEvent);
   const message = CODE_MAP[normalizedEvent.code] || 'You have a new notification';
 
@@ -319,5 +359,6 @@ export {
   notifyUserIfEnabled,
   notifyRunStopped,
   notifyRunFailed,
-  notifyBackgroundWorkCompleted
+  notifyBackgroundWorkCompleted,
+  setProviderDisplayNameResolver
 };

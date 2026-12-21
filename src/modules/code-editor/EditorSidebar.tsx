@@ -1,79 +1,117 @@
-import { useCallback, useState, useEffect, useRef } from 'react';
-import type { MouseEvent, MutableRefObject } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
-import type { CodeEditorFile } from '@/shared/types';
-import CodeEditor from '@/modules/code-editor/CodeEditor';
-
-type EditorSidebarProps = {
-  editingFile: CodeEditorFile | null;
-  isMobile: boolean;
-  editorExpanded: boolean;
-  editorWidth: number;
-  hasManualWidth: boolean;
-  resizeHandleRef: MutableRefObject<HTMLDivElement | null>;
-  onResizeStart: (event: MouseEvent<HTMLDivElement>) => void;
-  onCloseEditor: () => void;
-  onToggleEditorExpand: () => void;
-  // Forwarded to CodeEditor so useEditorSidebar can refuse to swap a dirty
-  // buffer for another file without asking.
-  onUnsavedChangesChange?: (hasUnsavedChanges: boolean) => void;
-  projectPath?: string;
-  fillSpace?: boolean;
-};
+import { usePaletteOps } from '@/modules/command-palette';
+import { useTheme } from '@/shared/context/ThemeContext';
+import type { EditorSidebarProps, EditorTab } from '@/modules/code-editor/types/editorTabs';
+import { useEditorKeyboardShortcuts } from '@/modules/code-editor/hooks/useEditorKeyboardShortcuts';
+import CodeEditorView from '@/modules/code-editor/CodeEditorView';
+import EditorTabBar from '@/modules/code-editor/EditorTabBar';
+import UnsavedChangesDialog from '@/modules/code-editor/UnsavedChangesDialog';
 
 // Minimum width for the left content (file tree, chat, etc.)
 const MIN_LEFT_CONTENT_WIDTH = 200;
 // Minimum width for the editor sidebar
 const MIN_EDITOR_WIDTH = 280;
 
-/** Used by the project-workspace module to dock the code editor beside the workspace content, with drag-to-resize and pop-out behaviour. */
+/**
+ * Multi-tab code editor dock/modal shell.
+ * Keeps a single CodeEditorView slot across docked, expanded, mobile, and
+ * popped-out layouts (#870) so layout transitions never unmount CodeMirror.
+ */
 export default function EditorSidebar({
-  editingFile,
+  controller,
   isMobile,
   editorExpanded,
   editorWidth,
   hasManualWidth,
   resizeHandleRef,
   onResizeStart,
-  onCloseEditor,
   onToggleEditorExpand,
-  onUnsavedChangesChange,
   projectPath,
   fillSpace,
+  isDarkMode: explicitDarkMode,
+  onOpenSettings,
+  onDirtyStateChange,
+  onAllTabsClosed,
 }: EditorSidebarProps) {
+  const { isDarkMode: themeDarkMode } = useTheme();
+  const paletteOps = usePaletteOps();
+  const isDarkMode = explicitDarkMode ?? themeDarkMode;
+
   const [poppedOut, setPoppedOut] = useState(false);
-  const containerRef = useRef<HTMLDivElement>(null);
-  // Only the ceiling is state; the applied width is derived below. Holding a
-  // second copy of the width meant every drag frame rendered twice, and keeping
-  // `editorWidth` in this effect's dependencies rebuilt the ResizeObserver on
-  // every one of those frames.
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [canDockBack, setCanDockBack] = useState(true);
   const [maxEditorWidth, setMaxEditorWidth] = useState<number | null>(null);
 
-  // Track how much room the container can spare so the left content keeps at
-  // least MIN_LEFT_CONTENT_WIDTH as the window resizes.
+  const containerRef = useRef<HTMLDivElement>(null);
+  const editorShellRef = useRef<HTMLDivElement>(null);
+  const hadTabsRef = useRef(false);
+
+  const { tabs, activeTab, activeTabId, hasAnyDirtyTabs, pendingClosePrompt } = controller;
+  const hasTabs = tabs.length > 0;
+
+  // Report dirty state when caller subscribes on EditorSidebar directly.
   useEffect(() => {
-    if (!editingFile || isMobile || poppedOut) return;
+    onDirtyStateChange?.(hasAnyDirtyTabs);
+  }, [hasAnyDirtyTabs, onDirtyStateChange]);
+
+  useEffect(() => () => {
+    onDirtyStateChange?.(false);
+  }, [onDirtyStateChange]);
+
+  // Reset floating/fullscreen state and notify host when the last tab closes.
+  useEffect(() => {
+    if (hasTabs) {
+      hadTabsRef.current = true;
+      return;
+    }
+    if (hadTabsRef.current) {
+      hadTabsRef.current = false;
+      setPoppedOut(false);
+      setIsFullscreen(false);
+      onAllTabsClosed?.();
+    }
+  }, [hasTabs, onAllTabsClosed]);
+
+  // Track parent width (deducting non-left siblings like SideChatPanel) so we
+  // auto pop-out when too narrow and enable Dock Back once space returns.
+  useEffect(() => {
+    if (!hasTabs || isMobile) {
+      return undefined;
+    }
 
     const updateAvailableWidth = () => {
-      if (!containerRef.current) return;
-      const parentElement = containerRef.current.parentElement;
-      if (!parentElement) return;
+      const container = containerRef.current;
+      const parentElement = container?.parentElement;
+      if (!container || !parentElement) {
+        return;
+      }
 
-      const availableWidth = parentElement.clientWidth - MIN_LEFT_CONTENT_WIDTH;
+      let rightSiblingWidth = 0;
+      const children = Array.from(parentElement.children);
+      for (const child of children) {
+        if (child !== container && child !== children[0] && child instanceof HTMLElement) {
+          rightSiblingWidth += child.offsetWidth || 0;
+        }
+      }
 
-      if (availableWidth < MIN_EDITOR_WIDTH) {
-        // Not enough space - pop out the editor so user can still see everything
+      const availableWidth = parentElement.clientWidth - MIN_LEFT_CONTENT_WIDTH - rightSiblingWidth;
+      const enoughRoom = availableWidth >= MIN_EDITOR_WIDTH;
+      setCanDockBack(enoughRoom);
+
+      if (!poppedOut && !enoughRoom) {
         setPoppedOut(true);
         return;
       }
 
-      setMaxEditorWidth(availableWidth);
+      if (enoughRoom) {
+        setMaxEditorWidth(availableWidth);
+      }
     };
 
     updateAvailableWidth();
     window.addEventListener('resize', updateAvailableWidth);
 
-    // Also use ResizeObserver for more accurate detection
     const resizeObserver = new ResizeObserver(updateAvailableWidth);
     const parentEl = containerRef.current?.parentElement;
     if (parentEl) {
@@ -84,36 +122,156 @@ export default function EditorSidebar({
       window.removeEventListener('resize', updateAvailableWidth);
       resizeObserver.disconnect();
     };
-  }, [editingFile, isMobile, poppedOut]);
+  }, [hasTabs, isMobile, poppedOut]);
 
   const effectiveWidth = maxEditorWidth === null
     ? editorWidth
     : Math.min(editorWidth, maxEditorWidth);
 
-  // Closing always leaves the floating layout behind so the next file opens
-  // docked again; stable identities keep the editor's keyboard shortcuts and
-  // toolbar extension from being rebuilt on every render.
-  const handleClose = useCallback(() => {
+  const handlePopOut = useCallback(() => {
+    setPoppedOut(true);
+  }, []);
+
+  const handleDockBack = useCallback(() => {
+    setIsFullscreen(false);
     setPoppedOut(false);
-    onCloseEditor();
-  }, [onCloseEditor]);
+  }, []);
 
-  const handlePopOut = useCallback(() => setPoppedOut(true), []);
+  const handleToggleFullscreen = useCallback(() => {
+    setIsFullscreen((previous) => !previous);
+  }, []);
 
-  if (!editingFile) {
+  const handleOpenSettings = useCallback(() => {
+    if (onOpenSettings) {
+      onOpenSettings();
+    } else {
+      paletteOps.openSettings('appearance');
+    }
+  }, [onOpenSettings, paletteOps]);
+
+  const handleEditSourceFile = useCallback(
+    (diffTab: EditorTab) => {
+      controller.openFile(diffTab.file.path, {
+        fileProject: {
+          projectId: diffTab.file.projectId ?? '',
+          displayName: diffTab.file.fileRootLabel ?? diffTab.file.name,
+          fullPath: diffTab.file.projectPath ?? '',
+          path: diffTab.file.projectPath,
+          fileApiBasePath: diffTab.file.fileApiBasePath,
+          fileRootLabel: diffTab.file.fileRootLabel,
+        },
+        nodeId: diffTab.file.nodeId,
+        preview: false,
+      });
+    },
+    [controller],
+  );
+
+  const handleSaveActive = useCallback(() => {
+    void controller.saveActiveTab();
+  }, [controller]);
+
+  const handleCloseActive = useCallback(() => {
+    if (activeTabId) {
+      controller.requestCloseTab(activeTabId);
+    }
+  }, [activeTabId, controller]);
+
+  const handlePreviousTab = useCallback(() => {
+    controller.activateRelativeTab(-1);
+  }, [controller]);
+
+  const handleNextTab = useCallback(() => {
+    controller.activateRelativeTab(1);
+  }, [controller]);
+
+  const handleTogglePinActive = useCallback(() => {
+    if (activeTabId) {
+      controller.togglePinTab(activeTabId);
+    }
+  }, [activeTabId, controller]);
+
+  const isFloating = isMobile || poppedOut;
+
+  useEditorKeyboardShortcuts({
+    onSave: handleSaveActive,
+    onClose: handleCloseActive,
+    onPreviousTab: handlePreviousTab,
+    onNextTab: handleNextTab,
+    onTogglePin: handleTogglePinActive,
+    containerRef: editorShellRef,
+    isFocusedOverlay: isFloating || editorExpanded,
+    enabled: hasTabs,
+  });
+
+  const handleActiveContentChange = useCallback(
+    (nextContent: string) => {
+      if (activeTabId) {
+        controller.updateTabContent(activeTabId, nextContent);
+      }
+    },
+    [activeTabId, controller],
+  );
+
+  const handleActiveToggleDiff = useCallback(() => {
+    if (activeTabId) {
+      controller.toggleShowDiff(activeTabId);
+    }
+  }, [activeTabId, controller]);
+
+  const handleActiveToggleMarkdownPreview = useCallback(() => {
+    if (activeTabId) {
+      controller.toggleMarkdownPreview(activeTabId);
+    }
+  }, [activeTabId, controller]);
+
+  const handleActiveDownload = useCallback(() => {
+    if (activeTabId) {
+      controller.downloadTab(activeTabId);
+    }
+  }, [activeTabId, controller]);
+
+  const handleActiveDownloadOriginal = useCallback(async () => {
+    if (activeTabId) {
+      await controller.downloadOriginalTab(activeTabId);
+    }
+  }, [activeTabId, controller]);
+
+  const handleActiveScrollTopChange = useCallback(
+    (scrollTop: number) => {
+      if (activeTabId) {
+        controller.recordTabScrollTop(activeTabId, scrollTop);
+      }
+    },
+    [activeTabId, controller],
+  );
+
+  const handleActiveCursorChange = useCallback(
+    (cursorPos: { line: number; col: number; anchor: number; head: number }) => {
+      if (activeTabId) {
+        controller.recordTabCursorPos(activeTabId, cursorPos);
+      }
+    },
+    [activeTabId, controller],
+  );
+
+  const handleActiveEditSourceFile = useCallback(() => {
+    if (activeTab && activeTab.mode === 'diff') {
+      handleEditSourceFile(activeTab);
+    }
+  }, [activeTab, handleEditSourceFile]);
+
+  if (!hasTabs || !activeTab) {
     return null;
   }
 
-  // One CodeEditor element in one position for every layout; only the wrappers
-  // change, so switching layouts never remounts it and drops the buffer.
-  const isFloating = isMobile || poppedOut;
-
   // In files tab, fill the remaining width unless user has dragged manually.
   const useFlexLayout = editorExpanded || (fillSpace && !hasManualWidth);
+  const activeProjectId = activeTab.file.projectId ?? projectPath;
+  const restoredSnapshot = controller.getTabViewSnapshot(activeTab.id);
 
-  // The resize handle sits in a fixed child slot, so dropping it never shifts
-  // the editor's position and remounts it. `contents` makes the wrappers give
-  // up their own boxes while the floating editor covers the viewport by itself.
+  // One editor shell in one fixed child slot across docked and floating layouts (#870):
+  // only wrapper classes change, so switching layouts never remounts CodeMirror.
   return (
     <div
       ref={containerRef}
@@ -123,7 +281,7 @@ export default function EditorSidebar({
         <div
           ref={resizeHandleRef}
           onMouseDown={onResizeStart}
-          className="group relative w-1 flex-shrink-0 cursor-col-resize bg-gray-200 transition-colors hover:bg-blue-500 dark:bg-gray-700 dark:hover:bg-blue-600"
+          className="group relative w-1 shrink-0 cursor-col-resize bg-gray-200 transition-colors hover:bg-blue-500 dark:bg-gray-700 dark:hover:bg-blue-600"
           title="Drag to resize"
         >
           <div className="absolute inset-y-0 left-1/2 w-1 -translate-x-1/2 bg-blue-500 opacity-0 transition-opacity group-hover:opacity-100 dark:bg-blue-600" />
@@ -131,22 +289,87 @@ export default function EditorSidebar({
       )}
 
       <div
-        className={isFloating
-          ? 'contents'
-          : `h-full overflow-hidden border-l border-gray-200 dark:border-gray-700 ${useFlexLayout ? 'min-w-0 flex-1' : ''}`}
+        className={
+          isFloating
+            ? `fixed inset-0 z-[9999] md:flex md:items-center md:justify-center md:bg-black/50 md:p-4 ${isFullscreen ? 'md:p-0' : ''}`
+            : `h-full overflow-hidden border-l border-gray-200 dark:border-gray-700 ${useFlexLayout ? 'min-w-0 flex-1' : ''}`
+        }
         style={isFloating || useFlexLayout ? undefined : { width: `${effectiveWidth}px`, minWidth: `${MIN_EDITOR_WIDTH}px` }}
       >
-        <CodeEditor
-          file={editingFile}
-          onClose={handleClose}
-          onUnsavedChangesChange={onUnsavedChangesChange}
-          projectPath={projectPath}
-          isSidebar={!isFloating}
-          isExpanded={!isFloating && editorExpanded}
-          onToggleExpand={isFloating ? null : onToggleEditorExpand}
-          onPopOut={isFloating ? null : handlePopOut}
-        />
+        <div
+          ref={editorShellRef}
+          className={
+            isFloating
+              ? `flex h-full w-full flex-col overflow-hidden bg-background shadow-2xl md:rounded-lg md:shadow-2xl ${
+                isFullscreen ? 'md:h-full md:w-full md:rounded-none' : 'md:h-[80vh] md:max-h-[80vh] md:w-full md:max-w-6xl'
+              }`
+              : 'flex h-full w-full flex-col overflow-hidden bg-background'
+          }
+        >
+          <EditorTabBar
+            controller={controller}
+            isFloating={isFloating}
+            isMobile={isMobile}
+            isExpanded={!isFloating && editorExpanded}
+            canDockBack={canDockBack}
+            fallbackProjectPath={projectPath}
+            onPopOut={isFloating ? null : handlePopOut}
+            onDockBack={isFloating && !isMobile ? handleDockBack : null}
+            onToggleExpand={isFloating ? null : onToggleEditorExpand}
+            onEditSourceFile={handleEditSourceFile}
+          />
+
+          <CodeEditorView
+            file={activeTab.file}
+            content={activeTab.doc.draftContent}
+            onChange={handleActiveContentChange}
+            loading={activeTab.doc.loadStatus === 'idle' || activeTab.doc.loadStatus === 'loading'}
+            saving={activeTab.doc.saving}
+            saveSuccess={activeTab.doc.saveSuccess}
+            saveError={activeTab.doc.saveError}
+            isBinary={activeTab.doc.isBinary}
+            previewKind={activeTab.doc.previewKind}
+            fileProjectId={activeProjectId}
+            hasUnsavedChanges={activeTab.doc.isDirty}
+            deletedOnDisk={activeTab.doc.deletedOnDisk}
+            showDiff={activeTab.showDiff}
+            onToggleDiff={handleActiveToggleDiff}
+            markdownPreview={activeTab.markdownPreview}
+            onToggleMarkdownPreview={handleActiveToggleMarkdownPreview}
+            gotoTarget={activeTab.gotoTarget}
+            cursorPos={activeTab.cursorPos}
+            docRevision={activeTab.doc.docRevision}
+            restoredSnapshot={restoredSnapshot}
+            restoredScrollTop={activeTab.scrollTop}
+            onRegisterViewCapture={controller.registerActiveViewCapture}
+            onScrollTopChange={handleActiveScrollTopChange}
+            onCursorChange={handleActiveCursorChange}
+            surfaceKey={activeTab.id}
+            isSidebar={!isFloating}
+            isExpanded={!isFloating && editorExpanded}
+            isFullscreen={isFullscreen}
+            onToggleFullscreen={handleToggleFullscreen}
+            onToggleExpand={null}
+            onPopOut={null}
+            onSave={handleSaveActive}
+            onDownload={handleActiveDownload}
+            onDownloadOriginal={handleActiveDownloadOriginal}
+            onClose={handleCloseActive}
+            onEditSourceFile={activeTab.mode === 'diff' ? handleActiveEditSourceFile : undefined}
+            embeddedInTabShell
+            fileClient={controller.fileClient}
+            isDarkMode={isDarkMode}
+            onOpenSettings={handleOpenSettings}
+          />
+        </div>
       </div>
+
+      <UnsavedChangesDialog
+        prompt={pendingClosePrompt}
+        onSaveAndClose={controller.confirmSaveAndClose}
+        onDiscardAndClose={controller.confirmDiscardAndClose}
+        onCancel={controller.cancelPendingClose}
+      />
     </div>
   );
 }

@@ -25,6 +25,7 @@ import FileTreeBody from '@/modules/file-tree/FileTreeBody';
 import FileTreeDetailedColumns from '@/modules/file-tree/FileTreeDetailedColumns';
 import FileTreeHeader from '@/modules/file-tree/FileTreeHeader';
 import FileTreeLoadingState from '@/modules/file-tree/FileTreeLoadingState';
+import { FileTreeDoubleClickProvider } from '@/modules/file-tree/FileTreeNode';
 import FileTreeUploadProgress from '@/modules/file-tree/FileTreeUploadProgress';
 import ImageViewer from '@/modules/file-tree/ImageViewer';
 
@@ -34,19 +35,40 @@ const NO_DIRECTORY_STATUSES: ReadonlyMap<string, FileTreeDirectoryStatus> = new 
 
 type FileTreeProps = {
   selectedProject: Project | null;
-  onFileOpen?: (filePath: string) => void;
+  onFileOpen?: (filePath: string, options?: { preview?: boolean }) => void;
+  onFileRenamed?: (oldPath: string, newPath: string) => void;
+  onFileDeleted?: (filePath: string) => void;
   // Directory to reveal (from an in-chat `path/` reference): its ancestors are
   // expanded so the folder is visible without hunting through the tree.
   revealDirectory?: DirectoryRevealRequest | null;
 };
 
+function computeRenamedPath(oldPath: string, newName: string): string {
+  const lastIndex = Math.max(oldPath.lastIndexOf('/'), oldPath.lastIndexOf('\\'));
+  if (lastIndex < 0) {
+    return newName;
+  }
+  return `${oldPath.slice(0, lastIndex + 1)}${newName}`;
+}
+
 /** Exported through the file-tree barrel; the project-workspace module renders it as the Files sidebar tab. */
-export default function FileTree({ selectedProject, onFileOpen, revealDirectory }: FileTreeProps) {
+export default function FileTree({
+  selectedProject,
+  onFileOpen,
+  onFileRenamed,
+  onFileDeleted,
+  revealDirectory,
+}: FileTreeProps) {
   const { t } = useTranslation();
   const [selectedImage, setSelectedImage] = useState<FileTreeImageSelection | null>(null);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const newItemInputRef = useRef<HTMLInputElement>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
+  const pendingMutationRef = useRef<
+    | { kind: 'rename'; oldPath: string; newPath: string }
+    | { kind: 'delete'; path: string }
+    | null
+  >(null);
 
   // Show toast notification
   const showToast = useCallback((message: string, type: 'success' | 'error') => {
@@ -88,11 +110,20 @@ export default function FileTree({ selectedProject, onFileOpen, revealDirectory 
   });
 
   // A refresh, whether asked for or after a change made here, also searches
-  // again so the results show the change.
+  // again so the results show the change, and notifies editor tabs of confirmed renames/deletes.
   const refreshAll = useCallback(() => {
+    const mutation = pendingMutationRef.current;
+    if (mutation) {
+      pendingMutationRef.current = null;
+      if (mutation.kind === 'rename') {
+        onFileRenamed?.(mutation.oldPath, mutation.newPath);
+      } else {
+        onFileDeleted?.(mutation.path);
+      }
+    }
     refreshFiles();
     refreshSearch();
-  }, [refreshFiles, refreshSearch]);
+  }, [onFileDeleted, onFileRenamed, refreshFiles, refreshSearch]);
 
   // The reveal request already served, so a later tree refresh does not fold
   // the folders open again over a collapse the user has since made.
@@ -204,6 +235,46 @@ export default function FileTree({ selectedProject, onFileOpen, revealDirectory 
     [onFileOpen, selectedProject, toggleDirectory],
   );
 
+  // Double-clicking a file promotes/opens it as a regular (non-preview) editor tab.
+  const handleItemDoubleClick = useCallback(
+    (item: FileTreeNode) => {
+      if (item.type === 'directory' || isImageFile(item.name)) {
+        return;
+      }
+      onFileOpen?.(item.path, { preview: false });
+    },
+    [onFileOpen],
+  );
+
+  const handleConfirmRenameWithNotify = useCallback(async () => {
+    const item = operations.renamingItem;
+    const nextName = operations.renameValue;
+    if (item && nextName && nextName !== item.name) {
+      pendingMutationRef.current = {
+        kind: 'rename',
+        oldPath: item.path,
+        newPath: computeRenamedPath(item.path, nextName),
+      };
+    }
+    try {
+      await operations.handleConfirmRename();
+    } finally {
+      pendingMutationRef.current = null;
+    }
+  }, [operations]);
+
+  const handleConfirmDeleteWithNotify = useCallback(async () => {
+    const item = operations.deleteConfirmation.item;
+    if (item) {
+      pendingMutationRef.current = { kind: 'delete', path: item.path };
+    }
+    try {
+      await operations.handleConfirmDelete();
+    } finally {
+      pendingMutationRef.current = null;
+    }
+  }, [operations]);
+
   const formatRelativeTimeLabel = useCallback(
     (date?: string) => formatRelativeTime(date, t),
     [t],
@@ -302,39 +373,43 @@ export default function FileTree({ selectedProject, onFileOpen, revealDirectory 
           </div>
         )}
 
-        <FileTreeBody
-          files={files}
-          filteredFiles={filteredFiles}
-          error={error}
-          searchQuery={searchQuery}
-          searchPending={searchPending}
-          searchLimited={searchLimited}
-          viewMode={viewMode}
-          expandedDirs={expandedDirs}
-          directoryStatuses={searchQuery.trim() ? NO_DIRECTORY_STATUSES : directoryStatuses}
-          onItemClick={handleItemClick}
-          renderFileIcon={renderFileIcon}
-          formatFileSize={formatFileSize}
-          formatRelativeTime={formatRelativeTimeLabel}
-          onRename={operations.handleStartRename}
-          onDelete={operations.handleStartDelete}
-          onNewFile={(path) => operations.handleStartCreate(path, 'file')}
-          onNewFolder={(path) => operations.handleStartCreate(path, 'directory')}
-          onCopyPath={operations.handleCopyPath}
-          onDownload={operations.handleDownload}
-          onUpload={handleUploadToFolder}
-          onRefresh={refreshAll}
-          dropTarget={upload.dropTarget}
-          onItemDragOver={upload.handleItemDragOver}
-          // Pass rename state and handlers for inline editing
-          renamingItem={operations.renamingItem}
-          renameValue={operations.renameValue}
-          setRenameValue={operations.setRenameValue}
-          handleConfirmRename={operations.handleConfirmRename}
-          handleCancelRename={operations.handleCancelRename}
-          renameInputRef={renameInputRef}
-          operationLoading={operationLoading}
-        />
+        <FileTreeDoubleClickProvider onItemDoubleClick={handleItemDoubleClick}>
+          <FileTreeBody
+            files={files}
+            filteredFiles={filteredFiles}
+            error={error}
+            searchQuery={searchQuery}
+            searchPending={searchPending}
+            searchLimited={searchLimited}
+            viewMode={viewMode}
+            expandedDirs={expandedDirs}
+            directoryStatuses={searchQuery.trim() ? NO_DIRECTORY_STATUSES : directoryStatuses}
+            onItemClick={handleItemClick}
+            renderFileIcon={renderFileIcon}
+            formatFileSize={formatFileSize}
+            formatRelativeTime={formatRelativeTimeLabel}
+            onRename={operations.handleStartRename}
+            onDelete={operations.handleStartDelete}
+            onNewFile={(path) => operations.handleStartCreate(path, 'file')}
+            onNewFolder={(path) => operations.handleStartCreate(path, 'directory')}
+            onCopyPath={operations.handleCopyPath}
+            onDownload={operations.handleDownload}
+            onUpload={handleUploadToFolder}
+            onRefresh={refreshAll}
+            dropTarget={upload.dropTarget}
+            onItemDragOver={upload.handleItemDragOver}
+            // Pass rename state and handlers for inline editing
+            renamingItem={operations.renamingItem}
+            renameValue={operations.renameValue}
+            setRenameValue={operations.setRenameValue}
+            handleConfirmRename={() => {
+              void handleConfirmRenameWithNotify();
+            }}
+            handleCancelRename={operations.handleCancelRename}
+            renameInputRef={renameInputRef}
+            operationLoading={operationLoading}
+          />
+        </FileTreeDoubleClickProvider>
       </ScrollArea>
 
       {selectedImage && (
@@ -377,7 +452,9 @@ export default function FileTree({ selectedProject, onFileOpen, revealDirectory 
                 {t('common.cancel', 'Cancel')}
               </button>
               <button
-                onClick={operations.handleConfirmDelete}
+                onClick={() => {
+                  void handleConfirmDeleteWithNotify();
+                }}
                 disabled={operationLoading}
                 className="flex items-center gap-2 rounded-md bg-red-600 px-3 py-1.5 text-sm text-white transition-colors hover:bg-red-700 disabled:opacity-50"
               >

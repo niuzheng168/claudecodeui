@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import { useWebSocket } from '@/shared/context/WebSocketContext';
 import type { ChildSessionSummary, LLMProvider, ProjectSession } from '@/shared/types';
 
@@ -48,6 +48,7 @@ function childrenFromProject(sessionId: string, sessions: ProjectSession[] | und
  * newest activity first. Reloaded when one of them is announced or archived.
  */
 export function useChildSessions(sessionId: string | null, projectSessions: ProjectSession[] | undefined) {
+  const nodeApi = useNodeApi();
   const { subscribe } = useWebSocket();
   // `null` children: the node has no such endpoint (before 0.4.15).
   const [state, setState] = useState<{ sessionId: string; children: ChildSessionSummary[] | null } | null>(null);
@@ -63,7 +64,7 @@ export function useChildSessions(sessionId: string | null, projectSessions: Proj
 
     async function load() {
       try {
-        const response = await api.providers.sessionChildren(targetSessionId);
+        const response = await nodeApi.providers.sessionChildren(targetSessionId);
         const payload = await response.json().catch(() => null);
         if (disposed) return;
         const children = response.ok ? parseChildSessions(payload?.data?.sessions) : null;
@@ -104,7 +105,7 @@ export function useChildSessions(sessionId: string | null, projectSessions: Proj
       clearTimeout(timer);
       unsubscribe();
     };
-  }, [sessionId, subscribe]);
+  }, [nodeApi, sessionId, subscribe]);
 
   return useMemo(() => {
     if (!sessionId) {

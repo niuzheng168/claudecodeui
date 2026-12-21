@@ -496,7 +496,7 @@ export function useChatProviderState({
   // One reconciliation pass over every provider, mirroring the effort effect
   // below. This was four copy-pasted eleven-line effects, one per provider.
   useEffect(() => {
-    const reconciledModels: Partial<Record<LLMProvider, string>> = {};
+    const reconciledModels: Record<string, string> = {};
 
     for (const targetProvider of providers) {
       const catalog = providerModelCatalog[targetProvider];

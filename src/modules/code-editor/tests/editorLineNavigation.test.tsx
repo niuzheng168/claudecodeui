@@ -117,3 +117,17 @@ test('a file opened with no line reference is left alone', () => {
   renderSurface(documentText, null);
   assert.equal(dispatch.mock.calls.length, 0);
 });
+
+test('a path:line:col reference positions the caret at the exact 1-based column (clamped to line length)', () => {
+  dispatch.mockReset();
+  renderSurface(documentText, { line: 5, col: 4 });
+  assert.equal(dispatch.mock.calls.length, 1);
+  const anchor = dispatch.mock.calls[0][0].selection.anchor as number;
+  const line5 = view.state.doc.line(5);
+  assert.equal(anchor, line5.from + 3);
+
+  dispatch.mockReset();
+  renderSurface(documentText, { line: 5, col: 999 });
+  const clampedAnchor = dispatch.mock.calls[0][0].selection.anchor as number;
+  assert.equal(clampedAnchor, line5.to);
+});

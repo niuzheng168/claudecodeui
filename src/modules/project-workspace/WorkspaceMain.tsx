@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, type Dispatch, type SetStateAction, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, type Dispatch, type SetStateAction, useState } from 'react';
 
 import { ChatInterface, SideChatPanel, useSideChat } from '@/modules/chat';
 import { ProjectFileTree } from '@/modules/file-tree';
@@ -11,8 +11,10 @@ import { TaskMasterPanel, useTaskMasterProjectSync, useTasksSettings } from '@/m
 import type { AppTab, DirectoryRevealRequest, PermissionMode, Project, ProjectSession, SessionEstablishedContext, SessionNavigationOptions, SettingsMainTab } from '@/shared/types';
 import { useUiPreferences } from '@/shared/context/UiPreferencesContext';
 import { useSessionActivityState } from '@/shared/context/SessionProtectionContext';
+import { useNodeTransport } from '@/shared/transport';
 import { useFileOpenResolver } from '@/modules/project-workspace/hooks/useFileOpenResolver';
 import { EditorSidebar, useEditorSidebar } from '@/modules/code-editor';
+import type { EditorFileClient } from '@/modules/code-editor';
 import WorkspaceHeader from '@/modules/project-workspace/WorkspaceHeader';
 import WorkspaceStateView from '@/modules/project-workspace/WorkspaceStateView';
 import WorkspaceErrorBoundary from '@/modules/project-workspace/WorkspaceErrorBoundary';
@@ -41,6 +43,10 @@ type WorkspaceMainProps = {
   onRenameSession: (sessionId: string, summary: string) => Promise<boolean>;
   /** Clears desktopOwned locally after detaching an Antigravity Desktop session in place. */
   onSessionDetachDesktop?: (sessionId: string) => void;
+  /** Optional explicit persistence scope key forwarded from Unified React Shell. */
+  editorPersistenceScopeKey?: string | null;
+  /** Reports dirty editor tab transitions back to RetainedWorkspaceHost. */
+  onEditorDirtyStateChange?: (hasDirtyTabs: boolean) => void;
 };
 
 /** Tells the Codey Workbench the workspace is drawn, past its loading screen, so a frame it kept out of sight can be shown. */
@@ -69,9 +75,12 @@ function WorkspaceMain({
   onProjectsRefresh,
   onRenameSession,
   onSessionDetachDesktop,
+  editorPersistenceScopeKey,
+  onEditorDirtyStateChange,
 }: WorkspaceMainProps) {
   const preferences = useUiPreferences();
   const { showRawParameters, showThinking, sendByCtrlEnter } = preferences;
+  const transport = useNodeTransport();
 
   const { tasksEnabled, isTaskMasterInstalled } = useTasksSettings();
   const browserUseEnabled = useBrowserUseEnabled();
@@ -123,20 +132,44 @@ function WorkspaceMain({
     void openSideChat(sideChatQuotedSnippet ?? undefined);
   }, [openSideChat, sideChatQuotedSnippet]);
 
+  const editorFileClient = useMemo<EditorFileClient | undefined>(() => {
+    if (transport.nodeId === 'standalone') {
+      return undefined;
+    }
+    return {
+      readFile: (scope, filePath, signal) =>
+        transport.api.readFile(scope.projectId, filePath, {
+          apiBasePath: scope.fileApiBasePath,
+          ...(signal ? { signal } : {}),
+        }),
+      saveFile: (scope, filePath, content) =>
+        transport.api.saveFile(scope.projectId, filePath, content, {
+          apiBasePath: scope.fileApiBasePath,
+        }),
+      readFileBlob: (scope, filePath, signal) =>
+        transport.api.readFileBlob(scope.projectId, filePath, {
+          apiBasePath: scope.fileApiBasePath,
+          ...(signal ? { signal } : {}),
+        }),
+    };
+  }, [transport]);
+
   const {
-    editingFile,
+    tabsController,
     editorWidth,
     editorExpanded,
     hasManualWidth,
     resizeHandleRef,
     handleFileOpen,
-    handleCloseEditor,
+    handleAllTabsClosed,
     handleToggleEditorExpand,
     handleResizeStart,
-    handleUnsavedChangesChange,
   } = useEditorSidebar({
     selectedProject,
     isMobile,
+    persistenceScopeKey: editorPersistenceScopeKey,
+    fileClient: editorFileClient,
+    onDirtyStateChange: onEditorDirtyStateChange,
   });
 
   // Avoid docking EditorSidebar and SideChatPanel side-by-side simultaneously on desktop:
@@ -151,10 +184,45 @@ function WorkspaceMain({
 
   // Resolves bare/partial file references (e.g. links inside chat messages) to
   // real project files before opening them in the in-app editor.
-  const resolvedFileOpen = useFileOpenResolver(selectedProject, handleFileOpen);
-  const openProjectFile = useCallback((path: string, project: Project) => {
-    handleFileOpen(path, null, null, project);
-  }, [handleFileOpen]);
+  const openResolvedChatFile = useCallback(
+    (filePath: string, diffInfo?: any, line?: number | null, col?: number | null) => {
+      handleFileOpen(filePath, diffInfo ?? null, line ?? null, undefined, {
+        col: col ?? null,
+        preview: true,
+      });
+    },
+    [handleFileOpen],
+  );
+  const resolvedFileOpen = useFileOpenResolver(selectedProject, openResolvedChatFile);
+
+  const openProjectFile = useCallback(
+    (path: string, project: Project, options?: { preview?: boolean }) => {
+      handleFileOpen(path, null, null, project, {
+        preview: options?.preview ?? true,
+      });
+    },
+    [handleFileOpen],
+  );
+
+  const handleProjectFileRenamed = useCallback(
+    (oldPath: string, newPath: string, project: Project) => {
+      tabsController.notifyFileRenamed(oldPath, newPath, {
+        projectId: project.projectId,
+        fileApiBasePath: project.fileApiBasePath,
+      });
+    },
+    [tabsController],
+  );
+
+  const handleProjectFileDeleted = useCallback(
+    (filePath: string, project: Project) => {
+      tabsController.notifyFileDeleted(filePath, {
+        projectId: project.projectId,
+        fileApiBasePath: project.fileApiBasePath,
+      });
+    },
+    [tabsController],
+  );
 
   useEffect(() => {
     if (!shouldShowTasksTab && activeTab === 'tasks') {
@@ -176,15 +244,18 @@ function WorkspaceMain({
   }, [setActiveTab]);
 
   const openFile = useCallback((filePath: string) => {
-    if (handleFileOpen(filePath)) {
+    if (handleFileOpen(filePath, null, null, undefined, { preview: false })) {
       setActiveTab('files');
     }
   }, [handleFileOpen, setActiveTab]);
 
   // Opens the editor side panel in place, keeping the current tab (e.g. chat).
-  const openFileInEditor = useCallback((filePath: string, line?: number | null) => {
-    resolvedFileOpen(filePath, undefined, line);
-  }, [resolvedFileOpen]);
+  const openFileInEditor = useCallback(
+    (filePath: string, line?: number | null, col?: number | null) => {
+      resolvedFileOpen(filePath, undefined, line, col);
+    },
+    [resolvedFileOpen],
+  );
 
   // Directories cannot be read as text: reveal them in the file tree instead.
   const openDirectory = useCallback((directoryPath: string) => {
@@ -264,6 +335,8 @@ function WorkspaceMain({
                 selectedProject={selectedProject}
                 sessionId={selectedSession?.id}
                 onFileOpen={openProjectFile}
+                onFileRenamed={handleProjectFileRenamed}
+                onFileDeleted={handleProjectFileDeleted}
                 revealDirectory={revealDirectory}
               />
             </div>
@@ -312,16 +385,15 @@ function WorkspaceMain({
         </div>
 
         <EditorSidebar
-          editingFile={editingFile}
+          controller={tabsController}
           isMobile={isMobile}
           editorExpanded={editorExpanded}
           editorWidth={editorWidth}
           hasManualWidth={hasManualWidth}
           resizeHandleRef={resizeHandleRef}
           onResizeStart={handleResizeStart}
-          onCloseEditor={handleCloseEditor}
           onToggleEditorExpand={handleToggleEditorExpand}
-          onUnsavedChangesChange={handleUnsavedChangesChange}
+          onAllTabsClosed={handleAllTabsClosed}
           projectPath={selectedProject.path}
           fillSpace={activeTab === 'files'}
         />

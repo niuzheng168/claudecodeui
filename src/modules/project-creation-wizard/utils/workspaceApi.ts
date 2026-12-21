@@ -1,4 +1,5 @@
-import { api } from '@/shared/api';
+import { getStandaloneNodeTransport } from '@/shared/transport';
+import type { NodeTransport } from '@/shared/transport';
 import type { FolderSuggestion, GithubTokenCredential, TokenMode } from '@/shared/types';
 
 type CredentialsResponse = {
@@ -97,8 +98,10 @@ const resolveCreateProjectErrorMessage = (responseData: CreateProjectResponse): 
   return null;
 };
 
-export const fetchGithubTokenCredentials = async () => {
-  const response = await api.settings.credentials('github_token');
+export const fetchGithubTokenCredentials = async (
+  transport: NodeTransport = getStandaloneNodeTransport(),
+) => {
+  const response = await transport.api.settings.credentials('github_token');
   const data = await parseJson<CredentialsResponse>(response);
 
   if (!response.ok) {
@@ -108,8 +111,11 @@ export const fetchGithubTokenCredentials = async () => {
   return (data.credentials || []).filter((credential) => credential.is_active);
 };
 
-export const browseFilesystemFolders = async (pathToBrowse: string) => {
-  const response = await api.browseFilesystem(pathToBrowse);
+export const browseFilesystemFolders = async (
+  pathToBrowse: string,
+  transport: NodeTransport = getStandaloneNodeTransport(),
+) => {
+  const response = await transport.api.browseFilesystem(pathToBrowse);
   const data = await parseJson<BrowseFilesystemResponse>(response);
 
   if (!response.ok) {
@@ -122,8 +128,11 @@ export const browseFilesystemFolders = async (pathToBrowse: string) => {
   };
 };
 
-export const createFolderInFilesystem = async (folderPath: string) => {
-  const response = await api.createFolder(folderPath);
+export const createFolderInFilesystem = async (
+  folderPath: string,
+  transport: NodeTransport = getStandaloneNodeTransport(),
+) => {
+  const response = await transport.api.createFolder(folderPath);
   const data = await parseJson<CreateFolderResponse>(response);
 
   if (!response.ok) {
@@ -133,8 +142,11 @@ export const createFolderInFilesystem = async (folderPath: string) => {
   return data.path || folderPath;
 };
 
-export const createProjectRequest = async (payload: CreateProjectPayload) => {
-  const response = await api.createProject(payload);
+export const createProjectRequest = async (
+  payload: CreateProjectPayload,
+  transport: NodeTransport = getStandaloneNodeTransport(),
+) => {
+  const response = await transport.api.createProject(payload);
   const data = await parseJson<CreateProjectResponse>(response);
 
   if (!response.ok) {
@@ -151,14 +163,17 @@ type StartCloneResponse = {
 
 // Submits the clone details — token included — in a request body and returns
 // the id the progress stream is opened with, so the token never enters a URL.
-const startClone = async ({
-  workspacePath,
-  githubUrl,
-  tokenMode,
-  selectedGithubToken,
-  newGithubToken,
-}: CloneWorkspaceParams) => {
-  const response = await api.startProjectClone({
+const startClone = async (
+  {
+    workspacePath,
+    githubUrl,
+    tokenMode,
+    selectedGithubToken,
+    newGithubToken,
+  }: CloneWorkspaceParams,
+  transport: NodeTransport,
+) => {
+  const response = await transport.api.startProjectClone({
     path: workspacePath.trim(),
     githubUrl: githubUrl.trim(),
     githubTokenId: tokenMode === 'stored' && selectedGithubToken ? Number(selectedGithubToken) : null,
@@ -177,9 +192,10 @@ const startClone = async ({
 const streamCloneProgress = (
   cloneId: string,
   handlers: CloneProgressHandlers,
+  transport: NodeTransport,
 ) =>
   new Promise<Record<string, unknown> | undefined>((resolve, reject) => {
-    const eventSource = new EventSource(api.cloneProjectProgressUrl({ cloneId }));
+    const eventSource = transport.openEventSource(transport.api.cloneProjectProgressUrl({ cloneId }));
     let settled = false;
 
     const settle = (callback: () => void) => {
@@ -221,4 +237,5 @@ const streamCloneProgress = (
 export const cloneWorkspaceWithProgress = async (
   params: CloneWorkspaceParams,
   handlers: CloneProgressHandlers,
-) => streamCloneProgress(await startClone(params), handlers);
+  transport: NodeTransport = getStandaloneNodeTransport(),
+) => streamCloneProgress(await startClone(params, transport), handlers, transport);

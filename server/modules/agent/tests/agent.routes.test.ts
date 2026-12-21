@@ -545,3 +545,142 @@ test('Agent route enforces an explicitly requested Claude mode and leaves the im
   assert.equal(implicit.permissionMode, 'bypassPermissions');
   assert.equal(implicit.enforcePermissionMode, false);
 });
+
+test('Agent route dispatches built-in and custom ACP providers through unified runtime with dynamic permission modes', async () => {
+  const dispatched: Array<{ provider: string; command: string; options: Record<string, unknown> }> = [];
+  const runnableProviders = ['claude', 'gemini', 'acp-goose'];
+  const dependencies = createDependencies({
+    fileSystem: { access: async () => undefined } as unknown as AgentDependencies['fileSystem'],
+    models: {
+      getProviderModels: async (provider: string) => ({
+        OPTIONS: [{ value: `${provider}-model`, label: provider }],
+        DEFAULT: `${provider}-model`,
+      }),
+    } as unknown as AgentDependencies['models'],
+    runtime: {
+      hasRuntime: (provider) => runnableProviders.includes(provider),
+      listProviderIds: () => runnableProviders,
+      run: async (provider, command, options) => {
+        dispatched.push({ provider, command, options });
+      },
+    },
+    capabilities: {
+      getProviderCapabilities: (provider) => ({
+        provider,
+        permissionModes: provider === 'acp-goose' ? ['default', 'bypassPermissions'] : ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
+        defaultPermissionMode: 'default',
+        supportsImages: true,
+        supportsFiles: true,
+        supportsAbort: true,
+        supportsPermissionRequests: true,
+        supportsTokenUsage: true,
+        supportsEffort: true,
+        effortLevels: ['low', 'high'],
+        supportsMessageEditing: false,
+        supportsSessionForking: false,
+        supportsSideQuestions: false,
+        supportsSteering: false,
+        supportsSendingOverBackgroundWork: false,
+        supportsContextClearing: false,
+      }),
+    },
+  });
+
+  await withAgentServer(dependencies, async (baseUrl) => {
+    const capRes = await fetch(`${baseUrl}/api/agent/capabilities`);
+    assert.equal(capRes.status, 200);
+    const capBody = await capRes.json() as { permissionModes: Record<string, string[]> };
+    assert.deepEqual(capBody.permissionModes.gemini, ['bypassPermissions', 'default', 'acceptEdits', 'plan']);
+    assert.deepEqual(capBody.permissionModes['acp-goose'], ['bypassPermissions', 'default']);
+
+    const runGemini = await fetch(`${baseUrl}/api/agent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        projectPath: '/home/test/project',
+        provider: 'gemini',
+        permissionMode: 'plan',
+        message: 'Check repo',
+        stream: false,
+      }),
+    });
+    assert.equal(runGemini.status, 200);
+
+    const runCustom = await fetch(`${baseUrl}/api/agent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        projectPath: '/home/test/project',
+        provider: 'acp-goose',
+        permissionMode: 'default',
+        message: 'Summarize README',
+        stream: false,
+      }),
+    });
+    assert.equal(runCustom.status, 200);
+
+    // acp-goose capability does not advertise plan mode
+    const badMode = await fetch(`${baseUrl}/api/agent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        projectPath: '/home/test/project',
+        provider: 'acp-goose',
+        permissionMode: 'plan',
+        message: 'Nope',
+        stream: false,
+      }),
+    });
+    assert.equal(badMode.status, 400);
+  });
+
+  assert.equal(dispatched.length, 2);
+  assert.equal(dispatched[0]?.provider, 'gemini');
+  assert.equal(dispatched[0]?.options.permissionMode, 'plan');
+  assert.equal(dispatched[0]?.options.model, 'gemini-model');
+  assert.equal(dispatched[1]?.provider, 'acp-goose');
+  assert.equal(dispatched[1]?.options.permissionMode, 'default');
+  assert.equal(dispatched[1]?.options.model, 'acp-goose-model');
+});
+
+test('Agent ACP routes expose pool and dialect diagnostics behind API key authentication', async () => {
+  const dependencies = createDependencies({
+    acpPool: {
+      activeServerCount: 1,
+      listStatus: () => [{ poolKey: 'k1', dialectId: 'opencode', leases: 2, state: 'active' }],
+    },
+    acpDialects: {
+      listSummaries: () => [
+        { id: 'opencode', displayName: 'OpenCode', source: 'builtin' },
+        { id: 'acp-goose', displayName: 'Goose', source: 'custom' },
+      ],
+      getConfigPath: () => '/home/test/.codey/acp-agents.json',
+      getLastWarnings: () => [],
+    },
+  });
+
+  await withAgentServer(dependencies, async (baseUrl) => {
+    const poolRes = await fetch(`${baseUrl}/api/agent/acp/pool`);
+    assert.equal(poolRes.status, 200);
+    assert.deepEqual(await poolRes.json(), {
+      activeServers: 1,
+      servers: [{ poolKey: 'k1', dialectId: 'opencode', leases: 2, state: 'active' }],
+    });
+
+    const dialectsRes = await fetch(`${baseUrl}/api/agent/acp/dialects`);
+    assert.equal(dialectsRes.status, 200);
+    assert.deepEqual(await dialectsRes.json(), {
+      dialects: [
+        { id: 'opencode', displayName: 'OpenCode', source: 'builtin' },
+        { id: 'acp-goose', displayName: 'Goose', source: 'custom' },
+      ],
+      configPath: '/home/test/.codey/acp-agents.json',
+      warnings: [],
+    });
+  });
+
+  await withAgentServer(createDependencies({ platformMode: false }), async (baseUrl) => {
+    assert.equal((await fetch(`${baseUrl}/api/agent/acp/pool`)).status, 401);
+    assert.equal((await fetch(`${baseUrl}/api/agent/acp/dialects`)).status, 401);
+  });
+});

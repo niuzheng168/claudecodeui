@@ -19,8 +19,17 @@ export { claudeNativeCommandsService } from './list/claude/claude-commands.provi
 // Activity to report the busy sessions to the Codey Portal.
 export { sessionsService } from './services/sessions.service.js';
 
-// reapOrphanedOpenCodeServers: used by the server entrypoint at startup to stop
-// OpenCode turn servers a killed CloudCLI process left running.
+export { providerRegistry } from './provider.registry.js';
+export {
+  acpDialectRegistry,
+  acpModelCatalogCache,
+  acpSharedServerPool,
+  acpTranscriptStore,
+  acpUsageStore,
+  reapOrphanedAcpServers,
+} from './acp/index.js';
+
+// reapOrphanedOpenCodeServers: kept for legacy compatibility; startup now uses reapOrphanedAcpServers.
 export { reapOrphanedOpenCodeServers } from './list/opencode/opencode-runtime.provider.js';
 
 // resolveCodexCommandLine: used by the websocket module's Shell tab to start

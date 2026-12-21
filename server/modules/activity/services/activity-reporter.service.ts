@@ -6,7 +6,7 @@ import { codexThreadStatus, sessionsService } from '@/modules/providers/index.js
 import { chatRunRegistry } from '@/modules/websocket/index.js';
 import { generateSessionSummary } from '@/modules/activity/services/session-summary-generator.service.js';
 import { SessionSummaryScheduler } from '@/modules/activity/services/session-summary-scheduler.service.js';
-import type { SessionSummary, SessionSummaryRequest } from '@/shared/index.js';
+import type { LLMProvider, SessionSummary, SessionSummaryRequest } from '@/shared/index.js';
 
 /**
  * Tells the Codey Portal how this machine's sessions are doing, so the
@@ -37,7 +37,7 @@ export type WaitingKind = 'permission' | 'question';
 /** A session that is not idle right now, as seen on this machine. */
 export type ObservedSession = {
   sessionId: string;
-  provider: 'claude' | 'codex';
+  provider: LLMProvider;
   state: Exclude<ActivityState, 'idle'>;
   waitingKind?: WaitingKind;
   /** When its current turn or background work began, if known. */
@@ -46,7 +46,7 @@ export type ObservedSession = {
 
 export type ReportedSession = {
   sessionId: string;
-  provider: 'claude' | 'codex';
+  provider: LLMProvider;
   state: ActivityState;
   waitingKind?: WaitingKind;
   since: number;
@@ -60,7 +60,7 @@ export type ReportedSession = {
 /** A session archived, restored or deleted here, sent only to a Portal that takes them. */
 export type SessionChange = {
   sessionId: string;
-  provider: 'claude' | 'codex';
+  provider: LLMProvider;
   change: 'archived' | 'restored' | 'deleted';
 };
 
@@ -505,10 +505,10 @@ export class ActivityReporter {
 }
 
 /** The busy sessions as `GET /api/providers/sessions/running` lists them, with what each waiting one waits for. */
-async function observeSessions(): Promise<ObservedSession[]> {
+export async function observeSessions(): Promise<ObservedSession[]> {
   const observed: ObservedSession[] = [];
   for (const entry of await sessionsService.listRunningSessions()) {
-    if (entry.provider !== 'claude' && entry.provider !== 'codex') continue;
+    if (!entry.provider) continue;
     // Throwaway side-chat sessions are private to the active UI and never reported to Portal.
     if (sessionsDb.getSessionById(entry.sessionId)?.is_ephemeral) continue;
     const state = entry.waitingForUser ? 'waiting' : entry.background ? 'background' : 'running';

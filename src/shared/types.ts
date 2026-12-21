@@ -54,7 +54,13 @@ export type CachedSessionHistory = {
 //----------------- LLM PROVIDER MODEL CATALOG ------------
 
 /** Identifies which coding-agent CLI backs a session, project selection or model list. */
-export type LLMProvider = 'claude' | 'cursor' | 'codex' | 'opencode' | 'antigravity';
+export type LLMProvider =
+  | 'claude'
+  | 'cursor'
+  | 'codex'
+  | 'opencode'
+  | 'antigravity'
+  | (string & {});
 
 /** One selectable model in a provider's model menu, including its optional reasoning-effort choices. */
 export type ProviderModelOption = {
@@ -1445,20 +1451,34 @@ export type CodeEditorFile = {
   // DB projectId; used by the editor to build `/api/file-tree/projects/:projectId/file`
   // URLs for reading and saving content.
   projectId?: string;
+  /** Explicit node identifier for Unified Shell / multi-node transport. */
+  nodeId?: string;
   /** Owning file root's node; must remain fixed when browsing a different root. */
   fileApiBasePath?: string;
   /** Display-only origin captured when this file was opened. */
   fileRootLabel?: string;
+  /** Compact root badge text shown on multi-root editor tabs (overrides label extraction). */
+  fileRootBadge?: string;
+  /** Project root path used for Copy Relative Path and parent directory disambiguation. */
+  projectPath?: string;
+  /** Optional canonical root key override for multi-root tab identity. */
+  rootKey?: string;
   diffInfo?: CodeEditorDiffInfo | null;
   // 1-based line to reveal when the file opens (from a `path:line` reference).
   line?: number | null;
+  // 1-based column to reveal when the file opens (from a `path:line:col` reference).
+  col?: number | null;
   [key: string]: unknown;
 };
 
-/** One request to reveal a line in the editor. The code editor builds a new object per opened file so the surface can tell a fresh request apart from a re-render, and jump only once per request. */
+/** One request to reveal a line (and optional column) in the editor. The code editor builds a new object per opened file so the surface can tell a fresh request apart from a re-render, and jump only once per request. */
 export type CodeEditorGotoTarget = {
   // 1-based, clamped to the document by the editor surface.
   line: number;
+  // Optional 1-based column, clamped to the target line by the editor surface.
+  col?: number | null;
+  // Monotonic sequence number so repeated clicks on the same `path:line:col` still jump and flash.
+  nonce?: number;
 };
 
 /** The category of browser-renderable media a file maps to, used by the code editor to decide whether to show an inline image, PDF, video or audio preview instead of a text buffer. */
@@ -1867,6 +1887,14 @@ export type RealtimeProps = {
 export type ProjectWorkspaceShellProps = RealtimeProps & {
   isMobile: boolean;
   navigate: NavigateFunction;
+  /** True when mounted inside Unified React Shell without its own fixed full-viewport frame or sidebar. */
+  embedded?: boolean;
+  /** Explicit persistence scope key passed through to Track 2 multi-tab code editor. */
+  editorPersistenceScopeKey?: string | null;
+  /** Reports dirty editor tab transitions so RetainedWorkspaceHost can protect unsaved buffers from LRU eviction. */
+  onEditorDirtyStateChange?: (hasDirtyTabs: boolean) => void;
+  /** Optional mobile drawer trigger owned by the outer Unified React Shell when embedded. */
+  onEmbeddedMenuClick?: () => void;
 };
 
 // ---------------------------

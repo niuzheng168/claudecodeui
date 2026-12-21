@@ -1,8 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Code2, Copy, Download, Eye, Maximize2, Minimize2, Save, Settings as SettingsIcon, X } from 'lucide-react';
+import {
+  Check,
+  Code2,
+  Copy,
+  Download,
+  Eye,
+  FileEdit,
+  Maximize2,
+  Minimize2,
+  Save,
+  Settings as SettingsIcon,
+  X,
+} from 'lucide-react';
 
-import { copyTextToClipboard } from '@/shared/utils';
 import type { CodeEditorFile } from '@/shared/types';
+import { copyTextToClipboard } from '@/shared/utils';
 
 type CodeEditorHeaderProps = {
   file: CodeEditorFile;
@@ -14,6 +26,10 @@ type CodeEditorHeaderProps = {
   saving: boolean;
   saveSuccess: boolean;
   hasUnsavedChanges: boolean;
+  /** Compact 32px breadcrumb bar when rendered beneath EditorTabBar. */
+  embeddedInTabShell?: boolean;
+  /** Shown on diff tabs to jump to the live editable file tab for the same path. */
+  onEditSourceFile?: () => void;
   onToggleMarkdownPreview: () => void;
   onOpenHtmlPreview: () => void;
   onOpenSettings: () => void;
@@ -25,6 +41,7 @@ type CodeEditorHeaderProps = {
     showingChanges: string;
     copyPath: string;
     pathCopied: string;
+    editSourceFile?: string;
     editMarkdown: string;
     previewMarkdown: string;
     previewHtml: string;
@@ -40,7 +57,7 @@ type CodeEditorHeaderProps = {
   };
 };
 
-/** Rendered by CodeEditor inside the code-editor module to show the open file's path and the save, preview, download and window controls. */
+/** Rendered by CodeEditor / CodeEditorView inside the code-editor module to show the open file's path and save, preview, download and window controls. */
 export default function CodeEditorHeader({
   file,
   isSidebar,
@@ -51,6 +68,8 @@ export default function CodeEditorHeader({
   saving,
   saveSuccess,
   hasUnsavedChanges,
+  embeddedInTabShell = false,
+  onEditSourceFile,
   onToggleMarkdownPreview,
   onOpenHtmlPreview,
   onOpenSettings,
@@ -83,47 +102,85 @@ export default function CodeEditorHeader({
     copyResetTimeoutRef.current = setTimeout(() => setCopiedPath(null), 2000);
   };
 
+  const copyPathButton = (
+    <button
+      type="button"
+      onClick={() => void handleCopyPath()}
+      className={`flex shrink-0 items-center justify-center rounded p-0.5 transition-colors ${
+        pathCopied
+          ? 'text-green-600 dark:text-green-400'
+          : 'text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:text-gray-500 dark:hover:bg-gray-800 dark:hover:text-gray-200'
+      }`}
+      title={pathCopied ? labels.pathCopied : labels.copyPath}
+      aria-label={pathCopied ? labels.pathCopied : labels.copyPath}
+    >
+      {pathCopied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+    </button>
+  );
+
   return (
-    <div className="flex min-w-0 flex-shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-1.5">
-      {/* File info - can shrink */}
-      <div className="flex min-w-0 flex-1 shrink items-center gap-2">
-        <div className="min-w-0 shrink">
-          <div className="flex min-w-0 items-center gap-2">
-            <h3 className="truncate text-sm font-medium text-gray-900 dark:text-white">{file.name}</h3>
-            {hasUnsavedChanges && (
-              <span
-                role="img"
-                aria-label={labels.unsavedChanges}
-                title={labels.unsavedChanges}
-                className="h-2 w-2 shrink-0 rounded-full bg-amber-500"
-              />
-            )}
+    <div
+      className={
+        embeddedInTabShell
+          ? 'flex h-8 min-w-0 shrink-0 items-center justify-between gap-2 border-b border-border bg-background px-2.5'
+          : 'flex min-w-0 shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-1.5'
+      }
+    >
+      {/* File info / breadcrumb */}
+      <div className="flex min-w-0 flex-1 shrink items-center gap-1.5">
+        {embeddedInTabShell ? (
+          <>
+            <p
+              className="truncate font-mono text-xs text-muted-foreground"
+              title={fileLocation}
+            >
+              {fileLocation}
+            </p>
+            {copyPathButton}
             {file.diffInfo && (
-              <span className="shrink-0 whitespace-nowrap rounded bg-blue-100 px-1.5 py-0.5 text-[10px] text-blue-600 dark:bg-blue-900 dark:text-blue-300">
+              <span className="shrink-0 whitespace-nowrap rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-medium text-blue-700 dark:bg-blue-900/60 dark:text-blue-300">
                 {labels.showingChanges}
               </span>
             )}
+            {file.diffInfo && onEditSourceFile && (
+              <button
+                type="button"
+                onClick={onEditSourceFile}
+                className="ml-1 inline-flex shrink-0 items-center gap-1 rounded border border-border bg-muted/60 px-1.5 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-accent"
+                title={labels.editSourceFile ?? 'Edit source file'}
+              >
+                <FileEdit className="h-3 w-3" />
+                <span>{labels.editSourceFile ?? 'Edit source file'}</span>
+              </button>
+            )}
+          </>
+        ) : (
+          <div className="min-w-0 shrink">
+            <div className="flex min-w-0 items-center gap-2">
+              <h3 className="truncate text-sm font-medium text-gray-900 dark:text-white">{file.name}</h3>
+              {hasUnsavedChanges && (
+                <span
+                  role="img"
+                  aria-label={labels.unsavedChanges}
+                  title={labels.unsavedChanges}
+                  className="h-2 w-2 shrink-0 rounded-full bg-amber-500"
+                />
+              )}
+              {file.diffInfo && (
+                <span className="shrink-0 whitespace-nowrap rounded bg-blue-100 px-1.5 py-0.5 text-[10px] text-blue-600 dark:bg-blue-900 dark:text-blue-300">
+                  {labels.showingChanges}
+                </span>
+              )}
+            </div>
+            <div className="flex min-w-0 items-center gap-1">
+              <p className="truncate text-xs text-gray-500 dark:text-gray-400" title={fileLocation}>{fileLocation}</p>
+              {copyPathButton}
+            </div>
           </div>
-          <div className="flex min-w-0 items-center gap-1">
-            <p className="truncate text-xs text-gray-500 dark:text-gray-400" title={fileLocation}>{fileLocation}</p>
-            <button
-              type="button"
-              onClick={handleCopyPath}
-              className={`flex shrink-0 items-center justify-center rounded p-0.5 transition-colors ${
-                pathCopied
-                  ? 'text-green-600 dark:text-green-400'
-                  : 'text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:text-gray-500 dark:hover:bg-gray-800 dark:hover:text-gray-200'
-              }`}
-              title={pathCopied ? labels.pathCopied : labels.copyPath}
-              aria-label={pathCopied ? labels.pathCopied : labels.copyPath}
-            >
-              {pathCopied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-            </button>
-          </div>
-        </div>
+        )}
       </div>
 
-      {/* Buttons - don't shrink, always visible */}
+      {/* Action buttons - don't shrink, always visible */}
       <div className="flex shrink-0 items-center gap-0.5">
         {isMarkdownFile && (
           <button

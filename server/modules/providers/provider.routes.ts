@@ -1,5 +1,10 @@
 import express, { type Request, type Response } from 'express';
 
+import {
+  acpDialectRegistry,
+  acpSharedServerPool,
+} from '@/modules/providers/acp/index.js';
+import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { providerAuthService } from '@/modules/providers/services/provider-auth.service.js';
 import { claudeSettingsPermissionsService } from '@/modules/providers/services/claude-settings-permissions.service.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
@@ -380,14 +385,8 @@ const parseProviderSkillCreatePayload = (payload: unknown): ProviderSkillCreateI
 
 const parseProvider = (value: unknown): LLMProvider => {
   const normalized = normalizeProviderParam(value);
-  if (
-    normalized === 'claude'
-    || normalized === 'codex'
-    || normalized === 'cursor'
-    || normalized === 'opencode'
-    || normalized === 'antigravity'
-  ) {
-    return normalized;
+  if (providerRegistry.hasProvider(normalized)) {
+    return normalized as LLMProvider;
   }
 
   throw new AppError(`Unsupported provider "${normalized}".`, {
@@ -698,6 +697,46 @@ const parseCustomModelsOnlyPayload = (payload: unknown): boolean => {
 
   return enabled;
 };
+
+/** Lists all built-in and custom ACP dialects plus shared pool diagnostics. */
+router.get(
+  '/acp/agents',
+  asyncHandler(async (_req: Request, res: Response) => {
+    res.json(createApiSuccessResponse({
+      agents: acpDialectRegistry.listSummaries(),
+      configPath: acpDialectRegistry.getConfigPath(),
+      warnings: acpDialectRegistry.getLastWarnings(),
+      pool: acpSharedServerPool.listStatus(),
+    }));
+  }),
+);
+
+/** Hot-reloads custom ACP agent definitions from `~/.codey/acp-agents.json` and drains modified/removed pooled servers. */
+router.post(
+  '/acp/reload',
+  asyncHandler(async (_req: Request, res: Response) => {
+    const result = await providerRegistry.reloadAcpDialects();
+    res.json(createApiSuccessResponse({
+      added: result.added,
+      updated: result.updated,
+      removed: result.removed,
+      warnings: result.warnings,
+      configPath: result.configPath,
+      agents: acpDialectRegistry.listSummaries(),
+    }));
+  }),
+);
+
+/** Inspects active, draining, and retired processes in the shared ACP process pool. */
+router.get(
+  '/acp/pool',
+  asyncHandler(async (_req: Request, res: Response) => {
+    res.json(createApiSuccessResponse({
+      activeServers: acpSharedServerPool.activeServerCount,
+      servers: acpSharedServerPool.listStatus(),
+    }));
+  }),
+);
 
 router.get(
   '/:provider/auth/status',

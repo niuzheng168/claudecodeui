@@ -1,4 +1,5 @@
 import { api } from '@/shared/api';
+import type { NodeApiClient } from '@/shared/api';
 import { CODE_EDITOR_STORAGE_KEYS } from '@/shared/constants';
 import { deploymentStorageKey, getDeploymentBasePath } from '@/shared/utils';
 
@@ -35,11 +36,21 @@ export type UserPreferences = {
 
 export type UserPreferenceKey = keyof UserPreferences;
 
+/**
+ * Shell-global UI preferences shared across all machines in Unified React Shell.
+ * (`newUi` and `toolTraceMode` live in `@/shared/newUiMode` and are already global.)
+ * Node-scoped preferences (`claudePermissions`, `codexPermissions`, `selectedProvider`,
+ * `projectSortOrder`, etc.) stay isolated per node.
+ */
+export const SHELL_GLOBAL_PREFERENCE_KEYS: ReadonlySet<UserPreferenceKey> = new Set<UserPreferenceKey>([
+  'theme',
+  'userLanguage',
+]);
+
+export const SHELL_GLOBAL_PREFERENCES_STORAGE_KEY = 'codey.shell.global-preferences.v1';
+
 /** Fired after any preference changes, from a local write or from a hydrate. */
 export const USER_PREFERENCES_CHANGED_EVENT = 'user-preferences:changed';
-
-/** The current deployment's mirror, never another node's settings on the same origin. */
-const mirrorStorageKey = deploymentStorageKey('user-preferences');
 
 /**
  * Long enough to collapse a burst of edits (dragging the font-size select,
@@ -77,28 +88,39 @@ const LEGACY_STORAGE_KEYS: Record<UserPreferenceKey, string> = {
 
 const PREFERENCE_KEYS = Object.keys(LEGACY_STORAGE_KEYS) as UserPreferenceKey[];
 
-type PreferenceRecord = Partial<Record<UserPreferenceKey, unknown>>;
+export type PreferenceRecord = Partial<Record<UserPreferenceKey, unknown>>;
 
-const listeners = new Set<() => void>();
+export type NodePreferencesStoreConfig = {
+  storageKey: string;
+  basePath: string;
+  api: Pick<NodeApiClient, 'user'>;
+  dispatchWindowEvent?: boolean;
+  /** When set (Unified Shell multi-node mode), SHELL_GLOBAL_PREFERENCE_KEYS share this mirror across nodes. */
+  globalMirrorKey?: string;
+};
 
-let preferences: PreferenceRecord = {};
-let pendingServerWrites: PreferenceRecord = {};
-let serverWriteTimer: ReturnType<typeof setTimeout> | null = null;
-let hasHydrated = false;
-// Invalidates a pending preference load when signing out or starting a newer load.
-let hydrationEpoch = 0;
+export type NodePreferencesStore = {
+  read: <T>(key: UserPreferenceKey, fallback: T) => T;
+  write: (key: UserPreferenceKey, value: unknown) => void;
+  writeMany: (updates: PreferenceRecord) => void;
+  subscribe: (listener: () => void) => () => void;
+  hydrate: () => Promise<void>;
+  hasHydrated: () => boolean;
+  epoch: () => number;
+  reset: () => void;
+  dispose: () => void;
+};
 
 const isRecord = (value: unknown): value is Record<string, unknown> => (
   Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 );
 
-function readMirror(): PreferenceRecord {
+function readStorageJson(key: string): PreferenceRecord {
   try {
-    const raw = localStorage.getItem(mirrorStorageKey);
+    const raw = localStorage.getItem(key);
     if (!raw) {
       return {};
     }
-
     const parsed: unknown = JSON.parse(raw);
     return isRecord(parsed) ? (parsed as PreferenceRecord) : {};
   } catch {
@@ -106,102 +128,13 @@ function readMirror(): PreferenceRecord {
   }
 }
 
-function writeMirror(): void {
+function writeStorageJson(key: string, value: PreferenceRecord): void {
   try {
-    localStorage.setItem(mirrorStorageKey, JSON.stringify(preferences));
+    localStorage.setItem(key, JSON.stringify(value));
   } catch {
     // A full or unavailable localStorage costs the first-paint optimization,
     // not the setting itself — the server copy is authoritative.
   }
-}
-
-function notifyListeners(): void {
-  for (const listener of listeners) {
-    listener();
-  }
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new Event(USER_PREFERENCES_CHANGED_EVENT));
-  }
-}
-
-function flushServerWrites(): void {
-  serverWriteTimer = null;
-  const updates = pendingServerWrites;
-  pendingServerWrites = {};
-
-  if (Object.keys(updates).length === 0) {
-    return;
-  }
-
-  // A save that fails must never surface as an unhandled rejection out of a
-  // timer callback: the mirror already holds the value, and the next write
-  // re-sends it.
-  try {
-    void api.user.savePreferences(updates as Record<string, unknown>).catch((error: unknown) => {
-      console.error('Failed to save user preferences:', error);
-    });
-  } catch (error) {
-    console.error('Failed to save user preferences:', error);
-  }
-}
-
-function queueServerWrite(updates: PreferenceRecord): void {
-  pendingServerWrites = { ...pendingServerWrites, ...updates };
-
-  if (serverWriteTimer !== null) {
-    clearTimeout(serverWriteTimer);
-  }
-  serverWriteTimer = setTimeout(flushServerWrites, SERVER_WRITE_DEBOUNCE_MS);
-}
-
-/**
- * Reads one preference, or `fallback` when the user has never set it.
- *
- * Synchronous by design: callers include module-level initializers and
- * `useState` initial values that run before any fetch could resolve.
- */
-export function readUserPreference<T>(key: UserPreferenceKey, fallback: T): T {
-  const value = preferences[key];
-  return value === undefined || value === null ? fallback : (value as T);
-}
-
-/** Writes one preference through to the mirror, the listeners and the server. */
-export function writeUserPreference(key: UserPreferenceKey, value: unknown): void {
-  if (JSON.stringify(preferences[key]) === JSON.stringify(value)) {
-    return;
-  }
-
-  preferences = { ...preferences, [key]: value };
-  writeMirror();
-  queueServerWrite({ [key]: value });
-  notifyListeners();
-}
-
-/** Writes several preferences as one change, so listeners re-render once. */
-export function writeUserPreferences(updates: PreferenceRecord): void {
-  const changed: PreferenceRecord = {};
-  for (const [key, value] of Object.entries(updates) as Array<[UserPreferenceKey, unknown]>) {
-    if (JSON.stringify(preferences[key]) !== JSON.stringify(value)) {
-      changed[key] = value;
-    }
-  }
-
-  if (Object.keys(changed).length === 0) {
-    return;
-  }
-
-  preferences = { ...preferences, ...changed };
-  writeMirror();
-  queueServerWrite(changed);
-  notifyListeners();
-}
-
-/** Subscribes to any preference change; returns the unsubscribe function. */
-export function subscribeToUserPreferences(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
 }
 
 /**
@@ -280,77 +213,292 @@ function readLegacyCodeEditorSettings(): unknown {
 }
 
 /**
- * Loads the server's copy and adopts it as the source of truth.
- *
- * Called once the user is authenticated. Any key the server has never seen is
- * seeded from wherever it used to live in localStorage and pushed up, so the
- * settings an existing install already had survive the move.
+ * Creates a node-isolated preferences store with optional Shell-global
+ * preference layering for `theme` and `userLanguage`.
  */
-export async function hydrateUserPreferences(): Promise<void> {
-  const epoch = ++hydrationEpoch;
-  let serverPreferences: PreferenceRecord = {};
+export function createNodePreferencesStore(config: NodePreferencesStoreConfig): NodePreferencesStore {
+  const mirrorStorageKey = config.storageKey;
+  const nodeApi = config.api;
+  const dispatchWindowEvent = config.dispatchWindowEvent ?? false;
+  const globalMirrorKey = config.globalMirrorKey;
 
-  try {
-    const response = await api.user.preferences();
-    if (!response.ok || epoch !== hydrationEpoch) return;
-    if (response.ok) {
+  const listeners = new Set<() => void>();
+
+  let preferences: PreferenceRecord = {};
+  let pendingServerWrites: PreferenceRecord = {};
+  let serverWriteTimer: ReturnType<typeof setTimeout> | null = null;
+  let hasHydrated = false;
+  // Invalidates a pending preference load when signing out or starting a newer load.
+  let hydrationEpoch = 0;
+
+  function readGlobalValue(key: UserPreferenceKey): unknown {
+    if (!globalMirrorKey || !SHELL_GLOBAL_PREFERENCE_KEYS.has(key)) return undefined;
+    if (typeof localStorage === 'undefined') return undefined;
+    return readStorageJson(globalMirrorKey)[key];
+  }
+
+  function writeGlobalValues(updates: PreferenceRecord): void {
+    if (!globalMirrorKey || typeof localStorage === 'undefined') return;
+    const globalUpdates: PreferenceRecord = {};
+    for (const [key, value] of Object.entries(updates) as Array<[UserPreferenceKey, unknown]>) {
+      if (SHELL_GLOBAL_PREFERENCE_KEYS.has(key)) {
+        globalUpdates[key] = value;
+      }
+    }
+    if (Object.keys(globalUpdates).length === 0) return;
+    const current = readStorageJson(globalMirrorKey);
+    writeStorageJson(globalMirrorKey, { ...current, ...globalUpdates });
+  }
+
+  function readMirror(): PreferenceRecord {
+    return readStorageJson(mirrorStorageKey);
+  }
+
+  function writeMirror(): void {
+    writeStorageJson(mirrorStorageKey, preferences);
+  }
+
+  function notifyListeners(): void {
+    for (const listener of listeners) {
+      listener();
+    }
+    if (dispatchWindowEvent && typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(USER_PREFERENCES_CHANGED_EVENT));
+    }
+  }
+
+  function flushServerWrites(): void {
+    serverWriteTimer = null;
+    const updates = pendingServerWrites;
+    pendingServerWrites = {};
+
+    if (Object.keys(updates).length === 0) {
+      return;
+    }
+
+    // A save that fails must never surface as an unhandled rejection out of a
+    // timer callback: the mirror already holds the value, and the next write
+    // re-sends it.
+    try {
+      void nodeApi.user.savePreferences(updates as Record<string, unknown>).catch((error: unknown) => {
+        console.error('Failed to save user preferences:', error);
+      });
+    } catch (error) {
+      console.error('Failed to save user preferences:', error);
+    }
+  }
+
+  function queueServerWrite(updates: PreferenceRecord): void {
+    pendingServerWrites = { ...pendingServerWrites, ...updates };
+
+    if (serverWriteTimer !== null) {
+      clearTimeout(serverWriteTimer);
+    }
+    serverWriteTimer = setTimeout(flushServerWrites, SERVER_WRITE_DEBOUNCE_MS);
+  }
+
+  function read<T>(key: UserPreferenceKey, fallback: T): T {
+    if (globalMirrorKey && SHELL_GLOBAL_PREFERENCE_KEYS.has(key)) {
+      const globalValue = readGlobalValue(key);
+      if (globalValue !== undefined && globalValue !== null) {
+        return globalValue as T;
+      }
+    }
+    const value = preferences[key];
+    return value === undefined || value === null ? fallback : (value as T);
+  }
+
+  function write(key: UserPreferenceKey, value: unknown): void {
+    const current = globalMirrorKey && SHELL_GLOBAL_PREFERENCE_KEYS.has(key)
+      ? readGlobalValue(key) ?? preferences[key]
+      : preferences[key];
+    if (JSON.stringify(current) === JSON.stringify(value)) {
+      return;
+    }
+
+    preferences = { ...preferences, [key]: value };
+    writeGlobalValues({ [key]: value });
+    writeMirror();
+    queueServerWrite({ [key]: value });
+    notifyListeners();
+  }
+
+  function writeMany(updates: PreferenceRecord): void {
+    const changed: PreferenceRecord = {};
+    for (const [key, value] of Object.entries(updates) as Array<[UserPreferenceKey, unknown]>) {
+      const current = globalMirrorKey && SHELL_GLOBAL_PREFERENCE_KEYS.has(key)
+        ? readGlobalValue(key) ?? preferences[key]
+        : preferences[key];
+      if (JSON.stringify(current) !== JSON.stringify(value)) {
+        changed[key] = value;
+      }
+    }
+
+    if (Object.keys(changed).length === 0) {
+      return;
+    }
+
+    preferences = { ...preferences, ...changed };
+    writeGlobalValues(changed);
+    writeMirror();
+    queueServerWrite(changed);
+    notifyListeners();
+  }
+
+  function subscribe(listener: () => void): () => void {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  }
+
+  async function hydrate(): Promise<void> {
+    const currentEpoch = ++hydrationEpoch;
+    let serverPreferences: PreferenceRecord = {};
+
+    try {
+      const response = await nodeApi.user.preferences();
+      if (!response.ok || currentEpoch !== hydrationEpoch) return;
       const payload = (await response.json()) as { preferences?: unknown };
       if (isRecord(payload.preferences)) {
         serverPreferences = payload.preferences as PreferenceRecord;
       }
+    } catch (error) {
+      // Keep whatever the mirror holds; an offline load must still render the
+      // user's own theme and language rather than snapping back to defaults.
+      console.error('Failed to load user preferences:', error);
+      return;
     }
-  } catch (error) {
-    // Keep whatever the mirror holds; an offline load must still render the
-    // user's own theme and language rather than snapping back to defaults.
-    console.error('Failed to load user preferences:', error);
-    return;
-  }
-  if (epoch !== hydrationEpoch) return;
+    if (currentEpoch !== hydrationEpoch) return;
 
-  const migrated: PreferenceRecord = {};
-  for (const key of PREFERENCE_KEYS) {
-    // Old unscoped keys do not identify a node. Leave them untouched and use
-    // the node's authoritative server copy instead of guessing ownership.
-    if (serverPreferences[key] !== undefined || getDeploymentBasePath() !== '/') {
-      continue;
+    const migrated: PreferenceRecord = {};
+    for (const key of PREFERENCE_KEYS) {
+      // Old unscoped keys do not identify a node. Leave them untouched and use
+      // the node's authoritative server copy instead of guessing ownership.
+      if (serverPreferences[key] !== undefined || config.basePath !== '/') {
+        continue;
+      }
+
+      const legacyValue = key === 'codeEditorSettings'
+        ? readLegacyCodeEditorSettings()
+        : readLegacyPreference(key);
+
+      if (legacyValue !== undefined) {
+        migrated[key] = legacyValue;
+      }
     }
 
-    const legacyValue = key === 'codeEditorSettings'
-      ? readLegacyCodeEditorSettings()
-      : readLegacyPreference(key);
-
-    if (legacyValue !== undefined) {
-      migrated[key] = legacyValue;
+    // Anything still queued for a key the server just answered for was computed
+    // from pre-hydrate state and is now stale.
+    for (const key of Object.keys(serverPreferences) as UserPreferenceKey[]) {
+      delete pendingServerWrites[key];
     }
+
+    preferences = { ...serverPreferences, ...migrated };
+    hasHydrated = true;
+    writeMirror();
+
+    if (Object.keys(migrated).length > 0) {
+      queueServerWrite(migrated);
+    }
+
+    notifyListeners();
   }
 
-  // Anything still queued for a key the server just answered for was computed
-  // from pre-hydrate state and is now stale. Letting it flush would push this
-  // device's start-up value over the one that was just fetched — the exact
-  // shape of a preference silently resetting itself on a second device.
-  for (const key of Object.keys(serverPreferences) as UserPreferenceKey[]) {
-    delete pendingServerWrites[key];
+  function reset(): void {
+    hydrationEpoch++;
+    preferences = {};
+    pendingServerWrites = {};
+    hasHydrated = false;
+    if (serverWriteTimer !== null) {
+      clearTimeout(serverWriteTimer);
+      serverWriteTimer = null;
+    }
+    try {
+      localStorage.removeItem(mirrorStorageKey);
+    } catch {
+      // Nothing to do: the in-memory copy is already cleared.
+    }
+    notifyListeners();
   }
 
-  preferences = { ...serverPreferences, ...migrated };
-  hasHydrated = true;
-  writeMirror();
-
-  if (Object.keys(migrated).length > 0) {
-    queueServerWrite(migrated);
+  function dispose(): void {
+    hydrationEpoch++;
+    if (serverWriteTimer !== null) {
+      clearTimeout(serverWriteTimer);
+      serverWriteTimer = null;
+    }
+    listeners.clear();
   }
 
-  notifyListeners();
+  // The mirror is read at creation rather than on first use because the theme
+  // and language readers run during module initialization, before any component
+  // has mounted.
+  if (typeof localStorage !== 'undefined') {
+    preferences = readMirror();
+  }
+
+  return {
+    read,
+    write,
+    writeMany,
+    subscribe,
+    hydrate,
+    hasHydrated: () => hasHydrated,
+    epoch: () => hydrationEpoch,
+    reset,
+    dispose,
+  };
+}
+
+/** The current deployment's mirror, never another node's settings on the same origin. */
+const standalonePreferencesStore = createNodePreferencesStore({
+  storageKey: deploymentStorageKey('user-preferences'),
+  basePath: getDeploymentBasePath(),
+  api,
+  dispatchWindowEvent: true,
+});
+
+/**
+ * Reads one preference, or `fallback` when the user has never set it.
+ *
+ * Synchronous by design: callers include module-level initializers and
+ * `useState` initial values that run before any fetch could resolve.
+ */
+export function readUserPreference<T>(key: UserPreferenceKey, fallback: T): T {
+  return standalonePreferencesStore.read(key, fallback);
+}
+
+/** Writes one preference through to the mirror, the listeners and the server. */
+export function writeUserPreference(key: UserPreferenceKey, value: unknown): void {
+  standalonePreferencesStore.write(key, value);
+}
+
+/** Writes several preferences as one change, so listeners re-render once. */
+export function writeUserPreferences(updates: PreferenceRecord): void {
+  standalonePreferencesStore.writeMany(updates);
+}
+
+/** Subscribes to any preference change; returns the unsubscribe function. */
+export function subscribeToUserPreferences(listener: () => void): () => void {
+  return standalonePreferencesStore.subscribe(listener);
+}
+
+/**
+ * Loads the server's copy and adopts it as the source of truth.
+ */
+export function hydrateUserPreferences(): Promise<void> {
+  return standalonePreferencesStore.hydrate();
 }
 
 /** True once the server's copy has been read at least one time this session. */
 export function hasHydratedUserPreferences(): boolean {
-  return hasHydrated;
+  return standalonePreferencesStore.hasHydrated();
 }
 
 /** Completion binds consent/configuration to this load epoch so an old login's state cannot authorize automatic requests. */
 export function userPreferencesEpoch(): number {
-  return hydrationEpoch;
+  return standalonePreferencesStore.epoch();
 }
 
 /**
@@ -358,25 +506,5 @@ export function userPreferencesEpoch(): number {
  * this device does not start out looking at the previous user's settings.
  */
 export function resetUserPreferences(): void {
-  hydrationEpoch++;
-  preferences = {};
-  pendingServerWrites = {};
-  hasHydrated = false;
-  if (serverWriteTimer !== null) {
-    clearTimeout(serverWriteTimer);
-    serverWriteTimer = null;
-  }
-  try {
-    localStorage.removeItem(mirrorStorageKey);
-  } catch {
-    // Nothing to do: the in-memory copy is already cleared.
-  }
-  notifyListeners();
-}
-
-// The mirror is read at module load rather than on first use because the theme
-// and language readers run during module initialization, before any component
-// has mounted.
-if (typeof localStorage !== 'undefined') {
-  preferences = readMirror();
+  standalonePreferencesStore.reset();
 }

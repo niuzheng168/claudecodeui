@@ -10,6 +10,10 @@ function ProjectMainRegion({
   ws,
   sendMessage,
   navigate,
+  embedded = false,
+  editorPersistenceScopeKey,
+  onEditorDirtyStateChange,
+  onEmbeddedMenuClick,
 }: ProjectWorkspaceShellProps) {
   const {
     selectedProject,
@@ -29,8 +33,12 @@ function ProjectMainRegion({
   } = useProjectMainState();
 
   const handleOpenSidebar = useCallback(() => {
+    if (embedded && onEmbeddedMenuClick) {
+      onEmbeddedMenuClick();
+      return;
+    }
     setSidebarOpen(true);
-  }, [setSidebarOpen]);
+  }, [embedded, onEmbeddedMenuClick, setSidebarOpen]);
 
   const handleNavigateToSession = useCallback((
     targetSessionId: string,
@@ -70,6 +78,8 @@ function ProjectMainRegion({
       onProjectsRefresh={handleProjectsRefresh}
       onRenameSession={renameSession}
       onSessionDetachDesktop={handleSessionDetachDesktop}
+      editorPersistenceScopeKey={editorPersistenceScopeKey}
+      onEditorDirtyStateChange={onEditorDirtyStateChange}
     />
   );
 }

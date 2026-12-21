@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from 'react';
+import { createContext, useContext, useEffect, useSyncExternalStore } from 'react';
 import type { WorkbenchFileContext, WorkbenchFileRoot } from '@/shared/types';
 
 /**
@@ -194,9 +194,27 @@ export function onWorkbenchNewSession(listener: (request: WorkbenchNewSession) =
   return () => newSessionListeners.delete(listener);
 }
 
+export type WorkbenchHostBridge = {
+  directories?: WorkbenchDirectories | null;
+  files?: WorkbenchFileContext | null;
+  onChooseDirectory?: (index: number) => void;
+  onOpenSession?: (listener: (sessionId: string) => void) => () => void;
+  onNewSession?: (listener: (request: WorkbenchNewSession) => void) => () => void;
+  onReadyChange?: (ready: boolean) => void;
+};
+
+export const WorkbenchHostBridgeContext = createContext<WorkbenchHostBridge | null>(null);
+
 /** Marks the page ready for the Workbench while the calling component, the drawn workspace, is mounted. */
 export function useWorkbenchPageReady(): void {
+  const bridge = useContext(WorkbenchHostBridgeContext);
   useEffect(() => {
+    if (bridge) {
+      bridge.onReadyChange?.(true);
+      return () => {
+        bridge.onReadyChange?.(false);
+      };
+    }
     if (window.parent === window) return undefined;
     readyHolders += 1;
     document.documentElement.dataset[READY_MARK] = '';
@@ -204,7 +222,7 @@ export function useWorkbenchPageReady(): void {
       readyHolders -= 1;
       if (!readyHolders) delete document.documentElement.dataset[READY_MARK];
     };
-  }, []);
+  }, [bridge]);
 }
 
 function subscribe(listener: () => void): () => void {
@@ -216,7 +234,9 @@ const getSnapshot = () => current;
 
 /** The directories the Workbench offers for the new session on this page, or null outside the Workbench. */
 export function useWorkbenchDirectories(): WorkbenchDirectories | null {
-  return useSyncExternalStore(subscribe, getSnapshot);
+  const bridge = useContext(WorkbenchHostBridgeContext);
+  const frameDirectories = useSyncExternalStore(subscribe, getSnapshot);
+  return bridge ? (bridge.directories ?? null) : frameDirectories;
 }
 
 const subscribeFiles = (listener: () => void) => {
@@ -227,7 +247,35 @@ const getFilesSnapshot = () => currentFiles;
 
 /** File-tree uses the parent's project roots without changing the chat's selected project or session. */
 export function useWorkbenchFiles(): WorkbenchFileContext | null {
-  return useSyncExternalStore(subscribeFiles, getFilesSnapshot);
+  const bridge = useContext(WorkbenchHostBridgeContext);
+  const frameFiles = useSyncExternalStore(subscribeFiles, getFilesSnapshot);
+  return bridge ? (bridge.files ?? null) : frameFiles;
+}
+
+/** Subscribes to open-session requests from the Workbench host (Context in Unified Shell, postMessage in legacy iframe). */
+export function useWorkbenchOpenSession(listener: (sessionId: string) => void): void {
+  const bridge = useContext(WorkbenchHostBridgeContext);
+  useEffect(() => {
+    if (bridge?.onOpenSession) return bridge.onOpenSession(listener);
+    if (bridge) return undefined;
+    return onWorkbenchOpenSession(listener);
+  }, [bridge, listener]);
+}
+
+/** Subscribes to new-session requests from the Workbench host (Context in Unified Shell, postMessage in legacy iframe). */
+export function useWorkbenchNewSession(listener: (request: WorkbenchNewSession) => void): void {
+  const bridge = useContext(WorkbenchHostBridgeContext);
+  useEffect(() => {
+    if (bridge?.onNewSession) return bridge.onNewSession(listener);
+    if (bridge) return undefined;
+    return onWorkbenchNewSession(listener);
+  }, [bridge, listener]);
+}
+
+/** Returns a directory chooser bound to the Unified Shell bridge when present, else postMessage. */
+export function useChooseWorkbenchDirectory(): (index: number) => void {
+  const bridge = useContext(WorkbenchHostBridgeContext);
+  return bridge?.onChooseDirectory ?? chooseWorkbenchDirectory;
 }
 
 /** Asks the Workbench to open the new session page in another of the directories it offered. */

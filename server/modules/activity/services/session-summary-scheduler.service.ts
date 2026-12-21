@@ -1,4 +1,4 @@
-import type { SessionSummary, SessionSummaryRequest } from '@/shared/index.js';
+import type { LLMProvider, SessionSummary, SessionSummaryRequest } from '@/shared/index.js';
 
 /**
  * Decides when each session gets its one-line summary
@@ -31,7 +31,7 @@ type SummarySettings = {
 /** What the reporter saw change in one session at a scan. */
 type SessionChange = {
   sessionId: string;
-  provider: 'claude' | 'codex';
+  provider: LLMProvider;
   /** A turn is going on: the session runs, or waits for its user. */
   busy: boolean;
   /** A turn began, at about this time. */
@@ -56,7 +56,7 @@ type SchedulerDependencies = {
 
 /** One session's turns since its last summary, and which summary is due. */
 type TrackedSession = {
-  provider: 'claude' | 'codex';
+  provider: LLMProvider;
   busy: boolean;
   /** When the first turn not yet summarized began. */
   segmentStartedAt: number | null;

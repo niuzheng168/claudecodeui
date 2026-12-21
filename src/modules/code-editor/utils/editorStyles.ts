@@ -12,6 +12,31 @@ export const getEditorLoadingStyles = (isDarkMode: boolean) => {
 
 export const getEditorStyles = (isDarkMode: boolean) => {
   return `
+    @keyframes cmGotoLineFlash {
+      0% {
+        background-color: ${isDarkMode ? 'rgba(59, 130, 246, 0.36)' : 'rgba(59, 130, 246, 0.24)'};
+      }
+      70% {
+        background-color: ${isDarkMode ? 'rgba(59, 130, 246, 0.22)' : 'rgba(59, 130, 246, 0.14)'};
+      }
+      100% {
+        background-color: transparent;
+      }
+    }
+
+    .cm-goto-line-flash {
+      animation: cmGotoLineFlash 1.5s ease-out forwards;
+    }
+
+    .editor-tab-strip-no-scrollbar {
+      scrollbar-width: none;
+      -ms-overflow-style: none;
+    }
+
+    .editor-tab-strip-no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+
     .cm-deletedChunk {
       background-color: ${isDarkMode ? 'rgba(239, 68, 68, 0.15)' : 'rgba(255, 235, 235, 1)'} !important;
       border-left: 3px solid ${isDarkMode ? 'rgba(239, 68, 68, 0.6)' : 'rgb(239, 68, 68)'} !important;

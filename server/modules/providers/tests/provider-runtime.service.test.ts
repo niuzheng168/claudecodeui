@@ -73,14 +73,19 @@ function createService(
 
 test('providerRegistry owns one runtime for every registered provider', () => {
   const providers = providerRegistry.listProviders();
+  const ids = providers.map((provider) => provider.id);
 
-  assert.deepEqual(providers.map((provider) => provider.id), [
+  assert.deepEqual(ids.slice(0, 8), [
     'claude',
     'codex',
     'cursor',
     'opencode',
     'antigravity',
+    'gemini',
+    'copilot',
+    'kiro',
   ]);
+  assert.equal(ids.slice(8).every((id) => id.startsWith('acp-')), true);
   assert.equal(providers.every((provider) => typeof provider.runtime.run === 'function'), true);
   assert.equal(providers.every((provider) => typeof provider.runtime.abort === 'function'), true);
 });

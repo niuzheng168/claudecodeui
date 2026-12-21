@@ -27,6 +27,8 @@ import { AppError, normalizeProjectPath, validateWorkspacePath } from '@/shared/
  */
 
 const START_POLL_MS = 100;
+/** Valid provider ID format across built-in and ACP providers. */
+export const PROVIDER_ID = /^[a-z][a-z0-9_-]{1,31}$/;
 export const START_PROVIDERS = ['claude', 'codex', 'antigravity'] as const;
 export type StartProvider = typeof START_PROVIDERS[number];
 /** Antigravity models offered for Portal-started work item analysis and execution (Carbon and Neon only). */
@@ -41,45 +43,58 @@ export type StartAgentOptions = {
   /** The mode a start gets when none is chosen; null keeps the agent's own (Codex: the thread's configured permissions). */
   defaultPermissionMode: string | null;
 };
-export type StartOptions = Record<StartProvider, StartAgentOptions>;
+export type StartOptions = Record<string, StartAgentOptions>;
+
+async function readAgentStartOptions(
+  provider: string,
+  hasRuntime: (provider: string) => boolean,
+): Promise<StartAgentOptions> {
+  let catalog: ProviderModelsDefinition | null = null;
+  try {
+    catalog = await providerModelsService.getProviderModels(provider as LLMProvider);
+  } catch {
+    // Listed without models: a start then runs the agent's default.
+  }
+  const capabilities = providerCapabilitiesService.getProviderCapabilities(provider as LLMProvider);
+  const rawModels = (catalog?.OPTIONS ?? []).slice(0, 50);
+  const filtered = provider === 'antigravity'
+    ? rawModels.filter((option) => ANTIGRAVITY_START_MODEL.test(option.value))
+    : rawModels;
+  const models = filtered.map((option) => ({
+    value: option.value, label: option.label.slice(0, 200), description: (option.description ?? '').slice(0, 300),
+    efforts: (option.effort?.values ?? []).map((entry) => entry.value), defaultEffort: option.effort?.default ?? null,
+  }));
+  const defaultModel = provider === 'antigravity'
+    ? (catalog?.DEFAULT && models.some((option) => option.value === catalog.DEFAULT) ? catalog.DEFAULT : models[0]?.value ?? null)
+    : (catalog?.DEFAULT || null);
+  return {
+    available: hasRuntime(provider),
+    models,
+    defaultModel,
+    permissionModes: capabilities?.permissionModes ?? [],
+    // Matches what an unspecified start runs with: Codex keeps the thread's configured permissions; other agents use their default mode.
+    defaultPermissionMode: provider === 'codex' ? null : (capabilities?.defaultPermissionMode ?? null),
+  };
+}
 
 /** The models with their efforts and the permission modes a start may choose, per agent (codey/docs/codey-ado-intake.md §7). */
 export async function startOptions(hasRuntime: (provider: string) => boolean = () => true): Promise<StartOptions> {
-  const agents = {} as StartOptions;
-  for (const provider of START_PROVIDERS) {
-    let catalog: ProviderModelsDefinition | null = null;
-    try {
-      catalog = await providerModelsService.getProviderModels(provider);
-    } catch {
-      // Listed without models: a start then runs the agent's default.
-    }
-    const capabilities = providerCapabilitiesService.getProviderCapabilities(provider);
-    const rawModels = (catalog?.OPTIONS ?? []).slice(0, 50);
-    const filtered = provider === 'antigravity'
-      ? rawModels.filter((option) => ANTIGRAVITY_START_MODEL.test(option.value))
-      : rawModels;
-    const models = filtered.map((option) => ({
-      value: option.value, label: option.label.slice(0, 200), description: (option.description ?? '').slice(0, 300),
-      efforts: (option.effort?.values ?? []).map((entry) => entry.value), defaultEffort: option.effort?.default ?? null,
-    }));
-    const defaultModel = provider === 'antigravity'
-      ? (catalog?.DEFAULT && models.some((option) => option.value === catalog.DEFAULT) ? catalog.DEFAULT : models[0]?.value ?? null)
-      : (catalog?.DEFAULT || null);
-    agents[provider] = {
-      available: hasRuntime(provider),
-      models,
-      defaultModel,
-      permissionModes: capabilities.permissionModes,
-      // Matches what an unspecified start runs with: Codex keeps the thread's configured permissions; Claude and Antigravity use their default mode.
-      defaultPermissionMode: provider === 'codex' ? null : capabilities.defaultPermissionMode,
-    };
+  const agents: StartOptions = {};
+  const providers = [
+    ...new Set<string>([
+      ...START_PROVIDERS,
+      ...providerCapabilitiesService.listAllProviderCapabilities().map((entry) => entry.provider),
+    ]),
+  ];
+  for (const provider of providers) {
+    agents[provider] = await readAgentStartOptions(provider, hasRuntime);
   }
   return agents;
 }
 
 export type SessionStartInput = {
   path: string;
-  provider: LLMProvider;
+  provider: string;
   text: string;
   /** A worktree branch to create, or null to run in `path` itself. */
   branch: string | null;
@@ -138,7 +153,7 @@ async function register(projectPath: string): Promise<void> {
   }
 }
 
-type Choice = { provider: LLMProvider; model?: string | null; effort?: string | null; permissionMode?: string | null };
+type Choice = { provider: string; model?: string | null; effort?: string | null; permissionMode?: string | null };
 
 /** The chosen model, effort and permission mode, checked against what this machine offers before anything is created. */
 async function chosenOptions(
@@ -148,7 +163,9 @@ async function chosenOptions(
 ): Promise<Record<string, string>> {
   const needDefault = resolveDefaultModel && input.provider === 'antigravity' && !input.model;
   if (!needDefault && !input.model && !input.effort && !input.permissionMode) return {};
-  const agent = (await options())[input.provider as StartProvider];
+  const allOptions = await options();
+  const agent = allOptions[input.provider]
+    ?? (options === startOptions ? await readAgentStartOptions(input.provider, () => true) : undefined);
   const refuse = (message: string) => new AppError(message, { code: 'SESSION_START_INVALID', statusCode: 400 });
   const model = input.model ?? agent?.defaultModel ?? null;
   const entry = agent?.models.find((option) => option.value === model);
@@ -172,6 +189,9 @@ export async function startSession(
   { userId, runtime }: { userId: number; runtime: ProviderRuntimeGateway },
   dependencies: Dependencies = defaults,
 ): Promise<SessionStartResult> {
+  if (!PROVIDER_ID.test(input.provider)) {
+    throw new AppError('provider is invalid.', { code: 'SESSION_START_INVALID', statusCode: 400 });
+  }
   if (!runtime.hasRuntime(input.provider)) {
     throw new AppError(`This machine cannot run ${input.provider} sessions.`, { code: 'SESSION_START_UNAVAILABLE', statusCode: 409 });
   }
@@ -189,11 +209,12 @@ export async function startSession(
     branch = worktree.branch;
   } else await dependencies.register(root);
 
-  const { sessionId } = sessionsService.createAppSession(input.provider, path, input.text, {
+  const provider = input.provider as LLMProvider;
+  const { sessionId } = sessionsService.createAppSession(provider, path, input.text, {
     parentSessionId: input.parentSessionId,
   });
   const options = {
-    ...await turnOptions(input.provider, sessionId),
+    ...await turnOptions(provider, sessionId),
     ...chosen,
     ...(input.workbenchProjectId ? { workbenchProjectId: input.workbenchProjectId } : {}),
   };
@@ -233,8 +254,8 @@ export async function continueSession(
 ): Promise<{ sessionId: string; provider: string; model: string | null; effort: string | null }> {
   const session = sessionsDb.getSessionById(input.sessionId);
   if (!session) throw new AppError('No such session on this machine.', { code: 'SESSION_TURN_NO_SESSION', statusCode: 404 });
-  const provider = session.provider as LLMProvider;
-  if (!START_PROVIDERS.includes(provider as StartProvider) || !runtime.hasRuntime(provider)) {
+  const provider = session.provider;
+  if (!PROVIDER_ID.test(provider) || !runtime.hasRuntime(provider)) {
     throw new AppError(`This machine cannot run ${provider} sessions.`, { code: 'SESSION_TURN_UNAVAILABLE', statusCode: 409 });
   }
   if (isBusy(input.sessionId, runtime)) {
@@ -242,7 +263,7 @@ export async function continueSession(
   }
   const chosen = await chosenOptions({ provider, model: input.model, effort: input.effort, permissionMode: input.permissionMode },
     dependencies.options ?? startOptions);
-  const options = { ...await turnOptions(provider, input.sessionId), ...chosen };
+  const options = { ...await turnOptions(provider as LLMProvider, input.sessionId), ...chosen };
   await runTurn(dependencies.runTurn, { sessionId: input.sessionId, userId, content: input.text, options }, runtime, 'SESSION_TURN_FAILED');
   return { sessionId: input.sessionId, provider, ...ranWith(options) };
 }

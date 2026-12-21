@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { NavigateFunction } from 'react-router-dom';
 
-import { api } from '@/shared/api';
-import { onWorkbenchNewSession } from '@/shared/codeyWorkbench';
+import { useWorkbenchNewSession } from '@/shared/codeyWorkbench';
+import type { WorkbenchNewSession } from '@/shared/codeyWorkbench';
 import { setProjectsForSpokenNames } from '@/shared/spokenSessionNames';
+import { useNodeApi } from '@/shared/transport';
 import type { ServerEvent,
   AppTab,
   LLMProvider,
@@ -21,6 +22,9 @@ type UseProjectsStateArgs = {
   subscribe: (listener: (event: ServerEvent) => void) => () => void;
   isMobile: boolean;
   isSessionProcessing: IsSessionProcessing;
+  embedded?: boolean;
+  initialProjectId?: string | null;
+  initialWorkbenchProjectId?: string | null;
 };
 
 /**
@@ -428,7 +432,11 @@ export function useProjectsState({
   subscribe,
   isMobile,
   isSessionProcessing,
+  embedded = false,
+  initialProjectId = null,
+  initialWorkbenchProjectId = null,
 }: UseProjectsStateArgs) {
+  const nodeApi = useNodeApi();
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
   const [selectedSession, setSelectedSession] = useState<ProjectSession | null>(null);
@@ -570,7 +578,7 @@ export function useProjectsState({
       if (showLoadingState) {
         setIsLoadingProjects(true);
       }
-      const response = await api.projects();
+      const response = await nodeApi.projects();
       const projectData = (await response.json()) as Project[];
 
       if (projectsRequestIdRef.current !== requestId) {
@@ -626,7 +634,7 @@ export function useProjectsState({
         setIsLoadingProjects(false);
       }
     }
-  }, []);
+  }, [nodeApi]);
 
   const refreshProjectsSilently = useCallback(async () => {
     // Keep chat view stable while still syncing sidebar/session metadata in background.
@@ -714,7 +722,7 @@ export function useProjectsState({
     }
 
     try {
-      const response = await api.projectTaskmaster(projectId);
+      const response = await nodeApi.projectTaskmaster(projectId);
       if (!response.ok) {
         return;
       }
@@ -746,7 +754,7 @@ export function useProjectsState({
     } catch (error) {
       console.error(`Error fetching TaskMaster info for project ${projectId}:`, error);
     }
-  }, []);
+  }, [nodeApi]);
 
   const openSettings = useCallback((tab = 'tools') => {
     setSettingsInitialTab(tab);
@@ -1025,7 +1033,7 @@ export function useProjectsState({
     void (async () => {
       let details: SessionDetailsApiPayload['data'] | null = null;
       try {
-        const response = await api.sessionDetails(sessionId);
+        const response = await nodeApi.sessionDetails(sessionId);
         if (response.ok) {
           const payload = (await response.json()) as SessionDetailsApiPayload;
           details = payload.data ?? null;
@@ -1113,7 +1121,7 @@ export function useProjectsState({
           : resolvedSession,
       );
     })();
-  }, [navigate, sessionId, projects, selectedProject, selectedSession?.id, selectedSession?.__provider, selectedSession?.desktopOwned]);
+  }, [navigate, nodeApi, sessionId, projects, selectedProject, selectedSession?.id, selectedSession?.__provider, selectedSession?.desktopOwned]);
 
   const handleProjectSelect = useCallback(
     (project: Project) => {
@@ -1175,9 +1183,18 @@ export function useProjectsState({
   // `/?project=<projectId>` opens a new session in that project, as the
   // sidebar's "New Session" does. The Codey Workbench links here: it lists the
   // sessions itself and hides this sidebar. Read once, when the page opens.
-  const requestedProjectIdRef = useRef(new URLSearchParams(window.location.search).get('project'));
+  // In embedded Unified Shell mode, read initial props rather than window.location.search.
+  const requestedProjectIdRef = useRef<string | null>(
+    embedded
+      ? initialProjectId
+      : new URLSearchParams(window.location.search).get('project'),
+  );
   // Keep the initial Portal placement until asynchronous Workspace projects finish loading.
-  const requestedMemoryProjectRef = useRef(new URLSearchParams(window.location.search).get('workbenchProject'));
+  const requestedMemoryProjectRef = useRef<string | null>(
+    embedded
+      ? initialWorkbenchProjectId
+      : new URLSearchParams(window.location.search).get('workbenchProject'),
+  );
   useEffect(() => {
     const requestedProjectId = requestedProjectIdRef.current;
     if (!requestedProjectId || isLoadingProjects) {
@@ -1197,24 +1214,29 @@ export function useProjectsState({
     }
   }, [handleNewSession, isLoadingProjects, navigate, projects, sessionId]);
 
-  // A Workbench frame that is already open is asked by message instead, so the
-  // page is not loaded again. The Workbench may have just added the directory
-  // to this machine: until the list has it, the request says what it is.
-  useEffect(() => onWorkbenchNewSession(({ projectId, path, name, workbenchProjectId }) => {
-    const listed = projectsRef.current.find((candidate) => candidate.projectId === projectId);
-    handleNewSession(listed ?? {
-      projectId,
-      path,
-      fullPath: path,
-      displayName: name || path,
-      isStarred: false,
-      sessions: [],
-      sessionMeta: { hasMore: false, total: 0 },
-    }, workbenchProjectId);
-    if (!listed) {
-      void refreshProjectsSilently();
-    }
-  }), [handleNewSession, refreshProjectsSilently]);
+  // A Workbench frame or retained Unified Shell slot that is already open is
+  // asked directly instead of reloading the page. The Workbench may have just
+  // added the directory to this machine: until the list has it, the request
+  // says what it is.
+  const handleWorkbenchNewSession = useCallback(
+    ({ projectId, path, name, workbenchProjectId }: WorkbenchNewSession) => {
+      const listed = projectsRef.current.find((candidate) => candidate.projectId === projectId);
+      handleNewSession(listed ?? {
+        projectId,
+        path,
+        fullPath: path,
+        displayName: name || path,
+        isStarred: false,
+        sessions: [],
+        sessionMeta: { hasMore: false, total: 0 },
+      }, workbenchProjectId);
+      if (!listed) {
+        void refreshProjectsSilently();
+      }
+    },
+    [handleNewSession, refreshProjectsSilently],
+  );
+  useWorkbenchNewSession(handleWorkbenchNewSession);
 
   const handleSessionDelete = useCallback(
     (sessionIdToDelete: string) => {
@@ -1234,7 +1256,7 @@ export function useProjectsState({
 
   const handleSidebarRefresh = useCallback(async () => {
     try {
-      const response = await api.projects();
+      const response = await nodeApi.projects();
       const freshProjects = (await response.json()) as Project[];
       const projectsWithTaskMaster = mergeTaskMasterCache(freshProjects, projects);
       const mergedProjects = mergeExpandedSessionPages(projects, projectsWithTaskMaster);
@@ -1280,7 +1302,7 @@ export function useProjectsState({
     } catch (error) {
       console.error('Error refreshing sidebar:', error);
     }
-  }, [projects, selectedProject, selectedSession]);
+  }, [nodeApi, projects, selectedProject, selectedSession]);
 
   /**
    * Persists a new title for one session and writes it onto both local copies
@@ -1300,7 +1322,7 @@ export function useProjectsState({
       return false;
     }
 
-    const response = await api.renameSession(sessionIdToRename, trimmed);
+    const response = await nodeApi.renameSession(sessionIdToRename, trimmed);
     if (!response.ok) {
       console.error('[Workspace] Failed to rename session:', response.status);
       return false;
@@ -1331,7 +1353,7 @@ export function useProjectsState({
     });
 
     return true;
-  }, []);
+  }, [nodeApi]);
 
   const loadMoreProjectSessions = useCallback(async (projectId: string) => {
     const project = projects.find((candidate) => candidate.projectId === projectId);
@@ -1345,7 +1367,7 @@ export function useProjectsState({
       return;
     }
 
-    const response = await api.projectSessions(projectId, {
+    const response = await nodeApi.projectSessions(projectId, {
       limit: 20,
       offset: loadedCount,
     });
@@ -1373,7 +1395,7 @@ export function useProjectsState({
         return mergeProjectSessionPage(candidate, sessionsPage);
       }),
     );
-  }, [projects]);
+  }, [nodeApi, projects]);
 
   // `projectId` is the DB identifier passed from the sidebar's delete flow
   // after the migration away from folder-derived project names.

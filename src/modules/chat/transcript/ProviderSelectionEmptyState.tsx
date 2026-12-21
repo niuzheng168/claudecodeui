@@ -332,25 +332,32 @@ export default function ProviderSelectionEmptyState({
 
           <p className="mt-4 text-center text-sm text-muted-foreground/70">
             {
-              {
-                claude: t("providerSelection.readyPrompt.claude", {
-                  model: providerModels.claude,
-                }),
-                cursor: t("providerSelection.readyPrompt.cursor", {
-                  model: providerModels.cursor,
-                }),
-                codex: t("providerSelection.readyPrompt.codex", {
-                  model: providerModels.codex,
-                }),
-                opencode: t("providerSelection.readyPrompt.opencode", {
-                  model: providerModels.opencode,
-                  defaultValue: "Ready with OpenCode {{model}}",
-                }),
-                antigravity: t("providerSelection.readyPrompt.antigravity", {
-                  model: providerModels.antigravity,
-                  defaultValue: "Ready with Google {{model}}",
-                }),
-              }[provider]
+              (
+                {
+                  claude: t("providerSelection.readyPrompt.claude", {
+                    model: providerModels.claude,
+                  }),
+                  cursor: t("providerSelection.readyPrompt.cursor", {
+                    model: providerModels.cursor,
+                  }),
+                  codex: t("providerSelection.readyPrompt.codex", {
+                    model: providerModels.codex,
+                  }),
+                  opencode: t("providerSelection.readyPrompt.opencode", {
+                    model: providerModels.opencode,
+                    defaultValue: "Ready with OpenCode {{model}}",
+                  }),
+                  antigravity: t("providerSelection.readyPrompt.antigravity", {
+                    model: providerModels.antigravity,
+                    defaultValue: "Ready with Google {{model}}",
+                  }),
+                } as Record<string, string>
+              )[provider]
+                ?? t("providerSelection.readyPrompt.generic", {
+                  provider,
+                  model: providerModels[provider] ?? "",
+                  defaultValue: "Ready with {{provider}} {{model}}",
+                }).trim()
             }
           </p>
 

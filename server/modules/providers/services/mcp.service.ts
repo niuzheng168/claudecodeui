@@ -3,6 +3,12 @@ import type { LLMProvider, McpScope, ProviderMcpServer, UpsertProviderMcpServerI
 import { AppError } from '@/shared/utils.js';
 
 
+function listManagedMcpProviders() {
+  return providerRegistry
+    .listProviders()
+    .filter((provider) => provider.mcp.supportsManagedConfig !== false);
+}
+
 export const providerMcpService = {
   /**
    * Lists MCP servers for one provider grouped by supported scopes.
@@ -50,15 +56,15 @@ export const providerMcpService = {
   },
 
   /**
-   * Lists one scope's MCP servers for every provider. Like the all-provider
-   * add/remove helpers, an unreadable provider config is reported on its own
-   * row so it does not hide the other providers.
+   * Lists one scope's MCP servers for every provider with a managed MCP config.
+   * Like the all-provider add/remove helpers, an unreadable provider config is
+   * reported on its own row so it does not hide the other providers.
    */
   async listMcpServersFromAllProviders(
     input: { scope: McpScope; workspacePath?: string },
   ): Promise<Array<{ provider: LLMProvider; servers: ProviderMcpServer[]; error?: string }>> {
     const results: Array<{ provider: LLMProvider; servers: ProviderMcpServer[]; error?: string }> = [];
-    const providers = providerRegistry.listProviders();
+    const providers = listManagedMcpProviders();
     for (const provider of providers) {
       try {
         const servers = await provider.mcp.listServersForScope(input.scope, { workspacePath: input.workspacePath });
@@ -76,7 +82,7 @@ export const providerMcpService = {
   },
 
   /**
-   * Adds one HTTP/stdio MCP server to every provider.
+   * Adds one HTTP/stdio MCP server to every provider with a managed MCP config.
    */
   async addMcpServerToAllProviders(
     input: Omit<UpsertProviderMcpServerInput, 'scope'> & { scope?: Exclude<McpScope, 'local'> },
@@ -90,7 +96,7 @@ export const providerMcpService = {
 
     const scope = input.scope ?? 'project';
     const results: Array<{ provider: LLMProvider; created: boolean; error?: string }> = [];
-    const providers = providerRegistry.listProviders();
+    const providers = listManagedMcpProviders();
     for (const provider of providers) {
       try {
         await provider.mcp.upsertServer({ ...input, scope });
@@ -108,15 +114,16 @@ export const providerMcpService = {
   },
 
   /**
-   * Removes one MCP server from every provider. Mirrors `addMcpServerToAllProviders`
-   * by iterating the live provider registry, so callers stay in sync with which
-   * providers exist instead of maintaining their own provider list.
+   * Removes one MCP server from every provider with a managed MCP config.
+   * Mirrors `addMcpServerToAllProviders` by iterating the live provider
+   * registry, so callers stay in sync with which managed-MCP providers exist
+   * instead of maintaining their own provider list.
    */
   async removeMcpServerFromAllProviders(
     input: { name: string; scope?: McpScope; workspacePath?: string },
   ): Promise<Array<{ provider: LLMProvider; removed: boolean; error?: string }>> {
     const results: Array<{ provider: LLMProvider; removed: boolean; error?: string }> = [];
-    const providers = providerRegistry.listProviders();
+    const providers = listManagedMcpProviders();
     for (const provider of providers) {
       try {
         const result = await provider.mcp.removeServer(input);

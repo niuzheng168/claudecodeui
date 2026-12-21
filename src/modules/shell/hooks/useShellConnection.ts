@@ -7,6 +7,7 @@ import type { Project, ProjectSession } from '@/shared/types';
 import { TERMINAL_INIT_DELAY_MS } from '@/shared/constants';
 import { getShellWebSocketUrl, parseShellMessage, sendSocketMessage } from '@/modules/shell/utils/socket';
 import { readSelectedProvider } from '@/shared/selectedProvider';
+import { useNodeTransport } from '@/shared/transport';
 
 const ANSI_ESCAPE_REGEX =
   /(?:\u001B\[[0-?]*[ -/]*[@-~]|\u009B[0-?]*[ -/]*[@-~]|\u001B\][^\u0007\u001B]*(?:\u0007|\u001B\\)|\u009D[^\u0007\u009C]*(?:\u0007|\u009C)|\u001B[PX^_][^\u001B]*\u001B\\|[\u0090\u0098\u009E\u009F][^\u009C]*\u009C|\u001B[@-Z\\-_])/g;
@@ -56,6 +57,7 @@ export function useShellConnection({
   clearTerminalScreen,
   onOutputRef,
 }: UseShellConnectionOptions): UseShellConnectionResult {
+  const transport = useNodeTransport();
   const [isConnected, setIsConnected] = useState(false);
   const [isConnecting, setIsConnecting] = useState(false);
   // The theme the server says the Claude CLI in this pty was launched for. Only
@@ -136,7 +138,7 @@ export function useShellConnection({
       }
 
       try {
-        const wsUrl = getShellWebSocketUrl();
+        const wsUrl = getShellWebSocketUrl(transport);
         if (!wsUrl) {
           connectingRef.current = false;
           setIsConnecting(false);
@@ -223,6 +225,7 @@ export function useShellConnection({
       selectedProjectRef,
       selectedSessionRef,
       terminalRef,
+      transport,
       wsRef,
     ],
   );

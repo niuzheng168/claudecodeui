@@ -3,20 +3,23 @@ import { getEditorLoadingStyles } from '@/modules/code-editor/utils/editorStyles
 type CodeEditorLoadingStateProps = {
   isDarkMode: boolean;
   isSidebar: boolean;
+  /** When embedded inside EditorSidebar's tab shell, omit the outer modal wrapper. */
+  embeddedInTabShell?: boolean;
   loadingText: string;
 };
 
-/** Rendered by CodeEditor inside the code-editor module while a file's contents are still being fetched. */
+/** Rendered by CodeEditor / CodeEditorView while a file's contents are still being fetched. */
 export default function CodeEditorLoadingState({
   isDarkMode,
   isSidebar,
+  embeddedInTabShell = false,
   loadingText,
 }: CodeEditorLoadingStateProps) {
   return (
     <>
       <style>{getEditorLoadingStyles(isDarkMode)}</style>
-      {isSidebar ? (
-        <div className="flex h-full w-full items-center justify-center bg-background">
+      {embeddedInTabShell || isSidebar ? (
+        <div className="flex h-full min-h-0 w-full flex-1 items-center justify-center bg-background">
           <div className="flex items-center gap-3">
             <div className="h-6 w-6 animate-spin rounded-full border-b-2 border-blue-600" />
             <span className="text-gray-900 dark:text-white">{loadingText}</span>

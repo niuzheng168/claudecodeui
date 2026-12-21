@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-import { api } from '@/shared/api';
+import { useNodeTransport } from '@/shared/transport';
 import type { LLMProvider } from '@/shared/types';
 
 export type SessionMessageMatch = {
@@ -29,6 +29,7 @@ export function useSessionMessageSearch(
   query: string,
   enabled: boolean,
 ) {
+  const transport = useNodeTransport();
   const [items, setItems] = useState<SessionMessageMatch[]>([]);
   const seqRef = useRef(0);
   const esRef = useRef<EventSource | null>(null);
@@ -48,8 +49,8 @@ export function useSessionMessageSearch(
 
     const handle = setTimeout(() => {
       const seq = ++seqRef.current;
-      const url = api.searchConversationsUrl(trimmed);
-      const es = new EventSource(url);
+      const url = transport.api.searchConversationsUrl(trimmed);
+      const es = transport.openEventSource(url);
       esRef.current = es;
       const accumulated: SessionMessageMatch[] = [];
 
@@ -88,7 +89,7 @@ export function useSessionMessageSearch(
     return () => {
       clearTimeout(handle);
     };
-  }, [projectId, query, enabled]);
+  }, [projectId, query, enabled, transport]);
 
   useEffect(() => {
     return () => {

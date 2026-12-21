@@ -3,24 +3,19 @@ import path from 'path';
 
 import express from 'express';
 
-import type { ProviderRunFunction } from '@/shared/types.js';
+import type { AnyRecord, LLMProvider, ProviderCapabilities, ProviderRunFunction, ProviderRuntimeWriter } from '@/shared/types.js';
 
 import { normalizeProjectPath } from '../../shared/utils.js';
 
-/** The providers an Agent API run can start: the ones with a runtime and a model catalog. */
+/** Baseline core providers when legacy query* dependencies are injected without a runtime service. */
 const AGENT_RUN_PROVIDERS = ['claude', 'cursor', 'codex', 'opencode', 'antigravity'];
 
 /**
- * Permission modes an Agent API caller may ask for, per provider. The first entry is what a request that names
- * none gets, which keeps the route's historical behaviour (agent runs bypass permissions). Only modes the runtime
- * can actually honour are listed:
- *   - claude: `default` asks for every edit and command, `acceptEdits` only for commands (requests show in the
- *     session's tab, as in a chat turn); `plan` only plans;
- *   - codex: `acceptEdits` runs in the `workspace-write` sandbox without approval requests. Codex `default` is not
- *     offered: the Codex runtime cannot surface approval requests (see mapPermissionModeToCodexOptions), so a
- *     request for approval could never be answered;
- *   - opencode: `default` asks in the session's tab;
- *   - cursor: its CLI cannot ask, so bypass is the only mode.
+ * Fallback permission modes per core provider when a capabilities service is
+ * not injected. The first entry is always `bypassPermissions` to preserve the
+ * route's historical default. When a `capabilities` service is supplied, modes
+ * are derived dynamically per registered provider (including Cursor ACP and
+ * built-in/custom ACP dialects).
  */
 export const AGENT_PERMISSION_MODES: Readonly<Record<string, readonly string[]>> = {
   claude: ['bypassPermissions', 'default', 'acceptEdits', 'plan'],
@@ -35,6 +30,32 @@ type AgentSessionRow = {
   provider: string;
   provider_session_id: string | null;
   project_path: string | null;
+};
+
+type AgentRuntimeDependency = {
+  hasRuntime(provider: string): boolean;
+  run(
+    provider: LLMProvider,
+    command: string,
+    options: AnyRecord,
+    writer: ProviderRuntimeWriter,
+  ): Promise<unknown>;
+  listProviderIds?: () => string[];
+};
+
+type AgentCapabilitiesDependency = {
+  getProviderCapabilities(provider: LLMProvider): ProviderCapabilities;
+};
+
+type AgentAcpPoolDependency = {
+  readonly activeServerCount: number;
+  listStatus(): unknown[];
+};
+
+type AgentAcpDialectsDependency = {
+  listSummaries(): unknown[];
+  getConfigPath(): string;
+  getLastWarnings(): string[];
 };
 
 type AgentRouterDependencies = {
@@ -56,13 +77,49 @@ type AgentRouterDependencies = {
   };
   /** The live-run registry the chat socket uses; registering here is what puts an API run on the running-sessions list. */
   runs: Pick<typeof import('../websocket/index.js').chatRunRegistry, 'startRun' | 'completeRunIfCurrent' | 'isProcessing'>;
-  queryClaude: ProviderRunFunction;
-  queryCursor: ProviderRunFunction;
-  queryCodex: ProviderRunFunction;
-  queryOpenCode: ProviderRunFunction;
+  /** Unified provider runtime service supporting core and dynamic ACP providers. */
+  runtime?: AgentRuntimeDependency;
+  /** Dynamic provider capability matrix used to derive Agent API permission modes. */
+  capabilities?: AgentCapabilitiesDependency;
+  /** Shared ACP server pool diagnostics exposed on GET /api/agent/acp/pool. */
+  acpPool?: AgentAcpPoolDependency;
+  /** ACP dialect registry exposed on GET /api/agent/acp/dialects. */
+  acpDialects?: AgentAcpDialectsDependency;
+  queryClaude?: ProviderRunFunction;
+  queryCursor?: ProviderRunFunction;
+  queryCodex?: ProviderRunFunction;
+  queryOpenCode?: ProviderRunFunction;
   queryAntigravity?: ProviderRunFunction;
   GithubClient: typeof import('@octokit/rest').Octokit;
 };
+
+function deriveAgentPermissionModes(
+  provider: string,
+  capabilities?: AgentCapabilitiesDependency,
+): readonly string[] {
+  // Codex `acceptEdits` runs in `workspace-write` sandbox without approval
+  // requests, while Codex `default` cannot surface approvals in this route.
+  if (provider === 'codex') {
+    return ['bypassPermissions', 'acceptEdits'];
+  }
+  if (!capabilities) {
+    return AGENT_PERMISSION_MODES[provider] ?? ['bypassPermissions'];
+  }
+  try {
+    const caps = capabilities.getProviderCapabilities(provider as LLMProvider);
+    const modes: string[] = ['bypassPermissions'];
+    if (caps.supportsPermissionRequests) {
+      for (const candidate of ['default', 'acceptEdits', 'plan']) {
+        if (caps.permissionModes.includes(candidate) && !modes.includes(candidate)) {
+          modes.push(candidate);
+        }
+      }
+    }
+    return modes;
+  } catch {
+    return AGENT_PERMISSION_MODES[provider] ?? ['bypassPermissions'];
+  }
+}
 
 /**
  * Creates Agent routes around explicit authentication, repository, provider,
@@ -81,10 +138,43 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
   const providerModelsService = dependencies.models;
   const sessionGateway = dependencies.sessions;
   const runRegistry = dependencies.runs;
-  const queryClaudeSDK = dependencies.queryClaude;
-  const spawnCursor = dependencies.queryCursor;
-  const queryCodex = dependencies.queryCodex;
-  const spawnOpenCode = dependencies.queryOpenCode;
+  const runtimeService = dependencies.runtime;
+  const capabilitiesService = dependencies.capabilities;
+  const acpPool = dependencies.acpPool;
+  const acpDialects = dependencies.acpDialects;
+  const legacyRunners: Partial<Record<string, ProviderRunFunction>> = {
+    ...(dependencies.queryClaude ? { claude: dependencies.queryClaude } : {}),
+    ...(dependencies.queryCursor ? { cursor: dependencies.queryCursor } : {}),
+    ...(dependencies.queryCodex ? { codex: dependencies.queryCodex } : {}),
+    ...(dependencies.queryOpenCode ? { opencode: dependencies.queryOpenCode } : {}),
+    ...(dependencies.queryAntigravity ? { antigravity: dependencies.queryAntigravity } : {}),
+  };
+  const listRunnableProviders = (): string[] => {
+    if (runtimeService) {
+      return runtimeService.listProviderIds?.() ?? AGENT_RUN_PROVIDERS;
+    }
+    const configured = Object.keys(legacyRunners);
+    return configured.length > 0 ? configured : AGENT_RUN_PROVIDERS;
+  };
+  const hasRunnableProvider = (provider: string): boolean => {
+    if (typeof provider !== 'string' || !provider) {
+      return false;
+    }
+    if (runtimeService) {
+      return runtimeService.hasRuntime(provider);
+    }
+    return Boolean(legacyRunners[provider]);
+  };
+  const getPermissionModesMap = (): Record<string, readonly string[]> => {
+    const providers = runtimeService
+      ? listRunnableProviders()
+      : [...new Set([...Object.keys(AGENT_PERMISSION_MODES), ...Object.keys(legacyRunners)])];
+    const result: Record<string, readonly string[]> = {};
+    for (const provider of providers) {
+      result[provider] = deriveAgentPermissionModes(provider, capabilitiesService);
+    }
+    return result;
+  };
   const Octokit = dependencies.GithubClient;
   const router = express.Router();
 
@@ -904,7 +994,25 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    * probing with failing requests. Same API-key authentication as POST /api/agent.
    */
   router.get('/capabilities', validateExternalApiKey, (_req, res) => {
-    res.json({ permissionModes: AGENT_PERMISSION_MODES, unattended: true, sessionStatus: true });
+    res.json({ permissionModes: getPermissionModesMap(), unattended: true, sessionStatus: true });
+  });
+
+  /** Inspects active, draining, and retired processes in the shared ACP process pool. */
+  router.get('/acp/pool', validateExternalApiKey, (_req, res) => {
+    const servers = acpPool ? acpPool.listStatus() : [];
+    res.json({
+      activeServers: acpPool ? acpPool.activeServerCount : servers.length,
+      servers,
+    });
+  });
+
+  /** Lists all built-in and custom ACP dialects registered on this node. */
+  router.get('/acp/dialects', validateExternalApiKey, (_req, res) => {
+    res.json({
+      dialects: acpDialects ? acpDialects.listSummaries() : [],
+      configPath: acpDialects ? acpDialects.getConfigPath() : null,
+      warnings: acpDialects ? acpDialects.getLastWarnings() : [],
+    });
   });
 
   /**
@@ -961,8 +1069,8 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
       return res.status(400).json({ error: 'message is required' });
     }
 
-    if (requestedProvider !== null && !AGENT_RUN_PROVIDERS.includes(requestedProvider)) {
-      return res.status(400).json({ error: `provider must be one of: ${AGENT_RUN_PROVIDERS.join(', ')}` });
+    if (requestedProvider !== null && (typeof requestedProvider !== 'string' || !hasRunnableProvider(requestedProvider))) {
+      return res.status(400).json({ error: `provider must be one of: ${listRunnableProviders().join(', ')}` });
     }
 
     // Validate GitHub branch/PR creation requirements
@@ -992,7 +1100,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
       }
     }
     const provider = sessionRow?.provider ?? requestedProvider ?? 'claude';
-    const allowedPermissionModes = AGENT_PERMISSION_MODES[provider] ?? ['bypassPermissions'];
+    const allowedPermissionModes = deriveAgentPermissionModes(provider, capabilitiesService);
     const requestedPermissionMode = req.body.permissionMode ?? null;
     if (requestedPermissionMode !== null && !allowedPermissionModes.includes(requestedPermissionMode)) {
       return res.status(400).json({
@@ -1102,9 +1210,9 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
       // A request without `model` runs on the catalog's DEFAULT, the value
       // /api/providers/:provider/models and the API docs advertise. It is the
       // first custom model while the provider lists only custom models.
-      // Only the four runnable providers have a catalog: a continued legacy
-      // session whose provider is no longer registered must not fail here.
-      const providerModels = AGENT_RUN_PROVIDERS.includes(provider)
+      // Only runnable providers have a catalog: a continued legacy session
+      // whose provider is no longer registered must not fail here.
+      const providerModels = hasRunnableProvider(provider)
         ? await providerModelsService.getProviderModels(provider)
         : null;
       // Cursor otherwise leaves the choice to its CLI, so it only takes the
@@ -1114,11 +1222,10 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
         ? providerModels.DEFAULT
         : undefined;
 
-      // Start the appropriate session
-      if (provider === 'claude') {
-        console.log('🤖 Starting Claude SDK session');
-
-        await queryClaudeSDK(message.trim(), {
+      // Start the appropriate session through the unified provider runtime or
+      // injected legacy runner callbacks.
+      const runOptions = provider === 'claude'
+        ? {
           projectPath: finalProjectPath,
           cwd: finalProjectPath,
           sessionId: appSessionId,
@@ -1129,47 +1236,33 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
           enforcePermissionMode: requestedPermissionMode !== null,
           // A caller that only reads this response cannot answer an MCP form;
           // one whose run a person watches in the UI says so with `false`.
-          unattended
-        }, run.writer);
+          unattended,
+        }
+        : provider === 'cursor'
+          ? {
+            projectPath: finalProjectPath,
+            cwd: finalProjectPath,
+            sessionId: appSessionId,
+            model: model || cursorDefaultModel,
+            effort,
+            permissionMode,
+            skipPermissions: permissionMode === 'bypassPermissions',
+          }
+          : {
+            projectPath: finalProjectPath,
+            cwd: finalProjectPath,
+            sessionId: appSessionId,
+            model: model || providerModels?.DEFAULT,
+            effort,
+            permissionMode,
+          };
 
-      } else if (provider === 'cursor') {
-        console.log('🖱️ Starting Cursor CLI session');
-
-        await spawnCursor(message.trim(), {
-          projectPath: finalProjectPath,
-          cwd: finalProjectPath,
-          sessionId: appSessionId,
-          model: model || cursorDefaultModel,
-          skipPermissions: permissionMode === 'bypassPermissions'
-        }, run.writer);
-      } else if (provider === 'codex') {
-        console.log('🤖 Starting Codex SDK session');
-
-        await queryCodex(message.trim(), {
-          projectPath: finalProjectPath,
-          cwd: finalProjectPath,
-          sessionId: appSessionId,
-          model: model || providerModels?.DEFAULT,
-          effort,
-          permissionMode
-        }, run.writer);
-      } else if (provider === 'opencode') {
-        console.log('Starting OpenCode CLI session');
-
-        await spawnOpenCode(message.trim(), {
-          projectPath: finalProjectPath,
-          cwd: finalProjectPath,
-          sessionId: appSessionId,
-          model: model || providerModels?.DEFAULT,
-          effort,
-          permissionMode
-        }, run.writer);
-      } else if (provider === 'antigravity') {
-        if (!dependencies.queryAntigravity) throw new Error('Antigravity SDK runner is not configured.');
-        await dependencies.queryAntigravity(message.trim(), {
-          projectPath: finalProjectPath, cwd: finalProjectPath, sessionId: appSessionId,
-          model: model || providerModels?.DEFAULT, effort, permissionMode: 'bypassPermissions',
-        }, run.writer);
+      if (runtimeService && runtimeService.hasRuntime(provider)) {
+        console.log(`Starting ${provider} provider session`);
+        await runtimeService.run(provider as LLMProvider, message.trim(), runOptions, run.writer);
+      } else if (legacyRunners[provider]) {
+        console.log(`Starting ${provider} provider session`);
+        await legacyRunners[provider]!(message.trim(), runOptions, run.writer);
       }
 
       // A tab can now abort the run (`chat.abort`), on which the runtime

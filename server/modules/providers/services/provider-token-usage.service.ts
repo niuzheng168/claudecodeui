@@ -6,9 +6,10 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 
 import { sessionsDb } from '@/modules/database/index.js';
+import { acpDialectRegistry, acpUsageStore } from '@/modules/providers/acp/index.js';
 import { codeyClaudeGateway } from '@/modules/providers/services/codey-claude-gateway.service.js';
 import { readAntigravityTokenUsage } from '@/modules/providers/list/antigravity/antigravity-usage.service.js';
-import type { AnyRecord, ProviderTokenUsage as TokenUsageResult } from '@/shared/index.js';
+import type { AnyRecord, LLMProvider, ProviderTokenUsage as TokenUsageResult } from '@/shared/index.js';
 import { AppError, getOpenCodeDatabasePath } from '@/shared/index.js';
 
 type SessionRow = NonNullable<ReturnType<typeof sessionsDb.getSessionById>>;
@@ -35,6 +36,15 @@ type ProviderTokenUsageServiceDependencies = {
   isProviderSessionSuperseded: (providerSessionId: string, provider: string) => boolean;
   /** Whether the session has earlier parts its context was cleared off. */
   hasClearedContext: (sessionId: string) => boolean;
+  /** Checks whether a provider ID is backed by an ACP dialect. */
+  isAcpDialect: (provider: string) => boolean;
+  /** Reads in-memory or JSONL-persisted ACP token usage for a session. */
+  readAcpSessionUsage: (
+    provider: LLMProvider,
+    sessionId: string,
+    providerSessionId: string | null,
+    transcriptPath?: string,
+  ) => Promise<TokenUsageResult | null>;
 };
 
 type OpenCodeTokenRow = {
@@ -88,6 +98,9 @@ const defaultDependencies: ProviderTokenUsageServiceDependencies = {
   isProviderSessionSuperseded: (providerSessionId, provider) =>
     sessionsDb.isProviderSessionSuperseded(providerSessionId, provider),
   hasClearedContext: (sessionId) => sessionsDb.getClearedContextSegments(sessionId).length > 0,
+  isAcpDialect: (provider) => acpDialectRegistry.has(provider),
+  readAcpSessionUsage: (provider, sessionId, providerSessionId, transcriptPath) =>
+    acpUsageStore.readSessionUsage(provider, sessionId, providerSessionId, transcriptPath),
 };
 
 /**
@@ -654,6 +667,15 @@ export function createProviderTokenUsageService(
       }
 
       if (session.provider === 'cursor') {
+        const acpUsage = await dependencies.readAcpSessionUsage(
+          'cursor',
+          sessionId,
+          providerSessionId,
+          session.jsonl_path ?? undefined,
+        );
+        if (acpUsage) {
+          return acpUsage;
+        }
         return {
           used: 0,
           total: 0,
@@ -667,14 +689,24 @@ export function createProviderTokenUsageService(
 
       if (session.provider === 'opencode') {
         const databasePath = dependencies.getOpenCodeDatabasePath();
-        if (!dependencies.fileExists(databasePath)) {
-          throw new AppError('OpenCode database was not found.', {
-            code: 'OPENCODE_DATABASE_NOT_FOUND',
-            statusCode: 404,
-          });
+        if (dependencies.fileExists(databasePath)) {
+          return readOpenCodeTokenUsage(databasePath, providerSessionId);
         }
 
-        return readOpenCodeTokenUsage(databasePath, providerSessionId);
+        const acpUsage = await dependencies.readAcpSessionUsage(
+          'opencode',
+          sessionId,
+          providerSessionId,
+          session.jsonl_path ?? undefined,
+        );
+        if (acpUsage) {
+          return acpUsage;
+        }
+
+        throw new AppError('OpenCode database was not found.', {
+          code: 'OPENCODE_DATABASE_NOT_FOUND',
+          statusCode: 404,
+        });
       }
 
       if (session.provider === 'codex') {
@@ -704,6 +736,22 @@ export function createProviderTokenUsageService(
         // whole file is still authoritative when it happens.
         return findCodexTokenUsage(await dependencies.readTextFile(sessionFilePath))
           ?? emptyCodexTokenUsage();
+      }
+
+      if (session.provider !== 'claude' && dependencies.isAcpDialect(session.provider)) {
+        const acpUsage = await dependencies.readAcpSessionUsage(
+          session.provider as LLMProvider,
+          sessionId,
+          providerSessionId,
+          session.jsonl_path ?? undefined,
+        );
+        return acpUsage ?? {
+          used: 0,
+          inputTokens: 0,
+          outputTokens: 0,
+          breakdown: { input: 0, output: 0 },
+          contextUsageAvailable: false,
+        };
       }
 
       let sessionFilePath = session.jsonl_path;

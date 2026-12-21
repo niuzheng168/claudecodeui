@@ -1,7 +1,7 @@
-import { useEffect } from 'react';
+import { useCallback, useEffect } from 'react';
 
 import { usePaletteOpsRegister } from '@/modules/command-palette';
-import { onWorkbenchOpenSession } from '@/shared/codeyWorkbench';
+import { useWorkbenchOpenSession } from '@/shared/codeyWorkbench';
 import { writeSelectedProvider } from '@/shared/selectedProvider';
 import { useProjectEffectsState } from '@/modules/project-workspace/context/ProjectsStateContext';
 import type { LLMProvider, ProjectWorkspaceShellProps } from '@/shared/types';
@@ -56,11 +56,13 @@ export default function ProjectEffects({
     };
   }, [navigate, refreshProjectsSilently, setActiveTab, setSidebarOpen]);
 
-  // The Codey Workbench lists the sessions itself and switches this frame between them.
-  useEffect(() => onWorkbenchOpenSession((sessionId) => {
+  // The Codey Workbench lists the sessions itself and switches this workspace between them.
+  const handleWorkbenchOpenSession = useCallback((sessionId: string) => {
     setActiveTab('chat');
     navigate(`/session/${encodeURIComponent(sessionId)}`);
-  }), [navigate, setActiveTab]);
+  }, [navigate, setActiveTab]);
+
+  useWorkbenchOpenSession(handleWorkbenchOpenSession);
 
   return null;
 }

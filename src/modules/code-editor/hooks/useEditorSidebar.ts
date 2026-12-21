@@ -1,100 +1,116 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
-import { useTranslation } from 'react-i18next';
 
-import type { Project,CodeEditorDiffInfo,CodeEditorFile } from '@/shared/types';
+import type { CodeEditorDiffInfo, Project } from '@/shared/types';
+import type { EditorFileClient } from '@/modules/code-editor/types/editorTabs';
+import { useEditorTabs } from '@/modules/code-editor/hooks/useEditorTabs';
+import { normalizeRootKey } from '@/modules/code-editor/utils/tabIdentity';
+
+export type HandleFileOpenOptions = {
+  pinned?: boolean;
+  preview?: boolean;
+  col?: number | null;
+  nodeId?: string;
+};
 
 type UseEditorSidebarOptions = {
   selectedProject: Project | null;
   isMobile: boolean;
   initialWidth?: number;
+  /** Optional explicit persistence scope key (Track 1 Unified Shell passes `${nodeId}:${projectId}` or Portal project ID). */
+  persistenceScopeKey?: string | null;
+  /** Optional custom EditorFileClient (Track 1 Unified Shell passes NodeTransportRegistry client). */
+  fileClient?: EditorFileClient;
+  /** Optional storage override (defaults to window.localStorage; pass null to disable persistence). */
+  storage?: Storage | null;
+  /** Optional dirty-state notification callback. */
+  onDirtyStateChange?: (hasDirtyTabs: boolean) => void;
+  /** Optional non-blocking notice callback. */
+  onNotice?: (message: string) => void;
 };
 
+/**
+ * Backward-compatible facade combining `useEditorTabs` with docked drag-resize
+ * and expanded layout state for `WorkspaceMain` and existing callers.
+ */
 export const useEditorSidebar = ({
   selectedProject,
   isMobile,
   initialWidth = 600,
+  persistenceScopeKey: explicitScopeKey,
+  fileClient,
+  storage,
+  onDirtyStateChange,
+  onNotice,
 }: UseEditorSidebarOptions) => {
-  const { t } = useTranslation('codeEditor');
-  const [editingFile, setEditingFile] = useState<CodeEditorFile | null>(null);
   const [editorWidth, setEditorWidth] = useState(initialWidth);
   const [editorExpanded, setEditorExpanded] = useState(false);
   const [isResizing, setIsResizing] = useState(false);
   const [hasManualWidth, setHasManualWidth] = useState(false);
   const resizeHandleRef = useRef<HTMLDivElement | null>(null);
-  // Whether the open editor's buffer differs from disk, as reported by
-  // CodeEditor. A ref rather than state or a dependency: it is only read inside
-  // `handleFileOpen`, and keeping it out of that callback's dependency list
-  // keeps the callback stable for the memoised chat and tree consumers.
-  const hasUnsavedChangesRef = useRef(false);
-  // The open file, mirrored for the same reason: `handleFileOpen` has to know
-  // which file is on screen without re-creating itself whenever it changes.
-  const editingFileRef = useRef<CodeEditorFile | null>(null);
 
-  useEffect(() => {
-    editingFileRef.current = editingFile;
-  }, [editingFile]);
+  const persistenceScopeKey = useMemo(() => {
+    if (explicitScopeKey !== undefined) {
+      return explicitScopeKey;
+    }
+    if (!selectedProject) {
+      return null;
+    }
+    if (selectedProject.workbenchProjectId) {
+      return selectedProject.workbenchProjectId;
+    }
+    const rootKey = normalizeRootKey(undefined, selectedProject.fileApiBasePath);
+    return `${rootKey}:${selectedProject.projectId}`;
+  }, [explicitScopeKey, selectedProject]);
 
-  const handleUnsavedChangesChange = useCallback((hasUnsavedChanges: boolean) => {
-    hasUnsavedChangesRef.current = hasUnsavedChanges;
-  }, []);
-  const selectedProjectId = selectedProject?.projectId;
-  const selectedApiBasePath = selectedProject?.fileApiBasePath;
+  const tabsController = useEditorTabs({
+    persistenceScopeKey,
+    defaultProject: selectedProject,
+    fileClient,
+    storage,
+    onDirtyStateChange,
+    onNotice,
+  });
 
-  // Returns whether the file was opened, i.e. false when the user kept the
-  // unsaved buffer, so callers can skip follow-ups such as switching tabs.
+  const { openFile, requestCloseAllTabs, activeTab, tabs } = tabsController;
+  const effectiveEditorExpanded = tabs.length > 0 && editorExpanded;
+
   const handleFileOpen = useCallback(
-    (filePath: string, diffInfo: CodeEditorDiffInfo | null = null, line: number | null = null, fileProject?: Project): boolean => {
-      const projectId = fileProject?.projectId ?? selectedProjectId;
-      const fileApiBasePath = fileProject ? fileProject.fileApiBasePath : selectedApiBasePath;
-      // Only the open file of the same project (nested projects share absolute
-      // paths) without a diff payload reuses the buffer; any other open reloads
-      // it and would lose unsaved edits, so it asks like closing does.
-      const openFile = editingFileRef.current;
-      const reusesBuffer = openFile !== null
-        && openFile.path === filePath
-        && openFile.projectId === projectId
-        && openFile.fileApiBasePath === fileApiBasePath
-        && !openFile.diffInfo
-        && !diffInfo;
-      if (
-        openFile !== null
-        && !reusesBuffer
-        && hasUnsavedChangesRef.current
-        // No inline fallback here on purpose: CodeEditor's `requestClose` owns
-        // the one for this key, and two copies would eventually disagree.
-        && !window.confirm(t('unsavedChanges.confirmClose'))
-      ) {
-        return false;
+    (
+      filePath: string,
+      diffInfo: CodeEditorDiffInfo | null = null,
+      line: number | null = null,
+      fileProject?: Project,
+      options?: HandleFileOpenOptions,
+    ): boolean => {
+      if (tabs.length === 0) {
+        setEditorExpanded(false);
       }
-
-      const normalizedPath = filePath.replace(/\\/g, '/');
-      const fileName = normalizedPath.split('/').pop() || filePath;
-
-      setEditingFile({
-        name: fileName,
-        path: filePath,
-        // DB projectId is forwarded to the editor so it can read/save files
-        // via `/api/file-tree/projects/:projectId/file` endpoints.
-        projectId,
-        fileApiBasePath,
-        fileRootLabel: fileProject?.fileRootLabel,
+      openFile(filePath, {
         diffInfo,
         line,
+        col: options?.col ?? null,
+        fileProject,
+        nodeId: options?.nodeId,
+        preview: options?.preview,
+        pinned: options?.pinned,
       });
       return true;
     },
-    [selectedProjectId, selectedApiBasePath, t],
+    [openFile, tabs.length],
   );
 
   const handleCloseEditor = useCallback(() => {
-    setEditingFile(null);
+    requestCloseAllTabs();
+  }, [requestCloseAllTabs]);
+
+  const handleAllTabsClosed = useCallback(() => {
     setEditorExpanded(false);
   }, []);
 
   const handleToggleEditorExpand = useCallback(() => {
-    setEditorExpanded((previous) => !previous);
-  }, []);
+    setEditorExpanded((previous) => !(tabs.length > 0 && previous));
+  }, [tabs.length]);
 
   const handleResizeStart = useCallback(
     (event: ReactMouseEvent<HTMLDivElement>) => {
@@ -102,17 +118,13 @@ export const useEditorSidebar = ({
         return;
       }
 
-      // Until the first drag, a fill-space tab (Files) lays the editor out with
-      // flex and never writes `editorWidth`, which still holds `initialWidth`.
-      // Seed it with the width on screen so switching to the fixed-width layout
-      // doesn't snap the editor to the default before the pointer moves. Both
-      // updates land in the same render, so the stale width is never painted.
+      // Seed fixed width from the rendered flex width before flipping layout mode
+      // so the first drag never snaps back to `initialWidth`.
       const editorPane = resizeHandleRef.current?.nextElementSibling;
       if (editorPane instanceof HTMLElement) {
         setEditorWidth(editorPane.getBoundingClientRect().width);
       }
 
-      // After first drag interaction, the editor width is user-controlled.
       setHasManualWidth(true);
       setIsResizing(true);
       event.preventDefault();
@@ -125,10 +137,6 @@ export const useEditorSidebar = ({
       return undefined;
     }
 
-    // `editorWidth` is read by WorkspaceMain, so every commit re-renders the
-    // whole workspace including the chat transcript. A high-polling-rate mouse
-    // fires several mousemove events per frame, so the width is coalesced to one
-    // commit per frame — the same visual result for a fraction of the renders.
     let pendingWidth: number | null = null;
     let frameHandle: number | null = null;
 
@@ -141,7 +149,6 @@ export const useEditorSidebar = ({
     };
 
     const handleMouseMove = (event: globalThis.MouseEvent) => {
-      // Get the main container (parent of EditorSidebar's parent) that contains both left content and editor
       const editorContainer = resizeHandleRef.current?.parentElement;
       const mainContainer = editorContainer?.parentElement;
       if (!mainContainer) {
@@ -149,9 +156,7 @@ export const useEditorSidebar = ({
       }
 
       const containerRect = mainContainer.getBoundingClientRect();
-      // Calculate new editor width: distance from mouse to right edge of main container
       const newWidth = containerRect.right - event.clientX;
-
       const minWidth = 300;
       const maxWidth = containerRect.width * 0.8;
 
@@ -176,8 +181,6 @@ export const useEditorSidebar = ({
       if (frameHandle !== null) {
         cancelAnimationFrame(frameHandle);
       }
-      // Land on the last position the pointer reached rather than the last
-      // frame that happened to commit.
       commitPendingWidth();
       document.removeEventListener('mousemove', handleMouseMove);
       document.removeEventListener('mouseup', handleMouseUp);
@@ -186,14 +189,19 @@ export const useEditorSidebar = ({
     };
   }, [isResizing]);
 
+  // Retained as a no-op callback for any legacy callers that still destructure it.
+  const handleUnsavedChangesChange = useCallback((_hasUnsavedChanges: boolean) => undefined, []);
+
   return {
-    editingFile,
+    tabsController,
+    editingFile: activeTab?.file ?? null,
     editorWidth,
-    editorExpanded,
+    editorExpanded: effectiveEditorExpanded,
     hasManualWidth,
     resizeHandleRef,
     handleFileOpen,
     handleCloseEditor,
+    handleAllTabsClosed,
     handleToggleEditorExpand,
     handleResizeStart,
     handleUnsavedChangesChange,
