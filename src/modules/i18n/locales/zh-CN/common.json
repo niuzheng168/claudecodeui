@@ -352,6 +352,8 @@
     "searchAnything": "输入内容以搜索…",
     "noResults": "无搜索结果",
     "groupActions": "操作",
+    "groupPortPreview": "端口预览",
+    "openPortPreview": "打开这台机器上的 {{address}}",
     "groupNavigate": "导航",
     "groupGit": "Git",
     "groupSettings": "设置",

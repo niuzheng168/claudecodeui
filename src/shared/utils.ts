@@ -565,6 +565,46 @@ export const getCodeySessionAddress = (sessionId: string): string | null => {
   return nodeId && sessionId ? `codey://${nodeId}/${sessionId}` : null;
 };
 
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '0.0.0.0']);
+
+/**
+ * A link to a web server on this machine (`http://localhost:5173/…`), as an
+ * agent prints it, opened from a Codey Workspace: the Portal's port preview
+ * `/preview/<node>/<port>[s]/…`, which reaches it from any browser. Null for
+ * other links and outside Codey, where `localhost` is already this machine.
+ */
+export const getPortPreviewHref = (href: string | undefined | null): string | null => {
+  const nodeId = getDeploymentBasePath().match(/^\/cloudcli\/([a-z0-9][a-z0-9-]{0,31})\/$/)?.[1];
+  if (!nodeId || !href) return null;
+  let url: URL;
+  try {
+    url = new URL(href.trim());
+  } catch {
+    return null;
+  }
+  if (!['http:', 'https:'].includes(url.protocol) || !LOOPBACK_HOSTS.has(url.hostname) || url.username || url.password) {
+    return null;
+  }
+  const tls = url.protocol === 'https:';
+  const port = url.port || (tls ? '443' : '80');
+  if (port === '0') return null;
+  return `/preview/${nodeId}/${port}${tls ? 's' : ''}${url.pathname}${url.search}${url.hash}`;
+};
+
+/**
+ * What the command palette's search names as a local server — `5173`,
+ * `:5173`, `localhost:5173/docs` or a full loopback URL — as that URL, when
+ * this Workspace can preview it.
+ */
+export const parsePortPreviewInput = (text: string): string | null => {
+  const value = text.trim();
+  const port = /^:?(\d{1,5})$/.exec(value)?.[1];
+  const href = port ? `http://localhost:${port}/`
+    : /^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):\d{1,5}(?:[/?#]|$)/i.test(value)
+      ? (/^https?:\/\//i.test(value) ? value : `http://${value}`) : null;
+  return href && getPortPreviewHref(href) ? href : null;
+};
+
 /**
  * Main, sidebar and completion notifications keep the authorized machine name
  * first in the tab title. Older portals fall back to the routed node ID;

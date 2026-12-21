@@ -49,6 +49,9 @@
     "copied": "已複製",
     "copyCode": "複製程式碼"
   },
+  "portPreview": {
+    "title": "透過 Codey 開啟這台機器上的 {{url}}"
+  },
   "copyMessage": {
     "copy": "複製訊息",
     "copied": "訊息已複製",

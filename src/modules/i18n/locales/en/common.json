@@ -352,6 +352,8 @@
     "searchAnything": "Type to search anything…",
     "noResults": "No results.",
     "groupActions": "Actions",
+    "groupPortPreview": "Port preview",
+    "openPortPreview": "Open {{address}} on this machine",
     "groupNavigate": "Navigate",
     "groupGit": "Git",
     "groupSettings": "Settings",

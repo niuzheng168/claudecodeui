@@ -75,6 +75,9 @@
     "copied": "Copied",
     "copyCode": "Copy code"
   },
+  "portPreview": {
+    "title": "Opens {{url}} on this machine through Codey"
+  },
   "markdownPreview": {
     "title": "Markdown preview",
     "preview": "Preview",

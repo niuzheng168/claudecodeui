@@ -12,7 +12,7 @@ import { useTranslation } from 'react-i18next';
 import { MermaidDiagram } from '@/modules/code-editor';
 import { normalizeInlineCodeFences } from '@/modules/chat/utils/chatFormatting';
 import { normalizeLatexDelimiters } from '@/modules/chat/utils/latexDelimiters';
-import { copyTextToClipboard, resolveAudioSource } from '@/shared/utils';
+import { copyTextToClipboard, getPortPreviewHref, resolveAudioSource } from '@/shared/utils';
 import { SyntaxHighlighter } from '@/shared/syntaxHighlighter';
 import { usePaletteOps } from '@/modules/command-palette';
 import { buildSyntaxTheme } from '@/modules/chat/utils/syntaxHighlightTheme';
@@ -154,7 +154,7 @@ const CodeBlock = ({ node: _node, className, children, forceBlock, ...props }: C
   const shouldInline = !forceBlock && !/[\r\n]/.test(raw);
 
   if (shouldInline) {
-    return (
+    const code = (
       <code
         className={`whitespace-pre-wrap break-words rounded-md border border-border/70 bg-muted px-1.5 py-0.5 font-mono text-[0.875em] text-foreground ${className || ''
           }`}
@@ -163,6 +163,19 @@ const CodeBlock = ({ node: _node, className, children, forceBlock, ...props }: C
         {children}
       </code>
     );
+    // Agents often quote the address of a server they started: `http://localhost:5173`.
+    const previewHref = getPortPreviewHref(raw);
+    return previewHref ? (
+      <a
+        href={previewHref}
+        className="text-blue-600 hover:underline dark:text-blue-400"
+        target="_blank"
+        rel="noopener noreferrer"
+        title={t('portPreview.title', { url: raw.trim() })}
+      >
+        {code}
+      </a>
+    ) : code;
   }
 
   const match = /language-(\w+)/.exec(className || '');
@@ -376,6 +389,7 @@ function MarkdownBodyRenderer({ children, breaks = false }: Omit<MarkdownProps, 
   );
   const rehypePlugins = useMemo(() => (hasMath ? [rehypeKatex] : EMPTY_PLUGINS), [hasMath]);
   const { openFileInEditor, openDirectory } = usePaletteOps();
+  const { t } = useTranslation('chat');
 
   const components = useMemo(
     () => ({
@@ -434,19 +448,22 @@ function MarkdownBodyRenderer({ children, breaks = false }: Omit<MarkdownProps, 
           );
         }
 
+        // An agent's `localhost` link means its own machine, not the browser's.
+        const previewHref = getPortPreviewHref(href);
         return (
           <a
-            href={href}
+            href={previewHref ?? href}
             className="text-blue-600 hover:underline dark:text-blue-400"
             target="_blank"
             rel="noopener noreferrer"
+            title={previewHref ? t('portPreview.title', { url: href }) : undefined}
           >
             {linkChildren}
           </a>
         );
       },
     }),
-    [openFileInEditor, openDirectory],
+    [openFileInEditor, openDirectory, t],
   );
 
   return (
