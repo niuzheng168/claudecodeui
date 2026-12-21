@@ -770,3 +770,88 @@ test('says on an active drive that nobody is asked to review while no Teams revi
   fireEvent.click(screen.getByRole('button', { name: /^Set it$/ }));
   assert.ok(await screen.findByRole('textbox', { name: /Group chat name/i }));
 });
+
+test('matches ADO *.visualstudio.com PRs against canonical dev.azure.com Auto-Drive records', async () => {
+  const viennaVstsUrl = 'https://msdata.visualstudio.com/Vienna/_git/vienna/pullrequest/2519444';
+  const viennaCanonicalUrl = 'https://dev.azure.com/msdata/Vienna/_git/vienna/pullrequest/2519444';
+  const speedmeVstsUrl = 'https://speedme.visualstudio.com/DefaultCollection/VoiceAgent/_git/orchestrator/pullrequest/50892';
+  const speedmeCanonicalUrl = 'https://dev.azure.com/speedme/VoiceAgent/_git/orchestrator/pullrequest/50892';
+
+  const viennaDrive = driveFixture({
+    id: 'drive-vienna',
+    prUrl: viennaCanonicalUrl,
+    prNumber: 2519444,
+    status: 'watching',
+    workerSessionId: 'worker-vienna',
+    deploy: null,
+    lastSummary: {
+      prState: 'open',
+      isDraft: false,
+      hasConflicts: false,
+      ciPending: 1,
+      ciFailed: 0,
+      ciPassed: 2,
+      unresolvedComments: 0,
+      approvalSatisfied: false,
+      autoMergeEnabled: false,
+      failingChecks: [],
+      pendingChecks: ['Build'],
+      detail: 'Waiting on 1 CI check(s)…',
+    },
+  });
+  const speedmeDrive = driveFixture({
+    id: 'drive-speedme',
+    prUrl: speedmeCanonicalUrl,
+    prNumber: 50892,
+    status: 'driving',
+    workerSessionId: 'worker-speedme',
+    deploy: null,
+    lastSummary: null,
+  });
+
+  sessionPullRequestsMock.mockImplementation(async () =>
+    jsonResponse({
+      success: true,
+      data: {
+        pullRequests: [
+          { url: viennaVstsUrl, platform: 'ado', number: 2519444, title: 'Vienna PR', repository: 'vienna' },
+          { url: speedmeVstsUrl, platform: 'ado', number: 50892, title: 'Orchestrator PR', repository: 'VoiceAgent/orchestrator' },
+        ],
+        drives: [viennaDrive, speedmeDrive],
+        driveFeatures: ['background-worker', 'deploy-tracking'],
+      },
+    }),
+  );
+  stopPrAutoDriveMock.mockResolvedValueOnce(
+    jsonResponse({
+      success: true,
+      data: {
+        drives: [
+          { ...viennaDrive, status: 'stopped' },
+          speedmeDrive,
+        ],
+      },
+    }),
+  );
+
+  const opened: string[] = [];
+  renderHeader(SESSION, (id) => opened.push(id));
+  fireEvent.click(await screen.findByRole('button', { name: /Pull requests created in this session \(2\)/i }));
+
+  await screen.findByText(/Watching/i);
+  await screen.findByText(/Fixing PR/i);
+  // Neither active PR should appear as unstarted.
+  assert.equal(screen.queryByRole('button', { name: /^Auto-Land$/i }) === null, true);
+
+  const stopButtons = screen.getAllByRole('button', { name: /Stop Auto-Land/i });
+  assert.equal(stopButtons.length, 2);
+  fireEvent.click(stopButtons[0]);
+  await screen.findByText(/Stopped/i);
+  assert.equal(stopPrAutoDriveMock.mock.calls.length, 1);
+
+  const workerButtons = screen.getAllByRole('button', { name: /Background session/i });
+  assert.equal(workerButtons.length, 2);
+  fireEvent.click(workerButtons[0]);
+  assert.deepEqual(opened, ['worker-vienna']);
+});
+

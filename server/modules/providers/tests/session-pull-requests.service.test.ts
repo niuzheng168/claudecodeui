@@ -1631,4 +1631,138 @@ test('handles actionable .url.json PR artifacts while excluding read-only and pa
   ]);
 });
 
+test('does not misread preceding stdout numbers as PR IDs when az repos pr create -o tsv is captured or preceded by output', async () => {
+  const messages = [
+    // 1. Exact reproduction: description length printed first, then `pr=$(az repos pr create ... -o tsv) && echo "PR $pr"`.
+    makeMessage({
+      id: 'tsv-1',
+      timestamp: '2026-12-21T05:19:27.663Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: {
+        command: [
+          'python3 -c "print(len(open(\'/tmp/desc.md\',encoding=\'utf-8\').read()))";',
+          'pr=$(az repos pr create --org https://msdata.visualstudio.com --project Vienna --repository vienna --source-branch feat/metrics --target-branch master --title "feat(voice): wire metrics" --description "$(cat /tmp/desc.md)" --query pullRequestId -o tsv)',
+          '&& echo "PR $pr";',
+          'az repos pr show --id "$pr" --org https://msdata.visualstudio.com --query "{status:status,source:sourceRefName}" -o json',
+        ].join(' '),
+      },
+      toolResult: {
+        content: '2655\nPR 2519444\n{\n  "source": "refs/heads/feat/metrics",\n  "status": "active"\n}',
+        isError: false,
+      },
+    }),
+    // 2. Captured `pr=$(az ... --repository vienna)` with no later assistant URL mention still builds the PR from CLI flags.
+    makeMessage({
+      id: 'tsv-2',
+      timestamp: '2026-12-21T05:20:00.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: {
+        command: 'pr=$(az repos pr create --org https://msdata.visualstudio.com --project Vienna --title "Captured az PR" --query pullRequestId -o tsv --repository vienna) && echo "PR $pr"',
+      },
+      toolResult: {
+        content: 'PR 2519445',
+        isError: false,
+      },
+    }),
+    // 3. Preceding python stdout + bare `az ... -o tsv` without label: neither number is trusted until the assistant cites the URL.
+    makeMessage({
+      id: 'tsv-3',
+      timestamp: '2026-12-21T05:21:00.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: {
+        command: 'python3 -c "print(2655)"; az repos pr create --org https://msdata.visualstudio.com --project Vienna --repository vienna --title "Bare after python" --query pullRequestId -o tsv',
+      },
+      toolResult: {
+        content: '2655\n2519446',
+        isError: false,
+      },
+    }),
+    // 4. Multiple labelled PR numbers in output: ambiguous, so wait for assistant URL citation instead of picking the first.
+    makeMessage({
+      id: 'tsv-4',
+      timestamp: '2026-12-21T05:22:00.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: {
+        command: 'echo "Follows PR 100"; pr=$(az repos pr create --org https://msdata.visualstudio.com --project Vienna --repository vienna --title "Follow-up PR" --query pullRequestId -o tsv) && echo "PR $pr"',
+      },
+      toolResult: {
+        content: 'Follows PR 100\nPR 2519447',
+        isError: false,
+      },
+    }),
+    // 5. Silent setup (mkdir, redirected heredoc, cd, timeout) before direct `az ... -o tsv` still reads the first TSV ID.
+    makeMessage({
+      id: 'tsv-5',
+      timestamp: '2026-12-21T05:23:00.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: {
+        command: [
+          "mkdir -p /tmp/pr && cat > /tmp/pr/desc.md <<'EOF'",
+          'PR body',
+          'EOF',
+          'cd /work/repo && timeout 180 az repos pr create --org https://dev.azure.com/contoso --project Speech --repository orchestrator --title "Silent setup TSV" -o tsv --query "[pullRequestId,status,isDraft]" 2>&1',
+        ].join('\n'),
+      },
+      toolResult: {
+        content: '47977\nactive\nfalse\nShell cwd was reset to /work/repo',
+        isError: false,
+      },
+    }),
+    makeMessage({
+      id: 'tsv-asst',
+      timestamp: '2026-12-21T05:24:00.000Z',
+      kind: 'text',
+      role: 'assistant',
+      content: [
+        '- [Vienna PR 2519444](https://msdata.visualstudio.com/Vienna/_git/vienna/pullrequest/2519444)',
+        '- [Vienna PR 2519446](https://msdata.visualstudio.com/Vienna/_git/vienna/pullrequest/2519446)',
+        '- [Vienna PR 2519447](https://msdata.visualstudio.com/Vienna/_git/vienna/pullrequest/2519447)',
+      ].join('\n'),
+    }),
+  ];
+
+  const prs = await extractSessionPullRequestsFromMessages(messages);
+  assert.deepEqual(
+    prs.map((pr) => ({ number: pr.number, url: pr.url, title: pr.title, createdAt: pr.createdAt })),
+    [
+      {
+        number: 2519447,
+        url: 'https://msdata.visualstudio.com/Vienna/_git/vienna/pullrequest/2519447',
+        title: 'Vienna PR 2519447',
+        createdAt: '2026-12-21T05:22:00.000Z',
+      },
+      {
+        number: 2519446,
+        url: 'https://msdata.visualstudio.com/Vienna/_git/vienna/pullrequest/2519446',
+        title: 'Vienna PR 2519446',
+        createdAt: '2026-12-21T05:21:00.000Z',
+      },
+      {
+        number: 47977,
+        url: 'https://dev.azure.com/contoso/Speech/_git/orchestrator/pullrequest/47977',
+        title: 'Silent setup TSV',
+        createdAt: '2026-12-21T05:23:00.000Z',
+      },
+      {
+        number: 2519445,
+        url: 'https://dev.azure.com/msdata/Vienna/_git/vienna/pullrequest/2519445',
+        title: 'Captured az PR',
+        createdAt: '2026-12-21T05:20:00.000Z',
+      },
+      {
+        number: 2519444,
+        url: 'https://dev.azure.com/msdata/Vienna/_git/vienna/pullrequest/2519444',
+        title: 'feat(voice): wire metrics',
+        createdAt: '2026-12-21T05:19:27.663Z',
+      },
+    ],
+  );
+});
+
+
 

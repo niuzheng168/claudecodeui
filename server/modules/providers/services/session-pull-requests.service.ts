@@ -83,6 +83,7 @@ const TSV_OUTPUT_FLAG = /(?:^|\s)(?:-o|--output)(?:=|\s+)tsv\b/;
 /** An unescaped `$(…)`, `${…}`, `$NAME` or backtick: text the shell replaces before the command runs. */
 const SHELL_EXPANSION = /(?<!\\)(?:\$[({A-Za-z_]|`)/;
 const CREATED_PR_NUMBER_RE = /\b(?:pull[\s_-]*request(?:[\s_-]*id)?|pr)\b["']?\s*(?:id|number)?\s*[:=]?\s*[#!]?([1-9]\d*)\b/i;
+const CREATED_PR_NUMBER_GLOBAL_RE = new RegExp(CREATED_PR_NUMBER_RE.source, 'gi');
 
 const ASSISTANT_CREATION_SIGNAL = new RegExp(
   [
@@ -777,8 +778,13 @@ function readCreatedPrNumber(texts: string[], idFirstTsv: boolean): { prId: numb
   if (bareId) {
     return { prId: Number(bareId), bare: true };
   }
-  const labelledId = texts.map((text) => text.match(CREATED_PR_NUMBER_RE)?.[1]).find(Boolean);
-  return labelledId ? { prId: Number(labelledId), bare: false } : null;
+  const labelledIds = new Set<number>();
+  for (const text of texts) {
+    for (const match of text.matchAll(CREATED_PR_NUMBER_GLOBAL_RE)) {
+      labelledIds.add(Number(match[1]));
+    }
+  }
+  return labelledIds.size === 1 ? { prId: [...labelledIds][0], bare: false } : null;
 }
 
 /** Builds the PR from the REST endpoint the command posted to, e.g. a script POSTing to `.../_apis/git/repositories/<repo>/pullrequests`. */
@@ -898,6 +904,7 @@ function simpleCommandEnd(command: string, start: number): number {
       closers.push(')');
     } else if (ch === ')') {
       if (open === ')') closers.pop();
+      else if (!closers.length) return i;
     } else if (ch === '<' && command[i + 1] === '<' && command[i + 2] !== '<') {
       const operator = command.slice(i).match(HEREDOC_OPERATOR);
       if (operator) {
@@ -915,16 +922,378 @@ function simpleCommandEnd(command: string, start: number): number {
   return command.length;
 }
 
+type PrCreateInvocation = { cli?: 'az' | 'gh'; text: string; start?: number; end?: number };
+
 // The `az repos pr create` / `gh pr create` call itself, without the commands around it:
 // `mkdir -p /tmp/pr && az repos pr create --project Vienna` has project Vienna, not /tmp/pr.
-function readPrCreateInvocation(command: string): { cli?: 'az' | 'gh'; text: string } {
+function readPrCreateInvocation(command: string): PrCreateInvocation {
   for (const [cli, pattern] of [['gh', GH_PR_CREATE_CMD], ['az', AZ_PR_CREATE_CMD]] as const) {
     const match = pattern.exec(command);
     if (match) {
-      return { cli, text: command.slice(match.index, simpleCommandEnd(command, match.index)) };
+      const start = match.index;
+      const end = simpleCommandEnd(command, start);
+      return { cli, text: command.slice(start, end), start, end };
     }
   }
   return { text: command };
+}
+
+const SILENT_PREFIX_COMMANDS = new Set([
+  'cd',
+  'unset',
+  'umask',
+  'shopt',
+  'mkdir',
+  'touch',
+  'rm',
+  'rmdir',
+  'cp',
+  'mv',
+  'ln',
+  'chmod',
+  'chown',
+  'sleep',
+  'true',
+  'false',
+  ':',
+  'test',
+  '[',
+  '[[',
+  'trap',
+]);
+const SILENT_DECL_COMMANDS = new Set(['export', 'local', 'readonly', 'declare', 'typeset']);
+const VERBOSE_FS_COMMANDS = new Set(['mkdir', 'rm', 'rmdir', 'cp', 'mv', 'ln', 'chmod', 'chown']);
+
+function isShellAssignmentToken(token: string): boolean {
+  return /^[A-Za-z_][A-Za-z0-9_]*=/.test(token);
+}
+
+function splitSimpleCommandTokens(segment: string): string[] {
+  const tokens: string[] = [];
+  const closers: string[] = [];
+  let start = -1;
+  for (let i = 0; i < segment.length; i++) {
+    const ch = segment[i];
+    const open = closers[closers.length - 1];
+    if (open === "'" || open === '`') {
+      if (ch === open) closers.pop();
+      continue;
+    }
+    if (ch === '\\') {
+      if (start < 0) start = i;
+      i++;
+      continue;
+    }
+    if (open === '"') {
+      if (ch === '"') closers.pop();
+      else if (ch === '$' && segment[i + 1] === '(') {
+        closers.push(')');
+        i++;
+      } else if (ch === '`') {
+        closers.push('`');
+      }
+      continue;
+    }
+    if (!closers.length && /\s/.test(ch)) {
+      if (start >= 0) {
+        tokens.push(segment.slice(start, i));
+        start = -1;
+      }
+      continue;
+    }
+    if (!closers.length && ch === '#' && start < 0) {
+      break;
+    }
+    if (start < 0) start = i;
+    if (ch === "'" || ch === '"' || ch === '`') {
+      closers.push(ch);
+    } else if (ch === '(') {
+      closers.push(')');
+    } else if (ch === ')' && open === ')') {
+      closers.pop();
+    }
+  }
+  if (start >= 0) {
+    tokens.push(segment.slice(start));
+  }
+  return tokens;
+}
+
+function inspectUnquotedStdoutRedirects(segment: string): { hasStdout: boolean; dupToStdoutBeforeRedirect: boolean } {
+  const closers: string[] = [];
+  let hasStdout = false;
+  let dupToStdoutBeforeRedirect = false;
+  for (let i = 0; i < segment.length; i++) {
+    const ch = segment[i];
+    const open = closers[closers.length - 1];
+    if (open === "'" || open === '`') {
+      if (ch === open) closers.pop();
+      continue;
+    }
+    if (ch === '\\') {
+      i++;
+      continue;
+    }
+    if (open === '"') {
+      if (ch === '"') closers.pop();
+      else if (ch === '$' && segment[i + 1] === '(') {
+        closers.push(')');
+        i++;
+      } else if (ch === '`') {
+        closers.push('`');
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      closers.push(ch);
+      continue;
+    }
+    if (ch === '(') {
+      closers.push(')');
+      continue;
+    }
+    if (ch === ')' && open === ')') {
+      closers.pop();
+      continue;
+    }
+    if (!closers.length && ch === '#' && (i === 0 || /\s/.test(segment[i - 1]))) {
+      break;
+    }
+    if (!closers.length && ch === '>') {
+      const prev = segment[i - 1];
+      const beforePrev = segment[i - 2];
+      const standaloneDigit = prev !== undefined && /[0-9]/.test(prev)
+        && (i - 1 === 0 || /[\s;|&()]/.test(beforePrev));
+      const isDupToStdout = segment[i + 1] === '&' && segment[i + 2] === '1' && !/[0-9]/.test(segment[i + 3] ?? '');
+      if (isDupToStdout && standaloneDigit && prev !== '1') {
+        if (!hasStdout) dupToStdoutBeforeRedirect = true;
+      } else if (standaloneDigit) {
+        if (prev === '1' && !isDupToStdout) hasStdout = true;
+      } else if (prev === '&') {
+        hasStdout = true;
+      } else if (prev !== '<') {
+        hasStdout = true;
+      }
+      while (segment[i + 1] === '>') i++;
+    }
+  }
+  return { hasStdout, dupToStdoutBeforeRedirect };
+}
+
+function isAllowedSameCommandPrefix(prefix: string): boolean {
+  const tokens = splitSimpleCommandTokens(prefix);
+  let i = 0;
+  while (i < tokens.length) {
+    const token = tokens[i];
+    if (isShellAssignmentToken(token)) {
+      i++;
+      continue;
+    }
+    if (token === 'env') {
+      i++;
+      while (i < tokens.length) {
+        const next = tokens[i];
+        if (isShellAssignmentToken(next) || next === '-i' || next === '-0' || next === '--ignore-environment'
+          || next.startsWith('--unset=') || next.startsWith('--chdir=')) {
+          i++;
+        } else if (next === '-u' || next === '-C' || next === '--unset' || next === '--chdir') {
+          i += 2;
+        } else {
+          break;
+        }
+      }
+      continue;
+    }
+    if (token === 'timeout') {
+      i++;
+      while (i < tokens.length && tokens[i].startsWith('-')) {
+        const flag = tokens[i];
+        if (flag === '--preserve-status' || flag === '--foreground'
+          || flag.startsWith('--signal=') || flag.startsWith('--kill-after=')) {
+          i++;
+        } else if (flag === '-s' || flag === '--signal' || flag === '-k' || flag === '--kill-after') {
+          i += 2;
+        } else {
+          return false;
+        }
+      }
+      if (i >= tokens.length || !/^\d+(?:\.\d+)?[smhd]?$/.test(tokens[i])) {
+        return false;
+      }
+      i++;
+      continue;
+    }
+    if (token === 'nohup' || token === 'exec') {
+      i++;
+      continue;
+    }
+    if (token === 'command') {
+      i++;
+      if (tokens[i] === '-p') i++;
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+function isSilentPrecedingStatement(statement: string): boolean {
+  if (!statement.trim()) return true;
+  const { hasStdout, dupToStdoutBeforeRedirect } = inspectUnquotedStdoutRedirects(statement);
+  if (hasStdout && !dupToStdoutBeforeRedirect) return true;
+  const tokens = splitSimpleCommandTokens(statement);
+  if (tokens.length === 0) return true;
+  let idx = 0;
+  while (idx < tokens.length && isShellAssignmentToken(tokens[idx])) idx++;
+  if (idx === tokens.length) return true;
+  const cmd = tokens[idx];
+  const args = tokens.slice(idx + 1);
+  if (cmd === 'set') {
+    return args.length > 0
+      && /^[-+]/.test(args[0])
+      && args.every((arg) => !/^-[a-zA-Z]*[xv]/.test(arg))
+      && !args.some((arg, pos) => arg === '-o' && /^(?:xtrace|verbose)$/.test(args[pos + 1] ?? ''));
+  }
+  if (SILENT_DECL_COMMANDS.has(cmd)) {
+    return args.length > 0 && !args.some((arg) => /^-[a-zA-Z]*p/.test(arg));
+  }
+  if (SILENT_PREFIX_COMMANDS.has(cmd)) {
+    if (VERBOSE_FS_COMMANDS.has(cmd) && args.some((arg) => arg === '--verbose' || /^-[a-zA-Z]*v/.test(arg))) {
+      return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+/**
+ * True only when an `az repos pr create ... -o tsv` projection starting with `pullRequestId` writes
+ * directly as the first stdout of the shell command (not captured in `$(...)`, piped, redirected, or
+ * preceded by commands that print to stdout such as a description length check).
+ */
+function isDirectFirstStdoutTsv(command: string, createCall: PrCreateInvocation): boolean {
+  if (createCall.cli !== 'az' || createCall.start === undefined || createCall.end === undefined) {
+    return false;
+  }
+  if (!AZ_TSV_ID_FIRST.test(createCall.text) || !TSV_OUTPUT_FLAG.test(createCall.text)) {
+    return false;
+  }
+  if (command[createCall.end] === '|' && command[createCall.end + 1] !== '|') {
+    return false;
+  }
+  if (inspectUnquotedStdoutRedirects(createCall.text).hasStdout) {
+    return false;
+  }
+
+  const closers: string[] = [];
+  const heredocs: string[] = [];
+  const earlierStatements: string[] = [];
+  const earlierHavePipe: boolean[] = [];
+  let segStart = 0;
+  let segmentHasPipe = false;
+
+  for (let i = 0; i < createCall.start; i++) {
+    const ch = command[i];
+    const open = closers[closers.length - 1];
+    if (open === "'" || open === '`') {
+      if (ch === open) closers.pop();
+      continue;
+    }
+    if (ch === '\\') {
+      i++;
+      continue;
+    }
+    if (open === '"') {
+      if (ch === '"') closers.pop();
+      else if (ch === '$' && command[i + 1] === '(') {
+        closers.push(')');
+        i++;
+      } else if (ch === '`') {
+        closers.push('`');
+      }
+      continue;
+    }
+    if (ch === '\n' && heredocs.length) {
+      if (!closers.length) {
+        earlierStatements.push(command.slice(segStart, i));
+        earlierHavePipe.push(segmentHasPipe);
+        segmentHasPipe = false;
+      }
+      let pos = i + 1;
+      while (heredocs.length && pos < createCall.start) {
+        const next = command.indexOf('\n', pos);
+        const lineEnd = next < 0 || next > createCall.start ? createCall.start : next;
+        const line = command.slice(pos, lineEnd);
+        const delimiter = line.match(/^[ \t]*([\w.-]+)[ \t]*(?=\)|$)/)?.[1];
+        if (delimiter === heredocs[0]) {
+          heredocs.shift();
+          if (!heredocs.length) {
+            pos = closers.length
+              ? pos + line.indexOf(delimiter) + delimiter.length
+              : (next < 0 || next >= createCall.start ? createCall.start : next + 1);
+            break;
+          }
+        }
+        pos = next < 0 || next >= createCall.start ? createCall.start : next + 1;
+      }
+      if (!closers.length) {
+        segStart = pos;
+      }
+      i = pos - 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      closers.push(ch);
+    } else if (ch === '(') {
+      closers.push(')');
+    } else if (ch === ')') {
+      if (open === ')') closers.pop();
+    } else if (ch === '<' && command[i + 1] === '<' && command[i + 2] !== '<') {
+      const operator = command.slice(i).match(HEREDOC_OPERATOR);
+      if (operator) {
+        heredocs.push(operator[2]);
+        i += operator[0].length - 1;
+      }
+    } else if (!closers.length && ch === '#' && (i === segStart || /\s/.test(command[i - 1]))) {
+      const next = command.indexOf('\n', i);
+      i = (next < 0 || next > createCall.start ? createCall.start : next) - 1;
+    } else if (!closers.length && (ch === ';' || ch === '\n')) {
+      earlierStatements.push(command.slice(segStart, i));
+      earlierHavePipe.push(segmentHasPipe);
+      segmentHasPipe = false;
+      segStart = i + 1;
+    } else if (!closers.length && ch === '&') {
+      if (command[i + 1] === '&') {
+        earlierStatements.push(command.slice(segStart, i));
+        earlierHavePipe.push(segmentHasPipe);
+        segmentHasPipe = false;
+        i++;
+        segStart = i + 1;
+      } else if (command[i - 1] !== '>' && command[i + 1] !== '>') {
+        return false;
+      }
+    } else if (!closers.length && ch === '|') {
+      if (command[i + 1] === '|') {
+        earlierStatements.push(command.slice(segStart, i));
+        earlierHavePipe.push(segmentHasPipe);
+        segmentHasPipe = false;
+        i++;
+        segStart = i + 1;
+      } else if (command[i - 1] !== '>') {
+        segmentHasPipe = true;
+      }
+    }
+  }
+
+  if (closers.length > 0 || heredocs.length > 0 || segmentHasPipe) {
+    return false;
+  }
+  for (let i = 0; i < earlierStatements.length; i++) {
+    if (earlierHavePipe[i] || !isSilentPrecedingStatement(earlierStatements[i])) {
+      return false;
+    }
+  }
+  return isAllowedSameCommandPrefix(command.slice(segStart, createCall.start));
 }
 
 function readShellCdDirectory(command: string): string | undefined {
@@ -1726,15 +2095,19 @@ export async function extractSessionPullRequestsFromMessages(
     const createCall = readPrCreateInvocation(command);
     const created = readCreatedPrNumber(
       [...unwrappedTexts, invocation.resultContent],
-      createCall.cli === 'az' && AZ_TSV_ID_FIRST.test(createCall.text) && TSV_OUTPUT_FLAG.test(createCall.text),
+      isDirectFirstStdoutTsv(command, createCall),
     );
     if (!created) {
-      // Several all-digit lines (`3582` from a length check, then `2488217` from the script):
-      // each is only a candidate, taken when the assistant later cites a PR URL with that number.
+      // Several all-digit lines (`3582` from a length check, then `2488217` from the script)
+      // or multiple labelled PR numbers: each is only a candidate, taken when the assistant
+      // later cites a PR URL with that number.
       for (const text of [...unwrappedTexts, invocation.resultContent]) {
         for (const line of text.split(/\r?\n/)) {
           const candidate = line.trim().match(/^([1-9]\d*)$/)?.[1];
           if (candidate) unresolvedCreatedPrs.set(Number(candidate), { creationKind, createdAt: invocation.timestamp });
+        }
+        for (const match of text.matchAll(CREATED_PR_NUMBER_GLOBAL_RE)) {
+          unresolvedCreatedPrs.set(Number(match[1]), { creationKind, createdAt: invocation.timestamp });
         }
       }
       continue;
@@ -1755,7 +2128,8 @@ export async function extractSessionPullRequestsFromMessages(
     }
     // A labelled number can come from a call that only updates a PR (a PATCH script printing
     // `Merged PR 49392: ...`), and the git remote is the session's repository, not the PR's.
-    if (creationKind === 'ado' && created.bare) {
+    // An explicit `az repos pr create` call always creates a PR in its flags/remote repository.
+    if (creationKind === 'ado' && (created.bare || createCall.cli === 'az')) {
       const repoName = hint.adoRepo && !isGuid(hint.adoRepo)
         ? hint.adoRepo
         : fallbackRemoteBase?.repo ?? hint.adoRepo;
@@ -2043,7 +2417,7 @@ const LOOKUP_BUDGET_MS = 20_000;
 /** A session whose transcript is not one file is read again after this long. */
 const UNFILED_INDEX_TTL_MS = 10 * 60_000;
 /** Bumped whenever extraction changes, so lists read (and reported) by older code are read again. */
-export const PR_INDEX_VERSION = 'v3';
+export const PR_INDEX_VERSION = 'v4';
 
 type SessionRecord = NonNullable<ReturnType<typeof sessionsDb.getSessionById>>;
 

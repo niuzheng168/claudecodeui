@@ -75,8 +75,30 @@ function isSafeHttpUrl(value: unknown): value is string {
   }
 }
 
-function normalizePrUrlKey(url: string): string {
-  return url.trim().toLowerCase().replace(/\/+$/, '');
+const ADO_DEV_PR_RE = /^(https?):\/\/dev\.azure\.com\/([^/\s?#]+)(?:\/([^/\s?#]+))?\/_git\/([^/\s?#]+)\/pullrequest\/([1-9]\d*)(?:[/?#].*)?$/i;
+const ADO_VSTS_PR_RE = /^(https?):\/\/([a-z0-9-]+)\.visualstudio\.com(?:\/DefaultCollection)?(?:\/([^/\s?#]+))?\/_git\/([^/\s?#]+)\/pullrequest\/([1-9]\d*)(?:[/?#].*)?$/i;
+
+function decodeUrlSegment(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+/** One key per PR however its URL is written; ADO *.visualstudio.com and dev.azure.com map to the same canonical key. */
+export function normalizePrUrlKey(url: string): string {
+  const trimmed = url.trim();
+  const ado = ADO_DEV_PR_RE.exec(trimmed) ?? ADO_VSTS_PR_RE.exec(trimmed);
+  if (ado) {
+    const [, protocol, rawOrg, rawProject, rawRepo, num] = ado;
+    const org = decodeUrlSegment(rawOrg);
+    const repo = decodeUrlSegment(rawRepo);
+    const project = rawProject ? decodeUrlSegment(rawProject) : repo;
+    const scheme = protocol.toLowerCase() === 'http' ? 'http' : 'https';
+    return `${scheme}://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_git/${encodeURIComponent(repo)}/pullrequest/${num}`.toLowerCase();
+  }
+  return trimmed.toLowerCase().replace(/\/+$/, '');
 }
 
 function parseLiveStatus(value: unknown): PullRequestLiveStatus | null {
@@ -486,9 +508,10 @@ export function useSessionPullRequests(sessionId: string | null) {
       }
       const created = parseDrive(payload?.data?.drive ?? payload?.drive);
       if (created) {
+        const createdKey = normalizePrUrlKey(created.prUrl);
         setSnapshot((previous) => {
           if (!previous || previous.sessionId !== sessionId) return previous;
-          const remaining = previous.drives.filter((item) => item.prUrl !== created.prUrl);
+          const remaining = previous.drives.filter((item) => normalizePrUrlKey(item.prUrl) !== createdKey);
           return { ...previous, drives: [created, ...remaining] };
         });
       }
@@ -519,8 +542,8 @@ export function useSessionPullRequests(sessionId: string | null) {
       if (stoppedList.length > 0) {
         setSnapshot((previous) => {
           if (!previous || previous.sessionId !== sessionId) return previous;
-          const byUrl = new Map(stoppedList.map((item) => [item.prUrl, item]));
-          const nextDrives = previous.drives.map((item) => byUrl.get(item.prUrl) ?? item);
+          const byUrl = new Map(stoppedList.map((item) => [normalizePrUrlKey(item.prUrl), item]));
+          const nextDrives = previous.drives.map((item) => byUrl.get(normalizePrUrlKey(item.prUrl)) ?? item);
           return { ...previous, drives: nextDrives };
         });
       }
@@ -551,8 +574,8 @@ export function useSessionPullRequests(sessionId: string | null) {
       if (updatedList.length > 0) {
         setSnapshot((previous) => {
           if (!previous || previous.sessionId !== sessionId) return previous;
-          const byUrl = new Map(updatedList.map((item) => [item.prUrl, item]));
-          const nextDrives = previous.drives.map((item) => byUrl.get(item.prUrl) ?? item);
+          const byUrl = new Map(updatedList.map((item) => [normalizePrUrlKey(item.prUrl), item]));
+          const nextDrives = previous.drives.map((item) => byUrl.get(normalizePrUrlKey(item.prUrl)) ?? item);
           return { ...previous, drives: nextDrives };
         });
       }
@@ -580,9 +603,13 @@ export function useSessionPullRequests(sessionId: string | null) {
       const payload = await response.json().catch(() => null);
       const updated = parseDrive(payload?.data?.drive ?? payload?.drive);
       if (updated) {
+        const updatedKey = normalizePrUrlKey(updated.prUrl);
         setSnapshot((previous) => {
           if (!previous || previous.sessionId !== sessionId) return previous;
-          return { ...previous, drives: previous.drives.map((item) => (item.prUrl === updated.prUrl ? updated : item)) };
+          return {
+            ...previous,
+            drives: previous.drives.map((item) => (normalizePrUrlKey(item.prUrl) === updatedKey ? updated : item)),
+          };
         });
       }
       setActionState((prev) => (prev?.sessionId === sessionId ? { ...prev, busyPrUrl: null } : prev));
@@ -626,9 +653,13 @@ export function useSessionPullRequests(sessionId: string | null) {
         setActionState({ sessionId, busyPrUrl: null, error: await readError(response) });
         return false;
       }
+      const targetKey = normalizePrUrlKey(prUrl);
       setSnapshot((previous) => {
         if (!previous || previous.sessionId !== sessionId) return previous;
-        return { ...previous, pullRequests: previous.pullRequests.filter((pr) => !(pr.source === 'linked' && pr.url === prUrl)) };
+        return {
+          ...previous,
+          pullRequests: previous.pullRequests.filter((pr) => !(pr.source === 'linked' && normalizePrUrlKey(pr.url) === targetKey)),
+        };
       });
       setActionState((prev) => (prev?.sessionId === sessionId ? { ...prev, busyPrUrl: null } : prev));
       return true;

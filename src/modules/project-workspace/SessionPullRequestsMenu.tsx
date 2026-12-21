@@ -31,6 +31,7 @@ import { useTranslation } from 'react-i18next';
 import {
   ACTIVE_DRIVE_STATUSES,
   isDriveActive as driveHasWork,
+  normalizePrUrlKey,
   splitPullRequestLinks,
   usePrReviewChat,
   useSessionPullRequests,
@@ -100,10 +101,6 @@ function formatCreatedTime(iso?: string | null): string {
   return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
 
-function normalizeDriveKey(url: string): string {
-  return url.trim().toLowerCase().replace(/\/+$/, '');
-}
-
 /** Lists GitHub and Azure DevOps PRs created by one session and drives them to merge, loading them itself. */
 export default function SessionPullRequestsMenu(props: SessionPullRequestsMenuProps) {
   const state = useSessionPullRequests(props.sessionId);
@@ -165,7 +162,7 @@ export function SessionPullRequestsMenuView({
   const drivesByKey = useMemo(() => {
     const map = new Map<string, PrAutoDriveState>();
     for (const drive of drives) {
-      map.set(normalizeDriveKey(drive.prUrl), drive);
+      map.set(normalizePrUrlKey(drive.prUrl), drive);
     }
     return map;
   }, [drives]);
@@ -742,7 +739,7 @@ export function SessionPullRequestsMenuView({
     });
     const timestamp = formatCreatedTime(pr.createdAt);
     const isCopied = copiedUrl === pr.url;
-    const drive = drivesByKey.get(normalizeDriveKey(pr.url)) ?? null;
+    const drive = drivesByKey.get(normalizePrUrlKey(pr.url)) ?? null;
     const isDriveActive = Boolean(drive && ACTIVE_DRIVE_STATUSES.has(drive.status));
     const deploy = drive?.deploy ?? null;
     const isTrackingDeploy = deploy?.status === 'tracking';
