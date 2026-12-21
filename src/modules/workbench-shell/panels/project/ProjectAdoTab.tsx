@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import {
   AlertTriangle,
   ExternalLink,
+  GitPullRequest,
   ListTodo,
   Loader2,
   Play,
@@ -101,6 +102,25 @@ type AdoCrossCheckInfo = {
   } | null;
 };
 
+export type AdoPullRequestInfo = {
+  url: string;
+  title?: string;
+  number?: number | string;
+  repository?: string;
+  source?: string;
+  isDraft?: boolean;
+  status?: {
+    state?: string;
+    isDraft?: boolean;
+    hasConflicts?: boolean;
+    ciFailed?: number;
+    checkedAt?: string;
+  } | null;
+  drives?: Array<{ status?: string; progress?: { summary?: string } | null }> | null;
+  autoDrive?: { state?: string; detail?: string } | null;
+  sessions?: Array<{ nodeId?: string; sessionId?: string; role?: string }> | null;
+};
+
 export type AdoIntakeItem = {
   id: number | string;
   url: string;
@@ -119,6 +139,7 @@ export type AdoIntakeItem = {
   crossCheck?: AdoCrossCheckInfo | null;
   session?: AdoSessionRef | null;
   directory?: AdoDirectoryRef | null;
+  pullRequests?: AdoPullRequestInfo[] | null;
   note?: string;
   error?: string;
   updatedAt?: string;
@@ -282,6 +303,55 @@ function statusTone(status: string): string {
     return 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300';
   }
   return 'border-border bg-muted/60 text-muted-foreground';
+}
+
+const PR_DRIVE_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  watching: '有序推进',
+  driving: '攻坚克难中…',
+  waiting_approval: '待批复',
+  merged: '顺利收官',
+  closed: '已关闭',
+  stopped: '已暂缓',
+  error: '请示汇报',
+});
+
+function createdItemPullRequests(item: AdoIntakeItem): AdoPullRequestInfo[] {
+  return (item.pullRequests ?? []).filter((pr) => {
+    if (!pr?.url) return false;
+    if (pr.source === 'linked') return false;
+    if (Array.isArray(pr.sessions) && pr.sessions.length > 0 && pr.sessions.every((s) => s.role === 'linked')) {
+      return false;
+    }
+    return true;
+  });
+}
+
+function prCardLabel(pr: AdoPullRequestInfo): string {
+  if (pr.repository && pr.number) {
+    return `${pr.repository}#${pr.number}${pr.title ? ` ${pr.title}` : ''}`;
+  }
+  if (pr.number) {
+    return `PR #${pr.number}${pr.title ? ` ${pr.title}` : ''}`;
+  }
+  return pr.title || pr.url;
+}
+
+function prStateInfo(pr: AdoPullRequestInfo): { label: string; className: string } {
+  const state = pr.status?.state;
+  const isDraft = Boolean(pr.status?.isDraft ?? pr.isDraft);
+  if (state === 'merged') {
+    return { label: '已合并', className: 'border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300' };
+  }
+  if (state === 'closed') {
+    return { label: '已关闭', className: 'border-border bg-muted/60 text-muted-foreground' };
+  }
+  if (state === 'open' && isDraft) {
+    return { label: '草稿', className: 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300' };
+  }
+  if (state === 'open') {
+    return { label: '打开', className: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' };
+  }
+  return { label: '待检查状态', className: 'border-border bg-muted/60 text-muted-foreground' };
 }
 
 function directorySummary(machines: readonly WorkbenchMachineSummary[], dir: AdoDirectoryRef): string {
@@ -962,6 +1032,11 @@ export function ProjectAdoTab({
                   诊断：{settings.autoDiagnose ? '自动' : '手动'} · 最多 {settings.maxDiagnoses} 并发 ·{' '}
                   {AGENT_LABELS[settings.provider] ?? settings.provider}
                   {settings.model ? ` (${settings.model})` : ''}
+                  {settings.autoExecute
+                    ? settings.crossCheck
+                      ? ` · 置信度高且 ${AGENT_LABELS[settings.crossCheck.provider ?? ''] ?? settings.crossCheck.provider ?? 'Agent'} 交叉验证也是高时自动执行`
+                      : ' · 置信度高时自动执行'
+                    : ''}
                 </span>
               )}
             </div>
@@ -1079,6 +1154,12 @@ export function ProjectAdoTab({
               const triage = item.triage;
               const cross = item.crossCheck;
               const activeSession = item.session ?? item.diagnosisSession;
+              const itemPrs = createdItemPullRequests(item);
+              const crossOutcome = !cross?.result?.agrees
+                ? '结论不同，由你决定'
+                : cross.result.confidence === 'high' && (!diag?.confidence || diag.confidence === 'high')
+                  ? '结论一致'
+                  : '结论一致但置信度非高，由你决定';
 
               return (
                 <article
@@ -1149,14 +1230,20 @@ export function ProjectAdoTab({
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/70 bg-muted/20 px-2.5 py-2 text-xs">
                       <div className="text-muted-foreground">
                         {item.status === 'cross_checking' ? (
-                          <span>正在交叉验证（{AGENT_LABELS[cross.provider ?? ''] ?? cross.provider ?? 'Agent'}）…</span>
+                          <span>
+                            正在交叉验证（{AGENT_LABELS[cross.provider ?? ''] ?? cross.provider ?? 'Agent'}）…
+                            结论也是可以修且置信度高将自动执行
+                          </span>
                         ) : cross.result?.error ? (
                           <span className="text-destructive">交叉验证未完成：{cross.result.error}</span>
                         ) : cross.result ? (
                           <span>
                             交叉验证：{DIAGNOSIS_LABELS[cross.result.verdict ?? ''] ?? cross.result.verdict ?? '未知'}
+                            {cross.result.confidence
+                              ? `（置信度${CONFIDENCE_LABELS[cross.result.confidence] ?? cross.result.confidence}）`
+                              : ''}
                             {' · '}
-                            {cross.result.agrees ? '结论一致' : '结论不同，由你决定'}
+                            {crossOutcome}
                           </span>
                         ) : null}
                       </div>
@@ -1197,6 +1284,62 @@ export function ProjectAdoTab({
                         </p>
                       )}
                       {triage.goal && <p>目标：{triage.goal}</p>}
+                    </div>
+                  )}
+
+                  {/* Associated Pull Requests */}
+                  {itemPrs.length > 0 && (
+                    <div className="space-y-1.5 rounded-md border border-border/70 bg-muted/20 px-2.5 py-2 text-xs">
+                      {itemPrs.map((pr) => {
+                        const stateBadge = prStateInfo(pr);
+                        const isOpen = pr.status?.state === 'open';
+                        const drives = pr.drives ?? [];
+                        return (
+                          <div key={pr.url} className="flex flex-wrap items-center gap-1.5">
+                            <GitPullRequest className="size-3.5 shrink-0 text-muted-foreground" />
+                            <a
+                              href={pr.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 font-medium text-foreground hover:text-primary hover:underline"
+                            >
+                              <span>{prCardLabel(pr)}</span>
+                              <ExternalLink className="size-3 shrink-0 opacity-70" />
+                            </a>
+                            <Badge variant="outline" className={cn('px-1.5 py-0 text-[11px]', stateBadge.className)}>
+                              {stateBadge.label}
+                            </Badge>
+                            {isOpen && pr.status?.hasConflicts && (
+                              <Badge variant="outline" className="border-destructive/40 bg-destructive/10 px-1.5 py-0 text-[11px] text-destructive">
+                                有冲突
+                              </Badge>
+                            )}
+                            {isOpen && (pr.status?.ciFailed ?? 0) > 0 && (
+                              <Badge variant="outline" className="border-destructive/40 bg-destructive/10 px-1.5 py-0 text-[11px] text-destructive">
+                                CI 失败 {pr.status?.ciFailed}
+                              </Badge>
+                            )}
+                            {drives.map((drive, idx) => (
+                              <Badge
+                                key={`${pr.url}-drive-${idx}`}
+                                variant="outline"
+                                className="border-sky-500/30 bg-sky-500/10 px-1.5 py-0 text-[11px] text-sky-700 dark:text-sky-300"
+                              >
+                                {PR_DRIVE_LABELS[drive.status ?? ''] ?? drive.status ?? '推进中'}
+                              </Badge>
+                            ))}
+                            {drives.length === 0 && pr.autoDrive?.state && (
+                              <Badge
+                                variant="outline"
+                                title={pr.autoDrive.detail}
+                                className="border-border bg-muted/60 px-1.5 py-0 text-[11px] text-muted-foreground"
+                              >
+                                自动推进：{pr.autoDrive.state}
+                              </Badge>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
 
