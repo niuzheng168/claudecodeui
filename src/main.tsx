@@ -6,11 +6,11 @@ import '@/index.css'
 import '@/styles/new-ui.css'
 import 'katex/dist/katex.min.css'
 import { markWorkbenchFrame } from '@/shared/codeyWorkbench'
-import { readNewUiMode } from '@/shared/newUiMode'
+import { ensureNewUiDocumentAttr } from '@/shared/newUiMode'
 import { getPageTitle, withDeploymentBasePath } from '@/shared/utils'
 
-// Sync opt-in New UI attribute before the async app chunk mounts (defaults to OFF).
-readNewUiMode()
+// Ensure the New UI document attribute is set before the async app chunk mounts.
+ensureNewUiDocumentAttr()
 
 // Initialize i18n
 import '@/modules/i18n'

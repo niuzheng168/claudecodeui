@@ -1,10 +1,8 @@
 import { useCallback, useMemo } from 'react';
 
 import type { ChatMessage, ClaudePermissionSuggestion, DiffLine, LLMProvider, PermissionGrantResult, Project } from '@/shared/types';
-import { useNewUiMode, useToolTraceMode } from '@/shared/newUiMode';
+import { useToolTraceMode } from '@/shared/newUiMode';
 import { getIntrinsicMessageKey } from '@/modules/chat/utils/messageKeys';
-import { groupConsecutiveTools, isToolGroupItem } from '@/modules/chat/utils/toolGrouping';
-import type { MessageListItem } from '@/modules/chat/utils/toolGrouping';
 import {
   groupMessagesIntoTurnTraces,
   isTurnTraceItem,
@@ -13,7 +11,6 @@ import type { ChangedFileSummary, TurnTraceItem, TurnTraceListItem } from '@/mod
 import type { LazyRowObserver } from '@/modules/chat/hooks/useLazyRowObserver';
 import LazyMessageRow from '@/modules/chat/transcript/LazyMessageRow';
 import MessageComponent from '@/modules/chat/transcript/MessageComponent';
-import ToolGroupContainer from '@/modules/chat/transcript/ToolGroupContainer';
 import TurnWorkTrace, { ChangedFilesStrip } from '@/modules/chat/transcript/TurnWorkTrace';
 
 /**
@@ -44,31 +41,28 @@ type TranscriptRowsProps = {
   onForkFromMessage?: (message: ChatMessage) => void;
 };
 
-type RenderRowItem = MessageListItem | TurnTraceItem;
-
 /**
- * Keys for the rows inside a collapsed tool group or turn trace. They only have
- * to be unique among that group's own rows, so they do not depend on the
- * per-render key map — keeping prop identity stable for memo().
+ * Keys for the rows inside a collapsed turn trace. They only have to be unique
+ * among that trace's own rows, so they do not depend on the per-render key map
+ * — keeping prop identity stable for memo().
  */
 const getGroupedMessageKey = (message: ChatMessage): string =>
   getIntrinsicMessageKey(message) ?? 'message-generated';
 
-function isPlainAssistantReply(item: RenderRowItem): item is ChatMessage {
-  if (isToolGroupItem(item as MessageListItem) || isTurnTraceItem(item as TurnTraceListItem)) {
+function isPlainAssistantReply(item: TurnTraceListItem): item is ChatMessage {
+  if (isTurnTraceItem(item)) {
     return false;
   }
-  const msg = item as ChatMessage;
   return Boolean(
-    msg.type === 'assistant' &&
-    !msg.isToolUse &&
-    !msg.isThinking &&
-    !msg.sideQuestion &&
-    !msg.contextCleared &&
-    !msg.compact &&
-    !msg.isCompactSummary &&
-    !msg.isTaskNotification &&
-    String(msg.content || '').trim().length > 0,
+    item.type === 'assistant' &&
+    !item.isToolUse &&
+    !item.isThinking &&
+    !item.sideQuestion &&
+    !item.contextCleared &&
+    !item.compact &&
+    !item.isCompactSummary &&
+    !item.isTaskNotification &&
+    String(item.content || '').trim().length > 0,
   );
 }
 
@@ -92,9 +86,8 @@ function mergeChangedFiles(lists: ChangedFileSummary[][]): ChangedFileSummary[] 
 }
 
 /**
- * The transcript's rows: consecutive tool calls folded into groups (or unified
- * turn-level work traces when opt-in New UI is active), each row mounted lazily
- * as it nears the viewport.
+ * The transcript's rows: tool runs folded into unified turn-level work traces,
+ * each row mounted lazily as it nears the viewport.
  */
 export default function TranscriptRows({
   messages,
@@ -111,32 +104,25 @@ export default function TranscriptRows({
   onEditMessage,
   onForkFromMessage,
 }: TranscriptRowsProps) {
-  const newUi = useNewUiMode();
   const traceMode = useToolTraceMode();
   const workspacePath = selectedProject?.fullPath || selectedProject?.path || null;
 
-  const groupedMessages = useMemo<RenderRowItem[]>(
-    () => (
-      newUi
-        ? groupMessagesIntoTurnTraces(messages, {
-            showThinking: Boolean(showThinking),
-            isProcessing: Boolean(isProcessing),
-            createDiff,
-            workspacePath,
-          })
-        : groupConsecutiveTools(messages, Boolean(showThinking))
-    ),
-    [newUi, messages, showThinking, isProcessing, createDiff, workspacePath],
+  const groupedMessages = useMemo<TurnTraceListItem[]>(
+    () =>
+      groupMessagesIntoTurnTraces(messages, {
+        showThinking: Boolean(showThinking),
+        isProcessing: Boolean(isProcessing),
+        createDiff,
+        workspacePath,
+      }),
+    [messages, showThinking, isProcessing, createDiff, workspacePath],
   );
 
-  // In New UI mode, attach a turn's deduplicated changed files beneath its final
-  // assistant prose answer (or inline under the trace for tool-only turns).
+  // Attach a turn's deduplicated changed files beneath its final assistant prose
+  // answer (or inline under the trace for tool-only turns).
   const { attachedChangedFilesByIndex, inlineChangedFilesIndices } = useMemo(() => {
     const attached = new Map<number, ChangedFileSummary[]>();
     const inline = new Set<number>();
-    if (!newUi) {
-      return { attachedChangedFilesByIndex: attached, inlineChangedFilesIndices: inline };
-    }
 
     let pendingFileLists: ChangedFileSummary[][] = [];
     let lastTraceIndex = -1;
@@ -159,18 +145,16 @@ export default function TranscriptRows({
     };
 
     groupedMessages.forEach((item, index) => {
-      if (!isTurnTraceItem(item as TurnTraceListItem) && !isToolGroupItem(item as MessageListItem)) {
-        const msg = item as ChatMessage;
-        if (msg.type === 'user' && !msg.sideQuestion) {
+      if (!isTurnTraceItem(item)) {
+        if (item.type === 'user' && !item.sideQuestion) {
           flushTurn();
           return;
         }
       }
 
-      if (isTurnTraceItem(item as TurnTraceListItem)) {
-        const trace = item as TurnTraceItem;
-        if (trace.changedFiles.length > 0) {
-          pendingFileLists.push(trace.changedFiles);
+      if (isTurnTraceItem(item)) {
+        if (item.changedFiles.length > 0) {
+          pendingFileLists.push(item.changedFiles);
           lastTraceIndex = index;
         }
       } else if (isPlainAssistantReply(item)) {
@@ -180,7 +164,7 @@ export default function TranscriptRows({
 
     flushTurn();
     return { attachedChangedFilesByIndex: attached, inlineChangedFilesIndices: inline };
-  }, [newUi, groupedMessages]);
+  }, [groupedMessages]);
 
   // Stable, deterministic keys for the messages rendered this pass.
   const messageKeyMap = useMemo(() => {
@@ -193,12 +177,10 @@ export default function TranscriptRows({
       keys.set(message, seen === 0 ? intrinsicKey : `${intrinsicKey}__${seen}`);
     };
     for (const item of groupedMessages) {
-      if (isToolGroupItem(item as MessageListItem)) {
-        (item as Extract<MessageListItem, { _isGroup: true }>).messages.forEach(assign);
-      } else if (isTurnTraceItem(item as TurnTraceListItem)) {
-        (item as TurnTraceItem).messages.forEach(assign);
+      if (isTurnTraceItem(item)) {
+        item.messages.forEach(assign);
       } else {
-        assign(item as ChatMessage);
+        assign(item);
       }
     }
     return keys;
@@ -211,21 +193,18 @@ export default function TranscriptRows({
   );
 
   // The message drawn just before each row, which decides whether the row
-  // continues a run by the same author: a group/trace counts as its last message.
+  // continues a run by the same author: a trace counts as its last message.
   const previousMessages = useMemo(() => groupedMessages.reduce<Array<ChatMessage | null>>((list, _item, index) => {
     if (index === 0) {
       return [null];
     }
     const before = groupedMessages[index - 1];
     let lastDrawn: ChatMessage | undefined;
-    if (isToolGroupItem(before as MessageListItem)) {
-      const grp = before as Extract<MessageListItem, { _isGroup: true }>;
-      lastDrawn = grp.messages[grp.messages.length - 1];
-    } else if (isTurnTraceItem(before as TurnTraceListItem)) {
-      const trace = before as TurnTraceItem;
+    if (isTurnTraceItem(before)) {
+      const trace: TurnTraceItem = before;
       lastDrawn = trace.messages[trace.messages.length - 1];
     } else {
-      lastDrawn = before as ChatMessage;
+      lastDrawn = before;
     }
     list.push(lastDrawn || list[index - 1]);
     return list;
@@ -239,8 +218,8 @@ export default function TranscriptRows({
         const initiallyNearViewport = index >= rowCount - INITIAL_MOUNTED_TAIL_ROWS;
         const prevMessage = previousMessages[index];
 
-        if (isTurnTraceItem(item as TurnTraceListItem)) {
-          const trace = item as TurnTraceItem;
+        if (isTurnTraceItem(item)) {
+          const trace = item;
           return (
             <LazyMessageRow
               key={`turn-trace-${getMessageKey(trace.messages[0])}`}
@@ -269,35 +248,7 @@ export default function TranscriptRows({
           );
         }
 
-        if (isToolGroupItem(item as MessageListItem)) {
-          const group = item as Extract<MessageListItem, { _isGroup: true }>;
-          return (
-            <LazyMessageRow
-              key={`tool-group-${getMessageKey(group.messages[0])}`}
-              lazyRows={lazyRows}
-              timestamp={group.timestamp}
-              messageId={group.messages[0]?.sourceId}
-              initiallyNearViewport={initiallyNearViewport}
-            >
-              <ToolGroupContainer
-                group={group}
-                prevMessage={prevMessage}
-                createDiff={createDiff}
-                getMessageKey={getGroupedMessageKey}
-                onFileOpen={onFileOpen}
-                onShowSettings={onShowSettings}
-                onGrantToolPermission={onGrantToolPermission}
-                showRawParameters={showRawParameters}
-                showThinking={showThinking}
-                selectedProject={selectedProject}
-                provider={provider}
-                onForkFromMessage={onForkFromMessage}
-              />
-            </LazyMessageRow>
-          );
-        }
-
-        const message = item as ChatMessage;
+        const message = item;
         const attachedChangedFiles = attachedChangedFilesByIndex.get(index);
 
         return (

@@ -14,7 +14,7 @@ import { useTranslation } from 'react-i18next';
 import { DarkModeToggle } from '@/shared/ui';
 import { LanguageSelector } from '@/modules/i18n';
 import { SETTING_ROW_CLASS } from '@/shared/constants';
-import { setToolTraceMode, useNewUiMode, useToolTraceMode } from '@/shared/newUiMode';
+import { setToolTraceMode, useToolTraceMode } from '@/shared/newUiMode';
 import type { ToolTraceMode } from '@/shared/newUiMode';
 import { isCodeyPortalSso } from '@/shared/utils';
 import type { PreferenceToggleKey, QuickSettingsPreferences } from '@/shared/types';
@@ -75,7 +75,6 @@ export default function QuickSettingsContent({
   onRefreshSession,
 }: QuickSettingsContentProps) {
   const { t, i18n } = useTranslation('settings');
-  const newUi = useNewUiMode();
   const traceMode = useToolTraceMode();
   const isZh = (i18n?.language || '').toLowerCase().startsWith('zh');
   const managedVoice = isCodeyPortalSso();
@@ -148,27 +147,25 @@ export default function QuickSettingsContent({
       </QuickSettingsSection>
 
       <QuickSettingsSection title={t('quickSettings.sections.toolDisplay')}>
-        {newUi && (
-          <div className="codey-qs-trace-row" data-slot="qs-trace-mode">
-            <div className="flex items-center gap-2 text-sm text-foreground">
-              <Layers className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-              <span>{isZh ? '执行过程' : 'Tool trace'}</span>
-            </div>
-            <div className="codey-qs-segmented" role="group" aria-label={isZh ? '执行过程显示方式' : 'Tool trace display mode'}>
-              {traceModeOptions.map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  aria-pressed={traceMode === option.value}
-                  onClick={() => setToolTraceMode(option.value)}
-                  className={`codey-qs-seg-btn ${traceMode === option.value ? 'is-active' : ''}`}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
+        <div className="codey-qs-trace-row" data-slot="qs-trace-mode">
+          <div className="flex items-center gap-2 text-sm text-foreground">
+            <Layers className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+            <span>{isZh ? '执行过程' : 'Tool trace'}</span>
           </div>
-        )}
+          <div className="codey-qs-segmented" role="group" aria-label={isZh ? '执行过程显示方式' : 'Tool trace display mode'}>
+            {traceModeOptions.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                aria-pressed={traceMode === option.value}
+                onClick={() => setToolTraceMode(option.value)}
+                className={`codey-qs-seg-btn ${traceMode === option.value ? 'is-active' : ''}`}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        </div>
         {renderToggleRows(TOOL_DISPLAY_TOGGLES)}
       </QuickSettingsSection>
 

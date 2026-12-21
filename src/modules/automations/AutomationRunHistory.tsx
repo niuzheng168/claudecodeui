@@ -24,7 +24,6 @@ type AutomationRunHistoryProps = {
   refreshToken?: number;
   onOpenSession: (nodeId: string, sessionId: string) => void;
   onNotify: (message: string, tone?: 'info' | 'success' | 'error') => void;
-  isNewUi: boolean;
 };
 
 function statusBadgeClass(status: AutomationRunStatus): string {
@@ -50,7 +49,6 @@ export function AutomationRunHistory({
   refreshToken = 0,
   onOpenSession,
   onNotify,
-  isNewUi,
 }: AutomationRunHistoryProps) {
   const [runs, setRuns] = useState<AutomationRunRecord[] | null>(null);
   const [nextBefore, setNextBefore] = useState<string | null>(null);
@@ -150,10 +148,7 @@ export function AutomationRunHistory({
 
   return (
     <div
-      className={cn(
-        'mt-3 border-t border-border/60 pt-3',
-        isNewUi ? 'space-y-2' : 'space-y-2.5',
-      )}
+      className="mt-3 space-y-2 border-t border-border/60 pt-3"
       data-testid={`automation-runs-${automation.id}`}
     >
       {error && (
@@ -188,10 +183,7 @@ export function AutomationRunHistory({
             return (
               <li
                 key={run.id}
-                className={cn(
-                  'rounded-lg border border-border/60 bg-muted/20 px-3 py-2 text-xs',
-                  isNewUi && 'bg-background/60',
-                )}
+                className="rounded-lg border border-border/60 bg-background/60 px-3 py-2 text-xs"
               >
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge variant="outline" className={cn('text-[11px] font-medium', statusBadgeClass(run.status))}>

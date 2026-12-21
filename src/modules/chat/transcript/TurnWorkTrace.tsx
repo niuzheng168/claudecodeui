@@ -245,7 +245,7 @@ export const ChangedFilesStrip = memo(function ChangedFilesStrip({
 });
 
 /**
- * Turn-level folded work trace for opt-in New UI mode.
+ * Turn-level folded work trace.
  * Replaces dozens of interleaved Bash/Read/Edit/Thought/Output rows with a calm
  * single-line summary and a 1-click filterable audit drawer.
  */

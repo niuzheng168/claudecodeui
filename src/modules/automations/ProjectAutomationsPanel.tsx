@@ -83,7 +83,6 @@ export function ProjectAutomationsPanel({
   onOpenSession,
   onNotify,
   onSummaryChange,
-  isNewUi,
 }: ProjectAutomationsPanelProps) {
   const api = portalApi.automations;
   const [automations, setAutomations] = useState<AutomationRecord[] | null>(null);
@@ -357,10 +356,7 @@ export function ProjectAutomationsPanel({
 
   return (
     <section
-      className={cn(
-        'space-y-4',
-        isNewUi ? 'px-1 py-2' : 'py-2',
-      )}
+      className="space-y-4 px-1 py-2"
       aria-label="项目自动化"
     >
       {/* Header Toolbar */}
@@ -454,8 +450,7 @@ export function ProjectAutomationsPanel({
               <article
                 key={item.id}
                 className={cn(
-                  'rounded-xl border border-border/70 bg-card p-4 transition-colors',
-                  isNewUi && 'shadow-xs',
+                  'rounded-xl border border-border/70 bg-card p-4 shadow-xs transition-colors',
                   !item.enabled && 'opacity-75',
                 )}
                 data-testid={`automation-card-${item.id}`}
@@ -683,7 +678,6 @@ export function ProjectAutomationsPanel({
                     refreshToken={historyRefreshToken}
                     onOpenSession={onOpenSession}
                     onNotify={onNotify}
-                    isNewUi={isNewUi}
                   />
                 )}
               </article>

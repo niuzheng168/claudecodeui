@@ -262,5 +262,4 @@ export type ProjectAutomationsPanelProps = {
   onOpenSession: (nodeId: string, sessionId: string) => void;
   onNotify: (message: string, tone?: 'info' | 'success' | 'error') => void;
   onSummaryChange?: (summary: ProjectAutomationsSummary) => void;
-  isNewUi: boolean;
 };

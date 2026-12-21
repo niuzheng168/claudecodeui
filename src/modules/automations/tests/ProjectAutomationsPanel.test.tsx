@@ -228,7 +228,6 @@ describe('ProjectAutomationsPanel', () => {
         onOpenSession={onOpenSession}
         onNotify={onNotify}
         onSummaryChange={onSummaryChange}
-        isNewUi={true}
       />,
     );
 
@@ -253,7 +252,6 @@ describe('ProjectAutomationsPanel', () => {
         portalApi={{ automations: api }}
         onOpenSession={vi.fn()}
         onNotify={onNotify}
-        isNewUi={false}
       />,
     );
 
@@ -298,7 +296,6 @@ describe('ProjectAutomationsPanel', () => {
         portalApi={{ automations: api }}
         onOpenSession={vi.fn()}
         onNotify={onNotify}
-        isNewUi={true}
       />,
     );
 
@@ -335,7 +332,6 @@ describe('ProjectAutomationsPanel', () => {
         portalApi={{ automations: api }}
         onOpenSession={onOpenSession}
         onNotify={vi.fn()}
-        isNewUi={true}
       />,
     );
 
@@ -385,7 +381,6 @@ describe('ProjectAutomationsPanel', () => {
         fetchStartOptions={fetchStartOptions}
         onOpenSession={vi.fn()}
         onNotify={onNotify}
-        isNewUi={true}
       />,
     );
 
@@ -434,7 +429,6 @@ describe('ProjectAutomationsPanel', () => {
         portalApi={{ automations: api }}
         onOpenSession={vi.fn()}
         onNotify={vi.fn()}
-        isNewUi={true}
       />,
     );
 

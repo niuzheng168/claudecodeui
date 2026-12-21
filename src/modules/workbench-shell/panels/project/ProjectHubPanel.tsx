@@ -32,7 +32,6 @@ import type {
   WorkbenchSessionActivity,
   WorkbenchSessionSummary,
 } from '@/modules/workbench-shell/store';
-import { useNewUiMode } from '@/shared/newUiMode';
 import type { NodeTransportRegistry } from '@/shared/transport';
 import { useNodeTransportRegistry } from '@/shared/transport';
 import { Badge, Button } from '@/shared/ui';
@@ -59,8 +58,6 @@ export type ProjectHubPanelProps = {
   onTabChange: (tab: ProjectTabId) => void;
   /** Currently open session key (`${nodeId}/${sessionId}`), if any. */
   activeSessionKey?: string;
-  /** Explicit New UI mode override; defaults to `useNewUiMode()`. */
-  isNewUi?: boolean;
   /** Feature flag mirroring `runtime.features.automations !== false`. Defaults to `true`. */
   automationsEnabled?: boolean;
   /** Optional back-navigation handler to return to Overview / Focus. */
@@ -98,7 +95,6 @@ export function ProjectHubPanel({
   activeTab,
   onTabChange,
   activeSessionKey,
-  isNewUi: isNewUiProp,
   automationsEnabled = true,
   onBackToOverview,
   onOpenSession,
@@ -110,8 +106,6 @@ export function ProjectHubPanel({
   onNotify,
   className,
 }: ProjectHubPanelProps) {
-  const docNewUi = useNewUiMode();
-  const isNewUi = isNewUiProp ?? docNewUi;
   const contextRegistry = useNodeTransportRegistry();
   const registry = transportRegistry ?? contextRegistry;
   const store = useOptionalWorkbenchStore();
@@ -425,7 +419,6 @@ export function ProjectHubPanel({
             portalApi={portalApi}
             transportRegistry={registry}
             activeSessionKey={activeSessionKey}
-            isNewUi={isNewUi}
             onOpenSession={onOpenSession}
             onNewSession={onNewSession}
             onSelectTab={onTabChange}
@@ -483,7 +476,6 @@ export function ProjectHubPanel({
               onOpenSession={onOpenSession}
               onNotify={notify}
               onSummaryChange={handleAutomationsSummaryChange}
-              isNewUi={isNewUi}
             />
           </div>
         )}

@@ -1,7 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import {
   CheckCheck,
-  Clock,
   FolderGit2,
   FolderPlus,
   History,
@@ -21,7 +20,6 @@ import {
   cardState,
   compactTime,
   groupActivity,
-  groupDetail,
   homeDirectories,
   sessionKey,
   taskBranch,
@@ -72,7 +70,6 @@ export type ProjectSessionsTabProps = {
   portalApi: PortalApiClient;
   transportRegistry?: NodeTransportRegistry | null;
   activeSessionKey?: string;
-  isNewUi?: boolean;
   onOpenSession: (nodeId: string, sessionId: string) => void;
   onNewSession?: (params: NewSessionLaunchParams) => void;
   onSelectTab?: (tab: WorkbenchProjectTab) => void;
@@ -135,7 +132,6 @@ export function ProjectSessionsTab({
   portalApi,
   transportRegistry,
   activeSessionKey = '',
-  isNewUi = false,
   onOpenSession,
   onNewSession,
   onSelectTab,
@@ -592,149 +588,70 @@ export function ProjectSessionsTab({
                   <span className="font-mono text-xs text-muted-foreground">{items.length}</span>
                 </div>
 
-                {isNewUi ? (
-                  <div className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
-                    {items.map((entry) => {
-                      const visualState = cardState(entry, groupId);
-                      const key = sessionKey(entry.nodeId, entry.sessionId);
-                      const timeLabel = compactTime(
-                        entry.turnEndedAt ?? entry.lastActivity ?? entry.since ?? 0,
-                        now,
-                      );
-                      return (
-                        <div
-                          key={key}
-                          className="flex items-center gap-3 px-3.5 py-2.5 transition-colors hover:bg-muted/40"
+                <div className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
+                  {items.map((entry) => {
+                    const visualState = cardState(entry, groupId);
+                    const key = sessionKey(entry.nodeId, entry.sessionId);
+                    const timeLabel = compactTime(
+                      entry.turnEndedAt ?? entry.lastActivity ?? entry.since ?? 0,
+                      now,
+                    );
+                    return (
+                      <div
+                        key={key}
+                        className="flex items-center gap-3 px-3.5 py-2.5 transition-colors hover:bg-muted/40"
+                      >
+                        <span className={cn('size-2 shrink-0 rounded-full', statusDotClass(visualState))} />
+                        <button
+                          type="button"
+                          className="min-w-0 flex-1 text-left"
+                          onClick={() => onOpenSession(entry.nodeId, entry.sessionId)}
                         >
-                          <span className={cn('size-2 shrink-0 rounded-full', statusDotClass(visualState))} />
-                          <button
-                            type="button"
-                            className="min-w-0 flex-1 text-left"
-                            onClick={() => onOpenSession(entry.nodeId, entry.sessionId)}
-                          >
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="truncate text-sm font-medium text-foreground">
-                                {entry.title}
-                              </span>
-                              {entry.taskBadge && (
-                                <Badge
-                                  variant="outline"
-                                  className={cn(
-                                    'px-1.5 py-0 font-mono text-[10px]',
-                                    taskBadgeTone(entry.taskBadge.kind),
-                                  )}
-                                >
-                                  {entry.taskBadge.name}
-                                </Badge>
-                              )}
-                              <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
-                                {machineNameOf(machines, entry.nodeId)}
-                              </Badge>
-                            </div>
-                            {entry.summaryText && (
-                              <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                                {entry.summaryText}
-                              </p>
-                            )}
-                          </button>
-                          <div className="flex shrink-0 items-center gap-2">
-                            <span className="font-mono text-xs text-muted-foreground">
-                              {timeLabel || activityText(entry, groupId, now)}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate text-sm font-medium text-foreground">
+                              {entry.title}
                             </span>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              className="size-7 text-muted-foreground"
-                              title="查看总结历史"
-                              aria-label={`查看 ${entry.title} 的总结历史`}
-                              onClick={() => void openSummaryHistory(entry)}
-                            >
-                              <History className="size-3.5" />
-                            </Button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="grid gap-2.5 sm:grid-cols-2">
-                    {items.map((entry) => {
-                      const visualState = cardState(entry, groupId);
-                      const detail = groupDetail(entry, groupId);
-                      const key = sessionKey(entry.nodeId, entry.sessionId);
-                      return (
-                        <div
-                          key={key}
-                          className="flex flex-col justify-between rounded-lg border border-border bg-card p-3.5 transition-colors hover:border-primary/40"
-                        >
-                          <button
-                            type="button"
-                            className="space-y-1.5 text-left"
-                            onClick={() => onOpenSession(entry.nodeId, entry.sessionId)}
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <span className="line-clamp-1 text-sm font-medium text-foreground">
-                                {entry.title}
-                              </span>
-                              <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
-                                <Clock className="size-3" />
-                                {activityText(entry, groupId, now)}
-                              </span>
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              {detail && (
-                                <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-                                  <span className={cn('size-1.5 rounded-full', statusDotClass(visualState))} />
-                                  {detail}
-                                </span>
-                              )}
-                              {entry.taskBadge && (
-                                <Badge
-                                  variant="outline"
-                                  className={cn(
-                                    'px-1.5 py-0 font-mono text-[10px]',
-                                    taskBadgeTone(entry.taskBadge.kind),
-                                  )}
-                                >
-                                  {entry.taskBadge.name}
-                                </Badge>
-                              )}
-                            </div>
-
-                            {entry.summaryText && (
-                              <p className="line-clamp-2 text-xs text-muted-foreground">
-                                {entry.summaryText}
-                              </p>
-                            )}
-                          </button>
-
-                          <div className="mt-3 flex items-center justify-between gap-2 border-t border-border/60 pt-2 text-[11px] text-muted-foreground">
-                            <div className="flex min-w-0 items-center gap-1.5">
-                              <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
-                                {machineNameOf(machines, entry.nodeId)}
+                            {entry.taskBadge && (
+                              <Badge
+                                variant="outline"
+                                className={cn(
+                                  'px-1.5 py-0 font-mono text-[10px]',
+                                  taskBadgeTone(entry.taskBadge.kind),
+                                )}
+                              >
+                                {entry.taskBadge.name}
                               </Badge>
-                              {entry.path && (
-                                <span className="truncate font-mono" title={entry.path}>
-                                  {baseName(entry.path)}
-                                </span>
-                              )}
-                            </div>
-                            <button
-                              type="button"
-                              className="inline-flex shrink-0 items-center gap-1 text-muted-foreground hover:text-foreground"
-                              onClick={() => void openSummaryHistory(entry)}
-                            >
-                              <History className="size-3" />
-                              历史
-                            </button>
+                            )}
+                            <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+                              {machineNameOf(machines, entry.nodeId)}
+                            </Badge>
                           </div>
+                          {entry.summaryText && (
+                            <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                              {entry.summaryText}
+                            </p>
+                          )}
+                        </button>
+                        <div className="flex shrink-0 items-center gap-2">
+                          <span className="font-mono text-xs text-muted-foreground">
+                            {timeLabel || activityText(entry, groupId, now)}
+                          </span>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="size-7 text-muted-foreground"
+                            title="查看总结历史"
+                            aria-label={`查看 ${entry.title} 的总结历史`}
+                            onClick={() => void openSummaryHistory(entry)}
+                          >
+                            <History className="size-3.5" />
+                          </Button>
                         </div>
-                      );
-                    })}
-                  </div>
-                )}
+                      </div>
+                    );
+                  })}
+                </div>
               </section>
             );
           })}

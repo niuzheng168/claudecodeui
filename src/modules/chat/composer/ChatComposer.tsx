@@ -19,7 +19,6 @@ import { useVoiceAvailable } from '@/modules/chat/hooks/useVoiceAvailable';
 import { useCodeyVoice } from '@/shared/hooks/useCodeyVoice';
 import { useDeviceSettings } from '@/shared/hooks/useDeviceSettings';
 import { useUiPreferences } from '@/shared/context/UiPreferencesContext';
-import { useNewUiMode } from '@/shared/newUiMode';
 import { isCodeyPortalSso, isComposerModeShortcut } from '@/shared/utils';
 import type { AttachmentRejection, PendingSteer, BackgroundSendChoice, BackgroundSendPrompt, SessionTakeOverPrompt, ChatMessage, VoiceDraftInsertion, QueuedDraft, ScheduledMessage, SlashCommand, SessionActivity, PendingPermissionRequest, PermissionMode, ProviderModelOption } from '@/shared/types';
 import { MCP_ELICITATION_TOOL_NAME } from '@/shared/constants';
@@ -295,7 +294,6 @@ export default function ChatComposer({
 }: ChatComposerProps) {
   const { t, i18n } = useTranslation('chat');
   const { isMobile } = useDeviceSettings({ trackPWA: false });
-  const newUi = useNewUiMode();
   const isZh = (i18n?.language || '').toLowerCase().startsWith('zh');
   const [shelfCollapsedManual, setShelfCollapsedManual] = useState<boolean | null>(null);
   // Folding applies to the current focus request. A new transcript suggestion
@@ -479,7 +477,7 @@ export default function ChatComposer({
     [scheduledMessages],
   );
   const hasShelfItems = visibleScheduled.length > 0 || queue.length > 0;
-  const useUnifiedShelf = Boolean(newUi && !hasQuestionPanel && !isComposerCollapsed && hasShelfItems);
+  const useUnifiedShelf = Boolean(!hasQuestionPanel && !isComposerCollapsed && hasShelfItems);
   const isShelfFolded = shelfCollapsedManual !== null ? shelfCollapsedManual : isMobile;
   const shelfSummaryParts: string[] = [];
   if (visibleScheduled.length > 0) {

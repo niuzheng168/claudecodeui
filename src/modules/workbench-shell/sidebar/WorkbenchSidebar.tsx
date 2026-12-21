@@ -46,7 +46,6 @@ import {
   useWorkbenchStore,
 } from '@/modules/workbench-shell/store';
 import type { WorkbenchRoute } from '@/modules/workbench-shell/store';
-import { setNewUiMode, useNewUiMode } from '@/shared/newUiMode';
 import { cn } from '@/shared/utils';
 
 export type WorkbenchSidebarPrincipal = {
@@ -99,10 +98,8 @@ export type WorkbenchSidebarProps = {
  * so unrelated activity patches don't cause the whole sidebar tree to re-render.
  */
 function SidebarOverviewRow({
-  isNewUi,
   onOpenOverview,
 }: {
-  isNewUi: boolean;
   onOpenOverview: () => void;
 }) {
   const counts = useWorkbenchFields(
@@ -121,7 +118,7 @@ function SidebarOverviewRow({
     >
       <span className="wb-overview-row-left">
         <Inbox className="h-4 w-4 shrink-0 opacity-75" aria-hidden />
-        <span className="wb-overview-row-title">{isNewUi ? '待处理' : '总览'}</span>
+        <span className="wb-overview-row-title">待处理</span>
       </span>
       <span className="wb-overview-row-badges">
         {urgent > 0 && (
@@ -153,7 +150,7 @@ function SidebarOverviewRow({
  * - Pinned sessions, nested subagent trees, shared sessions
  * - Instant search + `⌘K` Command Palette trigger
  * - Multi-select batch action bar
- * - Bottom utility dock (Usage / Settings / Admin / Theme / New UI switch)
+ * - Bottom utility dock (Usage / Settings / Admin / Theme)
  * - Strictly O(1) per-session activity subscriptions (zero whole-tree re-renders on stream ticks)
  */
 export function WorkbenchSidebar({
@@ -190,9 +187,6 @@ export function WorkbenchSidebar({
   const sidebarSearch = useWorkbenchKey('sidebarSearch');
   const collapsedSections = useWorkbenchKey('sidebarCollapsedSections');
   const mainNodeId = useWorkbenchKey('mainNodeId');
-  const storeNewUi = useWorkbenchKey('newUiMode');
-  const docNewUi = useNewUiMode();
-  const isNewUi = storeNewUi || docNewUi;
 
   const [viewMode, setViewMode] = useState<SidebarViewMode>(defaultViewMode);
   const [multiSelectMode, setMultiSelectMode] = useState(false);
@@ -259,12 +253,6 @@ export function WorkbenchSidebar({
       store.setState((state) => ({ sidebarCollapsed: !state.sidebarCollapsed }));
     }
   }, [onToggleCollapse, store]);
-
-  const handleToggleNewUi = useCallback(() => {
-    const next = !isNewUi;
-    setNewUiMode(next);
-    store.setState({ newUiMode: next });
-  }, [isNewUi, store]);
 
   const handleToggleTheme = useCallback(() => {
     if (onToggleTheme) {
@@ -482,7 +470,7 @@ export function WorkbenchSidebar({
 
       {/* Overview / Focus row */}
       <div className="wb-sidebar-primary-nav">
-        <SidebarOverviewRow isNewUi={isNewUi} onOpenOverview={handleOpenOverview} />
+        <SidebarOverviewRow onOpenOverview={handleOpenOverview} />
       </div>
 
       {/* Projects / Machines segmented view switch */}
@@ -903,29 +891,13 @@ export function WorkbenchSidebar({
           </button>
         </div>
 
-        <div className="wb-sidebar-mode">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={isNewUi}
-            className="wb-new-ui-toggle"
-            onClick={handleToggleNewUi}
-          >
-            <span className="wb-new-ui-toggle-meta">
-              <span className="wb-new-ui-toggle-label">新界面</span>
-              <span className="wb-new-ui-toggle-badge">Focus</span>
-            </span>
-            <span className="wb-new-ui-toggle-track" aria-hidden="true">
-              <span className="wb-new-ui-toggle-thumb" />
-            </span>
-          </button>
-
-          {legacyFallbackUrl && (
+        {legacyFallbackUrl && (
+          <div className="wb-sidebar-mode">
             <a className="wb-legacy-link" href={legacyFallbackUrl}>
               返回经典页面
             </a>
-          )}
-        </div>
+          </div>
+        )}
       </footer>
     </aside>
   );

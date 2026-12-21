@@ -3,7 +3,6 @@ import { CheckCheck, ChevronDown, MessageSquarePlus } from 'lucide-react';
 
 import {
   GROUP_LABELS,
-  activityText,
   activityTime,
   cardState,
   compactTime,
@@ -44,7 +43,6 @@ export type OverviewSessionListProps = {
   now: number;
   projectsById: Readonly<Record<string, WorkbenchProject>>;
   preferredOnlineNodeId?: string;
-  isNewUi?: boolean;
   onOpenSession: (nodeId: string, sessionId: string, projectId?: string | null) => void;
   onOpenProject: (projectId: string, tab?: WorkbenchProjectTab) => void;
   onMarkAllRead?: (reads: Array<{ nodeId: string; sessionId: string; at: number }>) => Promise<void> | void;
@@ -56,7 +54,6 @@ type SessionRowItemProps = {
   group: OverviewGroupId;
   now: number;
   projectName: string;
-  isNewUi: boolean;
   onOpenSession: (nodeId: string, sessionId: string, projectId?: string | null) => void;
   onOpenProject: (projectId: string, tab?: WorkbenchProjectTab) => void;
 };
@@ -66,7 +63,6 @@ function OverviewSessionRow({
   group,
   now,
   projectName,
-  isNewUi,
   onOpenSession,
   onOpenProject,
 }: SessionRowItemProps) {
@@ -80,9 +76,7 @@ function OverviewSessionRow({
     group === 'waiting' && entry.state === 'waiting'
       ? (entry.since ?? 0)
       : (entry.turnEndedAt ?? activityTime(entry));
-  const timeText = isNewUi
-    ? compactTime(stamp, now)
-    : activityText(entry, group, now) || compactTime(stamp, now);
+  const timeText = compactTime(stamp, now);
 
   return (
     <article
@@ -145,7 +139,6 @@ export function OverviewSessionList({
   now,
   projectsById,
   preferredOnlineNodeId,
-  isNewUi = false,
   onOpenSession,
   onOpenProject,
   onMarkAllRead,
@@ -239,7 +232,6 @@ export function OverviewSessionList({
                 group="waiting"
                 now={now}
                 projectName={entry.projectId ? (projectsById[entry.projectId]?.name ?? '') : ''}
-                isNewUi={isNewUi}
                 onOpenSession={onOpenSession}
                 onOpenProject={onOpenProject}
               />
@@ -279,7 +271,6 @@ export function OverviewSessionList({
                 group="unread"
                 now={now}
                 projectName={entry.projectId ? (projectsById[entry.projectId]?.name ?? '') : ''}
-                isNewUi={isNewUi}
                 onOpenSession={onOpenSession}
                 onOpenProject={onOpenProject}
               />
@@ -309,7 +300,6 @@ export function OverviewSessionList({
                 group={group}
                 now={now}
                 projectName={entry.projectId ? (projectsById[entry.projectId]?.name ?? '') : ''}
-                isNewUi={isNewUi}
                 onOpenSession={onOpenSession}
                 onOpenProject={onOpenProject}
               />
@@ -339,7 +329,6 @@ export function OverviewSessionList({
                 group="idle"
                 now={now}
                 projectName={entry.projectId ? (projectsById[entry.projectId]?.name ?? '') : ''}
-                isNewUi={isNewUi}
                 onOpenSession={onOpenSession}
                 onOpenProject={onOpenProject}
               />

@@ -38,7 +38,7 @@ export type UserPreferenceKey = keyof UserPreferences;
 
 /**
  * Shell-global UI preferences shared across all machines in Unified React Shell.
- * (`newUi` and `toolTraceMode` live in `@/shared/newUiMode` and are already global.)
+ * (`toolTraceMode` lives in `@/shared/newUiMode` and is already global.)
  * Node-scoped preferences (`claudePermissions`, `codexPermissions`, `selectedProvider`,
  * `projectSortOrder`, etc.) stay isolated per node.
  */

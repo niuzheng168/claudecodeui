@@ -10,7 +10,6 @@ import type {
 } from '@/modules/workbench-shell/panels/overview/overviewPanelModel';
 import { useWorkbenchKey } from '@/modules/workbench-shell/store';
 import type { WorkbenchOverviewTab, WorkbenchProjectTab } from '@/modules/workbench-shell/store';
-import { useNewUiMode } from '@/shared/newUiMode';
 import { cn } from '@/shared/utils';
 
 export type OverviewPanelProps = {
@@ -70,9 +69,6 @@ export function OverviewPanel({
   const activeRoute = useWorkbenchKey('activeRoute');
   const syncStatus = useWorkbenchKey('syncStatus');
   const syncError = useWorkbenchKey('syncError');
-  const storeNewUi = useWorkbenchKey('newUiMode');
-  const docNewUi = useNewUiMode();
-  const isNewUi = storeNewUi || docNewUi;
 
   const [filter, setFilter] = useState<OverviewFocusFilter>(defaultFilter);
   const [clockNow, setClockNow] = useState<number>(() => nowOverride ?? Date.now());
@@ -135,7 +131,7 @@ export function OverviewPanel({
       {/* Header */}
       <header className="wb-panel-header">
         <div className="wb-panel-heading">
-          <h1 className="wb-panel-title">{isNewUi ? '待处理' : '总览'}</h1>
+          <h1 className="wb-panel-title">待处理</h1>
           <p className="wb-panel-subtitle">
             {snapshot.machinesStats.onlineCount} / {snapshot.machinesStats.machines.length} 台机器在线
             {' · '}
@@ -296,7 +292,6 @@ export function OverviewPanel({
             now={effectiveNow}
             projectsById={projectsById}
             preferredOnlineNodeId={snapshot.machinesStats.preferredOnlineNodeId}
-            isNewUi={isNewUi}
             onOpenSession={onOpenSession}
             onOpenProject={onOpenProject}
             onMarkAllRead={onMarkAllRead}

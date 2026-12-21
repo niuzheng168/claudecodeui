@@ -172,7 +172,6 @@ export type WorkbenchStoreState = {
   sidebarWidth: number;
   sidebarSearch: string;
   sidebarCollapsedSections: Record<string, boolean>;
-  newUiMode: boolean;
 
   // Global notifications & sync metadata
   toasts: readonly WorkbenchToast[];
@@ -205,7 +204,6 @@ export function createInitialWorkbenchState(
     sidebarWidth: 280,
     sidebarSearch: '',
     sidebarCollapsedSections: {},
-    newUiMode: false,
     toasts: [],
     banners: [],
     syncStatus: 'idle',

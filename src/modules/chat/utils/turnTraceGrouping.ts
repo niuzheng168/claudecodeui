@@ -554,9 +554,6 @@ function buildTurnTrace(
 /**
  * Groups intermediate tool calls, thinking blocks, and bridged micro-narration
  * inside an assistant turn into a single calm, expandable TurnTraceItem.
- *
- * Used strictly in opt-in New UI mode; Classic UI continues using
- * `groupConsecutiveTools` unchanged.
  */
 export function groupMessagesIntoTurnTraces(
   messages: ChatMessage[],

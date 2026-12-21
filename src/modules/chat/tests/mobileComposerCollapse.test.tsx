@@ -164,10 +164,39 @@ function fixture(overrides: Partial<ComponentProps<typeof ChatComposer>> = {}) {
   return { ...render(<ChatComposer {...props} />), props };
 }
 
+function expandUnifiedShelf(container: HTMLElement) {
+  const toggle = container.querySelector<HTMLButtonElement>('[data-slot="composer-shelf"] button.codey-shelf-bar[aria-expanded="false"]');
+  if (toggle) {
+    fireEvent.click(toggle);
+  }
+}
+
+test('unified composer shelf starts folded on mobile with a summary bar and expanded on desktop', () => {
+  const mobile = fixture({ queuedDraft: { content: 'Queued correction', attachments: [] } });
+  const shelf = mobile.container.querySelector('[data-slot="composer-shelf"]');
+  expect(shelf?.getAttribute('data-folded')).toBe('true');
+  const bar = shelf?.querySelector<HTMLButtonElement>('button.codey-shelf-bar');
+  expect(bar?.getAttribute('aria-expanded')).toBe('false');
+  expect(bar?.textContent).toContain('Queued 1');
+  expect(bar?.textContent).toContain('Queued correction');
+  expect(mobile.container.querySelector('[data-slot="queued-message"]')).toBeNull();
+  fireEvent.click(bar!);
+  expect(shelf?.getAttribute('data-folded')).toBe('false');
+  expect(bar?.getAttribute('aria-expanded')).toBe('true');
+  expect(mobile.container.querySelector('[data-slot="queued-message"]')).toBeTruthy();
+
+  mobile.unmount();
+  resizeViewport(1024);
+  const desktop = fixture({ queuedDraft: { content: 'Queued correction', attachments: [] } });
+  expect(desktop.container.querySelector('[data-slot="composer-shelf"]')?.getAttribute('data-folded')).toBe('false');
+  expect(desktop.container.querySelector('[data-slot="queued-message"]')).toBeTruthy();
+});
+
 test.each([320, 390, 1024])('queued steering sits beside Edit/Delete outside the form at %ipx', (width) => {
   resizeViewport(width);
   const onSteerQueued = vi.fn();
   const f = fixture({ isLoading: true, onSteerQueued, canSteer: true, queuedDraft: { content: 'Queued correction', attachments: [] } });
+  expandUnifiedShelf(f.container);
   const button = screen.getByRole('button', { name: 'Steer now' });
   expect(button.getAttribute('type')).toBe('button');
   const actions = f.container.querySelector('[data-slot="queued-message-actions"]');
@@ -220,6 +249,7 @@ test.each([320, 1024])('each FIFO card at %ipx has independent actions targeting
   const queuedDrafts = ['one', 'two', 'three'].map(id => ({ id, content: `Message ${id}`, attachments: [] }));
   const onSteerQueued = vi.fn();
   const f = fixture({ isLoading: true, canSteer: true, onSteerQueued, queuedDrafts });
+  expandUnifiedShelf(f.container);
   const cards = [...f.container.querySelectorAll<HTMLElement>('[data-slot="queued-message"]')];
   expect(cards).toHaveLength(3);
   cards.forEach((card, index) => {
@@ -237,6 +267,7 @@ test.each([320, 1024])('each FIFO card at %ipx has independent actions targeting
 test('steering submission disables duplicate sends, Edit and Delete without changing the textarea', () => {
   const onSteerQueued = vi.fn();
   const f = fixture({ isLoading: true, isSteering: true, onSteerQueued, canSteer: true, queuedDraft: { content: 'Queued correction', attachments: [] } });
+  expandUnifiedShelf(f.container);
   fireEvent.click(screen.getByRole('button', { name: 'Sending correction…' }));
   fireEvent.click(screen.getByRole('button', { name: 'Edit queued message' }));
   fireEvent.click(screen.getByRole('button', { name: 'Delete queued message' }));
@@ -253,6 +284,7 @@ test.each([320, 390, 1024])('an old node at %ipx explains the disabled immediate
   const onSteerQueued = vi.fn();
   const reason = 'Update the node backend to enable Send now.';
   const f = fixture({ isLoading: true, onSteerQueued, canSteer: false, steerUnavailableReason: reason, queuedDraft: { content: 'Queued correction', attachments: [] } });
+  expandUnifiedShelf(f.container);
   const immediate = screen.getByRole('button', { name: 'Steer now' }) as HTMLButtonElement;
   expect(immediate.disabled).toBe(true);
   expect(immediate.title).toBe(reason);
@@ -273,6 +305,7 @@ test('steering is disabled until advertised and enables in place without removin
   const onSteerQueued = vi.fn();
   const reason = 'Checking support for the active run.';
   const f = fixture({ isLoading: true, onSteerQueued, steerUnavailableReason: reason, queuedDraft: { content: 'Queued correction', attachments: [] } });
+  expandUnifiedShelf(f.container);
   const immediate = screen.getByRole('button', { name: 'Steer now' }) as HTMLButtonElement;
   expect(immediate.disabled).toBe(true);
   expect(screen.getByText(reason)).toBeTruthy();
@@ -301,16 +334,19 @@ test.each([
   { held: true },
 ])('pending delivery and review feedback take priority over an availability hint (%j)', ({ held, ...overrides }) => {
   const reason = 'Update the node backend to enable Send now.';
-  fixture({
+  const f = fixture({
     isLoading: true, onSteerQueued: vi.fn(), canSteer: false, steerUnavailableReason: reason,
     queuedDraft: { content: 'Queued correction', attachments: [], ...(held ? { steerHold: 'unconfirmed' } : {}) },
     ...overrides,
   });
+  expandUnifiedShelf(f.container);
+  expect(f.container.querySelector('[data-slot="queued-message"]')).toBeTruthy();
   expect(screen.queryByText(reason)).toBeNull();
 });
 
 test('a rejected correction stays visible even when the turn has ended', () => {
   const f = fixture({ isLoading: false, steerError: 'The turn ended; draft kept', queuedDraft: { content: 'Queued correction', attachments: [] } });
+  expandUnifiedShelf(f.container);
   expect(screen.getByRole('alert').textContent).toContain('The turn ended; draft kept');
   expect(screen.getByRole('alert').closest('[data-slot="queued-message"]')).toBeTruthy();
   expect(f.container.querySelector('form')?.contains(screen.getByRole('alert'))).toBe(false);
@@ -330,6 +366,7 @@ test('immediate append remains accessible while the mobile input is collapsed', 
 test('unconfirmed queued delivery offers review/edit, not another immediate attempt', () => {
   const onSteerQueued = vi.fn();
   const f = fixture({ isLoading: true, onSteerQueued, canSteer: true, queuedDraft: { content: 'Review first', attachments: [], steerHold: 'unconfirmed' } });
+  expandUnifiedShelf(f.container);
   fireEvent.click(screen.getByRole('button', { name: 'Steer now' }));
   expect(onSteerQueued).not.toHaveBeenCalled();
   expect(screen.getByRole('alert').textContent).toBe('input.queue.reviewHint');
@@ -340,7 +377,8 @@ test('unconfirmed queued delivery offers review/edit, not another immediate atte
 test.each(['recording', 'requesting', 'transcribing'] as const)('queued append is disabled during voice %s', (voiceState) => {
   mocks.voiceState = voiceState;
   const onSteerQueued = vi.fn();
-  fixture({ isLoading: true, onSteerQueued, canSteer: true, queuedDraft: { content: 'Queued correction', attachments: [] } });
+  const f = fixture({ isLoading: true, onSteerQueued, canSteer: true, queuedDraft: { content: 'Queued correction', attachments: [] } });
+  expandUnifiedShelf(f.container);
   const reason = screen.getByText('Finish or cancel voice input before appending the queued message.');
   expect(screen.getByRole('button', { name: 'Steer now' }).getAttribute('aria-describedby')).toBe(reason.id);
   fireEvent.click(screen.getByRole('button', { name: 'Steer now' }));
@@ -351,6 +389,7 @@ test('a busy rewrite explains its own lock and restores immediate append when fi
   mocks.rewriteBusy = true;
   const onSteerQueued = vi.fn();
   const f = fixture({ isLoading: true, onSteerQueued, canSteer: true, queuedDraft: { content: 'Queued correction', attachments: [] } });
+  expandUnifiedShelf(f.container);
   const reason = 'Finish or cancel voice rewriting before appending the queued message.';
   expect(screen.getByText(reason)).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Steer now' }));
@@ -365,7 +404,8 @@ test('a busy rewrite explains its own lock and restores immediate append when fi
 test('backend incompatibility is not misreported as a temporary voice lock', () => {
   mocks.voiceState = 'recording';
   const reason = 'Update the node backend to enable Send now.';
-  fixture({ isLoading: true, onSteerQueued: vi.fn(), steerUnavailableReason: reason, queuedDraft: { content: 'Queued correction', attachments: [] } });
+  const f = fixture({ isLoading: true, onSteerQueued: vi.fn(), steerUnavailableReason: reason, queuedDraft: { content: 'Queued correction', attachments: [] } });
+  expandUnifiedShelf(f.container);
   expect(screen.getByText(reason)).toBeTruthy();
   expect(screen.queryByText('Finish or cancel voice input before appending the queued message.')).toBeNull();
 });

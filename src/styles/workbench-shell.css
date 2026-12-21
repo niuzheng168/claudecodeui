@@ -10,14 +10,14 @@
 
 .wb-shell,
 .wb-palette-layer {
-  --wb-bg: hsl(var(--background));
-  --wb-surface: hsl(var(--card));
-  --wb-surface-subtle: hsl(var(--muted) / 0.52);
+  --wb-bg: var(--codey-canvas, #faf9f5);
+  --wb-surface: var(--codey-surface, #ffffff);
+  --wb-surface-subtle: var(--codey-recessed, #f4f3ee);
   --wb-surface-hover: hsl(var(--accent) / 0.72);
   --wb-surface-active: hsl(var(--accent));
   --wb-popover: hsl(var(--popover));
-  --wb-border: hsl(var(--border));
-  --wb-border-strong: hsl(var(--border));
+  --wb-border: var(--codey-hairline, rgba(20, 20, 22, 0.08));
+  --wb-border-strong: var(--codey-hairline-strong, rgba(20, 20, 22, 0.14));
   --wb-text: hsl(var(--foreground));
   --wb-text-muted: hsl(var(--muted-foreground));
   --wb-text-faint: hsl(var(--muted-foreground) / 0.78);
@@ -48,12 +48,13 @@
 
 .dark .wb-shell,
 .dark .wb-palette-layer {
-  --wb-surface: hsl(var(--card));
-  --wb-surface-subtle: hsl(var(--muted) / 0.42);
+  --wb-bg: var(--codey-canvas, #1e1e21);
+  --wb-surface: var(--codey-recessed, #1a1a1e);
+  --wb-surface-subtle: var(--codey-surface, #26262a);
   --wb-surface-hover: rgba(255, 255, 255, 0.06);
   --wb-surface-active: rgba(255, 255, 255, 0.1);
-  --wb-border: rgba(255, 255, 255, 0.08);
-  --wb-border-strong: rgba(255, 255, 255, 0.16);
+  --wb-border: var(--codey-hairline, rgba(255, 255, 255, 0.075));
+  --wb-border-strong: var(--codey-hairline-strong, rgba(255, 255, 255, 0.135));
   --wb-green: #34d399;
   --wb-green-soft: rgba(52, 211, 153, 0.14);
   --wb-amber: #fbbf24;
@@ -65,24 +66,6 @@
   --wb-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
   --wb-shadow-md: 0 12px 32px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(255, 255, 255, 0.08);
   --wb-shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.1);
-}
-
-html[data-codey-new-ui="1"] .wb-shell,
-html[data-codey-new-ui="1"] .wb-palette-layer {
-  --wb-bg: var(--codey-canvas, #faf9f5);
-  --wb-surface: var(--codey-surface, #ffffff);
-  --wb-surface-subtle: var(--codey-recessed, #f4f3ee);
-  --wb-border: var(--codey-hairline, rgba(20, 20, 22, 0.08));
-  --wb-border-strong: var(--codey-hairline-strong, rgba(20, 20, 22, 0.14));
-}
-
-html[data-codey-new-ui="1"].dark .wb-shell,
-html[data-codey-new-ui="1"].dark .wb-palette-layer {
-  --wb-bg: var(--codey-canvas, #1e1e21);
-  --wb-surface: var(--codey-recessed, #1a1a1e);
-  --wb-surface-subtle: var(--codey-surface, #26262a);
-  --wb-border: var(--codey-hairline, rgba(255, 255, 255, 0.075));
-  --wb-border-strong: var(--codey-hairline-strong, rgba(255, 255, 255, 0.135));
 }
 
 /* ---------- Shell Grid Layout (Desktop + Mobile Drawer) ---------- */
@@ -1211,83 +1194,6 @@ html[data-codey-new-ui="1"].dark .wb-palette-layer {
   gap: 4px;
   padding: 6px 10px 8px;
   border-top: 1px solid var(--wb-border);
-}
-
-.wb-new-ui-toggle {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: 100%;
-  min-height: 32px;
-  padding: 4px 8px;
-  border: 1px solid transparent;
-  border-radius: var(--wb-radius);
-  background: transparent;
-  color: var(--wb-text-muted);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.wb-new-ui-toggle:hover {
-  background: var(--wb-surface-hover);
-  color: var(--wb-text);
-}
-
-.wb-new-ui-toggle[aria-checked="true"] {
-  border-color: var(--wb-border);
-  background: var(--wb-surface-subtle);
-  color: var(--wb-text);
-}
-
-.wb-new-ui-toggle-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.wb-new-ui-toggle-label {
-  white-space: nowrap;
-}
-
-.wb-new-ui-toggle-badge {
-  padding: 1px 5px;
-  border-radius: 5px;
-  background: var(--wb-surface-hover);
-  color: var(--wb-text-faint);
-  font-size: 10px;
-  font-weight: 600;
-}
-
-.wb-new-ui-toggle-track {
-  position: relative;
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  width: 28px;
-  height: 16px;
-  border-radius: 999px;
-  background: var(--wb-border-strong);
-  transition: background-color 150ms ease;
-}
-
-.wb-new-ui-toggle[aria-checked="true"] .wb-new-ui-toggle-track {
-  background: var(--wb-primary);
-}
-
-.wb-new-ui-toggle-thumb {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--wb-surface);
-  transform: translateX(2px);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
-  transition: transform 150ms ease;
-}
-
-.wb-new-ui-toggle[aria-checked="true"] .wb-new-ui-toggle-thumb {
-  transform: translateX(14px);
 }
 
 .wb-legacy-link {
