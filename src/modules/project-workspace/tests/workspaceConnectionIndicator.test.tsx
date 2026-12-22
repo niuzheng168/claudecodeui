@@ -63,6 +63,7 @@ class FakeWebSocket {
 
 const { WebSocketProvider } = await import('@/shared/context/WebSocketContext');
 const { default: WorkspaceHeader } = await import('@/modules/project-workspace/WorkspaceHeader');
+const { useSessionPullRequests } = await import('@/modules/delivery-map');
 
 const PROJECT: Project = {
   projectId: 'project-1',
@@ -74,8 +75,9 @@ const PROJECT: Project = {
   sessionMeta: { hasMore: false, total: 0 },
 };
 
-const header = (activeTab: AppTab) => (
-  <WebSocketProvider>
+function Header({ activeTab }: { activeTab: AppTab }) {
+  const pullRequests = useSessionPullRequests(null);
+  return (
     <WorkspaceHeader
       activeTab={activeTab}
       setActiveTab={() => undefined}
@@ -86,7 +88,14 @@ const header = (activeTab: AppTab) => (
       isMobile={false}
       onMenuClick={() => undefined}
       onRenameSession={async () => true}
+      pullRequests={pullRequests}
     />
+  );
+}
+
+const header = (activeTab: AppTab) => (
+  <WebSocketProvider>
+    <Header activeTab={activeTab} />
   </WebSocketProvider>
 );
 

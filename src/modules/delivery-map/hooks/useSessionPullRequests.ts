@@ -309,8 +309,9 @@ function hasPrResultSignal(event: Record<string, unknown>): boolean {
 }
 
 /**
- * Used by SessionPullRequestsMenu in project-workspace to load, refresh, and control
- * GitHub and Azure DevOps pull requests and PR Auto-Drive monitors for the active session.
+ * Used by project-workspace, which loads it once for the open session and hands
+ * it to the delivery map, its tab and the background-work menu: the session's
+ * GitHub and Azure DevOps pull requests and the PR Auto-Drive monitors on them.
  */
 export function useSessionPullRequests(sessionId: string | null) {
   const { subscribe } = useWebSocket();
@@ -591,11 +592,15 @@ export function useSessionPullRequests(sessionId: string | null) {
     }
   }, [sessionId]);
 
-  const setReviewRequest = useCallback(async (prUrl: string, requestReview: boolean): Promise<boolean> => {
+  /** Changes what a running drive does, without starting it over. */
+  const updateDrive = useCallback(async (
+    prUrl: string,
+    change: Partial<Pick<PrAutoDriveConfig, 'requestReview' | 'autoMerge' | 'trackDeployment'>>,
+  ): Promise<boolean> => {
     if (!sessionId) return false;
     setActionState({ sessionId, busyPrUrl: prUrl, error: null });
     try {
-      const response = await api.providers.setPrAutoDriveReviewRequest(sessionId, prUrl, requestReview);
+      const response = await api.providers.updatePrAutoDrive(sessionId, prUrl, change);
       if (!response.ok) {
         setActionState({ sessionId, busyPrUrl: null, error: await readError(response) });
         return false;
@@ -618,7 +623,7 @@ export function useSessionPullRequests(sessionId: string | null) {
       setActionState({
         sessionId,
         busyPrUrl: null,
-        error: err instanceof Error ? err.message : 'Failed to change the review request',
+        error: err instanceof Error ? err.message : 'Failed to change the drive',
       });
       return false;
     }
@@ -677,9 +682,14 @@ export function useSessionPullRequests(sessionId: string | null) {
     drives: current?.drives ?? [],
     /** 深化落实 needs a node that follows deployments; older nodes would silently ignore the flag. */
     canTrackDeployment: Boolean(current?.driveFeatures.includes('deploy-tracking')),
-    /** Older nodes can neither link PRs by hand nor post review requests; the menu hides both there. */
+    /** Older nodes can neither link PRs by hand nor post review requests; the map hides both there. */
     canLinkPullRequests: Boolean(current?.driveFeatures.includes('pr-links')),
     canRequestReview: Boolean(current?.driveFeatures.includes('review-request')),
+    /** Older nodes only count a PR's checks and threads, and change nothing but the review request of a running drive. */
+    canReadDetail: Boolean(current?.driveFeatures.includes('pr-detail')),
+    canConfigureDrive: Boolean(current?.driveFeatures.includes('drive-config')),
+    /** Whether this session's list has come in once. */
+    loaded: Boolean(current && !(current.loading && current.pullRequests.length === 0 && current.driveFeatures.length === 0)),
     loading: current?.loading ?? false,
     statusLoading: current?.statusLoading ?? false,
     error: current?.error ?? false,
@@ -689,11 +699,14 @@ export function useSessionPullRequests(sessionId: string | null) {
     startAutoDrive,
     stopAutoDrive,
     checkAutoDriveNow,
-    setReviewRequest,
+    updateDrive,
     linkPullRequests,
     unlinkPullRequest,
   };
 }
+
+/** The session's PRs and drives, as useSessionPullRequests loads them. */
+export type SessionPullRequestsState = ReturnType<typeof useSessionPullRequests>;
 
 type ReviewChatSnapshot = {
   chat: PrReviewChat | null;
@@ -727,7 +740,7 @@ export function usePrReviewChat(enabled: boolean) {
         });
       })
       .catch(() => {
-        // Without it the menu just offers to set the chat.
+        // Without it the map just offers to set the chat.
       });
     return () => {
       cancelled = true;

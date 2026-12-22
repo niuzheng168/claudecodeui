@@ -88,9 +88,12 @@ export const DEFAULT_PR_AUTO_DRIVE_CONFIG: PrAutoDriveConfig = {
 /**
  * What the drive monitor offers on this node; the UI shows 深化落实 only when
  * `deploy-tracking` is listed, the Teams review request with `review-request`,
- * and linking PRs by hand with `pr-links`.
+ * linking PRs by hand with `pr-links`, a PR's checks and threads one by one
+ * with `pr-detail`, and changes a running drive in place with `drive-config`.
  */
-export const PR_AUTO_DRIVE_FEATURES = ['background-worker', 'deploy-tracking', 'review-request', 'pr-links'] as const;
+export const PR_AUTO_DRIVE_FEATURES = [
+  'background-worker', 'deploy-tracking', 'review-request', 'pr-links', 'pr-detail', 'drive-config',
+] as const;
 
 type PrAutoDriveDeps = {
   runtime?: ProviderRuntimeGateway;
@@ -1170,8 +1173,13 @@ export const prAutoDriveService = {
     return stopped.map((row) => toPrAutoDriveState(row, runtime));
   },
 
-  /** Turns the Teams review request on or off for one drive, without restarting it. */
-  setReviewRequest(sessionId: string, prUrl: string, requestReview: boolean, deps: PrAutoDriveDeps = {}): PrAutoDriveState {
+  /** Changes what one running drive does — ask for review, merge, follow the rollout — without restarting it. */
+  updateDrive(
+    sessionId: string,
+    prUrl: string,
+    change: Partial<Pick<PrAutoDriveConfig, 'requestReview' | 'autoMerge' | 'trackDeployment'>>,
+    deps: PrAutoDriveDeps = {},
+  ): PrAutoDriveState {
     const normalizedUrl = parsePullRequestTargetUrl(prUrl)?.url ?? prUrl.trim();
     const row = prAutoDrivesDb.getBySessionAndPrUrl(sessionId, normalizedUrl);
     if (!row) {
@@ -1181,17 +1189,17 @@ export const prAutoDriveService = {
       });
     }
     const updated = prAutoDrivesDb.updateInspection(row.id, {
-      config: { ...parseConfig(row.config_json), requestReview },
+      config: { ...parseConfig(row.config_json), ...change },
       // Turning it back on after a failed post tries again.
-      ...(requestReview && row.review_request_state === 'failed'
+      ...(change.requestReview && row.review_request_state === 'failed'
         ? { reviewRequestState: null, reviewRequestAt: null, reviewRequestJson: null }
         : {}),
     }) ?? row;
     announcePrAutoDriveChanged(sessionId);
     // A PR that is ready already need not wait for the next poll.
-    if (requestReview && isPrActive(updated) && !updated.review_request_state) {
+    if (isPrActive(updated) && ((change.requestReview && !updated.review_request_state) || change.autoMerge)) {
       void pollSinglePrAutoDrive(row.id, deps).catch((error: unknown) => {
-        console.error('[PrAutoDrive] Poll after enabling the review request failed:', error instanceof Error ? error.message : String(error));
+        console.error('[PrAutoDrive] Poll after changing a drive failed:', error instanceof Error ? error.message : String(error));
       });
     }
     return toPrAutoDriveState(updated);

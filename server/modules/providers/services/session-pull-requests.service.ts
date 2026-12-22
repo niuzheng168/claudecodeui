@@ -8,6 +8,7 @@ import { prReportOutboxDb, sessionPrIndexDb, sessionPrLinksDb, sessionsDb } from
 import type { SessionPrLinkRow } from '@/modules/database/index.js';
 import {
   buildLiveStatusFromDriveSummary,
+  describePullRequest,
   getCachedPullRequestStatus,
   inspectPullRequestStatus,
   parsePullRequestTargetUrl,
@@ -17,6 +18,7 @@ import { sessionsService } from '@/modules/providers/services/sessions.service.j
 import type {
   NormalizedMessage,
   PrAutoDriveState,
+  PullRequestDetail,
   PullRequestLiveStatus,
   PullRequestPlatform,
   SessionPullRequest,
@@ -2553,6 +2555,34 @@ export const sessionPullRequestsService = {
     });
 
     return { pullRequests };
+  },
+
+  /** One PR's checks, open threads and reviewers, read now with the session's credentials and working directory. */
+  async describePullRequest(
+    sessionId: string,
+    prUrl: string,
+    deps: { describe?: typeof describePullRequest } = {},
+  ): Promise<PullRequestDetail> {
+    const session = sessionsDb.getSessionById(sessionId);
+    if (!session) {
+      throw new AppError(`Session "${sessionId}" was not found.`, { code: 'SESSION_NOT_FOUND', statusCode: 404 });
+    }
+    const target = parsePullRequestTargetUrl(prUrl);
+    if (!target) {
+      throw new AppError('Not a GitHub or Azure DevOps pull request link.', { code: 'INVALID_PR_URL', statusCode: 400 });
+    }
+    try {
+      return await (deps.describe ?? describePullRequest)(target.url, { cwd: session.project_path?.trim() || undefined });
+    } catch (error) {
+      // A failed `gh` or `az` call repeats its whole command line in the message: log it, answer briefly.
+      console.warn('[SessionPullRequests] Could not read a pull request:', error instanceof Error ? error.message.slice(0, 500) : String(error));
+      throw new AppError(
+        target.platform === 'github'
+          ? 'GitHub did not return this PR. Check `gh auth status` on this machine.'
+          : 'Azure DevOps did not return this PR. Check `az login` on this machine.',
+        { code: 'PR_DETAIL_UNAVAILABLE', statusCode: 502 },
+      );
+    }
   },
 
   /** Links PRs to a session by hand; returns the canonical URLs linked and the inputs that were not PR links. */

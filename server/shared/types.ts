@@ -2492,6 +2492,41 @@ export type SessionPullRequest = {
   source?: 'created' | 'linked';
 };
 
+/** One reviewer of a PR and where their review stands; `waiting` also covers one asked again after new commits. */
+export type PullRequestReviewer = {
+  name: string;
+  vote: 'approved' | 'rejected' | 'commented' | 'waiting';
+  /** Azure DevOps: the PR cannot complete without this reviewer. */
+  required?: boolean;
+};
+
+/**
+ * One PR in detail, from `GET /api/providers/sessions/:sessionId/pull-requests/detail`:
+ * the checks (failed first), unresolved threads and reviewers behind the
+ * counts in its live status. Links open on the platform's own pages.
+ */
+export type PullRequestDetail = {
+  url: string;
+  title?: string;
+  status: PullRequestLiveStatus;
+  sourceBranch?: string;
+  targetBranch?: string;
+  headSha?: string;
+  canMergeNow: boolean;
+  checks: Array<{ name: string; state: 'passed' | 'failed' | 'pending'; isBlocking: boolean; url?: string }>;
+  threads: Array<{
+    id: string;
+    excerpt: string;
+    filePath?: string;
+    line?: number;
+    author?: string;
+    updatedAt?: string;
+    isBot?: boolean;
+    url?: string;
+  }>;
+  reviewers: PullRequestReviewer[];
+};
+
 /** Lifecycle state of a backend-monitored PR auto-drive loop attached to a session. */
 export type PrAutoDriveStatus =
   | 'watching'
