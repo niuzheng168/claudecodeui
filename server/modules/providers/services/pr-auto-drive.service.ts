@@ -90,10 +90,11 @@ export const DEFAULT_PR_AUTO_DRIVE_CONFIG: PrAutoDriveConfig = {
  * `deploy-tracking` is listed, the Teams review request with `review-request`,
  * linking PRs by hand with `pr-links`, a PR's checks and threads one by one
  * with `pr-detail`, changes a running drive in place with `drive-config`, and
- * stops one that got stuck or waits for the user with `stop-stuck`.
+ * stops one that got stuck or waits for the user with `stop-stuck`, and takes
+ * the user's word that a rollout is done with `mark-done`.
  */
 export const PR_AUTO_DRIVE_FEATURES = [
-  'background-worker', 'deploy-tracking', 'review-request', 'pr-links', 'pr-detail', 'drive-config', 'stop-stuck',
+  'background-worker', 'deploy-tracking', 'review-request', 'pr-links', 'pr-detail', 'drive-config', 'stop-stuck', 'mark-done',
 ] as const;
 
 type PrAutoDriveDeps = {
@@ -238,6 +239,7 @@ export function toPrAutoDriveState(
         endsAt: deployEndsAt(row.deploy_started_at),
         nextCheckAt: row.deploy_status === 'tracking' ? row.deploy_next_check_at : null,
         checks: row.deploy_wakeups,
+        ...(row.deploy_status === 'succeeded' && row.deploy_marked_done_at ? { markedDoneAt: row.deploy_marked_done_at } : {}),
       }
       : null,
     reviewRequest: toReviewRequestState(row),
@@ -293,6 +295,7 @@ export function toDriveProgress(drive: PrAutoDriveState): PrDriveProgress {
           ...(drive.deploy.endsAt ? { endsAt: drive.deploy.endsAt } : {}),
           nextCheckAt: drive.deploy.nextCheckAt,
           checks: drive.deploy.checks,
+          ...(drive.deploy.markedDoneAt ? { markedDoneAt: drive.deploy.markedDoneAt } : {}),
         },
       }
       : {}),
@@ -336,11 +339,11 @@ export function announcePrAutoDriveChanged(sessionId: string): void {
 /** Writes a patch and tells the owning session's clients, returning the new state. */
 type DrivePatch = Parameters<typeof prAutoDrivesDb.updateInspection>[1];
 
-/** The drive as it is now, when the user stopped what a pass works on after the pass read `row`; else null. */
+/** The drive as it is now, when the user ended what a pass works on (stopped it, or marked the rollout done) after the pass read `row`; else null. */
 function stoppedSince(row: PrAutoDriveRow): PrAutoDriveRow | null {
   const current = prAutoDrivesDb.getById(row.id);
   const stopped = isPrActive(row) ? current?.status === 'stopped'
-    : row.deploy_status === 'tracking' && current?.deploy_status === 'stopped';
+    : row.deploy_status === 'tracking' && current?.deploy_status !== 'tracking';
   return stopped ? current : null;
 }
 
@@ -1219,6 +1222,42 @@ export const prAutoDriveService = {
     }
     await Promise.all(before.map((row) => endWorkerWork(row, runtime)));
     return stopped.map((row) => toPrAutoDriveState(row, runtime));
+  },
+
+  /**
+   * Takes the user's word that a merged PR's rollout is done although not every
+   * ring is, for example when the last regions fail for reasons of their own.
+   * It is followed no more; the rings keep what the last check found.
+   */
+  async markRolloutDone(sessionId: string, prUrl: string, deps: PrAutoDriveDeps = {}): Promise<PrAutoDriveState> {
+    const row = prAutoDrivesDb.getBySessionAndPrUrl(sessionId, parsePullRequestTargetUrl(prUrl)?.url ?? prUrl.trim());
+    if (!row) {
+      throw new AppError('This session does not drive that PR.', {
+        code: 'PR_AUTO_DRIVE_NOT_FOUND',
+        statusCode: 404,
+      });
+    }
+    if (!row.deploy_status) {
+      throw new AppError('The rollout of that PR is not being followed.', {
+        code: 'PR_ROLLOUT_NOT_TRACKED',
+        statusCode: 409,
+      });
+    }
+    const runtime = deps.runtime ?? configuredRuntime;
+    // One that went through by itself is done already.
+    if (row.deploy_status === 'succeeded') return toPrAutoDriveState(row, runtime);
+    // Recorded before anything is awaited, as in `stopDrive`.
+    const done = prAutoDrivesDb.updateInspection(row.id, {
+      deployStatus: 'succeeded',
+      deployMarkedDoneAt: new Date((deps.now ?? Date.now)()).toISOString(),
+      deployNextCheckAt: null,
+      workerTurn: null,
+      lastError: null,
+    }) ?? row;
+    settleAttemptsByDriveId.delete(row.id);
+    announcePrAutoDriveChanged(sessionId);
+    await endWorkerWork(row, runtime);
+    return toPrAutoDriveState(done, runtime);
   },
 
   /** Changes what one running drive does — ask for review, merge, follow the rollout — without restarting it. */

@@ -214,6 +214,7 @@ function parseDeploy(value: unknown): PrDeployState | null {
     endsAt: typeof r.endsAt === 'string' ? r.endsAt : null,
     nextCheckAt: typeof r.nextCheckAt === 'string' ? r.nextCheckAt : null,
     checks: typeof r.checks === 'number' ? r.checks : 0,
+    ...(typeof r.markedDoneAt === 'string' ? { markedDoneAt: r.markedDoneAt } : {}),
   };
 }
 
@@ -528,22 +529,23 @@ export function useSessionPullRequests(sessionId: string | null) {
     }
   }, [sessionId]);
 
-  const stopAutoDrive = useCallback(async (prUrl: string): Promise<boolean> => {
+  /** Sends one change of a PR's drive that the node answers with the drives as they are then. */
+  const changeDrives = useCallback(async (prUrl: string, send: (id: string) => Promise<Response>, failure: string): Promise<boolean> => {
     if (!sessionId) return false;
     setActionState({ sessionId, busyPrUrl: prUrl, error: null });
     try {
-      const response = await api.providers.stopPrAutoDrive(sessionId, prUrl);
+      const response = await send(sessionId);
       const payload = await response.json().catch(() => null);
       if (!response.ok) {
         const message = payload?.error?.message || payload?.error || `HTTP ${response.status}`;
         setActionState({ sessionId, busyPrUrl: null, error: String(message) });
         return false;
       }
-      const stoppedList = parseDrives(payload?.data?.drives ?? payload?.drives);
-      if (stoppedList.length > 0) {
+      const changed = parseDrives(payload?.data?.drives ?? payload?.drives);
+      if (changed.length > 0) {
         setSnapshot((previous) => {
           if (!previous || previous.sessionId !== sessionId) return previous;
-          const byUrl = new Map(stoppedList.map((item) => [normalizePrUrlKey(item.prUrl), item]));
+          const byUrl = new Map(changed.map((item) => [normalizePrUrlKey(item.prUrl), item]));
           const nextDrives = previous.drives.map((item) => byUrl.get(normalizePrUrlKey(item.prUrl)) ?? item);
           return { ...previous, drives: nextDrives };
         });
@@ -551,46 +553,20 @@ export function useSessionPullRequests(sessionId: string | null) {
       setActionState((prev) => (prev?.sessionId === sessionId ? { ...prev, busyPrUrl: null } : prev));
       return true;
     } catch (err) {
-      setActionState({
-        sessionId,
-        busyPrUrl: null,
-        error: err instanceof Error ? err.message : 'Failed to stop PR Auto-Drive',
-      });
+      setActionState({ sessionId, busyPrUrl: null, error: err instanceof Error ? err.message : failure });
       return false;
     }
   }, [sessionId]);
 
-  const checkAutoDriveNow = useCallback(async (prUrl: string): Promise<boolean> => {
-    if (!sessionId) return false;
-    setActionState({ sessionId, busyPrUrl: prUrl, error: null });
-    try {
-      const response = await api.providers.checkPrAutoDrive(sessionId, prUrl);
-      const payload = await response.json().catch(() => null);
-      if (!response.ok) {
-        const message = payload?.error?.message || payload?.error || `HTTP ${response.status}`;
-        setActionState({ sessionId, busyPrUrl: null, error: String(message) });
-        return false;
-      }
-      const updatedList = parseDrives(payload?.data?.drives ?? payload?.drives);
-      if (updatedList.length > 0) {
-        setSnapshot((previous) => {
-          if (!previous || previous.sessionId !== sessionId) return previous;
-          const byUrl = new Map(updatedList.map((item) => [normalizePrUrlKey(item.prUrl), item]));
-          const nextDrives = previous.drives.map((item) => byUrl.get(normalizePrUrlKey(item.prUrl)) ?? item);
-          return { ...previous, drives: nextDrives };
-        });
-      }
-      setActionState((prev) => (prev?.sessionId === sessionId ? { ...prev, busyPrUrl: null } : prev));
-      return true;
-    } catch (err) {
-      setActionState({
-        sessionId,
-        busyPrUrl: null,
-        error: err instanceof Error ? err.message : 'Failed to check PR status',
-      });
-      return false;
-    }
-  }, [sessionId]);
+  const stopAutoDrive = useCallback((prUrl: string) =>
+    changeDrives(prUrl, (id) => api.providers.stopPrAutoDrive(id, prUrl), 'Failed to stop PR Auto-Drive'), [changeDrives]);
+
+  const checkAutoDriveNow = useCallback((prUrl: string) =>
+    changeDrives(prUrl, (id) => api.providers.checkPrAutoDrive(id, prUrl), 'Failed to check PR status'), [changeDrives]);
+
+  /** Takes the user's word that a rollout is done although not every ring is. */
+  const markRolloutDone = useCallback((prUrl: string) =>
+    changeDrives(prUrl, (id) => api.providers.markPrRolloutDone(id, prUrl), 'Failed to mark the rollout done'), [changeDrives]);
 
   /** Changes what a running drive does, without starting it over. */
   const updateDrive = useCallback(async (
@@ -688,6 +664,7 @@ export function useSessionPullRequests(sessionId: string | null) {
     /** Older nodes only count a PR's checks and threads, and change nothing but the review request of a running drive. */
     canReadDetail: Boolean(current?.driveFeatures.includes('pr-detail')),
     canConfigureDrive: Boolean(current?.driveFeatures.includes('drive-config')),
+    canMarkRolloutDone: Boolean(current?.driveFeatures.includes('mark-done')),
     /** Whether this node also stops a rollout that got stuck or waits for the user. */
     canStopStuck: Boolean(current?.driveFeatures.includes('stop-stuck')),
     /** Whether this session's list has come in once. */
@@ -701,6 +678,7 @@ export function useSessionPullRequests(sessionId: string | null) {
     startAutoDrive,
     stopAutoDrive,
     checkAutoDriveNow,
+    markRolloutDone,
     updateDrive,
     linkPullRequests,
     unlinkPullRequest,

@@ -536,10 +536,11 @@
         "closed": "—",
         "tracking": "{{count}}/{{total}} 环已完成",
         "succeeded": "每一环都已验证",
+        "marked_done": "你已标记完成",
         "failed": "受阻",
         "needs_human": "等你处理",
         "stopped": "已停止",
-        "error": "核查已停止"
+        "error": "核查中断"
       }
     },
     "need": {
@@ -629,6 +630,9 @@
       "restart": "重新落实",
       "add": "＋深化落实",
       "stop": "停止落实",
+      "markDone": "标记完成",
+      "markDoneHint": "例如只剩个别区域因为环境问题失败时：算作完成，不再跟踪；各环节保留最后一次核查的结果",
+      "markedDoneAt": "{{time}} 由你标记完成；各环节是最后一次核查的结果",
       "hint": "合入后在后台会话里逐环跟踪部署（如 TIP → Canary → Prod），每到一环都跑 E2E 验证；每 2 小时核查一次，最长跟踪一周",
       "nextCheck": "{{time}} 再核查",
       "until": "跟踪到 {{time}}",
@@ -638,6 +642,7 @@
       "status": {
         "tracking": "深化落实中",
         "succeeded": "落实到位",
+        "markedDone": "已标记完成",
         "failed": "落实受阻",
         "needsHuman": "请示汇报",
         "stopped": "已停止",

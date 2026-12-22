@@ -661,6 +661,8 @@ export const api = {
     clearPrReviewChat: () => del('/api/providers/pull-requests/review-chat'),
     checkPrAutoDrive: (sessionId: string, prUrl?: string) =>
       post(`/api/providers/sessions/${encodeURIComponent(sessionId)}/pull-requests/auto-drive/check`, prUrl ? { prUrl } : {}),
+    markPrRolloutDone: (sessionId: string, prUrl: string) =>
+      post(`/api/providers/sessions/${encodeURIComponent(sessionId)}/pull-requests/auto-drive/rollout-done`, { prUrl }),
     stopPrAutoDrive: (sessionId: string, prUrl?: string) =>
       del(`/api/providers/sessions/${encodeURIComponent(sessionId)}/pull-requests/auto-drive${query({ prUrl })}`),
     sessionActiveModel: (provider: string, sessionId: string, options: ApiRequestOptions = {}) =>

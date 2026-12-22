@@ -1,4 +1,4 @@
-import { ArrowUpRight, Loader2, Play, RefreshCw, Rocket, Square } from 'lucide-react';
+import { ArrowUpRight, Check, Loader2, Play, RefreshCw, Rocket, Square } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -79,9 +79,21 @@ export default function DeliveryActions({ lane, state, onOpenSession }: Delivery
 
   let actions: ReactNode = null;
   if (prState === 'merged') {
+    const markDone = deploy && deploy.status !== 'succeeded' && state.canMarkRolloutDone && (
+      <ActionButton
+        disabled={busy}
+        title={t('sessionPullRequests.deploy.markDoneHint', {
+          defaultValue: 'For example when the last regions fail for reasons of their own: counts as done and is followed no more, and the rings keep what the last check found',
+        })}
+        icon={<Check className="h-3 w-3" aria-hidden="true" />}
+        onClick={() => { void state.markRolloutDone(pr.url); }}
+      >
+        {t('sessionPullRequests.deploy.markDone', { defaultValue: 'Mark as done' })}
+      </ActionButton>
+    );
     const stopVerifying = stop(t('sessionPullRequests.deploy.stop', { defaultValue: 'Stop verifying' }));
     if (deploy?.status === 'tracking') {
-      actions = <>{checkNow}{stopVerifying}</>;
+      actions = <>{checkNow}{markDone}{stopVerifying}</>;
     } else if (state.canTrackDeployment) {
       actions = (
         <>
@@ -90,6 +102,7 @@ export default function DeliveryActions({ lane, state, onOpenSession }: Delivery
               ? t('sessionPullRequests.deploy.restart', { defaultValue: 'Verify rollout again' })
               : t('sessionPullRequests.deploy.start', { defaultValue: 'Verify rollout' })}
           </ActionButton>
+          {markDone}
           {deploy && ROLLOUT_NEEDS_USER.has(deploy.status) && state.canStopStuck && stopVerifying}
         </>
       );

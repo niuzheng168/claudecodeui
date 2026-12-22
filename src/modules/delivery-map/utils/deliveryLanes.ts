@@ -90,7 +90,7 @@ function rolloutStep(drive: PrAutoDriveState | null, prState: DeliveryLane['prSt
   const deploy = drive?.deploy ?? null;
   if (deploy) {
     const stages = deploy.report?.stages ?? [];
-    return step('rollout', ROLLOUT_TONES[deploy.status], deploy.status, stages.filter((stage) => RINGS_DONE.has(stage.state)).length, stages.length);
+    return step('rollout', ROLLOUT_TONES[deploy.status], deploy.markedDoneAt ? 'marked_done' : deploy.status, stages.filter((stage) => RINGS_DONE.has(stage.state)).length, stages.length);
   }
   if (prState === 'closed') return step('rollout', 'idle', 'closed');
   return step('rollout', 'idle', drive?.config.trackDeployment && ACTIVE_DRIVE_STATUSES.has(drive.status) ? 'planned' : 'off');

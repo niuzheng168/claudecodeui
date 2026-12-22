@@ -601,6 +601,7 @@ const addPrAutoDriveWorkerColumns = (db: Database): void => {
     ['deploy_failures', 'INTEGER NOT NULL DEFAULT 0'],
     ['deploy_started_at', 'DATETIME'],
     ['deploy_next_check_at', 'DATETIME'],
+    ['deploy_marked_done_at', 'DATETIME'],
     ['review_request_state', 'TEXT'],
     ['review_request_at', 'DATETIME'],
     ['review_request_json', 'TEXT'],

@@ -13,6 +13,7 @@ const wsListeners = new Set<WsListener>();
 const sessionPullRequestsMock = vi.fn();
 const startPrAutoDriveMock = vi.fn();
 const stopPrAutoDriveMock = vi.fn();
+const markPrRolloutDoneMock = vi.fn();
 const checkPrAutoDriveMock = vi.fn();
 const linkPullRequestsMock = vi.fn();
 const unlinkPullRequestMock = vi.fn();
@@ -59,6 +60,7 @@ vi.mock('@/shared/api', () => ({
       sessionPullRequests: (...args: unknown[]) => sessionPullRequestsMock(...args),
       startPrAutoDrive: (...args: unknown[]) => startPrAutoDriveMock(...args),
       stopPrAutoDrive: (...args: unknown[]) => stopPrAutoDriveMock(...args),
+      markPrRolloutDone: (...args: unknown[]) => markPrRolloutDoneMock(...args),
       checkPrAutoDrive: (...args: unknown[]) => checkPrAutoDriveMock(...args),
       linkSessionPullRequests: (...args: unknown[]) => linkPullRequestsMock(...args),
       unlinkSessionPullRequest: (...args: unknown[]) => unlinkPullRequestMock(...args),
@@ -145,6 +147,7 @@ beforeEach(() => {
   sessionPullRequestsMock.mockReset();
   startPrAutoDriveMock.mockReset();
   stopPrAutoDriveMock.mockReset();
+  markPrRolloutDoneMock.mockReset();
   checkPrAutoDriveMock.mockReset();
   linkPullRequestsMock.mockReset();
   unlinkPullRequestMock.mockReset();
@@ -617,6 +620,39 @@ test('a rollout that waits for the user can be stopped as well, on nodes that ta
   fireEvent.click(await lane(950).findByRole('button', { name: /Stop verifying/ }));
   await waitFor(() => assert.equal(lane(950).queryByRole('button', { name: /Stop verifying/ }) === null, true));
   lane(950).getByRole('button', { name: /Verify rollout again/ });
+});
+
+test('the user marks a rollout done although a ring failed; it says so, and the ring stays failed', async () => {
+  const stuck = driveFixture();
+  Object.assign(stuck.deploy, { status: 'needs_human', nextCheckAt: null });
+  stuck.deploy.report.stages = [{ name: 'Canary', state: 'succeeded' }, { name: 'South India', state: 'failed' }] as typeof stuck.deploy.report.stages;
+  let driveFeatures = ['background-worker', 'deploy-tracking', 'stop-stuck'];
+  sessionPullRequestsMock.mockImplementation(async () => jsonResponse({
+    success: true,
+    data: { pullRequests: [{ url: stuck.prUrl, platform: 'ado', number: 950, title: 'Retry queue' }], drives: [stuck], driveFeatures },
+  }));
+  markPrRolloutDoneMock.mockResolvedValue(jsonResponse({
+    success: true,
+    data: { drives: [{ ...stuck, deploy: { ...stuck.deploy, status: 'succeeded', markedDoneAt: '2026-12-10T09:00:00.000Z' } }] },
+  }));
+  const older = renderWorkspace(SESSION);
+  await openMap(1);
+  await lane(950).findByRole('button', { name: /Verify rollout again/ });
+  assert.equal(lane(950).queryByRole('button', { name: 'Mark as done' }) === null, true);
+  older.unmount();
+
+  driveFeatures = [...driveFeatures, 'mark-done'];
+  renderWorkspace(SESSION);
+  await openMap(1);
+  fireEvent.click(await lane(950).findByRole('button', { name: 'Mark as done' }));
+  await lane(950).findByText('Marked done');
+  assert.deepEqual(markPrRolloutDoneMock.mock.calls, [[SESSION.id, stuck.prUrl]]);
+  assert.equal(lane(950).queryByRole('button', { name: /Mark as done|Stop verifying/ }) === null, true);
+  lane(950).getByRole('button', { name: /Verify rollout again/ });
+  fireEvent.click(lane(950).getByRole('button', { name: '#950 Rollout: You marked it done' }));
+  const panel = within(screen.getByRole('complementary', { name: 'Rollout of PR #950' }));
+  panel.getByText(/You marked it done at .+; the rings show the last check/);
+  assert.match(panel.getByRole('list').textContent ?? '', /South India.*failed/);
 });
 
 test('links PRs to the session by hand, reports what was not a PR link, and unlinks them', async () => {

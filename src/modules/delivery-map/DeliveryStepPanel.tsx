@@ -198,6 +198,7 @@ function Rollout({ lane }: { lane: DeliveryLane }) {
   const tracking = deploy.status === 'tracking';
   const next = tracking ? formatCompactMoment(deploy.nextCheckAt) : '';
   const until = tracking ? formatCompactMoment(deploy.endsAt) : '';
+  const markedDone = formatCompactMoment(deploy.markedDoneAt);
   const stages = deploy.report?.stages ?? [];
   return (
     <>
@@ -206,6 +207,7 @@ function Rollout({ lane }: { lane: DeliveryLane }) {
         {[
           next ? t('sessionPullRequests.deploy.nextCheck', { time: next, defaultValue: `Next check ${next}` }) : '',
           until ? t('sessionPullRequests.deploy.until', { time: until, defaultValue: `until ${until}` }) : '',
+          markedDone ? t('sessionPullRequests.deploy.markedDoneAt', { time: markedDone, defaultValue: `You marked it done at ${markedDone}; the rings show the last check` }) : '',
         ].filter(Boolean).join(' · ')}
       </div>
       {deploy.report?.summary && <p className="whitespace-pre-line break-words text-xs leading-relaxed text-foreground">{deploy.report.summary}</p>}
