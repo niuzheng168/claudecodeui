@@ -51,7 +51,7 @@ const ROLLOUT_TONES: Record<PrDeployStatus, DeliveryTone> = {
   tracking: 'active', succeeded: 'done', failed: 'failed', needs_human: 'waiting', stopped: 'idle', error: 'failed',
 };
 /** A rollout that ended without reaching every ring by itself. */
-const ROLLOUT_NEEDS_USER = new Set<PrDeployStatus>(['failed', 'needs_human', 'error']);
+export const ROLLOUT_NEEDS_USER = new Set<PrDeployStatus>(['failed', 'needs_human', 'error']);
 
 function driveStatus(drive: PrAutoDriveState | null): PullRequestLiveStatus | null {
   const summary = drive?.lastSummary;

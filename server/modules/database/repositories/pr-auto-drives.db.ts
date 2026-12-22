@@ -261,7 +261,7 @@ export const prAutoDrivesDb = {
     ) ?? null;
   },
 
-  /** Stops PR driving and rollout tracking; a merged PR stays merged. */
+  /** Stops PR driving and rollout tracking, also a rollout that waits for the user or got stuck; a merged PR stays merged. */
   stop(sessionId: string, prUrl?: string): PrAutoDriveRow[] {
     const db = getConnection();
     const matches = prUrl
@@ -282,7 +282,8 @@ export const prAutoDrivesDb = {
     const update = db.prepare(
       `UPDATE pr_auto_drives
        SET status = CASE WHEN status IN ('merged', 'closed') THEN status ELSE 'stopped' END,
-           deploy_status = CASE WHEN deploy_status = 'tracking' THEN 'stopped' ELSE deploy_status END,
+           deploy_status = CASE WHEN deploy_status IN ('tracking', 'needs_human', 'failed', 'error') THEN 'stopped' ELSE deploy_status END,
+           deploy_next_check_at = NULL,
            worker_turn = NULL,
            last_error = NULL,
            updated_at = CURRENT_TIMESTAMP

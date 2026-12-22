@@ -89,10 +89,11 @@ export const DEFAULT_PR_AUTO_DRIVE_CONFIG: PrAutoDriveConfig = {
  * What the drive monitor offers on this node; the UI shows 深化落实 only when
  * `deploy-tracking` is listed, the Teams review request with `review-request`,
  * linking PRs by hand with `pr-links`, a PR's checks and threads one by one
- * with `pr-detail`, and changes a running drive in place with `drive-config`.
+ * with `pr-detail`, changes a running drive in place with `drive-config`, and
+ * stops one that got stuck or waits for the user with `stop-stuck`.
  */
 export const PR_AUTO_DRIVE_FEATURES = [
-  'background-worker', 'deploy-tracking', 'review-request', 'pr-links', 'pr-detail', 'drive-config',
+  'background-worker', 'deploy-tracking', 'review-request', 'pr-links', 'pr-detail', 'drive-config', 'stop-stuck',
 ] as const;
 
 type PrAutoDriveDeps = {
@@ -333,11 +334,35 @@ export function announcePrAutoDriveChanged(sessionId: string): void {
 }
 
 /** Writes a patch and tells the owning session's clients, returning the new state. */
-function applyPatch(
-  row: PrAutoDriveRow,
-  patch: Parameters<typeof prAutoDrivesDb.updateInspection>[1],
-): PrAutoDriveState | null {
-  const updated = prAutoDrivesDb.updateInspection(row.id, patch);
+type DrivePatch = Parameters<typeof prAutoDrivesDb.updateInspection>[1];
+
+/** The drive as it is now, when the user stopped what a pass works on after the pass read `row`; else null. */
+function stoppedSince(row: PrAutoDriveRow): PrAutoDriveRow | null {
+  const current = prAutoDrivesDb.getById(row.id);
+  const stopped = isPrActive(row) ? current?.status === 'stopped'
+    : row.deploy_status === 'tracking' && current?.deploy_status === 'stopped';
+  return stopped ? current : null;
+}
+
+/**
+ * Writes what a pass found. Looking at a PR takes seconds, so the user may
+ * have stopped the drive meanwhile; that stands, and only what the pass
+ * learned about the PR is kept (a merge or close included).
+ */
+function recordPass(row: PrAutoDriveRow, patch: DrivePatch): PrAutoDriveRow | null {
+  if (!stoppedSince(row)) return prAutoDrivesDb.updateInspection(row.id, patch);
+  const {
+    status, lastError: _error, workerTurn: _turn, workerTurnAt: _turnAt,
+    deployStatus: _deploy, deployStartedAt: _started, deployNextCheckAt: _next, ...found
+  } = patch;
+  return prAutoDrivesDb.updateInspection(row.id, {
+    ...found,
+    ...(status === 'merged' || status === 'closed' ? { status } : {}),
+  });
+}
+
+function applyPatch(row: PrAutoDriveRow, patch: DrivePatch): PrAutoDriveState | null {
+  const updated = recordPass(row, patch);
   if (updated) announcePrAutoDriveChanged(row.session_id);
   return updated ? toPrAutoDriveState(updated) : null;
 }
@@ -443,7 +468,7 @@ async function runWorkerTurn(
   prompt: string,
   runtime: ProviderRuntimeGateway,
   deps: PrAutoDriveDeps,
-  patch: Parameters<typeof prAutoDrivesDb.updateInspection>[1],
+  patch: DrivePatch,
 ): Promise<WorkerTurnResult> {
   const nowMs = (deps.now ?? Date.now)();
   const worker = ensureWorkerSession(row, parent, prompt);
@@ -451,6 +476,7 @@ async function runWorkerTurn(
   // A new worker starts on the owning session's model; afterwards it keeps its own.
   const turnOptions = await resolveDriveTurnOptions(provider, worker.created ? parent.session_id : worker.sessionId);
   const runTurn = deps.runTurn ?? runDetachedChatTurn;
+  if (stoppedSince(row)) return { started: false, busy: false, error: null };
 
   const startedRow = prAutoDrivesDb.updateInspection(row.id, {
     ...patch,
@@ -477,6 +503,13 @@ async function runWorkerTurn(
       busy: quickResult.res.error === 'A run was already in progress for this session.',
       error: quickResult.res.error,
     };
+  }
+
+  // Stopped while the turn was starting: the stop may have come before there was a run to end.
+  const stopped = stoppedSince(row);
+  if (stopped) {
+    await endWorkerWork({ ...stopped, worker_turn: kind }, runtime);
+    return { started: true, state: toPrAutoDriveState(stopped, runtime) };
   }
 
   if (deps.settleWhenTurnEnds === false) {
@@ -560,7 +593,7 @@ async function settleWorkerTurn(
         ? nextDeployCheckAt(row, nowMs, clampCheckMinutes(report.nextCheckMinutes))
         : null;
       const weekOver = report.state === 'tracking' && !nextCheckAt;
-      return prAutoDrivesDb.updateInspection(row.id, {
+      return recordPass(row, {
         workerTurn: null,
         deployReport: report.map || !previousMap ? report : { ...report, map: previousMap },
         deployFailures: 0,
@@ -571,7 +604,7 @@ async function settleWorkerTurn(
     }
     const failures = row.deploy_failures + 1;
     const retryAt = failures < MAX_DEPLOY_FAILURES ? nextDeployCheckAt(row, nowMs, MISSING_REPORT_RETRY_MINUTES) : null;
-    return prAutoDrivesDb.updateInspection(row.id, {
+    return recordPass(row, {
       workerTurn: null,
       deployFailures: failures,
       lastError: retryAt
@@ -587,13 +620,13 @@ async function settleWorkerTurn(
 
   const status = parsePrWorkerStatus(text);
   if (status?.state === 'needs_human' && isPrActive(row)) {
-    return prAutoDrivesDb.updateInspection(row.id, {
+    return recordPass(row, {
       workerTurn: null,
       status: 'error',
       lastError: status.summary || 'The background worker needs your decision; open its session.',
     }) ?? row;
   }
-  return prAutoDrivesDb.updateInspection(row.id, {
+  return recordPass(row, {
     workerTurn: null,
     ...(row.status === 'driving' ? { status: 'watching' as const } : {}),
   }) ?? row;
@@ -690,6 +723,9 @@ async function drivePullRequest(
   }
 
   recordPullRequestSnapshot(snapshot, nowIso, nowMs);
+  // Stopped while the PR was read: don't merge it, ask for a review or wake the worker any more.
+  const stoppedMeanwhile = snapshot.prState === 'open' ? stoppedSince(row) : null;
+  if (stoppedMeanwhile) return toPrAutoDriveState(stoppedMeanwhile, runtime);
   const summary = buildSummaryFromSnapshot(snapshot);
   const basePatch = {
     title: snapshot.title ?? row.title,
@@ -702,7 +738,7 @@ async function drivePullRequest(
   // 1. Terminal PR states. A merge with 深化落实 on hands over to deployment tracking.
   if (snapshot.prState === 'merged' || snapshot.prState === 'closed') {
     const startTracking = snapshot.prState === 'merged' && config.trackDeployment && !row.deploy_status;
-    const updated = prAutoDrivesDb.updateInspection(row.id, {
+    const updated = recordPass(row, {
       ...basePatch,
       status: snapshot.prState,
       lastSummary: summary,
@@ -712,7 +748,7 @@ async function drivePullRequest(
         : {}),
     });
     if (updated) announcePrAutoDriveChanged(row.session_id);
-    if (updated && startTracking) {
+    if (updated && startTracking && updated.deploy_status === 'tracking') {
       return checkDeployment(updated, parent, runtime, deps);
     }
     return updated ? toPrAutoDriveState(updated, runtime) : null;
@@ -800,6 +836,7 @@ async function drivePullRequest(
   // 3. No actionable blockers (no conflicts, no failed CI, no unresolved review threads).
   const hasPendingCi = summary.ciPending > 0;
   const reviewPatch = await requestReviewWhenReady(row, snapshot, summary, config, deps, nowMs);
+  if (stoppedSince(row)) return applyPatch(row, reviewPatch);
   // Azure DevOps auto-complete itself waits for every branch policy, builds
   // included, and a "Require a merge strategy" policy only passes once it is
   // set — so it is set as soon as nothing needs fixing. GitHub's auto-merge is
@@ -823,7 +860,7 @@ async function drivePullRequest(
         : !snapshot.approvalSatisfied
           ? 'waiting_approval'
           : 'watching';
-      const updated = prAutoDrivesDb.updateInspection(row.id, {
+      const updated = recordPass(row, {
         ...basePatch,
         ...reviewPatch,
         status: nextStatus,
@@ -1073,16 +1110,25 @@ export async function pollAllActivePrAutoDrives(deps: PrAutoDriveDeps = {}): Pro
   return active.length;
 }
 
-/** Ends a drive turn still running in the worker; a turn the user started there themselves is left alone. */
-async function abortWorkerTurn(row: PrAutoDriveRow, runtime: ProviderRuntimeGateway | null): Promise<void> {
-  if (!row.worker_turn || !row.worker_session_id || !runtime) return;
-  const run = chatRunRegistry.getRun(row.worker_session_id);
-  if (!run || run.status !== 'running') return;
+/**
+ * Ends what the drive has going in its worker: the turn running there, and
+ * the background tasks and wakeups a turn left behind, which would go on for
+ * days. What the user started there themselves is left alone.
+ */
+async function endWorkerWork(row: PrAutoDriveRow, runtime: ProviderRuntimeGateway | null): Promise<void> {
+  const worker = row.worker_session_id ? sessionsDb.getSessionById(row.worker_session_id) : null;
+  if (!worker || !runtime) return;
+  if (!row.worker_turn && isSessionBusy(worker.session_id, runtime)) return;
   try {
-    const aborted = await runtime.abort(run.provider, row.worker_session_id);
-    chatRunRegistry.completeRunIfCurrent(run, { exitCode: aborted ? 0 : 1, aborted: true });
+    const run = chatRunRegistry.getRun(worker.session_id);
+    if (run?.status === 'running') {
+      const aborted = await runtime.abort(run.provider, worker.session_id);
+      chatRunRegistry.completeRunIfCurrent(run, { exitCode: aborted ? 0 : 1, aborted: true });
+    }
+    // Between turns this closes a process that still holds such work; without one it does nothing.
+    await runtime.abort(worker.provider as LLMProvider, worker.session_id);
   } catch (error) {
-    console.error('[PrAutoDrive] Could not stop the worker turn:', error instanceof Error ? error.message : String(error));
+    console.error('[PrAutoDrive] Could not stop the worker:', error instanceof Error ? error.message : String(error));
   }
 }
 
@@ -1154,14 +1200,15 @@ export const prAutoDriveService = {
     return toPrAutoDriveState(row);
   },
 
+  /** Stops a drive for good, whatever it is at: driving the PR, following its rollout, or waiting for the user. */
   async stopDrive(sessionId: string, prUrl?: string, deps: PrAutoDriveDeps = {}): Promise<PrAutoDriveState[]> {
     const normalizedUrl = prUrl ? (parsePullRequestTargetUrl(prUrl)?.url ?? prUrl.trim()) : undefined;
     const before = normalizedUrl
       ? [prAutoDrivesDb.getBySessionAndPrUrl(sessionId, normalizedUrl)].filter((r): r is PrAutoDriveRow => Boolean(r))
       : prAutoDrivesDb.listForSession(sessionId).filter(isRowActive);
     const runtime = deps.runtime ?? configuredRuntime;
-    await Promise.all(before.map((row) => abortWorkerTurn(row, runtime)));
 
+    // Recorded before anything is awaited, so a pass under way sees it (`recordPass`).
     const stopped = prAutoDrivesDb.stop(sessionId, normalizedUrl);
     for (const row of stopped) {
       consecutiveErrorsByDriveId.delete(row.id);
@@ -1170,6 +1217,7 @@ export const prAutoDriveService = {
     if (stopped.length > 0) {
       announcePrAutoDriveChanged(sessionId);
     }
+    await Promise.all(before.map((row) => endWorkerWork(row, runtime)));
     return stopped.map((row) => toPrAutoDriveState(row, runtime));
   },
 

@@ -587,10 +587,36 @@ test('shows the rollout ring by ring after the merge, and opens the background s
   assert.equal(panel.getByRole('link', { name: /TIP/ }).getAttribute('href'), 'https://dev.azure.com/contoso/_build/results?buildId=1');
 
   fireEvent.click(lane(950).getByRole('button', { name: /Stop verifying/i }));
-  await lane(950).findAllByText('Paused');
+  await lane(950).findAllByText('Stopped');
   assert.equal(stopPrAutoDriveMock.mock.calls.length, 1);
   fireEvent.click(lane(950).getByRole('button', { name: /Background session/i }));
   assert.deepEqual(opened, ['worker-950']);
+});
+
+test('a rollout that waits for the user can be stopped as well, on nodes that take it', async () => {
+  const waiting = driveFixture();
+  Object.assign(waiting.deploy, { status: 'needs_human', nextCheckAt: null });
+  let driveFeatures = ['background-worker', 'deploy-tracking'];
+  sessionPullRequestsMock.mockImplementation(async () => jsonResponse({
+    success: true,
+    data: { pullRequests: [{ url: waiting.prUrl, platform: 'ado', number: 950, title: 'Retry queue' }], drives: [waiting], driveFeatures },
+  }));
+  stopPrAutoDriveMock.mockResolvedValue(jsonResponse({
+    success: true,
+    data: { drives: [driveFixture({ deploy: { ...waiting.deploy, status: 'stopped' } })] },
+  }));
+  const older = renderWorkspace(SESSION);
+  await openMap(1);
+  await lane(950).findByRole('button', { name: /Verify rollout again/ });
+  assert.equal(lane(950).queryByRole('button', { name: /Stop verifying/ }) === null, true, 'an older node would leave it as it is');
+  older.unmount();
+
+  driveFeatures = [...driveFeatures, 'stop-stuck'];
+  renderWorkspace(SESSION);
+  await openMap(1);
+  fireEvent.click(await lane(950).findByRole('button', { name: /Stop verifying/ }));
+  await waitFor(() => assert.equal(lane(950).queryByRole('button', { name: /Stop verifying/ }) === null, true));
+  lane(950).getByRole('button', { name: /Verify rollout again/ });
 });
 
 test('links PRs to the session by hand, reports what was not a PR link, and unlinks them', async () => {

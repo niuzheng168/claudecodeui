@@ -538,7 +538,7 @@
         "succeeded": "每一环都已验证",
         "failed": "受阻",
         "needs_human": "等你处理",
-        "stopped": "已暂缓",
+        "stopped": "已停止",
         "error": "核查已停止"
       }
     },
@@ -605,7 +605,8 @@
     "autoDrive": {
       "start": "统筹推进",
       "resume": "持续推进",
-      "stop": "暂停推进",
+      "stop": "停止推进",
+      "stopHint": "Codey 不再处理这个 PR，后台会话正在跑的回合和它挂着的任务也一起结束；以后可以重新开始",
       "checkNow": "核查进展",
       "rounds": "第 {{current}}/{{max}} 轮",
       "status": {
@@ -614,7 +615,7 @@
         "waitingApproval": "待批复",
         "merged": "顺利收官",
         "closed": "已关闭",
-        "stopped": "已暂缓",
+        "stopped": "已停止",
         "error": "请示汇报"
       },
       "startWithDeploy": "深化落实",
@@ -627,7 +628,7 @@
       "start": "深化落实",
       "restart": "重新落实",
       "add": "＋深化落实",
-      "stop": "暂停落实",
+      "stop": "停止落实",
       "hint": "合入后在后台会话里逐环跟踪部署（如 TIP → Canary → Prod），每到一环都跑 E2E 验证；每 2 小时核查一次，最长跟踪一周",
       "nextCheck": "{{time}} 再核查",
       "until": "跟踪到 {{time}}",
@@ -639,7 +640,7 @@
         "succeeded": "落实到位",
         "failed": "落实受阻",
         "needsHuman": "请示汇报",
-        "stopped": "已暂缓",
+        "stopped": "已停止",
         "error": "需要关注"
       },
       "stage": {

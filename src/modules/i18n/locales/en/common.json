@@ -541,7 +541,7 @@
         "succeeded": "Verified in every ring",
         "failed": "Stuck",
         "needs_human": "Waiting for you",
-        "stopped": "Paused",
+        "stopped": "Stopped",
         "error": "Checks stopped"
       }
     },
@@ -609,6 +609,7 @@
       "start": "Auto-Land",
       "resume": "Resume Auto-Land",
       "stop": "Stop Auto-Land",
+      "stopHint": "Codey stops working on this PR, and ends the background session's turn and the tasks it left running; you can start again later",
       "checkNow": "Check now",
       "rounds": "Round {{current}}/{{max}}",
       "status": {
@@ -642,7 +643,7 @@
         "succeeded": "Rolled out",
         "failed": "Rollout failed",
         "needsHuman": "Needs you",
-        "stopped": "Paused",
+        "stopped": "Stopped",
         "error": "Needs attention"
       },
       "stage": {

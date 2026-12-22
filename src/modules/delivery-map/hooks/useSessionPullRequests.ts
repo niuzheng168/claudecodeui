@@ -688,6 +688,8 @@ export function useSessionPullRequests(sessionId: string | null) {
     /** Older nodes only count a PR's checks and threads, and change nothing but the review request of a running drive. */
     canReadDetail: Boolean(current?.driveFeatures.includes('pr-detail')),
     canConfigureDrive: Boolean(current?.driveFeatures.includes('drive-config')),
+    /** Whether this node also stops a rollout that got stuck or waits for the user. */
+    canStopStuck: Boolean(current?.driveFeatures.includes('stop-stuck')),
     /** Whether this session's list has come in once. */
     loaded: Boolean(current && !(current.loading && current.pullRequests.length === 0 && current.driveFeatures.length === 0)),
     loading: current?.loading ?? false,
