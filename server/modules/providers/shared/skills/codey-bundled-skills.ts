@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** Skills Codey ships with the node for its own background workers (PR 统筹推进, 深化落实). */
+/** Skills Codey ships with the node for its own background workers (PR 统筹推进, 深化落实); `codey-ado-plan` beside them is only ever invoked by name. */
 export const CODEY_PR_SHEPHERD_SKILL = 'codey-pr-shepherd';
 export const CODEY_DEPLOY_VERIFY_SKILL = 'codey-deploy-verify';
 

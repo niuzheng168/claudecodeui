@@ -108,7 +108,7 @@ test('claude shared skills helpers expose external skills and rewrite explicit i
     const external = await resolveClaudeExternalSharedSkills(workspacePath);
     const names = external.map((skill) => skill.name).sort();
     // Codey's own skills (shared/skills) come with every workspace.
-    assert.deepEqual(names, ['codey-deploy-verify', 'codey-pr-shepherd', 'shared-agent-skill', 'shared-codex-skill']);
+    assert.deepEqual(names, ['codey-ado-plan', 'codey-deploy-verify', 'codey-pr-shepherd', 'shared-agent-skill', 'shared-codex-skill']);
 
     const systemAppend = buildClaudeSharedSkillsSystemPromptAppend(external);
     assert.ok(systemAppend, 'expected non-empty system prompt append');
