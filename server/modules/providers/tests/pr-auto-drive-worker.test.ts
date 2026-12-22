@@ -405,7 +405,7 @@ function gate<T>() {
 }
 
 test('a stop that comes in while the PR is being read stands: no merge, no worker turn, no status written back', async () => {
-  const clean = { checks: [{ name: 'unit', state: 'success' as const, isBlocking: true }], canMergeNow: true };
+  const clean = { checks: [{ name: 'unit', state: 'passed' as const, isBlocking: true }], canMergeNow: true };
   for (const [name, found, status] of [
     ['failing checks', {}, 'stopped'],
     ['ready to merge', clean, 'stopped'],
