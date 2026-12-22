@@ -57,7 +57,8 @@ const READ_ONLY_AZ_PR_CMD = /\baz\s+repos\s+pr\s+(?:show|list|checkout|update|re
 const GH_PR_CREATE_CMD = /\bgh\s+pr\s+create\b/i;
 const AZ_PR_CREATE_CMD = /\baz\s+repos\s+pr\s+create\b/i;
 const HTTP_CLIENT_CMD = /\b(?:gh\s+api|az\s+devops\s+invoke|curl|http|fetch|invoke-restmethod|irm|python3?|node|pwsh)\b/i;
-const HTTP_POST_FLAG = /(?:-X\s*['"]?POST['"]?|--request(?:=|\s+)['"]?POST['"]?|--method(?:=|\s+)['"]?POST['"]?|--http-method(?:=|\s+)['"]?POST['"]?|-Method\s+Post\b|\s-d\b|--data(?:-[a-z]+)?(?:=|\s+)|\s-[fF]\b|--input\b|--in-file\b|\bmethod\s*[:=]\s*['"]POST['"])/i;
+// Also as a script's argv list: `subprocess.run(["az", "rest", "--method", "post", ...])`.
+const HTTP_POST_FLAG = /(?:-X\s*['"]?POST['"]?|--request(?:=|\s+)['"]?POST['"]?|--method(?:=|\s+)['"]?POST['"]?|--http-method(?:=|\s+)['"]?POST['"]?|(?:-X|--request|--method|--http-method)['"]\s*,\s*['"]POST['"]|-Method\s+Post\b|\s-d\b|--data(?:-[a-z]+)?(?:=|\s+)|\s-[fF]\b|--input\b|--in-file\b|\bmethod\s*[:=]\s*['"]POST['"])/i;
 // The collection endpoint only (`gh api -X POST repos/o/r/pulls`); `pulls/123/comments` and `pullrequests/123/threads`
 // add to an existing PR.
 const GH_API_PULLS_PATH = /(?:^|[\s'"/])repos\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/pulls(?![\w/])|createPullRequest/i;
@@ -66,6 +67,9 @@ const CUSTOM_PR_CREATE_CMD = /\b(?:create|open|new|submit)[_-]?pr\b|\bpr[_-]?cre
 // A PR helper script (`ado_pr.py`, `create-pr.sh`) run with a source and a target branch creates a PR,
 // unless it is told which existing PR to change (`--update-pr 47502`).
 const PR_SCRIPT_NAME = /(?:^|[\s/'"=;&|(])(?:[\w.-]*[_-])?(?:pr|pull[_-]?request)(?:[_-][\w.-]*)?\.(?:py|sh|mjs|cjs|js|ts|ps1|rb)\b/i;
+const PR_SCRIPT_NAME_GLOBAL = new RegExp(PR_SCRIPT_NAME.source, 'gi');
+// A PR script named for creating one (`create_pr_42677.py`, `open_voicelive_pr.py`), not `reopen_pr.py`.
+const CREATION_NAME_WORD = /(?:^|[^a-z])(?:create|open|new|submit)(?:[^a-z]|$)/i;
 // `ado_pr.py create <org> ...` or `pr-ado.py <repo> create`, including the closing quote of `bash -lc '...'`.
 const PR_SCRIPT_CREATE_SUBCOMMAND = new RegExp(
   `${PR_SCRIPT_NAME.source}["']?[ \\t]+(?:([a-z][\\w.-]*)[ \\t]+)?(?:create|new|open|submit)(?=[\\s"';&|]|$)`,
@@ -1370,6 +1374,16 @@ function hasPrCreateSubcommand(command: string): boolean {
   return false;
 }
 
+// `python3 scratch/create_pr_42677.py` creates a PR; `create_pr_comment.py` adds to an existing one.
+function hasPrCreationScriptName(command: string): boolean {
+  for (const [name] of command.matchAll(PR_SCRIPT_NAME_GLOBAL)) {
+    if (CREATION_NAME_WORD.test(name) && !NON_CREATION_PR_SEGMENTS.test(name)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // A session may write a helper once, then run it separately for each repo. Only remember
 // creation-named shell scripts whose own heredoc contains a create command, never just a filename.
 function trackPrShellHelpers(command: string, helpers: PrShellHelpers): void {
@@ -1433,6 +1447,7 @@ function classifyToolCreation(toolName: string, toolInput: unknown, helpers: PrS
     if (
       (
         hasPrCreateSubcommand(command)
+        || hasPrCreationScriptName(command)
         || (PR_SCRIPT_NAME.test(command) && SOURCE_BRANCH_FLAG.test(command) && TARGET_BRANCH_FLAG.test(command))
       )
       && !EXISTING_PR_FLAG.test(command)
@@ -2417,7 +2432,7 @@ const LOOKUP_BUDGET_MS = 20_000;
 /** A session whose transcript is not one file is read again after this long. */
 const UNFILED_INDEX_TTL_MS = 10 * 60_000;
 /** Bumped whenever extraction changes, so lists read (and reported) by older code are read again. */
-export const PR_INDEX_VERSION = 'v4';
+export const PR_INDEX_VERSION = 'v5';
 
 type SessionRecord = NonNullable<ReturnType<typeof sessionsDb.getSessionById>>;
 

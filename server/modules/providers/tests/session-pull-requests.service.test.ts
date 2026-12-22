@@ -1631,6 +1631,61 @@ test('handles actionable .url.json PR artifacts while excluding read-only and pa
   ]);
 });
 
+test('reads PRs created by Antigravity scratch scripts named for it or posting through an argv list', async () => {
+  const scratch = '/sessions/ea70/sdk/app/brain/ea70/scratch';
+  const run = (id: string, command: string, output: string) => makeMessage({
+    id,
+    provider: 'antigravity',
+    timestamp: `2026-12-22T01:58:${id.padStart(2, '0')}.000Z`,
+    kind: 'tool_use',
+    toolName: 'run_command',
+    toolInput: { CommandLine: command, Cwd: '/home/zhn/voice-agent/tasks/codey-ado-42677/voice-agent-orchestrator' },
+    toolResult: { content: JSON.stringify({ output }), isError: false },
+  });
+  const messages = [
+    // A script whose name carries a suffix after `pr`.
+    run('1', `python3 ${scratch}/create_pr_42677.py`, [
+      'Created PR #51074',
+      'Linked work items: [42677]',
+      '{"pullRequestId": 51074, "url": "https://dev.azure.com/speedme/TextToSpeech/_git/voice-agent-orchestrator/pullrequest/51074", "mergeStatus": "succeeded"}',
+      '',
+    ].join('\r\n')),
+    // The creation verb is not next to `pr`.
+    run('2', `python3 ${scratch}/open_voicelive_pr.py`, [
+      'Created Task #41952',
+      'Created PR #50273: https://dev.azure.com/speedme/TextToSpeech/_git/voice-agent-orchestrator/pullrequest/50273',
+      '',
+    ].join('\r\n')),
+    // An inline script that POSTs with `az rest` through subprocess argv.
+    run('3', [
+      "python3 - <<'PY'",
+      'import json, subprocess',
+      'uri = f"https://dev.azure.com/speedme/{PROJECT_ID}/_apis/git/repositories/{REPO_ID}/pullrequests?api-version=7.1"',
+      'res = subprocess.run(["az", "rest", "--method", "post", "--resource", ADO_RESOURCE, "--uri", uri, "--body", f"@{body_path}"], capture_output=True, text=True)',
+      'PY',
+    ].join('\n'), [
+      'Description length: 3898',
+      '{"pullRequestId": 50567, "status": "active", "url": "https://dev.azure.com/speedme/TextToSpeech/_git/voice-agent-orchestrator/pullrequest/50567"}',
+      '',
+    ].join('\r\n')),
+    // Named for an existing PR's comments, or reading with GET: not creations.
+    run('4', `python3 ${scratch}/create_pr_comment.py`, 'Posted to https://dev.azure.com/speedme/TextToSpeech/_git/voice-agent-orchestrator/pullrequest/49001\r\n'),
+    run('5', [
+      "python3 - <<'PY'",
+      'uri = f"https://dev.azure.com/speedme/{PROJECT_ID}/_apis/git/repositories/{REPO_ID}/pullrequests?api-version=7.1"',
+      'subprocess.run(["az", "rest", "--method", "get", "--uri", uri])',
+      'PY',
+    ].join('\n'), '{"pullRequestId": 49002, "url": "https://dev.azure.com/speedme/TextToSpeech/_git/voice-agent-orchestrator/pullrequest/49002"}\r\n'),
+  ];
+
+  const prs = await extractSessionPullRequestsFromMessages(messages);
+  assert.deepEqual(prs.map((pr) => pr.url), [
+    'https://dev.azure.com/speedme/TextToSpeech/_git/voice-agent-orchestrator/pullrequest/50567',
+    'https://dev.azure.com/speedme/TextToSpeech/_git/voice-agent-orchestrator/pullrequest/50273',
+    'https://dev.azure.com/speedme/TextToSpeech/_git/voice-agent-orchestrator/pullrequest/51074',
+  ]);
+});
+
 test('does not misread preceding stdout numbers as PR IDs when az repos pr create -o tsv is captured or preceded by output', async () => {
   const messages = [
     // 1. Exact reproduction: description length printed first, then `pr=$(az repos pr create ... -o tsv) && echo "PR $pr"`.
