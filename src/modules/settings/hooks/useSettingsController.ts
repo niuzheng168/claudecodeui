@@ -1,16 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useTheme } from '@/shared/context/ThemeContext';
-import { api } from '@/shared/api';
+import { useNodeTransport } from '@/shared/transport';
 import { setNotificationSoundEnabled } from '@/shared/utils';
 import {
   readCodeEditorSettings,
   writeCodeEditorSettings,
 } from '@/shared/codeEditorSettings';
-import {
-  readUserPreference,
-  writeUserPreferences,
-} from '@/shared/userSettings';
 import { useProviderAuthStatus } from '@/modules/provider-auth';
 import type { AgentProvider, ClaudePermissionsState, CodeEditorSettingsState, CodexPermissionMode, CursorPermissionsState, NotificationPreferencesState, ProjectSortOrder, SettingsMainTab } from '@/shared/types';
 
@@ -120,6 +116,7 @@ const normalizeNotificationPreferences = (
 };
 
 export function useSettingsController({ isOpen, initialTab }: UseSettingsControllerArgs) {
+  const { api, preferences } = useNodeTransport();
   const { isDarkMode, toggleDarkMode } = useTheme() as ThemeContextValue;
   const closeTimerRef = useRef<number | null>(null);
 
@@ -127,7 +124,7 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
   const [saveStatus, setSaveStatus] = useState<'success' | 'error' | null>(null);
   const [projectSortOrder, setProjectSortOrder] = useState<ProjectSortOrder>('name');
   const [codeEditorSettings, setCodeEditorSettings] = useState<CodeEditorSettingsState>(() => (
-    readCodeEditorSettings()
+    readCodeEditorSettings(preferences)
   ));
 
   const [claudePermissions, setClaudePermissions] = useState<ClaudePermissionsState>(() => (
@@ -151,22 +148,22 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
 
   const loadSettings = useCallback(async () => {
     try {
-      const savedClaudeSettings = readUserPreference<ClaudeSettingsStorage>('claudePermissions', {});
+      const savedClaudeSettings = preferences.read<ClaudeSettingsStorage>('claudePermissions', {});
       setClaudePermissions({
         allowedTools: savedClaudeSettings.allowedTools || [],
         disallowedTools: savedClaudeSettings.disallowedTools || [],
         skipPermissions: Boolean(savedClaudeSettings.skipPermissions),
       });
-      setProjectSortOrder(readUserPreference<ProjectSortOrder>('projectSortOrder', 'name') === 'date' ? 'date' : 'name');
+      setProjectSortOrder(preferences.read<ProjectSortOrder>('projectSortOrder', 'name') === 'date' ? 'date' : 'name');
 
-      const savedCursorSettings = readUserPreference<CursorSettingsStorage>('cursorPermissions', {});
+      const savedCursorSettings = preferences.read<CursorSettingsStorage>('cursorPermissions', {});
       setCursorPermissions({
         allowedCommands: savedCursorSettings.allowedCommands || [],
         disallowedCommands: savedCursorSettings.disallowedCommands || [],
         skipPermissions: Boolean(savedCursorSettings.skipPermissions),
       });
 
-      const savedCodexSettings = readUserPreference<CodexSettingsStorage>('codexPermissions', {});
+      const savedCodexSettings = preferences.read<CodexSettingsStorage>('codexPermissions', {});
       setCodexPermissionMode(toCodexPermissionMode(savedCodexSettings.permissionMode));
 
       try {
@@ -193,7 +190,7 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
       setCodexPermissionMode('default');
       setProjectSortOrder('name');
     }
-  }, []);
+  }, [preferences, api]);
 
   const openLoginForProvider = useCallback((provider: AgentProvider) => {
     setLoginProvider(provider);
@@ -222,7 +219,7 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
     try {
       // One call so the whole dialog's state reaches the server as a single
       // merge-patch rather than four racing requests.
-      writeUserPreferences({
+      preferences.writeMany({
         claudePermissions: {
           allowedTools: claudePermissions.allowedTools,
           disallowedTools: claudePermissions.disallowedTools,
@@ -252,6 +249,8 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
       setSaveStatus('error');
     }
   }, [
+    preferences,
+    api,
     claudePermissions.allowedTools,
     claudePermissions.disallowedTools,
     claudePermissions.skipPermissions,
@@ -275,11 +274,11 @@ export function useSettingsController({ isOpen, initialTab }: UseSettingsControl
   // mirror in useCodeEditorSettings only ever writes back what it just read.
   const updateCodeEditorSetting = useCallback(
     <K extends keyof CodeEditorSettingsState>(key: K, value: CodeEditorSettingsState[K]) => {
-      const next = { ...readCodeEditorSettings(), [key]: value };
+      const next = { ...readCodeEditorSettings(preferences), [key]: value };
       setCodeEditorSettings(next);
-      writeCodeEditorSettings(next);
+      writeCodeEditorSettings(next, preferences);
     },
-    [],
+    [preferences],
   );
 
   useEffect(() => {

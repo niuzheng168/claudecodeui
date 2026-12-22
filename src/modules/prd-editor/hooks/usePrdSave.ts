@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import type { ExistingPrdFile } from '@/shared/types';
 import { ensurePrdExtension } from '@/modules/prd-editor/utils/fileName';
 
@@ -35,6 +35,7 @@ export function usePrdSave({
   isExistingFile,
   onAfterSave,
 }: UsePrdSaveArgs): UsePrdSaveResult {
+  const api = useNodeApi();
   const [saving, setSaving] = useState<boolean>(false);
   const [saveSuccess, setSaveSuccess] = useState<boolean>(false);
   const saveSuccessTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -110,7 +111,7 @@ export function usePrdSave({
         setSaving(false);
       }
     },
-    [existingPrds, isExistingFile, onAfterSave, projectId],
+    [api, existingPrds, isExistingFile, onAfterSave, projectId],
   );
 
   return {

@@ -60,6 +60,11 @@ export type EditorTabDocumentState = {
   loadGeneration: number;
   /** Soft indicator when an open dirty tab's backing file was deleted from the file tree. */
   deletedOnDisk?: boolean;
+  /**
+   * The file on disk is no longer the one this tab was loaded from, while the tab
+   * holds unsaved edits: saving asks first instead of overwriting the newer version.
+   */
+  changedOnDisk?: boolean;
 };
 
 export type EditorTab = {
@@ -106,8 +111,8 @@ export type PendingClosePrompt = {
     rootLabel?: string;
     disambiguation?: string | null;
   }>;
-  /** Close scenario: single tab, batch close, or replacing a dirty diff tab's payload. */
-  kind: 'single' | 'batch' | 'replace-diff';
+  /** Close scenario: single tab, batch close, replacing a dirty diff tab's payload, or reloading a dirty tab from disk. */
+  kind: 'single' | 'batch' | 'replace-diff' | 'reload';
   /** Payload to apply when confirming a `replace-diff` prompt. */
   pendingDiffReplacement?: {
     tabId: EditorTabId;
@@ -147,7 +152,10 @@ export type EditorOpenFileOptions = {
 };
 
 export type UseEditorTabsOptions = {
-  /** Workspace persistence scope key (`${nodeId}:${projectId}` or Portal project ID); null disables persistence. */
+  /**
+   * Persistence scope key, one per machine (`editorTabsScopeOf`); null disables persistence.
+   * Read once on mount: the open tabs, and their unsaved edits, stay for the life of the workspace.
+   */
   persistenceScopeKey: string | null;
   /** Default project context for callers that do not pass fileProject. */
   defaultProject: Project | null;
@@ -197,19 +205,39 @@ export type TabDisplayMeta = {
   tooltip: string;
 };
 
-export type EditorTabsController = {
+/** What the open tabs are now. Changes on every keystroke, so only the editor itself renders from it. */
+export type EditorTabsState = {
   tabs: readonly EditorTab[];
   activeTabId: EditorTabId | null;
   activeTab: EditorTab | null;
   hasAnyDirtyTabs: boolean;
   dirtyTabCount: number;
   pendingClosePrompt: PendingClosePrompt | null;
+  /**
+   * Out of sight while the editor would cover the chat (a phone, or the popped-out
+   * editor): after a page load, until a file is opened, and after "back to chat".
+   * The docked editor shows its tabs regardless.
+   */
+  isHidden: boolean;
+};
+
+/**
+ * The editor's actions, with its state to subscribe to. The object stays the same
+ * while the tabs change, so passing it down re-renders nothing by itself.
+ */
+export type EditorTabsController = {
+  subscribe: (listener: () => void) => () => void;
+  getState: () => EditorTabsState;
   fileClient: EditorFileClient;
 
   // Open & activate
   openFile: (filePath: string, options?: EditorOpenFileOptions) => EditorTabId;
   activateTab: (tabId: EditorTabId) => void;
   activateRelativeTab: (delta: -1 | 1) => void;
+
+  // Show & hide while floating
+  showEditor: () => void;
+  hideEditor: () => void;
 
   // Preview / Pin / Reorder
   promotePreviewTab: (tabId: EditorTabId) => void;
@@ -218,9 +246,11 @@ export type EditorTabsController = {
 
   // Edit & Save
   updateTabContent: (tabId: EditorTabId, nextContent: string) => void;
-  saveTab: (tabId: EditorTabId) => Promise<boolean>;
+  /** Resolves false when nothing was written, also when the file changed on disk and `overwrite` is not set. */
+  saveTab: (tabId: EditorTabId, options?: { overwrite?: boolean }) => Promise<boolean>;
   saveActiveTab: () => Promise<boolean>;
-  reloadTab: (tabId: EditorTabId) => Promise<void>;
+  /** Loads the tab from disk again; asks first when that would discard unsaved edits. */
+  requestReloadTab: (tabId: EditorTabId) => void;
   downloadTab: (tabId: EditorTabId) => void;
   downloadOriginalTab: (tabId: EditorTabId) => Promise<void>;
 

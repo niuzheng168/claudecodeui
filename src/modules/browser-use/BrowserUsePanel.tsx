@@ -18,7 +18,8 @@ import {
 
 import { cn } from '@/shared/utils';
 import { Badge, Button, Input } from '@/shared/ui';
-import { api, readApiJson, ApiRequestError } from '@/shared/api';
+import { readApiJson, ApiRequestError } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import type { SettingsMainTab } from '@/shared/types';
 
 type BrowserUseStatus = {
@@ -144,6 +145,7 @@ const PROMPT_KEYS = ['browserUse.prompt1', 'browserUse.prompt2'];
 
 /** Used by the project-workspace module to render the Browser tab's session list and live preview. */
 export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUsePanelProps) {
+  const api = useNodeApi();
   const { t } = useTranslation('settings');
   const [status, setStatus] = useState<BrowserUseStatus | null>(null);
   const [sessions, setSessions] = useState<BrowserUseSession[]>([]);
@@ -204,7 +206,7 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
       sessionOperationLockRef.current = false;
       setIsRefreshing(false);
     }
-  }, [t]);
+  }, [api, t]);
 
   useEffect(() => {
     if (!isVisible) return;
@@ -265,7 +267,7 @@ export default function BrowserUsePanel({ isVisible, onShowSettings }: BrowserUs
       sessionOperationLockRef.current = false;
       setIsInputPending(false);
     }
-  }, [selectedSession, t]);
+  }, [api, selectedSession, t]);
 
   const sendInput = useCallback((input: BrowserInput) => sendInputs([input]), [sendInputs]);
 

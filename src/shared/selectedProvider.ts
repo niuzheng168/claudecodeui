@@ -1,5 +1,6 @@
 import type { LLMProvider } from '@/shared/types';
-import { readUserPreference, writeUserPreference } from '@/shared/userSettings';
+import { standalonePreferencesStore } from '@/shared/userSettings';
+import type { NodePreferencesStore } from '@/shared/userSettings';
 import { resolveEnabledProvider } from '@/shared/utils';
 
 /**
@@ -17,11 +18,14 @@ import { resolveEnabledProvider } from '@/shared/utils';
  * choice both reaches every reader at once and follows the user between devices.
  */
 
-export function readSelectedProvider(): LLMProvider {
-  const stored = readUserPreference<string | null>('selectedProvider', null);
+export function readSelectedProvider(preferences: NodePreferencesStore = standalonePreferencesStore): LLMProvider {
+  const stored = preferences.read<string | null>('selectedProvider', null);
   return resolveEnabledProvider(stored);
 }
 
-export function writeSelectedProvider(provider: LLMProvider): void {
-  writeUserPreference('selectedProvider', resolveEnabledProvider(provider));
+export function writeSelectedProvider(
+  provider: LLMProvider,
+  preferences: NodePreferencesStore = standalonePreferencesStore,
+): void {
+  preferences.write('selectedProvider', resolveEnabledProvider(provider));
 }

@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 
+import { useLayerContainer, useWorkspaceVisible } from '@/shared/context/WorkspaceHostContext';
 import { cn } from '@/shared/utils';
 
 type DialogContextValue = {
@@ -104,6 +105,8 @@ const FOCUSABLE_SELECTOR = 'a[href], button:not([disabled]), input:not([disabled
 export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
   ({ className, children, onEscapeKeyDown, onPointerDownOutside, wrapperClassName, animationClassName, ...props }, ref) => {
     const { open, onOpenChange, triggerRef } = useDialog();
+    const isWorkspaceVisible = useWorkspaceVisible();
+    const layerContainer = useLayerContainer();
     const contentRef = React.useRef<HTMLDivElement | null>(null);
     const previousFocusRef = React.useRef<HTMLElement | null>(null);
 
@@ -120,7 +123,7 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
     }, [open, triggerRef]);
 
     React.useEffect(() => {
-      if (!open) return;
+      if (!open || !isWorkspaceVisible) return;
 
       const handleKeyDown = (e: KeyboardEvent) => {
         if (e.key === 'Escape') {
@@ -160,7 +163,7 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
         document.removeEventListener('keydown', handleKeyDown, true);
         document.body.style.overflow = prev;
       };
-    }, [open, onOpenChange, onEscapeKeyDown]);
+    }, [isWorkspaceVisible, open, onOpenChange, onEscapeKeyDown]);
 
     // Auto-focus first focusable element on open
     React.useEffect(() => {
@@ -206,7 +209,7 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
           {children}
         </div>
       </div>,
-      document.body
+      layerContainer
     );
   }
 );

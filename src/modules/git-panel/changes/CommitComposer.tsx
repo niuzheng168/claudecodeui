@@ -2,10 +2,11 @@ import { Check, ChevronDown, GitCommit } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { createPerNodeCache, useNodeApi } from '@/shared/transport';
 import type { ConfirmationRequest } from '@/shared/types';
 
-// Persists commit messages across unmount/remount, keyed by project path
-const commitMessageCache = new Map<string, string>();
+// Persists commit messages across unmount/remount, keyed by project path on each machine
+const commitMessagesOf = createPerNodeCache(() => new Map<string, string>());
 
 type CommitComposerProps = {
   isMobile: boolean;
@@ -26,6 +27,7 @@ export default function CommitComposer({
   onRequestConfirmation,
 }: CommitComposerProps) {
   const { t } = useTranslation();
+  const commitMessageCache = commitMessagesOf(useNodeApi());
   const [commitMessage, setCommitMessageRaw] = useState(() => commitMessageCache.get(projectPath) ?? '');
 
   const setCommitMessage = (msg: string) => {

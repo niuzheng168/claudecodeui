@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { api } from '@/shared/api';
+import type { NodeApiClient } from '@/shared/api';
+import { createPerNodeCache, useNodeApi } from '@/shared/transport';
 import type { ProviderSkill, ProviderSkillCreateEntryPayload, SkillsProject, SkillsProvider, SkillsScope } from '@/shared/types';
 
 type ProviderSkillCreatePayload = {
@@ -40,7 +41,7 @@ type ProjectTarget = {
 };
 
 const SKILLS_CACHE_TTL_MS = 5 * 60_000;
-const skillsCache = new Map<string, SkillsCacheEntry>();
+const skillsCacheOf = createPerNodeCache(() => new Map<string, SkillsCacheEntry>());
 
 const SKILL_SCOPE_ORDER: Record<SkillsScope, number> = {
   user: 0,
@@ -181,6 +182,7 @@ const mergeSkills = (
 };
 
 const fetchProviderSkills = async (
+  api: NodeApiClient,
   provider: SkillsProvider,
   project?: ProjectTarget,
 ): Promise<ProviderSkill[]> => {
@@ -194,6 +196,7 @@ const fetchProviderSkills = async (
 };
 
 const saveProviderSkills = async (
+  api: NodeApiClient,
   provider: SkillsProvider,
   payload: ProviderSkillCreatePayload,
 ): Promise<ProviderSkill[]> => {
@@ -211,7 +214,7 @@ const getCacheKey = (provider: SkillsProvider, projects: ProjectTarget[]): strin
   return `${provider}:${projectKey}`;
 };
 
-const clearProviderSkillCache = (provider: SkillsProvider): void => {
+const clearProviderSkillCache = (skillsCache: Map<string, SkillsCacheEntry>, provider: SkillsProvider): void => {
   for (const cacheKey of [...skillsCache.keys()]) {
     if (cacheKey.startsWith(`${provider}:`)) {
       skillsCache.delete(cacheKey);
@@ -225,6 +228,8 @@ type UseProviderSkillsArgs = {
 };
 
 export function useProviderSkills({ selectedProvider, currentProjects }: UseProviderSkillsArgs) {
+  const api = useNodeApi();
+  const skillsCache = skillsCacheOf(api);
   const [skills, setSkills] = useState<ProviderSkill[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isLoadingProjectScopes, setIsLoadingProjectScopes] = useState(false);
@@ -267,7 +272,7 @@ export function useProviderSkills({ selectedProvider, currentProjects }: UseProv
     let firstError: string | null = null;
 
     try {
-      const globalSkills = await fetchProviderSkills(selectedProvider);
+      const globalSkills = await fetchProviderSkills(api, selectedProvider);
       if (activeLoadIdRef.current !== loadId) {
         return;
       }
@@ -296,7 +301,7 @@ export function useProviderSkills({ selectedProvider, currentProjects }: UseProv
 
     await Promise.all(projectTargets.map(async (project) => {
       try {
-        const projectSkills = await fetchProviderSkills(selectedProvider, project);
+        const projectSkills = await fetchProviderSkills(api, selectedProvider, project);
         if (activeLoadIdRef.current !== loadId) {
           return;
         }
@@ -317,12 +322,12 @@ export function useProviderSkills({ selectedProvider, currentProjects }: UseProv
     setSkills(finalSkills);
     setLoadError(firstError);
     setIsLoadingProjectScopes(false);
-  }, [cacheKey, projectTargets, selectedProvider]);
+  }, [api, cacheKey, projectTargets, selectedProvider, skillsCache]);
 
   const addSkills = useCallback(async (payload: ProviderSkillCreatePayload) => {
     try {
-      const createdSkills = await saveProviderSkills(selectedProvider, payload);
-      clearProviderSkillCache(selectedProvider);
+      const createdSkills = await saveProviderSkills(api, selectedProvider, payload);
+      clearProviderSkillCache(skillsCache, selectedProvider);
       await refreshSkills({ force: true });
       setSaveStatus('success');
       return createdSkills;
@@ -330,7 +335,7 @@ export function useProviderSkills({ selectedProvider, currentProjects }: UseProv
       setSaveStatus('error');
       throw error;
     }
-  }, [refreshSkills, selectedProvider]);
+  }, [api, refreshSkills, selectedProvider, skillsCache]);
 
   useEffect(() => {
     void refreshSkills();

@@ -4,6 +4,7 @@ import type { TFunction } from 'i18next';
 
 import { ActionMenu } from '@/shared/ui';
 import { cn, copyTextToClipboard, getCodeySessionAddress } from '@/shared/utils';
+import { useNodeTransport } from '@/shared/transport';
 import type { LLMProvider } from '@/shared/types';
 import { useSessionForkingProviders } from '@/shared/hooks/useProviderCapabilities';
 import { useProviderSessionIdCopy } from '@/modules/sidebar/hooks/useProviderSessionIdCopy';
@@ -84,7 +85,8 @@ export default function SessionOptions({
   const { copyState, copyLabel, setOptionsOpen, handleCopyAction, isCopyPending, CopyStateIcon } =
     useProviderSessionIdCopy(sessionId, providerLabel);
   // What an agent in another session passes to Codey's send_message tool.
-  const codeyAddress = getCodeySessionAddress(sessionId);
+  const { basePath } = useNodeTransport();
+  const codeyAddress = getCodeySessionAddress(sessionId, basePath);
   const [codeyCopy, setCodeyCopy] = useState<'idle' | 'copied' | 'error'>('idle');
   // Stable like setOptionsOpen: ActionMenu's document listeners depend on it.
   const onOptionsOpenChange = useCallback((open: boolean) => {

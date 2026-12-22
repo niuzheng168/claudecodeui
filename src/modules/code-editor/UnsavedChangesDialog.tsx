@@ -33,13 +33,19 @@ export default function UnsavedChangesDialog({
       ? t('unsavedDialog.replaceDiffTitle', 'Save changes to "{{fileName}}" before loading new diff?', {
         fileName: singleFile?.name ?? '',
       })
-      : t('unsavedDialog.singleTitle', 'Save changes to "{{fileName}}"?', {
-        fileName: singleFile?.name ?? '',
-      });
+      : prompt?.kind === 'reload'
+        ? t('unsavedDialog.reloadTitle', 'Discard changes to "{{fileName}}" and load it from disk?', {
+          fileName: singleFile?.name ?? '',
+        })
+        : t('unsavedDialog.singleTitle', 'Save changes to "{{fileName}}"?', {
+          fileName: singleFile?.name ?? '',
+        });
 
   const description = isBatch
     ? t('unsavedDialog.batchBody', 'Your changes in the files below will be lost if you close without saving.')
-    : t('unsavedDialog.singleBody', "Your changes will be lost if you don't save them.");
+    : prompt?.kind === 'reload'
+      ? t('unsavedDialog.reloadBody', 'Your unsaved changes in this file will be lost.')
+      : t('unsavedDialog.singleBody', "Your changes will be lost if you don't save them.");
 
   const saveLabel = isBatch
     ? t('unsavedDialog.saveAllAndClose', 'Save All & Close')
@@ -141,17 +147,19 @@ export default function UnsavedChangesDialog({
           >
             {discardLabel}
           </button>
-          <button
-            type="button"
-            disabled={prompt?.saving}
-            onClick={() => {
-              void onSaveAndClose();
-            }}
-            className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-60"
-          >
-            {prompt?.saving && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
-            {saveLabel}
-          </button>
+          {prompt?.kind !== 'reload' && (
+            <button
+              type="button"
+              disabled={prompt?.saving}
+              onClick={() => {
+                void onSaveAndClose();
+              }}
+              className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-60"
+            >
+              {prompt?.saving && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+              {saveLabel}
+            </button>
+          )}
         </div>
       </DialogContent>
     </Dialog>

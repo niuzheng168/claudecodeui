@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import DOMPurify from 'dompurify';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 
 type Props = {
   pluginName: string;
@@ -56,6 +56,7 @@ function sanitizeSvg(svgText: string): string | null {
 
 /** Used by the project-workspace module's tab bar and by this module's PluginSettingsTab to show a plugin's icon. */
 export default function PluginIcon({ pluginName, iconFile, className }: Props) {
+  const api = useNodeApi();
   const url = iconFile ? api.plugins.assetUrl(pluginName, iconFile) : '';
   const [svg, setSvg] = useState<string | null>(url ? (svgCache.get(url) ?? null) : null);
 
@@ -75,7 +76,7 @@ export default function PluginIcon({ pluginName, iconFile, className }: Props) {
         }
       })
       .catch(() => {});
-  }, [url, pluginName, iconFile]);
+  }, [api, url, pluginName, iconFile]);
 
   if (!svg) return <span className={className} />;
 

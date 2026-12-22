@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
 import type { RefObject } from 'react';
 
-import { ESCAPE_LAYER_SELECTOR } from '@/shared/constants';
+import { useWorkspaceVisible } from '@/shared/context/WorkspaceHostContext';
+import { hasOpenEscapeLayer } from '@/shared/utils';
 
 // Input types that hold no text. Escape on one of these (a focused checkbox or
 // button) is not cancelling anything, so it still stops the turn.
@@ -39,7 +40,7 @@ function isEscapeOwnedElsewhere(event: KeyboardEvent, composer: HTMLTextAreaElem
   if (target instanceof HTMLElement && target !== composer && isTextEntryElement(target)) {
     return true;
   }
-  return document.querySelector(ESCAPE_LAYER_SELECTOR) !== null;
+  return hasOpenEscapeLayer();
 }
 
 type UseEscapeToAbortSessionArgs = {
@@ -61,6 +62,9 @@ type UseEscapeToAbortSessionArgs = {
  * shield its Escape. Ownership is decided here instead, from the focused field
  * and any open layer. Overlays that must win outright still do so from a window
  * capture listener that calls `preventDefault`, which is honoured below.
+ *
+ * A workspace the unified shell keeps mounted while another page is on screen
+ * does not listen: Escape there must not stop a turn the user cannot see.
  */
 export function useEscapeToAbortSession({
   canAbortSession,
@@ -68,8 +72,9 @@ export function useEscapeToAbortSession({
   composerRef,
   isSideVariant = false,
 }: UseEscapeToAbortSessionArgs) {
+  const isWorkspaceVisible = useWorkspaceVisible();
   useEffect(() => {
-    if (!canAbortSession) {
+    if (!canAbortSession || !isWorkspaceVisible) {
       return;
     }
 
@@ -96,5 +101,5 @@ export function useEscapeToAbortSession({
     return () => {
       document.removeEventListener('keydown', handleGlobalEscape, { capture: true });
     };
-  }, [canAbortSession, onAbortSession, composerRef, isSideVariant]);
+  }, [canAbortSession, onAbortSession, composerRef, isSideVariant, isWorkspaceVisible]);
 }

@@ -13,7 +13,8 @@ import type {
   WorkflowAgentProgress,
   WorkflowInfo,
 } from '@/shared/types';
-import { api, readApiJson } from '@/shared/api';
+import { readApiJson } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import { cn } from '@/shared/utils';
 import { MarkdownContent } from '@/modules/chat/tools/ContentRenderers/MarkdownContent';
 import { SubagentTimeline } from '@/modules/chat/tools/SubagentTimeline';
@@ -210,6 +211,7 @@ type WorkflowAgentTimelineProps = {
  * the only place its progress lands.
  */
 const WorkflowAgentTimeline = memo(({ sessionId, runId, agentId, isRunning, onFileOpen, createDiff, selectedProject }: WorkflowAgentTimelineProps) => {
+  const api = useNodeApi();
   const { t } = useTranslation();
   // What the last read returned — the timeline, or why there is none — and
   // null until the first read lands. A later read that fails keeps the last
@@ -253,7 +255,7 @@ const WorkflowAgentTimeline = memo(({ sessionId, runId, agentId, isRunning, onFi
       cancelled = true;
       clearTimeout(nextRead);
     };
-  }, [sessionId, runId, agentId, isRunning]);
+  }, [api, sessionId, runId, agentId, isRunning]);
 
   if (!loaded) {
     return <div className="text-[11px] text-muted-foreground/60">{t('workflow.agentTimelineLoading', 'Reading the agent\'s steps…')}</div>;

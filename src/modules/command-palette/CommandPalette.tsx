@@ -29,6 +29,7 @@ import {
   DialogTitle,
 } from '@/shared/ui';
 import { useTheme } from '@/shared/context/ThemeContext';
+import { useNodeTransport } from '@/shared/transport';
 import { usePaletteOps } from '@/modules/command-palette/context/PaletteOpsContext';
 import { SETTINGS_MAIN_TABS } from '@/shared/constants';
 import type { AppTab, Project } from '@/shared/types';
@@ -39,6 +40,7 @@ import { useCommitsSource } from '@/modules/command-palette/hooks/useCommitsSour
 import { useSessionMessageSearch } from '@/modules/command-palette/hooks/useSessionMessageSearch';
 import { useBranchesSource } from '@/modules/command-palette/hooks/useBranchesSource';
 import { useGitActions } from '@/modules/command-palette/hooks/useGitActions';
+import { WORKSPACE_TABS } from '@/modules/command-palette/workspaceTabs';
 
 type Page = 'actions' | 'files' | 'sessions' | 'commits' | 'branches';
 
@@ -48,15 +50,6 @@ type CommandPaletteProps = {
   onOpenSettings: (tab?: string) => void;
   onShowTab?: (tab: AppTab) => void;
 };
-
-const NAV_TABS: Array<{ id: AppTab; labelKey: string; keywords: string }> = [
-  { id: 'chat', labelKey: 'commandPalette.navChat', keywords: 'chat messages conversation' },
-  { id: 'delivery', labelKey: 'commandPalette.navDelivery', keywords: 'delivery map pull requests pr merge rollout deploy' },
-  { id: 'files', labelKey: 'commandPalette.navFiles', keywords: 'files file tree explorer' },
-  { id: 'shell', labelKey: 'commandPalette.navShell', keywords: 'shell terminal console' },
-  { id: 'git', labelKey: 'commandPalette.navGit', keywords: 'git diff branches' },
-  { id: 'tasks', labelKey: 'commandPalette.navTasks', keywords: 'tasks taskmaster' },
-];
 
 /** Rendered by the project-workspace module to search projects, sessions, files, branches and commits and run their actions. */
 function CommandPalette({
@@ -72,6 +65,7 @@ function CommandPalette({
   const { toggleDarkMode } = useTheme();
   const navigate = useNavigate();
   const ops = usePaletteOps();
+  const { basePath } = useNodeTransport();
 
   const page = pages.at(-1);
 
@@ -155,7 +149,7 @@ function CommandPalette({
 
   const startNewChatDisabled = !selectedProject;
   // A port or local address typed into the search opens that server's preview.
-  const previewAddress = page ? null : parsePortPreviewInput(search);
+  const previewAddress = page ? null : parsePortPreviewInput(search, basePath);
   const browseLimit = 5;
   const filesShown = page === 'files' ? files : files.slice(0, browseLimit);
   const commitsShown = page === 'commits' ? commits : commits.slice(0, browseLimit);
@@ -198,7 +192,7 @@ function CommandPalette({
                 <CommandItem
                   value={`${search} port preview localhost`}
                   onSelect={() => run(() => {
-                    window.open(getPortPreviewHref(previewAddress) ?? previewAddress, '_blank', 'noopener');
+                    window.open(getPortPreviewHref(previewAddress, basePath) ?? previewAddress, '_blank', 'noopener');
                   })}
                 >
                   <Globe className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -238,7 +232,7 @@ function CommandPalette({
 
             {showActions && (
               <CommandGroup heading={t('commandPalette.groupNavigate')}>
-                {NAV_TABS.map((tab) => (
+                {WORKSPACE_TABS.map((tab) => (
                   <CommandItem
                     key={tab.id as string}
                     value={`${t(tab.labelKey)} ${tab.keywords}`}

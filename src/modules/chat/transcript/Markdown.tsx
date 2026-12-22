@@ -12,6 +12,7 @@ import { useTranslation } from 'react-i18next';
 import { MermaidDiagram } from '@/modules/code-editor';
 import { normalizeInlineCodeFences } from '@/modules/chat/utils/chatFormatting';
 import { normalizeLatexDelimiters } from '@/modules/chat/utils/latexDelimiters';
+import { useNodeTransport } from '@/shared/transport';
 import { copyTextToClipboard, getPortPreviewHref, resolveAudioSource } from '@/shared/utils';
 import { SyntaxHighlighter } from '@/shared/syntaxHighlighter';
 import { usePaletteOps } from '@/modules/command-palette';
@@ -149,6 +150,7 @@ type CodeBlockProps = {
 // `node` is destructured out so react-markdown's hast node never reaches the DOM.
 const CodeBlock = ({ node: _node, className, children, forceBlock, ...props }: CodeBlockProps) => {
   const { t } = useTranslation('chat');
+  const { basePath } = useNodeTransport();
   const isPreview = useContext(MarkdownPreviewContext);
   const [copied, setCopied] = useState(false);
   // Fenced blocks carry a trailing newline in the tree; trim it so the
@@ -169,7 +171,7 @@ const CodeBlock = ({ node: _node, className, children, forceBlock, ...props }: C
       </code>
     );
     // Agents often quote the address of a server they started: `http://localhost:5173`.
-    const previewHref = getPortPreviewHref(raw);
+    const previewHref = getPortPreviewHref(raw, basePath);
     return previewHref ? (
       <a
         href={previewHref}
@@ -363,6 +365,7 @@ const markdownComponents = {
  * code highlighting and table rules.
  */
 function MarkdownBodyRenderer({ children, breaks = false }: Omit<MarkdownProps, 'className'>) {
+  const { basePath } = useNodeTransport();
   const content = useMemo(
     // The LaTeX pass runs second because it reads the code spans the fence pass
     // normalizes, and must leave the LaTeX inside them literal.
@@ -462,7 +465,7 @@ function MarkdownBodyRenderer({ children, breaks = false }: Omit<MarkdownProps, 
         }
 
         // An agent's `localhost` link means its own machine, not the browser's.
-        const previewHref = getPortPreviewHref(href);
+        const previewHref = getPortPreviewHref(href, basePath);
         return (
           <a
             href={previewHref ?? href}
@@ -476,7 +479,7 @@ function MarkdownBodyRenderer({ children, breaks = false }: Omit<MarkdownProps, 
         );
       },
     }),
-    [openFileInEditor, openDirectory, t],
+    [basePath, openFileInEditor, openDirectory, t],
   );
 
   return (

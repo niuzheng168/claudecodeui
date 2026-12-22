@@ -52,8 +52,6 @@ type ProjectsStateProviderProps = {
   isMobile: boolean;
   isSessionProcessing: IsSessionProcessing;
   embedded?: boolean;
-  initialProjectId?: string | null;
-  initialWorkbenchProjectId?: string | null;
 };
 
 const ProjectSidebarContext = createContext<ProjectSidebarState | null>(null);
@@ -71,8 +69,6 @@ export function ProjectsStateProvider({
   isMobile,
   isSessionProcessing,
   embedded,
-  initialProjectId,
-  initialWorkbenchProjectId,
 }: ProjectsStateProviderProps) {
   const state = useProjectsState({
     sessionId,
@@ -81,8 +77,6 @@ export function ProjectsStateProvider({
     isMobile,
     isSessionProcessing,
     embedded,
-    initialProjectId,
-    initialWorkbenchProjectId,
   });
 
   const sidebarState = useMemo<ProjectSidebarState>(

@@ -8,11 +8,11 @@ import {
   MEMORY_KIND_LABELS,
   MEMORY_MODE_LABELS,
   memoryKindGroup,
-  memoryMode,
 } from '@/modules/workbench-shell/model';
 import type { MemoryKind } from '@/modules/workbench-shell/model';
 import { errorMessage } from '@/modules/workbench-shell/panels/project/projectPanelUtils';
 import type { NotifyFn } from '@/modules/workbench-shell/panels/project/projectPanelUtils';
+import { httpStatusOf, useStaysOpenBeside } from '@/modules/workbench-shell/panels/project/projectTabHelpers';
 import { Badge, Button, Dialog, DialogContent, DialogTitle, Input } from '@/shared/ui';
 
 export type ProjectMemoryEntry = {
@@ -70,14 +70,6 @@ export type MemoryNoteDialogProps = {
   onNotify?: NotifyFn;
 };
 
-function httpStatusOf(error: unknown): number | undefined {
-  if (!error || typeof error !== 'object') return undefined;
-  const candidate = error as { status?: unknown; statusCode?: unknown };
-  if (typeof candidate.status === 'number') return candidate.status;
-  if (typeof candidate.statusCode === 'number') return candidate.statusCode;
-  return undefined;
-}
-
 function MemoryNoteDialogForm({
   onOpenChange,
   projectId,
@@ -87,7 +79,8 @@ function MemoryNoteDialogForm({
   proposal = null,
   onSaved,
   onNotify,
-}: Omit<MemoryNoteDialogProps, 'open'>) {
+  onPointerDownOutside,
+}: Omit<MemoryNoteDialogProps, 'open'> & { onPointerDownOutside: () => void }) {
   const initialNoteText = mode === 'note' ? (proposal?.text ?? '') : '';
   const shouldAutoPreview = Boolean(mode === 'note' && proposal && initialNoteText.trim());
 
@@ -105,7 +98,8 @@ function MemoryNoteDialogForm({
   const [title, setTitle] = useState(entry?.title ?? '');
   const [filename, setFilename] = useState(entry?.filename ?? '');
   const [kind, setKind] = useState<MemoryKind>(memoryKindGroup(entry?.kind ?? 'environment'));
-  const [entryMode, setEntryMode] = useState<'manual' | 'auto'>(entry ? memoryMode(entry) : 'manual');
+  // What the user writes is protected unless they say otherwise, also when editing a file kept automatically.
+  const [entryMode, setEntryMode] = useState<'manual' | 'auto'>('manual');
   const [body, setBody] = useState(entry?.body ?? '');
   const [fileError, setFileError] = useState('');
   const [fileBusy, setFileBusy] = useState(false);
@@ -318,7 +312,10 @@ function MemoryNoteDialogForm({
   };
 
   return (
-    <DialogContent className="max-h-[85vh] max-w-xl overflow-y-auto p-5">
+    <DialogContent
+      className="max-h-[88dvh] w-[calc(100%-2rem)] max-w-xl overflow-y-auto p-5"
+      onPointerDownOutside={onPointerDownOutside}
+    >
       {mode === 'note' ? (
           <div className="space-y-4">
             <DialogTitle className="not-sr-only flex items-center gap-2 text-base font-semibold text-foreground">
@@ -516,7 +513,7 @@ function MemoryNoteDialogForm({
                   required
                 />
                 <p className="text-[11px] text-muted-foreground">
-                  文件保存在主节点上。手动保护文件不会被自动整理修改。
+                  建议按 64 KiB 拆分主题，单文件最多 1 MiB。文件保存在主节点上。手工保存默认保护；选择允许自动整理后，模型可根据会话修改或删除此文件。
                 </p>
               </div>
 
@@ -559,9 +556,10 @@ export function MemoryNoteDialog({
   onSaved,
   onNotify,
 }: MemoryNoteDialogProps) {
+  const dialog = useStaysOpenBeside(onOpenChange);
   const formKey = `${projectId}:${mode}:${entry?.id ?? ''}:${entry?.version ?? ''}:${proposal?.id ?? ''}`;
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={dialog.onOpenChange}>
       {open ? (
         <MemoryNoteDialogForm
           key={formKey}
@@ -573,6 +571,7 @@ export function MemoryNoteDialog({
           proposal={proposal}
           onSaved={onSaved}
           onNotify={onNotify}
+          onPointerDownOutside={dialog.onPointerDownOutside}
         />
       ) : null}
     </Dialog>

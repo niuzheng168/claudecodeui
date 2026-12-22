@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
+import { useNodeApi } from '@/shared/transport';
 import type { CodeEditorDiffInfo, CodeEditorFile, CodeEditorGotoTarget } from '@/shared/types';
 import { downloadBlob } from '@/shared/utils';
 import type {
@@ -11,6 +12,7 @@ import type {
   EditorTabId,
   EditorTabMode,
   EditorTabsController,
+  EditorTabsState,
   PendingClosePrompt,
   PersistedEditorTabV1,
   TabViewSnapshot,
@@ -19,8 +21,9 @@ import type {
 import { isBinaryFile } from '@/modules/code-editor/utils/binaryFile';
 import {
   computeIsTabDirty,
-  defaultEditorFileClient,
+  editorFileClientOf,
   getEditorErrorMessage,
+  normalizeEditorLineEndings,
   readEditorFileError,
 } from '@/modules/code-editor/utils/defaultFileClient';
 import { getPreviewKind } from '@/modules/code-editor/utils/previewableFile';
@@ -33,11 +36,17 @@ import {
 } from '@/modules/code-editor/utils/tabIdentity';
 import {
   loadPersistedWorkspaceTabs,
+  persistedTabsDiffer,
   savePersistedWorkspaceTabs,
 } from '@/modules/code-editor/utils/tabPersistence';
 import { TabViewCache } from '@/modules/code-editor/utils/tabViewCache';
 
 export const DEFAULT_MAX_OPEN_TABS = 20;
+/** Cursor and scroll moves are stored once they pause, not one write each. */
+const PERSIST_DELAY_MS = 300;
+
+/** What a read of the file found: its text, that it is gone, or null when the disk could not be asked. */
+type DiskVersion = { content: string } | 'missing' | null;
 
 function createInitialDocumentState(file: CodeEditorFile): EditorTabDocumentState {
   return {
@@ -163,19 +172,50 @@ function computeNextActiveTabId(
   return null;
 }
 
+function restoreTabs(
+  persistenceScopeKey: string | null,
+  storage?: Storage | null,
+): { tabs: EditorTab[]; activeTabId: EditorTabId | null } {
+  const persisted = loadPersistedWorkspaceTabs(persistenceScopeKey, storage);
+  if (!persisted || persisted.tabs.length === 0) {
+    return { tabs: [], activeTabId: null };
+  }
+  const baseTime = Date.now();
+  const tabs = normalizeTabList(
+    persisted.tabs.map((item, idx) => hydratePersistedTab(item, baseTime + idx)),
+  );
+  const activeTabId = persisted.activeTabId && tabs.some((t) => t.id === persisted.activeTabId)
+    ? persisted.activeTabId
+    : (tabs[0]?.id ?? null);
+  return { tabs, activeTabId };
+}
+
+/** The open tabs as they are now, re-rendering on every change of them. */
+export function useEditorTabsState(controller: EditorTabsController): EditorTabsState {
+  return useSyncExternalStore(controller.subscribe, controller.getState);
+}
+
 /**
  * Core multi-tab code editor state machine.
  * Reusable across standalone CloudCLI and Track 1's Unified React Shell via DI `fileClient`.
+ *
+ * The tabs live outside React state: typing, cursor moves and scrolling re-render the
+ * editor, which subscribes to them, and not the workspace that calls this hook.
  */
-export function useEditorTabs({
-  persistenceScopeKey,
+export function useEditorTabsController({
+  persistenceScopeKey: initialScopeKey,
   defaultProject,
-  fileClient = defaultEditorFileClient,
+  fileClient: injectedFileClient,
   storage,
   maxTabs = DEFAULT_MAX_OPEN_TABS,
   onDirtyStateChange,
   onNotice,
 }: UseEditorTabsOptions): EditorTabsController {
+  const api = useNodeApi();
+  const fileClient = injectedFileClient ?? editorFileClientOf(api);
+  // Fixed on mount: a change of project or session must never swap the tabs, and drop unsaved edits with them.
+  const [persistenceScopeKey] = useState(initialScopeKey);
+  const [restored] = useState(() => restoreTabs(initialScopeKey, storage));
   const clockRef = useRef(0);
   const nextTimestamp = useCallback(() => {
     const now = Date.now();
@@ -183,36 +223,20 @@ export function useEditorTabs({
     return clockRef.current;
   }, []);
 
-  const initialHydration = useMemo(() => {
-    const persisted = loadPersistedWorkspaceTabs(persistenceScopeKey, storage);
-    if (!persisted || persisted.tabs.length === 0) {
-      return { tabs: [] as EditorTab[], activeTabId: null as EditorTabId | null };
-    }
-    const baseTime = Date.now();
-    const tabs = normalizeTabList(
-      persisted.tabs.map((item, idx) => hydratePersistedTab(item, baseTime + idx)),
-    );
-    const activeTabId = persisted.activeTabId && tabs.some((t) => t.id === persisted.activeTabId)
-      ? persisted.activeTabId
-      : (tabs[0]?.id ?? null);
-    return { tabs, activeTabId };
-    // Initial state only; scope changes are handled explicitly by the scope-switch effect below.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const [tabs, setTabsState] = useState<EditorTab[]>(initialHydration.tabs);
-  const [activeTabId, setActiveTabIdState] = useState<EditorTabId | null>(initialHydration.activeTabId);
-  const [pendingClosePrompt, setPendingClosePromptState] = useState<PendingClosePrompt | null>(null);
-
-  const tabsRef = useRef<EditorTab[]>(tabs);
-  const activeTabIdRef = useRef<EditorTabId | null>(activeTabId);
-  const pendingClosePromptRef = useRef<PendingClosePrompt | null>(pendingClosePrompt);
+  const tabsRef = useRef<EditorTab[]>(restored.tabs);
+  const activeTabIdRef = useRef<EditorTabId | null>(restored.activeTabId);
+  const pendingClosePromptRef = useRef<PendingClosePrompt | null>(null);
+  const isHiddenRef = useRef(restored.tabs.length > 0);
+  // The state above as subscribers see it, rebuilt after a change when it is next read.
+  const stateRef = useRef<EditorTabsState | null>(null);
+  const listenersRef = useRef<Set<() => void>>(new Set());
+  const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const refreshingTabsRef = useRef<Set<EditorTabId>>(new Set());
   const tabViewCacheRef = useRef<TabViewCache>(new TabViewCache());
   const activeViewCaptureRef = useRef<(() => TabViewSnapshot | null) | null>(null);
   const abortControllersRef = useRef<Map<EditorTabId, AbortController>>(new Map());
   const saveSuccessTimersRef = useRef<Map<EditorTabId, ReturnType<typeof setTimeout>>>(new Map());
   const gotoNonceRef = useRef(0);
-  const hydratedScopeRef = useRef<string | null>(persistenceScopeKey);
 
   // Latest option refs so callbacks remain referentially stable.
   const defaultProjectRef = useRef(defaultProject);
@@ -229,27 +253,94 @@ export function useEditorTabs({
   onDirtyStateChangeRef.current = onDirtyStateChange;
   onNoticeRef.current = onNotice;
 
-  const commitTabs = useCallback((updater: (prev: EditorTab[]) => EditorTab[]) => {
-    const next = updater(tabsRef.current);
-    tabsRef.current = next;
-    setTabsState(next);
-    return next;
+  const subscribe = useCallback((listener: () => void) => {
+    listenersRef.current.add(listener);
+    return () => {
+      listenersRef.current.delete(listener);
+    };
   }, []);
+
+  const getState = useCallback((): EditorTabsState => {
+    if (!stateRef.current) {
+      const tabs = tabsRef.current;
+      const activeTabId = activeTabIdRef.current;
+      const dirtyTabCount = tabs.reduce((count, tab) => (tab.doc.isDirty ? count + 1 : count), 0);
+      stateRef.current = {
+        tabs,
+        activeTabId,
+        activeTab: activeTabId ? tabs.find((tab) => tab.id === activeTabId) ?? null : null,
+        hasAnyDirtyTabs: dirtyTabCount > 0,
+        dirtyTabCount,
+        pendingClosePrompt: pendingClosePromptRef.current,
+        isHidden: isHiddenRef.current,
+      };
+    }
+    return stateRef.current;
+  }, []);
+
+  const publish = useCallback(() => {
+    stateRef.current = null;
+    for (const listener of [...listenersRef.current]) {
+      listener();
+    }
+  }, []);
+
+  const flushPersistedTabs = useCallback(() => {
+    if (persistTimerRef.current === null) {
+      return;
+    }
+    clearTimeout(persistTimerRef.current);
+    persistTimerRef.current = null;
+    savePersistedWorkspaceTabs(
+      persistenceScopeKey,
+      { tabs: tabsRef.current, activeTabId: activeTabIdRef.current },
+      storageRef.current,
+    );
+  }, [persistenceScopeKey]);
+
+  const schedulePersistedTabs = useCallback(() => {
+    if (persistTimerRef.current !== null) {
+      clearTimeout(persistTimerRef.current);
+    }
+    persistTimerRef.current = setTimeout(flushPersistedTabs, PERSIST_DELAY_MS);
+  }, [flushPersistedTabs]);
+
+  const commitTabs = useCallback((updater: (prev: EditorTab[]) => EditorTab[]) => {
+    const previous = tabsRef.current;
+    const next = updater(previous);
+    if (next === previous) {
+      return next;
+    }
+    tabsRef.current = next;
+    const activeTabId = activeTabIdRef.current;
+    if (persistedTabsDiffer({ tabs: previous, activeTabId }, { tabs: next, activeTabId })) {
+      schedulePersistedTabs();
+    }
+    publish();
+    return next;
+  }, [publish, schedulePersistedTabs]);
 
   const commitActiveTabId = useCallback((nextId: EditorTabId | null) => {
+    if (activeTabIdRef.current === nextId) {
+      return;
+    }
     activeTabIdRef.current = nextId;
-    setActiveTabIdState(nextId);
-  }, []);
+    schedulePersistedTabs();
+    publish();
+  }, [publish, schedulePersistedTabs]);
 
-  const commitPendingClosePrompt = useCallback(
-    (next: PendingClosePrompt | null | ((prev: PendingClosePrompt | null) => PendingClosePrompt | null)) => {
-      const resolved = typeof next === 'function' ? next(pendingClosePromptRef.current) : next;
-      pendingClosePromptRef.current = resolved;
-      setPendingClosePromptState(resolved);
-      return resolved;
-    },
-    [],
-  );
+  const commitHidden = useCallback((isHidden: boolean) => {
+    if (isHiddenRef.current === isHidden) {
+      return;
+    }
+    isHiddenRef.current = isHidden;
+    publish();
+  }, [publish]);
+
+  const commitPendingClosePrompt = useCallback((next: PendingClosePrompt | null) => {
+    pendingClosePromptRef.current = next;
+    publish();
+  }, [publish]);
 
   const cleanupTabResources = useCallback((tabId: EditorTabId) => {
     const controller = abortControllersRef.current.get(tabId);
@@ -485,6 +576,7 @@ export function useEditorTabs({
               isBinary: false,
               previewKind: null,
               deletedOnDisk: false,
+              changedOnDisk: false,
               docRevision: tab.doc.docRevision + 1,
             },
           }
@@ -522,75 +614,133 @@ export function useEditorTabs({
     }
   }, [commitTabs, resolveFileScope]);
 
+  /** Asks the disk for a file's text. Never throws: a check that cannot be made must not stop opening or saving. */
+  const readDiskVersion = useCallback(async (file: CodeEditorFile): Promise<DiskVersion> => {
+    const scope = resolveFileScope(file);
+    if (!scope) {
+      return null;
+    }
+    try {
+      const response = await fileClientRef.current.readFile(scope, file.path);
+      if (!response.ok) {
+        return response.status === 404 ? 'missing' : null;
+      }
+      const data = await response.json();
+      return typeof data?.content === 'string' ? { content: data.content } : null;
+    } catch {
+      return null;
+    }
+  }, [resolveFileScope]);
+
+  /**
+   * Brings a loaded tab in line with what is on disk: a clean tab takes the newer text,
+   * a tab with unsaved edits keeps them and is marked, so saving asks first.
+   */
+  const applyDiskVersion = useCallback((tabId: EditorTabId, disk: Exclude<DiskVersion, null>, repeatGoto: boolean) => {
+    const target = tabsRef.current.find((tab) => tab.id === tabId);
+    if (!target) {
+      return;
+    }
+    const setDoc = (doc: Partial<EditorTabDocumentState>, tabChanges: Partial<EditorTab> = {}) => {
+      commitTabs((prev) => prev.map((tab) => (
+        tab.id === tabId ? { ...tab, ...tabChanges, doc: { ...tab.doc, ...doc } } : tab
+      )));
+    };
+
+    if (disk === 'missing') {
+      if (!target.doc.deletedOnDisk) {
+        setDoc({ deletedOnDisk: true });
+      }
+      return;
+    }
+    if (disk.content === target.doc.savedContent) {
+      if (target.doc.deletedOnDisk || target.doc.changedOnDisk) {
+        setDoc({ deletedOnDisk: false, changedOnDisk: false });
+      }
+      return;
+    }
+    if (!target.doc.isDirty) {
+      tabViewCacheRef.current.delete(tabId);
+      setDoc({
+        savedContent: disk.content,
+        draftContent: disk.content,
+        deletedOnDisk: false,
+        changedOnDisk: false,
+        docRevision: target.doc.docRevision + 1,
+      }, repeatGoto && target.gotoTarget
+        // The requested line was shown in the text just replaced; show it in this one.
+        ? { gotoTarget: { ...target.gotoTarget, nonce: ++gotoNonceRef.current } }
+        : {});
+      return;
+    }
+    if (normalizeEditorLineEndings(disk.content) === normalizeEditorLineEndings(target.doc.draftContent)) {
+      setDoc({ savedContent: disk.content, isDirty: false, deletedOnDisk: false, changedOnDisk: false });
+      return;
+    }
+    setDoc({ deletedOnDisk: false, changedOnDisk: true });
+  }, [commitTabs]);
+
+  /** Re-reads a tab that is already loaded, without the loading screen: the agent may have changed the file since. */
+  const refreshTab = useCallback(async (tabId: EditorTabId, repeatGoto: boolean): Promise<void> => {
+    const target = tabsRef.current.find((tab) => tab.id === tabId);
+    if (
+      !target
+      || target.mode !== 'file'
+      || target.doc.previewKind
+      || target.doc.isBinary
+      || target.doc.saving
+      || refreshingTabsRef.current.has(tabId)
+    ) {
+      return;
+    }
+
+    refreshingTabsRef.current.add(tabId);
+    const disk = await readDiskVersion(target.file);
+    refreshingTabsRef.current.delete(tabId);
+
+    const latest = tabsRef.current.find((tab) => tab.id === tabId);
+    if (
+      disk === null
+      || !latest
+      || latest.doc.saving
+      // Loaded again or saved meanwhile: that is newer than what was just read.
+      || latest.doc.loadGeneration !== target.doc.loadGeneration
+      || latest.doc.savedContent !== target.doc.savedContent
+    ) {
+      return;
+    }
+    applyDiskVersion(tabId, disk, repeatGoto);
+  }, [applyDiskVersion, readDiskVersion]);
+
+  /** For a tab about to be looked at: loads it the first time and after a failure, re-reads it otherwise. */
+  const bringTabUpToDate = useCallback((tabId: EditorTabId, repeatGoto = false) => {
+    const loadStatus = tabsRef.current.find((tab) => tab.id === tabId)?.doc.loadStatus;
+    if (loadStatus === 'idle' || loadStatus === 'error') {
+      void loadTabDocument(tabId);
+    } else if (loadStatus === 'loaded') {
+      void refreshTab(tabId, repeatGoto);
+    }
+  }, [loadTabDocument, refreshTab]);
+
   // Lazy hydration on initial mount: only fetch the active restored tab.
   useEffect(() => {
-    const initialActive = activeTabIdRef.current;
-    if (initialActive) {
-      const tab = tabsRef.current.find((t) => t.id === initialActive);
-      if (tab && tab.doc.loadStatus === 'idle') {
-        void loadTabDocument(initialActive);
-      }
+    if (activeTabIdRef.current) {
+      void loadTabDocument(activeTabIdRef.current);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [loadTabDocument]);
 
-  // Re-hydrate when persistenceScopeKey changes (e.g. switching workspace project).
+  // The delayed write must not be lost with the page: a phone may drop it once it is out of sight.
   useEffect(() => {
-    if (hydratedScopeRef.current === persistenceScopeKey) {
-      return;
-    }
-    hydratedScopeRef.current = persistenceScopeKey;
-    cleanupAllTabResources();
-    commitPendingClosePrompt(null);
+    window.addEventListener('pagehide', flushPersistedTabs);
+    document.addEventListener('visibilitychange', flushPersistedTabs);
+    return () => {
+      window.removeEventListener('pagehide', flushPersistedTabs);
+      document.removeEventListener('visibilitychange', flushPersistedTabs);
+      flushPersistedTabs();
+    };
+  }, [flushPersistedTabs]);
 
-    const persisted = loadPersistedWorkspaceTabs(persistenceScopeKey, storageRef.current);
-    if (!persisted || persisted.tabs.length === 0) {
-      commitTabs(() => []);
-      commitActiveTabId(null);
-      return;
-    }
-
-    const baseTime = nextTimestamp();
-    const restoredTabs = normalizeTabList(
-      persisted.tabs.map((item, idx) => hydratePersistedTab(item, baseTime + idx)),
-    );
-    const nextActive = persisted.activeTabId && restoredTabs.some((t) => t.id === persisted.activeTabId)
-      ? persisted.activeTabId
-      : (restoredTabs[0]?.id ?? null);
-
-    commitTabs(() => restoredTabs);
-    commitActiveTabId(nextActive);
-
-    if (nextActive) {
-      void loadTabDocument(nextActive);
-    }
-  }, [
-    persistenceScopeKey,
-    cleanupAllTabResources,
-    commitPendingClosePrompt,
-    commitTabs,
-    commitActiveTabId,
-    loadTabDocument,
-    nextTimestamp,
-  ]);
-
-  // Persist metadata whenever tabs or activeTabId change.
-  useEffect(() => {
-    if (hydratedScopeRef.current !== persistenceScopeKey) {
-      return;
-    }
-    savePersistedWorkspaceTabs(
-      persistenceScopeKey,
-      { tabs, activeTabId },
-      storageRef.current,
-    );
-  }, [persistenceScopeKey, tabs, activeTabId]);
-
-  const dirtyTabCount = useMemo(
-    () => tabs.reduce((count, tab) => (tab.doc.isDirty ? count + 1 : count), 0),
-    [tabs],
-  );
-  const hasAnyDirtyTabs = dirtyTabCount > 0;
+  const hasAnyDirtyTabs = useSyncExternalStore(subscribe, () => getState().hasAnyDirtyTabs);
 
   // Report dirty state upward (Track 1 RetainedWorkspaceHost LRU eviction guard).
   useEffect(() => {
@@ -670,6 +820,7 @@ export function useEditorTabs({
       if (currentActive && currentActive !== tabId) {
         captureActiveViewSnapshot();
       }
+      commitHidden(false);
 
       const now = nextTimestamp();
       const nextGoto: CodeEditorGotoTarget | null = options.line != null
@@ -720,7 +871,7 @@ export function useEditorTabs({
           }
         }
 
-        // Existing file tab (or identical diff tab): focus without reloading or dropping unsaved edits.
+        // Existing file tab (or identical diff tab): focus it, never dropping unsaved edits.
         commitTabs((prev) => prev.map((tab) => (
           tab.id !== tabId
             ? tab
@@ -739,10 +890,7 @@ export function useEditorTabs({
             }
         )));
         commitActiveTabId(tabId);
-
-        if (existing.doc.loadStatus === 'idle') {
-          void loadTabDocument(tabId);
-        }
+        bringTabUpToDate(tabId, nextGoto !== null);
         return tabId;
       }
 
@@ -846,9 +994,11 @@ export function useEditorTabs({
     },
     [
       applyDiffReplacement,
+      bringTabUpToDate,
       captureActiveViewSnapshot,
       cleanupTabResources,
       commitActiveTabId,
+      commitHidden,
       commitPendingClosePrompt,
       commitTabs,
       loadTabDocument,
@@ -872,13 +1022,25 @@ export function useEditorTabs({
         tab.id === tabId ? { ...tab, lastActivatedAt: now } : tab
       )));
       commitActiveTabId(tabId);
-
-      if (target.doc.loadStatus === 'idle') {
-        void loadTabDocument(tabId);
-      }
+      commitHidden(false);
+      bringTabUpToDate(tabId);
     },
-    [captureActiveViewSnapshot, commitActiveTabId, commitTabs, loadTabDocument, nextTimestamp],
+    [bringTabUpToDate, captureActiveViewSnapshot, commitActiveTabId, commitHidden, commitTabs, nextTimestamp],
   );
+
+  const showEditor = useCallback(() => {
+    if (!isHiddenRef.current) {
+      return;
+    }
+    commitHidden(false);
+    if (activeTabIdRef.current) {
+      bringTabUpToDate(activeTabIdRef.current);
+    }
+  }, [bringTabUpToDate, commitHidden]);
+
+  const hideEditor = useCallback(() => {
+    commitHidden(true);
+  }, [commitHidden]);
 
   const activateRelativeTab = useCallback(
     (delta: -1 | 1) => {
@@ -965,6 +1127,8 @@ export function useEditorTabs({
 
   const updateTabContent = useCallback(
     (tabId: EditorTabId, nextContent: string) => {
+      // In use, so a window that becomes too narrow to dock it keeps it in sight.
+      commitHidden(false);
       commitTabs((prev) => prev.map((tab) => {
         if (tab.id !== tabId) {
           return tab;
@@ -992,11 +1156,11 @@ export function useEditorTabs({
         };
       }));
     },
-    [commitTabs],
+    [commitHidden, commitTabs],
   );
 
   const saveTab = useCallback(
-    async (tabId: EditorTabId): Promise<boolean> => {
+    async (tabId: EditorTabId, { overwrite = false }: { overwrite?: boolean } = {}): Promise<boolean> => {
       const targetTab = tabsRef.current.find((tab) => tab.id === tabId);
       if (!targetTab) {
         return false;
@@ -1029,6 +1193,29 @@ export function useEditorTabs({
           ? { ...tab, doc: { ...tab.doc, saving: true, saveError: null } }
           : tab
       )));
+
+      // The save API takes no base version, so the disk is compared just before writing.
+      if (!overwrite) {
+        const disk = await readDiskVersion(targetTab.file);
+        if (isStaleSave()) {
+          return false;
+        }
+        if (
+          disk !== null
+          && disk !== 'missing'
+          && disk.content !== targetTab.doc.savedContent
+          && normalizeEditorLineEndings(disk.content) !== normalizeEditorLineEndings(contentToSave)
+        ) {
+          commitTabs((prev) => prev.map((tab) => (
+            tab.id === tabId ? { ...tab, doc: { ...tab.doc, saving: false } } : tab
+          )));
+          // An unedited tab has nothing to save: it takes the newer text, or stays the diff it shows.
+          if (targetTab.doc.isDirty || targetTab.mode === 'file') {
+            applyDiskVersion(tabId, disk, false);
+          }
+          return !targetTab.doc.isDirty;
+        }
+      }
 
       try {
         const scope = resolveFileScope(targetTab.file);
@@ -1073,6 +1260,7 @@ export function useEditorTabs({
               saveSuccess: true,
               saveError: null,
               deletedOnDisk: false,
+              changedOnDisk: false,
             },
           };
         }));
@@ -1104,7 +1292,7 @@ export function useEditorTabs({
         return false;
       }
     },
-    [commitTabs, resolveFileScope],
+    [applyDiskVersion, commitTabs, readDiskVersion, resolveFileScope],
   );
 
   const saveActiveTab = useCallback(async (): Promise<boolean> => {
@@ -1115,11 +1303,22 @@ export function useEditorTabs({
     return saveTab(activeId);
   }, [saveTab]);
 
-  const reloadTab = useCallback(
-    async (tabId: EditorTabId): Promise<void> => {
-      await loadTabDocument(tabId);
+  const requestReloadTab = useCallback(
+    (tabId: EditorTabId) => {
+      const target = tabsRef.current.find((tab) => tab.id === tabId);
+      if (!target?.doc.isDirty) {
+        void loadTabDocument(tabId);
+        return;
+      }
+      commitPendingClosePrompt({
+        targetTabIds: [tabId],
+        dirtyTabs: [{ id: tabId, name: target.file.name, path: target.file.path }],
+        kind: 'reload',
+        saving: false,
+        error: null,
+      });
     },
-    [loadTabDocument],
+    [commitPendingClosePrompt, loadTabDocument],
   );
 
   const downloadTab = useCallback((tabId: EditorTabId) => {
@@ -1177,12 +1376,6 @@ export function useEditorTabs({
       const previousTabs = tabsRef.current;
       const previousActive = activeTabIdRef.current;
 
-      if (previousActive && !closingSet.has(previousActive)) {
-        // Active tab stays open; no need to change activeTabId.
-      } else if (previousActive) {
-        // Active tab is closing; no snapshot needed.
-      }
-
       const nextActiveId = computeNextActiveTabId(previousTabs, closingSet, previousActive);
 
       for (const id of closingSet) {
@@ -1193,14 +1386,11 @@ export function useEditorTabs({
       commitTabs(() => remaining);
       commitActiveTabId(nextActiveId);
 
-      if (nextActiveId) {
-        const nextTab = remaining.find((tab) => tab.id === nextActiveId);
-        if (nextTab && nextTab.doc.loadStatus === 'idle') {
-          void loadTabDocument(nextActiveId);
-        }
+      if (nextActiveId && nextActiveId !== previousActive) {
+        bringTabUpToDate(nextActiveId);
       }
     },
-    [cleanupTabResources, commitActiveTabId, commitTabs, loadTabDocument],
+    [bringTabUpToDate, cleanupTabResources, commitActiveTabId, commitTabs],
   );
 
   const requestCloseTargetIds = useCallback(
@@ -1282,7 +1472,7 @@ export function useEditorTabs({
 
   const confirmSaveAndClose = useCallback(async () => {
     const prompt = pendingClosePromptRef.current;
-    if (!prompt || prompt.saving) {
+    if (!prompt || prompt.saving || prompt.kind === 'reload') {
       return;
     }
 
@@ -1339,9 +1529,13 @@ export function useEditorTabs({
       applyDiffReplacement(tabId, diffInfo, line, col);
       return;
     }
+    if (prompt.kind === 'reload') {
+      void loadTabDocument(prompt.targetTabIds[0]);
+      return;
+    }
 
     executeCloseTabIds(prompt.targetTabIds);
-  }, [applyDiffReplacement, commitPendingClosePrompt, executeCloseTabIds]);
+  }, [applyDiffReplacement, commitPendingClosePrompt, executeCloseTabIds, loadTabDocument]);
 
   const cancelPendingClose = useCallback(() => {
     const prompt = pendingClosePromptRef.current;
@@ -1466,16 +1660,16 @@ export function useEditorTabs({
           return prev;
         }
 
-        // Deduplicate if the destination path was already open as another tab.
-        const deduped: EditorTab[] = [];
-        const seen = new Set<EditorTabId>();
+        // Deduplicate if the destination path was already open as another tab,
+        // keeping the one with unsaved edits.
+        const deduped = new Map<EditorTabId, EditorTab>();
         for (const tab of updated) {
-          if (!seen.has(tab.id)) {
-            seen.add(tab.id);
-            deduped.push(tab);
+          const kept = deduped.get(tab.id);
+          if (!kept || (tab.doc.isDirty && !kept.doc.isDirty)) {
+            deduped.set(tab.id, tab);
           }
         }
-        return normalizeTabList(deduped);
+        return normalizeTabList([...deduped.values()]);
       });
 
       for (const { oldId, newId } of migrations) {
@@ -1527,30 +1721,23 @@ export function useEditorTabs({
     [commitTabs, executeCloseTabIds],
   );
 
-  const activeTab = useMemo(
-    () => (activeTabId ? tabs.find((tab) => tab.id === activeTabId) ?? null : null),
-    [tabs, activeTabId],
-  );
-
   return useMemo<EditorTabsController>(
     () => ({
-      tabs,
-      activeTabId,
-      activeTab,
-      hasAnyDirtyTabs,
-      dirtyTabCount,
-      pendingClosePrompt,
+      subscribe,
+      getState,
       fileClient,
       openFile,
       activateTab,
       activateRelativeTab,
+      showEditor,
+      hideEditor,
       promotePreviewTab,
       togglePinTab,
       reorderTab,
       updateTabContent,
       saveTab,
       saveActiveTab,
-      reloadTab,
+      requestReloadTab,
       downloadTab,
       downloadOriginalTab,
       toggleMarkdownPreview,
@@ -1571,23 +1758,21 @@ export function useEditorTabs({
       notifyFileDeleted,
     }),
     [
-      tabs,
-      activeTabId,
-      activeTab,
-      hasAnyDirtyTabs,
-      dirtyTabCount,
-      pendingClosePrompt,
+      subscribe,
+      getState,
       fileClient,
       openFile,
       activateTab,
       activateRelativeTab,
+      showEditor,
+      hideEditor,
       promotePreviewTab,
       togglePinTab,
       reorderTab,
       updateTabContent,
       saveTab,
       saveActiveTab,
-      reloadTab,
+      requestReloadTab,
       downloadTab,
       downloadOriginalTab,
       toggleMarkdownPreview,
@@ -1608,4 +1793,11 @@ export function useEditorTabs({
       notifyFileDeleted,
     ],
   );
+}
+
+/** The controller together with its current state, for a component that shows the tabs itself. */
+export function useEditorTabs(options: UseEditorTabsOptions): EditorTabsController & EditorTabsState {
+  const controller = useEditorTabsController(options);
+  const state = useEditorTabsState(controller);
+  return useMemo(() => ({ ...controller, ...state }), [controller, state]);
 }

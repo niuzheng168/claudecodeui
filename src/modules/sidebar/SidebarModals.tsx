@@ -1,13 +1,12 @@
-import { useMemo } from 'react';
 import ReactDOM from 'react-dom';
 import { AlertTriangle, EyeOff, Trash2 } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 import { Button } from '@/shared/ui';
-import { Settings } from '@/modules/settings';
 import { VersionUpgradeModal } from '@/modules/version-upgrade';
-import type { InstallMode, PendingSidebarDeletion, Project, ReleaseInfo, SettingsProject } from '@/shared/types';
-import { normalizeProjectForSettings } from '@/modules/sidebar/utils/sidebarProjectFormatting';
+import { useLayerContainer } from '@/shared/context/WorkspaceHostContext';
+import type { InstallMode, PendingSidebarDeletion, Project, ReleaseInfo } from '@/shared/types';
+import WorkspaceSettingsDialog from '@/modules/sidebar/WorkspaceSettingsDialog';
 import { ProjectCreationWizard } from '@/modules/project-creation-wizard';
 
 type SidebarModalsProps = {
@@ -34,19 +33,6 @@ type SidebarModalsProps = {
   t: TFunction;
 };
 
-type TypedSettingsProps = {
-  isOpen: boolean;
-  onClose: () => void;
-  projects: SettingsProject[];
-  initialTab: string;
-};
-
-const SettingsComponent = Settings as (props: TypedSettingsProps) => JSX.Element;
-
-function TypedSettings(props: TypedSettingsProps) {
-  return <SettingsComponent {...props} />;
-}
-
 /** Rendered by Sidebar to host its settings, new-project, delete-confirmation and version modals in one place. */
 export default function SidebarModals({
   projects,
@@ -69,11 +55,7 @@ export default function SidebarModals({
   installMode,
   t,
 }: SidebarModalsProps) {
-  // Settings expects project identity/path fields to be present for dropdown labels and local-scope MCP config.
-  const settingsProjects = useMemo(
-    () => projects.map(normalizeProjectForSettings),
-    [projects],
-  );
+  const layerContainer = useLayerContainer();
 
   return (
     <>
@@ -83,19 +65,12 @@ export default function SidebarModals({
             onClose={onCloseNewProject}
             onProjectCreated={onProjectCreated}
           />,
-          document.body,
+          layerContainer,
         )}
 
-      {showSettings &&
-        ReactDOM.createPortal(
-          <TypedSettings
-            isOpen={showSettings}
-            onClose={onCloseSettings}
-            projects={settingsProjects}
-            initialTab={settingsInitialTab}
-          />,
-          document.body,
-        )}
+      {showSettings && (
+        <WorkspaceSettingsDialog projects={projects} initialTab={settingsInitialTab} onClose={onCloseSettings} />
+      )}
 
       {pendingDeletion?.kind === 'project' &&
         ReactDOM.createPortal(
@@ -148,7 +123,7 @@ export default function SidebarModals({
               </div>
             </div>
           </div>,
-          document.body,
+          layerContainer,
         )}
 
       {pendingDeletion?.kind === 'session' &&
@@ -192,7 +167,7 @@ export default function SidebarModals({
               </div>
             </div>
           </div>,
-          document.body,
+          layerContainer,
         )}
 
       {pendingDeletion?.kind === 'sessions' &&
@@ -244,7 +219,7 @@ export default function SidebarModals({
               </div>
             </div>
           </div>,
-          document.body,
+          layerContainer,
         )}
 
       <VersionUpgradeModal

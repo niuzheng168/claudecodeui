@@ -6,6 +6,26 @@ export type PortalRequestOptions = {
   body?: unknown;
   headers?: Record<string, string>;
   signal?: AbortSignal;
+  /** Gives up after this long. Reads that wait for machines or Azure DevOps need more than the default. */
+  timeoutMs?: number;
+  /** Lets the request finish while the page is closing. */
+  keepalive?: boolean;
+};
+
+export type SessionRef = { nodeId: string; sessionId: string };
+
+/** Ports of the session's machine that a grant opens, `9445s` for one that speaks HTTPS. */
+export type GrantPreviews = { ports: string[]; expiresAt: string | null };
+
+export type SharedGrantPayload = {
+  /** `codey://<nodeId>/<sessionId>` */
+  session: string;
+  user: string;
+  mode: 'confirm' | 'auto';
+  access: 'message' | 'chat';
+  approvals: 'owner' | 'user';
+  expiresAt: string | null;
+  previews: GrantPreviews | null;
 };
 
 export type PortalApiClientOptions = {
@@ -28,6 +48,10 @@ function buildQuery(params: Record<string, PortalQueryValue>): string {
   const serialized = search.toString();
   return serialized ? `?${serialized}` : '';
 }
+
+const REQUEST_TIMEOUT_MS = 60_000;
+/** Lists that ask every machine, and work items that ask Azure DevOps. */
+const SLOW_REQUEST_TIMEOUT_MS = 180_000;
 
 function encodeSegment(value: string): string {
   return encodeURIComponent(value);
@@ -189,19 +213,41 @@ export function createPortalApiClient(options: PortalApiClientOptions = {}) {
   const onUnauthorized = options.onUnauthorized ?? returnToCodeyLogin;
 
   async function request<T>(path: string, reqOptions: PortalRequestOptions = {}): Promise<T> {
-    const { method = 'GET', body, headers = {}, signal } = reqOptions;
-    const response = await fetchFn(`${baseUrl}${path}`, {
-      method,
-      credentials: 'same-origin',
-      cache: 'no-store',
-      signal,
-      headers: {
-        Accept: 'application/json',
-        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-        ...headers,
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
+    const { method = 'GET', body, headers = {}, signal, timeoutMs = REQUEST_TIMEOUT_MS, keepalive } = reqOptions;
+    const controller = new AbortController();
+    const abort = () => controller.abort(signal?.reason);
+    if (signal?.aborted) abort();
+    signal?.addEventListener('abort', abort, { once: true });
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+    try {
+      return await send<T>(path, {
+        method,
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal: controller.signal,
+        ...(keepalive ? { keepalive } : {}),
+        headers: {
+          Accept: 'application/json',
+          ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+          ...headers,
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    } catch (error) {
+      if (timedOut) throw new ApiRequestError('请求超时，请稍后再试', { code: 'TIMEOUT', status: 0 });
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
+    }
+  }
+
+  async function send<T>(path: string, init: RequestInit): Promise<T> {
+    const response = await fetchFn(`${baseUrl}${path}`, init);
 
     if (response.status === 401) {
       onUnauthorized();
@@ -237,7 +283,8 @@ export function createPortalApiClient(options: PortalApiClientOptions = {}) {
     return parsed as T;
   }
 
-  const get = <T>(path: string, signal?: AbortSignal) => request<T>(path, { method: 'GET', signal });
+  const get = <T>(path: string, signal?: AbortSignal, timeoutMs?: number) =>
+    request<T>(path, { method: 'GET', signal, ...(timeoutMs ? { timeoutMs } : {}) });
   const post = <T>(path: string, body?: unknown, extra?: Omit<PortalRequestOptions, 'method' | 'body'>) =>
     request<T>(path, { method: 'POST', body, ...extra });
   const put = <T>(path: string, body?: unknown, extra?: Omit<PortalRequestOptions, 'method' | 'body'>) =>
@@ -259,7 +306,7 @@ export function createPortalApiClient(options: PortalApiClientOptions = {}) {
     create: (projectId: string, payload: AutomationCreatePayload) =>
       post<{ automation: ProjectAutomation; webhookSecret?: string }>(automationBase(projectId), payload),
     update: (projectId: string, automationId: string, payload: AutomationUpdatePayload) =>
-      patch<{ automation: ProjectAutomation }>(automationBase(projectId, automationId), payload),
+      patch<{ automation: ProjectAutomation; webhookSecret?: string }>(automationBase(projectId, automationId), payload),
     delete: (projectId: string, automationId: string) =>
       del<{ deleted: boolean }>(automationBase(projectId, automationId)),
     /** Alias for `delete` matching Track 4 §10.4 naming. */
@@ -318,26 +365,35 @@ export function createPortalApiClient(options: PortalApiClientOptions = {}) {
       delete: (projectId: string) => del<Record<string, unknown>>(projectBase(projectId)),
       createTaskFolder: (projectId: string, body: Record<string, unknown> = {}) =>
         post<Record<string, unknown>>(`${projectBase(projectId)}/task-folders`, body),
+      /** `active` lists only the pull requests still on their way, for 全面贯彻. */
       pullRequests: (
         projectId: string,
-        params: { state?: string; refresh?: boolean } = {},
+        params: { active?: boolean; refresh?: boolean } = {},
         signal?: AbortSignal,
       ) =>
         get<Record<string, unknown>>(
-          `${projectBase(projectId)}/pull-requests${buildQuery(params)}`,
+          `${projectBase(projectId)}/pull-requests${buildQuery({ active: params.active ? 1 : null, refresh: params.refresh ? 1 : null })}`,
           signal,
+          SLOW_REQUEST_TIMEOUT_MS,
         ),
-      autoDrive: {
-        get: (projectId: string, signal?: AbortSignal) =>
-          get<Record<string, unknown>>(`${projectBase(projectId)}/auto-drive`, signal),
-        update: (projectId: string, payload: Record<string, unknown>) =>
-          put<Record<string, unknown>>(`${projectBase(projectId)}/auto-drive`, payload),
-      },
+      /** The project's plans in Azure DevOps, drawn as graphs. */
+      plans: (projectId: string, params: { refresh?: boolean } = {}, signal?: AbortSignal) =>
+        get<Record<string, unknown>>(
+          `${projectBase(projectId)}/plans${buildQuery({ drawn: 1, refresh: params.refresh ? 1 : null })}`,
+          signal,
+          SLOW_REQUEST_TIMEOUT_MS,
+        ),
       data: {
         list: (projectId: string, kind: 'tasks' | 'resources' | 'memory', params: Record<string, PortalQueryValue> = {}, signal?: AbortSignal) =>
           get<Record<string, unknown>>(`${projectBase(projectId)}/${kind}${buildQuery(params)}`, signal),
-        get: (projectId: string, kind: 'tasks' | 'resources' | 'memory', entryId: string, signal?: AbortSignal) =>
-          get<Record<string, unknown>>(`${projectBase(projectId)}/${kind}/${encodeSegment(entryId)}`, signal),
+        get: (
+          projectId: string,
+          kind: 'tasks' | 'resources' | 'memory',
+          entryId: string,
+          params: Record<string, PortalQueryValue> = {},
+          signal?: AbortSignal,
+        ) =>
+          get<Record<string, unknown>>(`${projectBase(projectId)}/${kind}/${encodeSegment(entryId)}${buildQuery(params)}`, signal),
         create: (projectId: string, kind: 'tasks' | 'resources' | 'memory', payload: Record<string, unknown>) =>
           post<Record<string, unknown>>(`${projectBase(projectId)}/${kind}`, payload),
         update: (projectId: string, kind: 'tasks' | 'resources' | 'memory', entryId: string, payload: Record<string, unknown>) =>
@@ -347,11 +403,9 @@ export function createPortalApiClient(options: PortalApiClientOptions = {}) {
       },
       memory: {
         previewNotes: (projectId: string, payload: Record<string, unknown>) =>
-          post<Record<string, unknown>>(`${projectBase(projectId)}/memory/notes/preview`, payload),
+          post<Record<string, unknown>>(`${projectBase(projectId)}/memory/notes/preview`, payload, { timeoutMs: SLOW_REQUEST_TIMEOUT_MS }),
         confirmNotes: (projectId: string, payload: Record<string, unknown>) =>
           post<Record<string, unknown>>(`${projectBase(projectId)}/memory/notes/confirm`, payload),
-        decideProposal: (projectId: string, proposalId: string, payload: Record<string, unknown>) =>
-          post<Record<string, unknown>>(`${projectBase(projectId)}/memory/proposals/${encodeSegment(proposalId)}`, payload),
         deleteProposal: (projectId: string, proposalId: string) =>
           del<Record<string, unknown>>(`${projectBase(projectId)}/memory/proposals/${encodeSegment(proposalId)}`),
         runMaintenance: (projectId: string, payload: Record<string, unknown> = {}) =>
@@ -375,25 +429,39 @@ export function createPortalApiClient(options: PortalApiClientOptions = {}) {
       runLink: (projectId: string, linkId: string, payload: Record<string, unknown> = {}) =>
         post<Record<string, unknown>>(`${projectBase(projectId)}/ado/links/${encodeSegment(linkId)}/run`, payload),
       intake: (projectId: string, suffix: string, reqOptions: PortalRequestOptions = {}) =>
-        request<Record<string, unknown>>(`${projectBase(projectId)}/ado/intake${suffix}`, reqOptions),
+        request<Record<string, unknown>>(`${projectBase(projectId)}/ado/intake${suffix}`, {
+          timeoutMs: SLOW_REQUEST_TIMEOUT_MS,
+          ...reqOptions,
+        }),
     },
 
     sessions: {
-      place: (payload: Record<string, unknown>) => put<Record<string, unknown>>('/api/workbench/sessions', payload),
-      sync: (payload: Record<string, unknown>) => post<Record<string, unknown>>('/api/workbench/sessions/sync', payload),
+      /** Files sessions by hand; `projectId: null` takes them out of every project. */
+      place: (sessions: Array<SessionRef & { projectId: string | null }>) =>
+        put<{ sessions?: Array<Record<string, unknown>> }>('/api/workbench/sessions', { sessions }),
+      /** Reports the sessions a project's directories claim; the answer lists where each one belongs. */
+      sync: (sessions: Array<SessionRef & { path: string; root?: string; time?: string | number }>) =>
+        post<{ sessions?: Array<Record<string, unknown>> }>('/api/workbench/sessions/sync', { sessions }),
     },
 
     pins: {
-      update: (payload: Record<string, unknown>) => put<Record<string, unknown>>('/api/workbench/pins', payload),
+      /** `before` or `after` names the pin the sessions go next to; the answer is the whole list. */
+      update: (payload: { sessions: SessionRef[]; pinned: boolean; before?: SessionRef; after?: SessionRef }) =>
+        put<{ pins?: SessionRef[] }>('/api/workbench/pins', payload),
+    },
+
+    unwatched: {
+      update: (sessions: SessionRef[], unwatched: boolean) =>
+        put<{ unwatched?: SessionRef[] }>('/api/workbench/unwatched', { sessions, unwatched }),
     },
 
     order: {
-      update: (payload: Record<string, unknown>) => put<Record<string, unknown>>('/api/workbench/order', payload),
+      update: (list: string, ids: string[]) => put<Record<string, unknown>>('/api/workbench/order', { list, ids }),
     },
 
     mainNode: {
-      get: (signal?: AbortSignal) => get<{ mainNodeId?: string | null }>('/api/workbench/main-node', signal),
-      set: (nodeId: string | null) => put<{ mainNodeId?: string | null }>('/api/workbench/main-node', { nodeId }),
+      get: (signal?: AbortSignal) => get<{ nodeId: string | null; updatedAt?: number | null }>('/api/workbench/main-node', signal),
+      set: (nodeId: string | null) => put<{ nodeId: string | null; updatedAt?: number | null }>('/api/workbench/main-node', { nodeId }),
     },
 
     activity: {
@@ -405,8 +473,8 @@ export function createPortalApiClient(options: PortalApiClientOptions = {}) {
         ),
       applyChanges: (changes: Array<{ nodeId: string; sessionId: string; provider?: string; change: string }>) =>
         put<Record<string, unknown>>('/api/workbench/activity/changes', { changes }),
-      markReads: (reads: Array<{ nodeId: string; sessionId: string; at: string | number }>) =>
-        put<Record<string, unknown>>('/api/workbench/reads', { reads }),
+      markReads: (reads: Array<SessionRef & { at: string | number }>, extra: { keepalive?: boolean } = {}) =>
+        put<Record<string, unknown>>('/api/workbench/reads', { reads }, extra),
       getSettings: (signal?: AbortSignal) => get<Record<string, unknown>>('/api/workbench/activity-settings', signal),
       updateSettings: (values: Record<string, number | null>) =>
         put<Record<string, unknown>>('/api/workbench/activity-settings', { values }),
@@ -421,14 +489,23 @@ export function createPortalApiClient(options: PortalApiClientOptions = {}) {
           payload,
           idempotencyKey ? { headers: { 'Idempotency-Key': idempotencyKey } } : undefined,
         ),
-      decide: (messageId: string, action: 'approve' | 'reject') =>
-        post<Record<string, unknown>>(`/api/v1/messages/${encodeSegment(messageId)}/${action}`),
+      decide: (messageId: string, action: 'accept' | 'decline') =>
+        // Accepting waits for the session's machine to take the message.
+        post<Record<string, unknown>>(`/api/v1/messages/${encodeSegment(messageId)}/${action}`, undefined, { timeoutMs: 90_000 }),
     },
 
-    sharedSessions: {
-      list: (signal?: AbortSignal) => get<Record<string, unknown>>('/api/v1/shared', signal),
-      create: (payload: Record<string, unknown>) => post<Record<string, unknown>>('/api/v1/shared', payload),
-      revoke: (grantId: string) => del<Record<string, unknown>>(`/api/v1/shared/${encodeSegment(grantId)}`),
+    grants: {
+      /** `role: 'user'` lists what others share with me; without it, what I share. */
+      list: (params: { role?: 'user'; session?: string } = {}, signal?: AbortSignal) =>
+        get<{ items?: Array<Record<string, unknown>> }>(`/api/v1/grants${buildQuery(params)}`, signal),
+      /** Replaces the grant the same user already has for the session. */
+      create: (payload: SharedGrantPayload) => post<Record<string, unknown>>('/api/v1/grants', payload),
+      setPreviews: (grantId: string, previews: GrantPreviews | null) =>
+        patch<Record<string, unknown>>(`/api/v1/grants/${encodeSegment(grantId)}`, { previews }),
+      revoke: (grantId: string) => del<null>(`/api/v1/grants/${encodeSegment(grantId)}`),
+      /** The shared session behind a grant, for the user it was shared with. */
+      session: (grantId: string, signal?: AbortSignal) =>
+        get<Record<string, unknown>>(`/api/v1/shared/${encodeSegment(grantId)}`, signal),
     },
 
     settings: {
@@ -436,10 +513,9 @@ export function createPortalApiClient(options: PortalApiClientOptions = {}) {
       nodeStatus: (signal?: AbortSignal) => get<Record<string, unknown>>('/api/settings/node-status', signal),
       activateMachine: (payload: Record<string, unknown>) =>
         post<Record<string, unknown>>('/api/settings/machines/activate', payload),
-      updateMachineNpm: (payload: Record<string, unknown>) =>
-        post<Record<string, unknown>>('/api/settings/machines/npm', payload),
-      updateMachineSharedSkill: (payload: Record<string, unknown>) =>
-        post<Record<string, unknown>>('/api/settings/machines/shared-skill', payload),
+      updateNode: (nodeId: string, payload: Record<string, unknown>) =>
+        put<Record<string, unknown>>(`/api/settings/nodes/${encodeSegment(nodeId)}`, payload),
+      removeNode: (nodeId: string) => del<Record<string, unknown>>(`/api/settings/nodes/${encodeSegment(nodeId)}`),
       security: {
         get: (signal?: AbortSignal) => get<Record<string, unknown>>('/api/settings/security', signal),
         passkeyOptions: () => post<Record<string, unknown>>('/api/settings/security/passkeys/options', {}),

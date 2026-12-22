@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 import { MessageSquareQuote } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
+import { useLayerContainer } from '@/shared/context/WorkspaceHostContext';
+
 type SelectionPopoverState = {
   text: string;
   top: number;
@@ -54,6 +56,7 @@ export function TextSelectionSideChatPopover({
   onAskInSideChat,
 }: TextSelectionSideChatPopoverProps) {
   const { t } = useTranslation('chat');
+  const layerContainer = useLayerContainer();
   const [popover, setPopover] = useState<SelectionPopoverState | null>(null);
   const rafRef = useRef<number | null>(null);
 
@@ -246,5 +249,5 @@ export function TextSelectionSideChatPopover({
     </div>
   );
 
-  return typeof document === 'undefined' ? popoverNode : createPortal(popoverNode, document.body);
+  return typeof document === 'undefined' ? popoverNode : createPortal(popoverNode, layerContainer);
 }

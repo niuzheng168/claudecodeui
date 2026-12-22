@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import type { FileOpenHandler, GitApiErrorResponse, GitCommitSummary, GitDiffMap, GitFileDiffResponse, GitOperationResponse, GitPanelView, GitRemoteStatus, GitStatusResponse, Project } from '@/shared/types';
 import { getAllChangedFiles } from '@/modules/git-panel/utils/gitPanelUtils';
 import { useSelectedProvider } from '@/shared/hooks/useSelectedProvider';
@@ -103,6 +103,7 @@ export function useGitPanelController({
   activeView,
   onFileOpen,
 }: UseGitPanelControllerOptions): GitPanelController {
+  const api = useNodeApi();
   const [gitStatus, setGitStatus] = useState<GitStatusResponse | null>(null);
   const [gitDiff, setGitDiff] = useState<GitDiffMap>({});
   const [isLoading, setIsLoading] = useState(false);
@@ -175,7 +176,7 @@ export function useGitPanelController({
         console.error('Error fetching file diff:', error);
       }
     },
-    [selectedProject],
+    [api, selectedProject],
   );
 
   const fetchGitStatus = useCallback(async (signal?: AbortSignal) => {
@@ -236,7 +237,7 @@ export function useGitPanelController({
     } finally {
       setIsLoading(false);
     }
-  }, [fetchFileDiff, selectedProject]);
+  }, [api, fetchFileDiff, selectedProject]);
 
   const fetchBranches = useCallback(async () => {
     if (!selectedProject) {
@@ -266,7 +267,7 @@ export function useGitPanelController({
       setRemoteBranches([]);
       setRemoteRefs([]);
     }
-  }, [selectedProject]);
+  }, [api, selectedProject]);
 
   const fetchRemoteStatus = useCallback(async () => {
     if (!selectedProject) {
@@ -287,7 +288,7 @@ export function useGitPanelController({
       console.error('Error fetching remote status:', error);
       setRemoteStatus(null);
     }
-  }, [selectedProject]);
+  }, [api, selectedProject]);
 
   const switchBranch = useCallback(
     async (branchName: string) => {
@@ -312,7 +313,7 @@ export function useGitPanelController({
         return false;
       }
     },
-    [fetchGitStatus, selectedProject],
+    [api, fetchGitStatus, selectedProject],
   );
 
   const createBranch = useCallback(
@@ -343,7 +344,7 @@ export function useGitPanelController({
         setIsCreatingBranch(false);
       }
     },
-    [fetchBranches, fetchGitStatus, selectedProject],
+    [api, fetchBranches, fetchGitStatus, selectedProject],
   );
 
   const deleteBranch = useCallback(
@@ -366,7 +367,7 @@ export function useGitPanelController({
         return false;
       }
     },
-    [fetchBranches, selectedProject],
+    [api, fetchBranches, selectedProject],
   );
 
   const handleFetch = useCallback(async () => {
@@ -392,7 +393,7 @@ export function useGitPanelController({
     } finally {
       setIsFetching(false);
     }
-  }, [fetchBranches, fetchGitStatus, fetchRemoteStatus, selectedProject]);
+  }, [api, fetchBranches, fetchGitStatus, fetchRemoteStatus, selectedProject]);
 
   const handlePull = useCallback(async () => {
     if (!selectedProject) {
@@ -416,7 +417,7 @@ export function useGitPanelController({
     } finally {
       setIsPulling(false);
     }
-  }, [fetchGitStatus, fetchRemoteStatus, selectedProject]);
+  }, [api, fetchGitStatus, fetchRemoteStatus, selectedProject]);
 
   const handlePush = useCallback(async () => {
     if (!selectedProject) {
@@ -440,7 +441,7 @@ export function useGitPanelController({
     } finally {
       setIsPushing(false);
     }
-  }, [fetchGitStatus, fetchRemoteStatus, selectedProject]);
+  }, [api, fetchGitStatus, fetchRemoteStatus, selectedProject]);
 
   const handlePublish = useCallback(async () => {
     if (!selectedProject) {
@@ -464,7 +465,7 @@ export function useGitPanelController({
     } finally {
       setIsPublishing(false);
     }
-  }, [currentBranch, fetchGitStatus, fetchRemoteStatus, selectedProject]);
+  }, [api, currentBranch, fetchGitStatus, fetchRemoteStatus, selectedProject]);
 
   const discardChanges = useCallback(
     async (filePath: string) => {
@@ -486,7 +487,7 @@ export function useGitPanelController({
         console.error('Error discarding changes:', error);
       }
     },
-    [fetchGitStatus, selectedProject],
+    [api, fetchGitStatus, selectedProject],
   );
 
   const deleteUntrackedFile = useCallback(
@@ -509,7 +510,7 @@ export function useGitPanelController({
         console.error('Error deleting untracked file:', error);
       }
     },
-    [fetchGitStatus, selectedProject],
+    [api, fetchGitStatus, selectedProject],
   );
 
   const stageFiles = useCallback(
@@ -535,7 +536,7 @@ export function useGitPanelController({
         return false;
       }
     },
-    [fetchGitStatus, selectedProject],
+    [api, fetchGitStatus, selectedProject],
   );
 
   const unstageFiles = useCallback(
@@ -560,7 +561,7 @@ export function useGitPanelController({
         return false;
       }
     },
-    [fetchGitStatus, selectedProject],
+    [api, fetchGitStatus, selectedProject],
   );
 
   const fetchRecentCommits = useCallback(async () => {
@@ -590,7 +591,7 @@ export function useGitPanelController({
         setHasLoadedCommits(true);
       }
     }
-  }, [selectedProject]);
+  }, [api, selectedProject]);
 
   const fetchCommitDiff = useCallback(
     async (commitHash: string) => {
@@ -612,7 +613,7 @@ export function useGitPanelController({
         console.error('Error fetching commit diff:', error);
       }
     },
-    [selectedProject],
+    [api, selectedProject],
   );
 
   const generateCommitMessage = useCallback(
@@ -640,7 +641,7 @@ export function useGitPanelController({
         return null;
       }
     },
-    [provider, selectedProject],
+    [api, provider, selectedProject],
   );
 
   const commitChanges = useCallback(
@@ -666,7 +667,7 @@ export function useGitPanelController({
         return false;
       }
     },
-    [fetchGitStatus, fetchRemoteStatus, selectedProject],
+    [api, fetchGitStatus, fetchRemoteStatus, selectedProject],
   );
 
   const createInitialCommit = useCallback(async () => {
@@ -692,7 +693,7 @@ export function useGitPanelController({
     } finally {
       setIsCreatingInitialCommit(false);
     }
-  }, [fetchGitStatus, fetchRemoteStatus, selectedProject]);
+  }, [api, fetchGitStatus, fetchRemoteStatus, selectedProject]);
 
   const initRepository = useCallback(async () => {
     if (!selectedProject) {
@@ -725,7 +726,7 @@ export function useGitPanelController({
     } finally {
       setIsInitializingRepository(false);
     }
-  }, [fetchBranches, fetchGitStatus, fetchRemoteStatus, selectedProject]);
+  }, [api, fetchBranches, fetchGitStatus, fetchRemoteStatus, selectedProject]);
 
   const openFile = useCallback(
     async (filePath: string) => {
@@ -757,7 +758,7 @@ export function useGitPanelController({
         onFileOpen(filePath);
       }
     },
-    [onFileOpen, selectedProject],
+    [api, onFileOpen, selectedProject],
   );
 
   const refreshAll = useCallback(() => {

@@ -1,4 +1,4 @@
-import { getPageTitle, getWorkspacePageTitle } from '@/shared/utils';
+import { getPageTitle, getWorkspacePageTitle, isUnifiedShell } from '@/shared/utils';
 
 const COMPLETION_TITLE_INDICATOR = '[Done]';
 const TITLE_INDICATOR_CLEAR_DELAY_MS = 2000;
@@ -99,7 +99,8 @@ function handlePageInactive(): void {
 }
 
 export const showCompletionTitleIndicator = (): void => {
-  if (typeof document === 'undefined' || typeof window === 'undefined') {
+  // The Workbench page names itself, for every machine at once.
+  if (typeof document === 'undefined' || typeof window === 'undefined' || isUnifiedShell()) {
     return;
   }
 

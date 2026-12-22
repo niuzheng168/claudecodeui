@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import type { ChatMessage, VoiceDraftInsertion, VoiceRewriteMessage, VoiceRewriteResult } from '@/shared/types';
 import { selectVoiceRewriteHistory } from '@/modules/chat/utils/voiceRewriteHistory';
 
@@ -38,6 +38,7 @@ function abortRequest(request: PendingRewrite | null) {
 
 /** ChatComposer owns this manual rewrite and its local, compare-and-set undo/restore pair. */
 export function useVoiceRewrite(options: Options) {
+  const api = useNodeApi();
   // The receipt, last result and candidate belong only to this draft; none is persisted as extra history.
   const [view, setView] = useState<View | null>(null);
   const current = useRef(options);
@@ -137,7 +138,7 @@ export function useVoiceRewrite(options: Options) {
       clearTimeout(request.timer);
       if (pending.current === request) pending.current = null;
     }
-  }, []);
+  }, [api]);
 
   const applyCandidate = useCallback(() => {
     const state = viewRef.current;

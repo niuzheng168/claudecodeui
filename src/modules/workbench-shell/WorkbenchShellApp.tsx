@@ -1,46 +1,50 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { Loader2 } from 'lucide-react';
 
-import type { EmbeddedWorkspaceProps } from '@/modules/project-workspace';
+import type { EmbeddedWorkspaceProps, WorkspaceNavigation } from '@/modules/project-workspace';
+import { WorkbenchActionsContext } from '@/modules/workbench-shell/actions';
 import { createPortalApiClient } from '@/modules/workbench-shell/api/portalApi';
 import type { PortalApiClient } from '@/modules/workbench-shell/api/portalApi';
+import { WorkbenchDialogHost } from '@/modules/workbench-shell/dialogs';
 import { WorkbenchLayout, useIsMobileViewport } from '@/modules/workbench-shell/layout';
-import { sessionKey, splitSessionKey } from '@/modules/workbench-shell/model';
-import type { ProjectTabId } from '@/modules/workbench-shell/model';
+import { WorkbenchMenuProvider } from '@/modules/workbench-shell/menus';
+import { sessionKey } from '@/modules/workbench-shell/model';
 import { UnifiedCommandPalette } from '@/modules/workbench-shell/palette';
-import { OverviewPanel } from '@/modules/workbench-shell/panels/overview';
-import type { OverviewNewSessionTarget } from '@/modules/workbench-shell/panels/overview';
+import { OverviewPanel, UngroupedPanel } from '@/modules/workbench-shell/panels/overview';
 import { ProjectHubPanel } from '@/modules/workbench-shell/panels/project';
-import type { NewSessionLaunchParams } from '@/modules/workbench-shell/panels/project';
 import { SettingsPanel } from '@/modules/workbench-shell/panels/settings';
 import type { SettingsSectionFilter } from '@/modules/workbench-shell/panels/settings';
-import { ensureAndroidCallbackBridge } from '@/modules/workbench-shell/platform';
-import { useWorkbenchRoute } from '@/modules/workbench-shell/routing';
 import {
-  buildActiveWorkspaceContext,
-  collectAttentionSessionTargets,
+  androidBiometricLogin,
+  confirmUnauthorized,
+  ensureAndroidCallbackBridge,
+  logoutFromPortal,
+  startPortalSession,
+} from '@/modules/workbench-shell/platform';
+import { parseWorkbenchRoute, serializeWorkbenchRoute, useWorkbenchRoute } from '@/modules/workbench-shell/routing';
+import {
+  attentionSessionKeys,
+  draftDirectories,
+  legacyWorkbenchUrl,
   normalizeWorkbenchRuntime,
-  resolveDefaultLaunchNodeId,
 } from '@/modules/workbench-shell/runtimeConfig';
-import { WorkbenchSidebar, orderMachines, orderProjects } from '@/modules/workbench-shell/sidebar';
-import type { SidebarBatchAction, SidebarSessionAction } from '@/modules/workbench-shell/sidebar';
+import { WorkbenchSidebar } from '@/modules/workbench-shell/sidebar';
 import {
   WorkbenchStateViewContext,
   WorkbenchStoreContext,
   createLiveStateView,
   createWorkbenchStore,
-  patchWorkbenchSessions,
-  pushWorkbenchToast,
   useWorkbenchKey,
   useWorkbenchStore,
 } from '@/modules/workbench-shell/store';
 import type {
-  WorkbenchProject,
+  WorkbenchMachineSummary,
   WorkbenchRoute,
   WorkbenchStore,
+  WorkbenchStoreState,
 } from '@/modules/workbench-shell/store';
-import { useWorkbenchSync } from '@/modules/workbench-shell/sync/useWorkbenchSync';
-import { CreateProjectDialog, WorkbenchMessagesView } from '@/modules/workbench-shell/WorkbenchDialogs';
+import { createWorkbenchEngine } from '@/modules/workbench-shell/sync/createWorkbenchEngine';
 import { RetainedWorkspaceHost, SharedSessionInline } from '@/modules/workbench-shell/workspace';
 import type { RetainedSlotLimits } from '@/modules/workbench-shell/workspace';
 import { ThemeProvider, useTheme } from '@/shared/context/ThemeContext';
@@ -53,7 +57,6 @@ import type {
   NodeTransportRegistry,
   WorkbenchRuntimeConfig,
 } from '@/shared/transport';
-import { Button } from '@/shared/ui';
 
 export type WorkbenchShellAppProps = {
   /** Normalized or raw `window.__CODEY_WORKBENCH__` runtime config injected by Portal. */
@@ -84,43 +87,24 @@ type WorkbenchShellInnerProps = {
   renderWorkspace?: (props: EmbeddedWorkspaceProps) => ReactNode;
 };
 
-function computeRouteTitle(
-  route: WorkbenchRoute,
-  projectsById: WorkbenchStore['getState'] extends () => infer S
-    ? S extends { projectsById: infer P }
-      ? P
-      : never
-    : never,
-  sessionsByKey: WorkbenchStore['getState'] extends () => infer S
-    ? S extends { sessionsByKey: infer P }
-      ? P
-      : never
-    : never,
-  sharedGrantsById: WorkbenchStore['getState'] extends () => infer S
-    ? S extends { sharedGrantsById: infer P }
-      ? P
-      : never
-    : never,
-): string {
+/** What is on screen, for the page title and the phone's header. */
+function pageTitle(route: WorkbenchRoute, state: Pick<WorkbenchStoreState, 'nodesById' | 'projectsById' | 'sessionsByKey' | 'sharedWithMe'>): string {
+  const machine = (nodeId: string) => state.nodesById[nodeId]?.name ?? nodeId;
   switch (route.kind) {
-    case 'overview':
-      if (route.tab === 'usage') return '用量';
-      if (route.tab === 'messages') return '跨用户消息';
-      if (route.tab === 'security') return '账号与安全';
-      if (route.tab === 'settings' || route.tab === 'admin') return '设置';
-      return 'Codey';
     case 'project':
-      return projectsById[route.projectId]?.name || '项目';
-    case 'session': {
-      const summary = sessionsByKey[sessionKey(route.nodeId, route.sessionId)];
-      return summary?.title || summary?.summary || '会话';
-    }
+      return state.projectsById[route.projectId]?.name ?? '项目';
+    case 'ungrouped':
+      return '未归入项目';
+    case 'session':
+      return state.sessionsByKey[sessionKey(route.nodeId, route.sessionId)]?.title ?? '会话';
     case 'new-session':
-      return '新会话';
+      return `新会话 · ${route.name ?? machine(route.nodeId)}`;
+    case 'machine':
+      return `${machine(route.nodeId)} · Workspace`;
     case 'shared-session':
-      return sharedGrantsById[route.grantId]?.title || '共享会话';
-    default:
-      return 'Codey';
+      return state.sharedWithMe.find((grant) => grant.id === route.grantId)?.session.title || '共享会话';
+    case 'overview':
+      return ['settings', 'security', 'usage', 'admin'].includes(route.tab) ? '设置' : '待处理';
   }
 }
 
@@ -137,645 +121,223 @@ function WorkbenchShellInner({
   const isMobile = useIsMobileViewport();
   const { isDarkMode, toggleDarkMode } = useTheme();
   const isAdmin = runtime.principal.role === 'admin';
-  const automationsEnabled = runtime.features.automations !== false;
+  const { route, navigate } = useWorkbenchRoute({ isAdmin, syncWindow });
 
+  const navigateRef = useRef(navigate);
+  useEffect(() => {
+    navigateRef.current = navigate;
+  }, [navigate]);
+  // On a phone the list of sessions comes first, unless the address names a page.
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(() => {
+    if (!isMobile || !syncWindow) return false;
+    const start = parseWorkbenchRoute(window.location.search, { isAdmin, hash: window.location.hash });
+    return start.kind === 'overview' && start.tab === 'activity';
+  });
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [createProjectOpen, setCreateProjectOpen] = useState(false);
-  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
-  const [settingsSubSection, setSettingsSubSection] = useState<'all' | 'machines'>('all');
+  const [engine] = useState(() => createWorkbenchEngine({
+    store,
+    portalApi,
+    registry,
+    navigate: (next, options) => {
+      navigateRef.current(next, options);
+      setMobileDrawerOpen(false);
+    },
+    logout: logoutFromPortal,
+    onUnauthorized: confirmUnauthorized,
+  }));
+  const { actions } = engine;
+
+  useEffect(() => (syncEnabled ? engine.start() : undefined), [engine, syncEnabled]);
+  useEffect(() => (syncEnabled ? startPortalSession() : undefined), [syncEnabled]);
+  useEffect(() => {
+    ensureAndroidCallbackBridge();
+    return syncEnabled ? androidBiometricLogin(portalApi).start(actions.notify) : undefined;
+  }, [actions, portalApi, syncEnabled]);
 
   const nodeIds = useWorkbenchKey('nodeIds');
   const nodesById = useWorkbenchKey('nodesById');
   const mainNodeId = useWorkbenchKey('mainNodeId');
   const projectIds = useWorkbenchKey('projectIds');
   const projectsById = useWorkbenchKey('projectsById');
+  const projectsSupported = useWorkbenchKey('projectsSupported');
   const sessionsByKey = useWorkbenchKey('sessionsByKey');
-  const activityByKey = useWorkbenchKey('activityByKey');
-  const sharedGrantsById = useWorkbenchKey('sharedGrantsById');
-  const ordersByScope = useWorkbenchKey('ordersByScope');
+  const sharedWithMe = useWorkbenchKey('sharedWithMe');
+  const draft = useWorkbenchKey('draft');
+  const workspaceFiles = useWorkbenchKey('workspaceFiles');
+  const preparing = useWorkbenchKey('preparing');
 
-  const {
-    route,
-    navigate,
-    openOverview,
-    openProject,
-    openSession,
-    openNewSession,
-  } = useWorkbenchRoute({
-    isAdmin,
-    syncWindow,
-  });
+  const machines = useMemo(
+    () => nodeIds.map((id) => nodesById[id]).filter((machine): machine is WorkbenchMachineSummary => Boolean(machine)),
+    [nodeIds, nodesById],
+  );
+  const projects = useMemo(() => projectIds.map((id) => projectsById[id]).filter(Boolean), [projectIds, projectsById]);
+  const sessions = useMemo(() => Object.values(sessionsByKey), [sessionsByKey]);
+  const directories = useMemo(() => draftDirectories(draft, nodesById), [draft, nodesById]);
 
-  const { refreshAll, refreshProjects, markSessionRead } = useWorkbenchSync({
-    store,
-    portalApi,
-    registry,
-    enabled: syncEnabled,
-  });
-
+  const title = pageTitle(route, { nodesById, projectsById, sessionsByKey, sharedWithMe });
   useEffect(() => {
-    ensureAndroidCallbackBridge();
-  }, []);
+    document.title = `${title} · Codey Workbench`;
+  }, [title]);
 
-  const notify = useCallback(
-    (message: string, tone: 'info' | 'success' | 'error' = 'info') => {
-      pushWorkbenchToast(store, message, tone);
-    },
-    [store],
+  const legacyUrl = () => legacyWorkbenchUrl(
+    runtime.features.legacyFallbackUrl,
+    new URL(serializeWorkbenchRoute(store.getState().activeRoute), 'http://portal.local').search,
   );
 
-  const orderedMachines = useMemo(
-    () => orderMachines(nodeIds, nodesById, ordersByScope, mainNodeId),
-    [mainNodeId, nodeIds, nodesById, ordersByScope],
-  );
+  const handleJumpAttentionSession = useCallback((direction: 'prev' | 'next') => {
+    const keys = attentionSessionKeys(store.getState());
+    if (!keys.length) return;
+    const at = keys.indexOf(store.getState().viewingKey);
+    const next = at < 0 ? 0 : (at + (direction === 'next' ? 1 : -1) + keys.length) % keys.length;
+    const slash = keys[next].indexOf('/');
+    actions.openSession(keys[next].slice(0, slash), keys[next].slice(slash + 1));
+  }, [actions, store]);
 
-  const orderedProjects = useMemo(
-    () => orderProjects(projectIds, projectsById, ordersByScope),
-    [ordersByScope, projectIds, projectsById],
-  );
-
-  const allSessions = useMemo(
-    () => Object.values(sessionsByKey),
-    [sessionsByKey],
-  );
-
-  const routeTitle = useMemo(
-    () => computeRouteTitle(route, projectsById, sessionsByKey, sharedGrantsById),
-    [projectsById, route, sessionsByKey, sharedGrantsById],
-  );
-
-  useEffect(() => {
-    if (typeof document !== 'undefined') {
-      document.title = routeTitle === 'Codey' ? 'Codey Workbench' : `${routeTitle} · Codey`;
+  /** The workspace moved by itself: a draft became a session, or a link in it opened another one. */
+  const handleWorkspaceNavigate = useCallback((nodeId: string, sessionId: string | null, { replace, draft: opened }: WorkspaceNavigation) => {
+    if (sessionId) {
+      engine.followSession(nodeId, sessionId);
+      navigate({ kind: 'session', nodeId, sessionId }, { replace });
+    } else if (opened) {
+      // The new session page of a directory picked in the workspace; the places of an earlier draft do not go with it.
+      store.setState({ draft: null });
+      navigate({ kind: 'new-session', nodeId, projectId: opened.projectId, directory: opened.path, name: opened.name }, { replace });
     }
-  }, [routeTitle]);
+  }, [engine, navigate, store]);
 
-  const workspaceContext = useMemo(() => {
-    if (route.kind !== 'session' && route.kind !== 'new-session') {
-      return { directories: null, directoryChoices: [], files: null };
-    }
-    return buildActiveWorkspaceContext(route, {
-      nodeIds,
-      nodesById,
-      projectIds,
-      projectsById,
-      sessionsByKey,
-      ordersByScope,
-      mainNodeId,
-    });
-  }, [route, nodeIds, nodesById, projectIds, projectsById, sessionsByKey, ordersByScope, mainNodeId]);
-
-  const handleRefresh = useCallback(async () => {
-    setRefreshing(true);
-    try {
-      await refreshAll();
-    } finally {
-      setRefreshing(false);
-    }
-  }, [refreshAll]);
-
-  const handleNavigate = useCallback(
-    (next: WorkbenchRoute) => {
-      navigate(next);
-      if (next.kind === 'session') {
-        void markSessionRead(next.nodeId, next.sessionId);
-      }
-      setMobileDrawerOpen(false);
-    },
-    [markSessionRead, navigate],
-  );
-
-  const handleOpenSession = useCallback(
-    (nodeId: string, sessionId: string, projectId?: string | null) => {
-      openSession(nodeId, sessionId, projectId);
-      void markSessionRead(nodeId, sessionId);
-      setMobileDrawerOpen(false);
-    },
-    [markSessionRead, openSession],
-  );
-
-  const handleStartNewSession = useCallback(
-    (
-      target?:
-        | OverviewNewSessionTarget
-        | NewSessionLaunchParams
-        | { nodeId?: string; projectId?: string | null; directory?: string; workbenchProjectId?: string },
-    ) => {
-      const state = store.getState();
-      const targetRecord = target as
-        | { nodeId?: string; projectId?: string | null; directory?: string; workbenchProjectId?: string }
-        | undefined;
-      const projectId = targetRecord?.workbenchProjectId ?? targetRecord?.projectId ?? null;
-      const resolvedNodeId = targetRecord?.nodeId || resolveDefaultLaunchNodeId(state, projectId);
-      if (!resolvedNodeId) {
-        notify('暂无可用的在线机器，请先连接节点', 'error');
-        return;
-      }
-      const project = projectId ? state.projectsById[projectId] : null;
-      const defaultDir =
-        targetRecord?.directory
-        ?? project?.directories.find((dir) => dir.nodeId === resolvedNodeId)?.path
-        ?? project?.directories[0]?.path;
-      openNewSession({
-        nodeId: resolvedNodeId,
-        projectId,
-        ...(defaultDir ? { directory: defaultDir } : {}),
-        ...(projectId ? { workbenchProjectId: projectId } : {}),
-      });
-      setMobileDrawerOpen(false);
-    },
-    [notify, openNewSession, store],
-  );
-
-  const handleTogglePin = useCallback(
-    async (targetKey: string, nextPinned: boolean) => {
-      const prevPins = store.getState().pinsByScope;
-      const currentGlobal = Array.isArray(prevPins.global) ? prevPins.global : [];
-      const nextGlobal = nextPinned
-        ? [targetKey, ...currentGlobal.filter((k) => k !== targetKey)]
-        : currentGlobal.filter((k) => k !== targetKey);
-      store.setState((state) => ({
-        pinsByScope: { ...state.pinsByScope, global: nextGlobal },
-      }));
-      try {
-        await portalApi.pins.update({
-          scope: 'global',
-          key: targetKey,
-          pinned: nextPinned,
-          pins: nextGlobal,
-        });
-      } catch (err) {
-        store.setState({ pinsByScope: prevPins });
-        notify(err instanceof Error ? err.message : '更新置顶状态失败', 'error');
-      }
-    },
-    [notify, portalApi, store],
-  );
-
-  const handleMarkReads = useCallback(
-    async (reads: Array<{ nodeId: string; sessionId: string; at: number }>) => {
-      if (reads.length === 0) return;
-      try {
-        await portalApi.activity.markReads(reads);
-        for (const item of reads) {
-          void markSessionRead(item.nodeId, item.sessionId, item.at);
-        }
-      } catch (err) {
-        notify(err instanceof Error ? err.message : '标记已读失败', 'error');
-      }
-    },
-    [markSessionRead, notify, portalApi],
-  );
-
-  const handleArchiveSessions = useCallback(
-    async (keys: readonly string[]) => {
-      const changes: Array<{ nodeId: string; sessionId: string; provider?: string; change: string }> = [];
-      const patches: Record<string, typeof sessionsByKey[string]> = {};
-      const state = store.getState();
-      for (const key of keys) {
-        const parts = splitSessionKey(key);
-        if (!parts) continue;
-        const existing = state.sessionsByKey[key];
-        changes.push({
-          nodeId: parts.nodeId,
-          sessionId: parts.sessionId,
-          ...(existing?.provider ? { provider: existing.provider } : {}),
-          change: 'archived',
-        });
-        if (existing) {
-          patches[key] = { ...existing, archived: true };
-        }
-      }
-      if (changes.length === 0) return;
-      if (Object.keys(patches).length > 0) {
-        patchWorkbenchSessions(store, patches);
-      }
-      try {
-        await portalApi.activity.applyChanges(changes);
-        notify(`已归档 ${changes.length} 个会话`, 'success');
-      } catch (err) {
-        notify(err instanceof Error ? err.message : '归档会话失败', 'error');
-        await refreshAll();
-      }
-    },
-    [notify, portalApi, refreshAll, store],
-  );
-
-  const handleSessionAction = useCallback(
-    (action: SidebarSessionAction, targetKey: string) => {
-      const parts = splitSessionKey(targetKey);
-      if (!parts) return;
-      const summary = store.getState().sessionsByKey[targetKey];
-      switch (action) {
-        case 'open':
-          handleOpenSession(parts.nodeId, parts.sessionId, summary?.projectId ?? null);
-          break;
-        case 'open-external': {
-          const cleanPrefix = `/${runtime.nodeGatewayPrefix.replace(/^\/+|\/+$/g, '')}`;
-          const url = `${cleanPrefix}/${encodeURIComponent(parts.nodeId)}/session/${encodeURIComponent(parts.sessionId)}`;
-          if (typeof window !== 'undefined') {
-            window.open(url, '_blank', 'noopener,noreferrer');
-          }
-          break;
-        }
-        case 'pin':
-          void handleTogglePin(targetKey, true);
-          break;
-        case 'unpin':
-          void handleTogglePin(targetKey, false);
-          break;
-        case 'mark-read':
-          void markSessionRead(parts.nodeId, parts.sessionId);
-          break;
-        case 'archive':
-          void handleArchiveSessions([targetKey]);
-          break;
-        case 'share':
-          void (async () => {
-            try {
-              const result = await portalApi.sharedSessions.create({
-                nodeId: parts.nodeId,
-                sessionId: parts.sessionId,
-                title: summary?.title || summary?.summary || parts.sessionId,
-                ...(summary?.provider ? { provider: summary.provider } : {}),
-              });
-              const shareUrl = typeof result?.url === 'string' ? result.url : null;
-              if (shareUrl && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-                await navigator.clipboard.writeText(shareUrl).catch(() => {});
-                notify('共享链接已复制到剪贴板', 'success');
-              } else {
-                notify('已创建会话共享', 'success');
-              }
-              await refreshAll();
-            } catch (err) {
-              notify(err instanceof Error ? err.message : '创建共享失败', 'error');
-            }
-          })();
-          break;
-      }
-    },
-    [
-      handleArchiveSessions,
-      handleOpenSession,
-      handleTogglePin,
-      markSessionRead,
-      notify,
-      portalApi,
-      refreshAll,
-      runtime.nodeGatewayPrefix,
-      store,
-    ],
-  );
-
-  const handleBatchSessionAction = useCallback(
-    (action: SidebarBatchAction, keys: readonly string[]) => {
-      if (keys.length === 0) return;
-      if (action === 'pin' || action === 'unpin') {
-        const nextPinned = action === 'pin';
-        for (const key of keys) {
-          void handleTogglePin(key, nextPinned);
-        }
-        return;
-      }
-      if (action === 'mark-read') {
-        const now = Date.now();
-        const reads = keys
-          .map((key) => splitSessionKey(key))
-          .filter((parts): parts is NonNullable<typeof parts> => parts !== null)
-          .map((parts) => ({ nodeId: parts.nodeId, sessionId: parts.sessionId, at: now }));
-        void handleMarkReads(reads);
-        return;
-      }
-      if (action === 'archive') {
-        void handleArchiveSessions(keys);
-      }
-    },
-    [handleArchiveSessions, handleMarkReads, handleTogglePin],
-  );
-
-  const handleDecideInboxMessage = useCallback(
-    async (messageId: string, action: 'approve' | 'reject') => {
-      try {
-        await portalApi.messages.decide(messageId, action);
-        notify(action === 'approve' ? '已交给 agent 处理' : '已拒绝消息', 'success');
-        await refreshAll();
-      } catch (err) {
-        notify(err instanceof Error ? err.message : '处理消息失败', 'error');
-      }
-    },
-    [notify, portalApi, refreshAll],
-  );
-
-  const handleCreateProject = useCallback(
-    async (input: { name: string; description: string }) => {
-      const response = await portalApi.projects.create({
-        name: input.name,
-        ...(input.description ? { description: input.description } : {}),
-      });
-      await refreshProjects();
-      const created =
-        response && typeof response.project === 'object' && response.project
-          ? (response.project as Record<string, unknown>)
-          : response;
-      const createdId = typeof created?.id === 'string' ? created.id : null;
-      notify(`已创建项目「${input.name}」`, 'success');
-      if (createdId) {
-        openProject(createdId, 'sessions');
-      }
-    },
-    [notify, openProject, portalApi, refreshProjects],
-  );
-
-  const handleJumpAttentionSession = useCallback(
-    (direction: 'prev' | 'next') => {
-      const targets = collectAttentionSessionTargets(store.getState());
-      if (targets.length === 0) return;
-      const activeKey =
-        route.kind === 'session' ? sessionKey(route.nodeId, route.sessionId) : null;
-      const currentIdx = activeKey ? targets.findIndex((item) => item.key === activeKey) : -1;
-      const nextIdx =
-        currentIdx < 0
-          ? 0
-          : direction === 'next'
-            ? (currentIdx + 1) % targets.length
-            : (currentIdx - 1 + targets.length) % targets.length;
-      const target = targets[nextIdx];
-      if (target) {
-        handleOpenSession(target.nodeId, target.sessionId, target.projectId);
-      }
-    },
-    [handleOpenSession, route, store],
-  );
-
-  const handleChooseDirectory = useCallback(
-    (index: number) => {
-      const choice = workspaceContext.directoryChoices[index];
-      if (!choice) return;
-      openNewSession(
-        {
-          nodeId: choice.nodeId,
-          projectId: choice.projectId,
-          directory: choice.directory,
-          ...(choice.workbenchProjectId ? { workbenchProjectId: choice.workbenchProjectId } : {}),
-        },
-        { replace: true },
-      );
-    },
-    [openNewSession, workspaceContext.directoryChoices],
-  );
-
-  const handleWorkspaceSessionNavigate = useCallback(
-    (nodeId: string, sessionId: string | null, options?: { replace?: boolean }) => {
-      if (!sessionId) return;
-      const existing = store.getState().sessionsByKey[sessionKey(nodeId, sessionId)];
-      openSession(nodeId, sessionId, existing?.projectId ?? null, options);
-      void markSessionRead(nodeId, sessionId);
-    },
-    [markSessionRead, openSession, store],
-  );
-
-  const handleToggleSidebarCollapse = useCallback(() => {
+  const toggleSidebar = useCallback(() => {
     store.setState((state) => ({ sidebarCollapsed: !state.sidebarCollapsed }));
   }, [store]);
 
-  const handleProjectUpdated = useCallback(
-    async (updated?: WorkbenchProject) => {
-      if (updated) {
-        store.setState((state) => ({
-          projectsById: { ...state.projectsById, [updated.id]: updated },
-        }));
-      }
-      await refreshProjects();
-    },
-    [refreshProjects, store],
-  );
-
-  const handleProjectDeleted = useCallback(
-    (projectId: string) => {
-      store.setState((state) => {
-        const nextById = { ...state.projectsById };
-        delete nextById[projectId];
-        return {
-          projectIds: state.projectIds.filter((id) => id !== projectId),
-          projectsById: nextById,
-        };
-      });
-      openOverview('activity', { replace: true });
-    },
-    [openOverview, store],
-  );
-
-  const handleMainNodeChange = useCallback(
-    (nextMainNodeId: string | null) => {
-      store.setState({ mainNodeId: nextMainNodeId });
-    },
-    [store],
-  );
-
-  const isWorkspaceRoute = route.kind === 'session' || route.kind === 'new-session';
-
-  const settingsSection: SettingsSectionFilter =
-    route.kind === 'overview' && route.tab === 'usage'
-      ? 'usage'
-      : route.kind === 'overview' && route.tab === 'security'
-        ? 'security'
-        : settingsSubSection;
-
-  const handleSettingsSectionChange = useCallback(
-    (section: SettingsSectionFilter) => {
-      if (section === 'usage') {
-        openOverview('usage', { replace: true });
-      } else if (section === 'security') {
-        openOverview('security', { replace: true });
-      } else {
-        setSettingsSubSection(section);
-        openOverview('settings', { replace: true });
-      }
-    },
-    [openOverview],
-  );
-
-  const activeProject = route.kind === 'project' ? projectsById[route.projectId] ?? null : null;
-
-  const sidebarNode = (
-    <WorkbenchSidebar
-      onNavigate={handleNavigate}
-      onOpenCommandPalette={() => setPaletteOpen(true)}
-      onRefresh={() => void handleRefresh()}
-      refreshing={refreshing}
-      onCreateProject={() => setCreateProjectOpen(true)}
-      onStartNewSession={handleStartNewSession}
-      onTogglePin={(key, nextPinned) => void handleTogglePin(key, nextPinned)}
-      onSessionAction={handleSessionAction}
-      onBatchSessionAction={handleBatchSessionAction}
-      onToggleCollapse={handleToggleSidebarCollapse}
-      onMobileItemSelect={() => setMobileDrawerOpen(false)}
-      isDarkMode={isDarkMode}
-      onToggleTheme={toggleDarkMode}
-      principal={{
-        username: runtime.principal.username,
-        role: runtime.principal.role,
-      }}
-      legacyFallbackUrl={runtime.features.legacyFallbackUrl}
-    />
-  );
+  const settingsSection: SettingsSectionFilter | null = route.kind !== 'overview' ? null
+    : route.tab === 'usage' || route.tab === 'security' || route.tab === 'admin' ? route.tab
+      : route.tab === 'settings' ? 'all' : null;
+  const [settingsPart, setSettingsPart] = useState<'all' | 'machines'>('all');
+  const workspaceShown = route.kind === 'session' || route.kind === 'new-session' || route.kind === 'machine';
+  const project = route.kind === 'project' ? projectsById[route.projectId] : undefined;
 
   return (
-    <>
-      <WorkbenchLayout
-        sidebar={sidebarNode}
-        mobileTitle={routeTitle}
-        mobileDrawerOpen={mobileDrawerOpen}
-        onMobileDrawerOpenChange={setMobileDrawerOpen}
-        onOpenCommandPalette={() => setPaletteOpen(true)}
-        onOpenOverview={() => openOverview('activity')}
-        onJumpAttentionSession={handleJumpAttentionSession}
-      >
-        {/* Always mounted so retained multi-machine EmbeddedWorkspace slots preserve DOM, scroll, and editor state */}
-        <div
-          className={
-            isWorkspaceRoute
-              ? 'flex h-full min-h-0 flex-1 flex-col overflow-hidden'
-              : 'hidden'
-          }
-          data-testid="workbench-workspace-layer"
+    <WorkbenchActionsContext.Provider value={actions}>
+      <WorkbenchMenuProvider>
+        <WorkbenchLayout
+          sidebar={(
+            <WorkbenchSidebar
+              onOpenCommandPalette={() => setPaletteOpen(true)}
+              onCollapse={toggleSidebar}
+              isDarkMode={isDarkMode}
+              onToggleTheme={toggleDarkMode}
+              principal={{ username: runtime.principal.username, role: runtime.principal.role }}
+              legacyUrl={legacyUrl}
+            />
+          )}
+          mobileTitle={title}
+          hideMobileTopbar={workspaceShown}
+          mobileDrawerOpen={mobileDrawerOpen}
+          onMobileDrawerOpenChange={setMobileDrawerOpen}
+          onOpenCommandPalette={() => setPaletteOpen(true)}
+          onOpenOverview={() => actions.openOverview()}
+          onJumpAttentionSession={handleJumpAttentionSession}
         >
-          <RetainedWorkspaceHost
-            route={route}
-            portalPrincipal={runtime.principal}
-            isMobile={isMobile}
-            directories={workspaceContext.directories}
-            files={workspaceContext.files}
-            limits={slotLimits}
-            onChooseDirectory={handleChooseDirectory}
-            onSessionNavigate={handleWorkspaceSessionNavigate}
-            onEmbeddedMenuClick={() => setMobileDrawerOpen(true)}
-            renderWorkspace={renderWorkspace}
-          />
-        </div>
+          {preparing > 0 && (
+            <div className="wb-preparing" role="status">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+              正在准备新会话的目录…
+            </div>
+          )}
 
-        {route.kind === 'overview' && route.tab === 'activity' && (
-          <OverviewPanel
-            onOpenSession={handleOpenSession}
-            onOpenProject={(projectId, tab) => openProject(projectId, tab)}
-            onNewSession={handleStartNewSession}
-            onOpenOverviewTab={(tab) => openOverview(tab)}
-            onMarkAllRead={handleMarkReads}
-            onDecideInboxMessage={handleDecideInboxMessage}
-            onRefresh={handleRefresh}
-            refreshing={refreshing}
-          />
-        )}
+          {/* Always mounted, so the machines visited keep their conversations, scroll positions and open files. */}
+          <div
+            className={workspaceShown ? 'flex h-full min-h-0 flex-1 flex-col overflow-hidden' : 'hidden'}
+            data-testid="workbench-workspace-layer"
+          >
+            <RetainedWorkspaceHost
+              route={route}
+              portalPrincipal={runtime.principal}
+              isMobile={isMobile}
+              directories={directories}
+              files={workspaceFiles}
+              limits={slotLimits}
+              onChooseDirectory={(index) => void engine.chooseDirectory(index)}
+              onSessionNavigate={handleWorkspaceNavigate}
+              onBackgroundSession={engine.followSession}
+              onEmbeddedMenuClick={() => setMobileDrawerOpen(true)}
+              renderWorkspace={renderWorkspace}
+            />
+          </div>
 
-        {route.kind === 'overview' && route.tab === 'messages' && (
-          <WorkbenchMessagesView
-            portalApi={portalApi}
-            onDecideMessage={handleDecideInboxMessage}
-            onRefresh={handleRefresh}
-            onNotify={notify}
-          />
-        )}
+          {route.kind === 'overview' && !settingsSection && <OverviewPanel />}
+          {route.kind === 'ungrouped' && <UngroupedPanel />}
 
-        {route.kind === 'overview'
-          && (route.tab === 'settings'
-            || route.tab === 'security'
-            || route.tab === 'usage'
-            || route.tab === 'admin') && (
+          {settingsSection && (
             <SettingsPanel
               portalApi={portalApi}
-              machines={orderedMachines}
-              projects={orderedProjects}
-              sessions={allSessions}
-              mainNodeId={mainNodeId}
-              principal={{
-                username: runtime.principal.username,
-                role: runtime.principal.role,
-              }}
-              legacyFallbackUrl={runtime.features.legacyFallbackUrl}
+              machines={machines}
+              projects={projects}
+              sessions={sessions}
+              principal={{ id: runtime.principal.id, username: runtime.principal.username, role: runtime.principal.role }}
+              legacyFallbackUrl={legacyUrl()}
               uiRelease={runtime.uiRelease}
-              section={settingsSection}
-              onSectionChange={handleSettingsSectionChange}
-              onMainNodeChange={handleMainNodeChange}
-              onRefreshMachines={handleRefresh}
-              onOpenSession={(nodeId, sessionId) => handleOpenSession(nodeId, sessionId)}
-              onNotify={notify}
+              section={settingsSection === 'all' ? settingsPart : settingsSection}
+              onSectionChange={(section) => {
+                if (section === 'usage' || section === 'security' || section === 'admin') {
+                  navigate({ kind: 'overview', tab: section }, { replace: true });
+                  return;
+                }
+                setSettingsPart(section);
+                navigate({ kind: 'overview', tab: 'settings' }, { replace: true });
+              }}
+              onMainNodeChange={engine.adoptMainNode}
+              onRefreshMachines={() => actions.rescan()}
+              onOpenSession={(nodeId, sessionId) => actions.openSession(nodeId, sessionId)}
+              onNotify={actions.notify}
             />
           )}
 
-        {route.kind === 'project' && (
-          activeProject ? (
+          {project && route.kind === 'project' && (
             <ProjectHubPanel
-              project={activeProject}
-              projects={orderedProjects}
-              machines={orderedMachines}
-              sessions={allSessions}
-              activityByKey={activityByKey}
+              key={project.id}
+              project={project}
+              projects={projects}
+              machines={machines}
+              sessions={sessions}
               portalApi={portalApi}
-              transportRegistry={registry}
+              registry={registry}
               activeTab={route.tab}
-              onTabChange={(nextTab: ProjectTabId) => openProject(activeProject.id, nextTab)}
-              automationsEnabled={automationsEnabled}
-              onBackToOverview={() => openOverview('activity')}
-              onOpenSession={(nodeId, sessionId) => handleOpenSession(nodeId, sessionId, activeProject.id)}
-              onNewSession={handleStartNewSession}
-              onMarkReads={handleMarkReads}
-              onProjectUpdated={handleProjectUpdated}
-              onProjectDeleted={handleProjectDeleted}
-              onRefresh={handleRefresh}
-              onNotify={notify}
+              onTabChange={(tab) => navigate({ kind: 'project', projectId: project.id, tab }, { replace: true })}
+              automationsEnabled={runtime.features.automations !== false}
             />
-          ) : (
-            <div
-              className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center"
-              data-testid="workbench-project-not-found"
-            >
-              <p className="text-sm text-muted-foreground">未找到该项目或项目列表正在加载中。</p>
-              <Button type="button" variant="outline" size="sm" onClick={() => openOverview('activity')}>
-                返回总览
-              </Button>
-            </div>
-          )
-        )}
+          )}
+          {route.kind === 'project' && !project && (
+            <p className="p-8 text-center text-sm text-muted-foreground" role="status">
+              {projectsSupported === false ? '这个 Portal 还没有项目' : '正在读取项目…'}
+            </p>
+          )}
 
-        {route.kind === 'shared-session' && (
           <SharedSessionInline
-            grantId={route.grantId}
-            grant={sharedGrantsById[route.grantId] ?? null}
-            apiRoot={route.apiRoot}
-            viewerUsername={runtime.principal.username}
+            grantId={route.kind === 'shared-session' ? route.grantId : null}
             sharedSessionPrefix={runtime.sharedSessionPrefix}
           />
-        )}
-      </WorkbenchLayout>
+        </WorkbenchLayout>
 
-      <UnifiedCommandPalette
-        open={paletteOpen}
-        onOpenChange={setPaletteOpen}
-        onNavigate={handleNavigate}
-        onNewSession={handleStartNewSession}
-        onOpenProjectAutomations={(projectId) => openProject(projectId, 'automations')}
-        legacyFallbackUrl={runtime.features.legacyFallbackUrl}
-        isAdmin={isAdmin}
-        automationsEnabled={automationsEnabled}
-        onToggleTheme={toggleDarkMode}
-        onToggleSidebar={handleToggleSidebarCollapse}
-      />
-
-      <CreateProjectDialog
-        open={createProjectOpen}
-        onOpenChange={setCreateProjectOpen}
-        onCreate={handleCreateProject}
-      />
-    </>
+        <UnifiedCommandPalette
+          open={paletteOpen}
+          onOpenChange={setPaletteOpen}
+          legacyUrl={legacyUrl}
+          isAdmin={isAdmin}
+          automationsEnabled={runtime.features.automations !== false}
+          onToggleTheme={toggleDarkMode}
+          onToggleSidebar={toggleSidebar}
+        />
+        <WorkbenchDialogHost portalApi={portalApi} />
+      </WorkbenchMenuProvider>
+    </WorkbenchActionsContext.Provider>
   );
 }
 
 /**
- * Root React component for the Unified React Shell (`/workbench`).
- * Hosts zero `<iframe>` elements — Overview, Project Hub (with Track 4 Automations),
- * Usage, Settings, Messages, Shared Sessions, and retained multi-machine native
- * `EmbeddedWorkspace` slots all render inside one React tree.
+ * Root of the Workbench in one React tree (`/workbench`): the sidebar, the
+ * overview, project and settings pages, and the workspaces of the machines
+ * visited, over one engine that reads and changes everything.
  */
 export function WorkbenchShellApp({
   runtime: rawRuntime,
@@ -793,7 +355,10 @@ export function WorkbenchShellApp({
   const store = externalStore ?? ownedStore;
 
   const [ownedPortalApi] = useState<PortalApiClient>(
-    () => externalPortalApi ?? createPortalApiClient({ baseUrl: runtime.portalApiBase }),
+    () => externalPortalApi ?? createPortalApiClient({
+      baseUrl: runtime.portalApiBase,
+      onUnauthorized: confirmUnauthorized,
+    }),
   );
   const portalApi = externalPortalApi ?? ownedPortalApi;
 

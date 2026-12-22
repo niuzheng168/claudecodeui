@@ -1,4 +1,4 @@
-import { deploymentStorageKey, isCodeyPortalSso, returnToCodeyLogin } from '@/shared/utils';
+import { deploymentStorageKey, isCodeyPortalSso, isUnifiedShell, returnToCodeyLogin } from '@/shared/utils';
 
 /**
  * The client's half of the JWT session: parsing, expiry, storage and the two
@@ -82,6 +82,31 @@ export const expireAuthSession = (): void => {
     window.dispatchEvent(new Event(AUTH_SESSION_EXPIRED_EVENT));
     if (isCodeyPortalSso()) returnToCodeyLogin();
   }
+};
+
+let confirmingLogin: Promise<void> | null = null;
+
+/**
+ * A node answered that the login is over. On the Workbench page that takes the
+ * Portal's word too: one login serves all its machines there, and a request
+ * sent while the account's session was being replaced fails with the login
+ * still good.
+ */
+export const handleRejectedSession = (): void => {
+  if (!isUnifiedShell()) {
+    expireAuthSession();
+    return;
+  }
+  confirmingLogin ??= fetch('/portal-auth/session', { cache: 'no-store', credentials: 'same-origin' })
+    .then((response) => {
+      if (response.status === 401) expireAuthSession();
+    })
+    .catch(() => {
+      // Offline: the request that was rejected reports it.
+    })
+    .finally(() => {
+      confirmingLogin = null;
+    });
 };
 
 export const getStoredAuthToken = (): string | null => {

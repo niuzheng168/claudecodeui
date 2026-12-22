@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 
 /** Used by chat's MarkdownImage to read project images through node-scoped authentication. */
 export function useProjectImageSrc(projectId: string | null, imagePath: string | null) {
+  const api = useNodeApi();
   // A new attempt invalidates a failed request without changing the saved Markdown.
   const [attempt, setAttempt] = useState(0);
   // Bind async results to their request so a project/path change never shows the old file.
@@ -42,7 +43,7 @@ export function useProjectImageSrc(projectId: string | null, imagePath: string |
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [key, projectId, imagePath]);
+  }, [api, key, projectId, imagePath]);
 
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
   const markFailed = useCallback(() => setResult({ key, src: null, failed: true }), [key]);

@@ -1,4 +1,4 @@
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import { useApiSource } from '@/modules/command-palette/hooks/useApiSource';
 
 export type FileResult = {
@@ -27,6 +27,7 @@ function flatten(nodes: FileNode[], out: FileResult[]): void {
 }
 
 export function useFilesSource(projectId: string | undefined, enabled: boolean) {
+  const api = useNodeApi();
   return useApiSource<FileResult, unknown>({
     enabled: enabled && !!projectId,
     deps: [projectId],

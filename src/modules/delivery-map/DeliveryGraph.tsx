@@ -6,8 +6,7 @@ import { STEP_ICONS, TONE_TEXT, ToneChip } from '@/modules/delivery-map/Delivery
 import { useStepText } from '@/modules/delivery-map/hooks/useStepText';
 import type { DeliveryLane, DeliveryStepId, DeliveryTone } from '@/modules/delivery-map/utils/deliveryLanes';
 import type { DeliveryPlan, ListedLane, PlanNode, PlanStatus } from '@/modules/delivery-map/utils/deliveryPlans';
-import { useNodeTransport } from '@/shared/transport';
-import { getCodeySessionAddress, cn } from '@/shared/utils';
+import { cn } from '@/shared/utils';
 
 const PLAN_TONES: Record<PlanStatus, DeliveryTone> = { done: 'done', active: 'active', blocked: 'failed', ready: 'active', new: 'idle', skipped: 'idle' };
 const PLAN_MARKS: Record<PlanStatus, string> = { done: '✓', active: '●', blocked: '!', ready: '▷', new: '○', skipped: '–' };
@@ -24,12 +23,13 @@ const SETTLED_STEPS: DeliveryStepId[][] = [['submit'], ['merge'], ['rollout']];
 const OPEN_STEPS: DeliveryStepId[][] = [['submit'], ['checks', 'discussion', 'review'], ['merge'], ['rollout']];
 const LINK = 'inline-flex max-w-full items-center gap-1 rounded-sm outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-primary/60';
 
-function Mark({ status }: { status: PlanStatus }) {
+/** The sign of an item's status, colored by it. */
+export function PlanMark({ status }: { status: PlanStatus }) {
   return <span aria-hidden="true" className={cn('font-bold', TONE_TEXT[PLAN_TONES[status]])}>{PLAN_MARKS[status]}</span>;
 }
 
-/** Used by a node and the item's details: the step a PR is at, in words. */
-function useLaneText() {
+/** Used by a node, the item's details and a lane in short: the step a PR is at, in words. */
+export function useLaneText() {
   const { t } = useTranslation();
   const stepText = useStepText();
   return (lane: DeliveryLane): { tone: DeliveryTone; text: string } => {
@@ -42,7 +42,7 @@ function useLaneText() {
 }
 
 /** A PR's way out in one row: an icon per step in its state's color, side by side where the steps are. */
-function StepStrip({ lane }: { lane: DeliveryLane }) {
+export function StepStrip({ lane }: { lane: DeliveryLane }) {
   const { t } = useTranslation();
   const stepText = useStepText();
   const groups = lane.prState === 'merged' || lane.prState === 'closed' ? SETTLED_STEPS : OPEN_STEPS;
@@ -109,7 +109,7 @@ export function DeliveryGraph({ plan, lanesOf, selectedId, onSelect }: DeliveryG
         )}
       >
         <span className={cn('text-xs font-medium leading-snug text-foreground', item.group ? 'truncate' : 'line-clamp-2', item.status === 'skipped' && 'line-through')}>
-          <Mark status={item.status} /> {item.title}
+          <PlanMark status={item.status} /> {item.title}
         </span>
         <span className="block w-full truncate text-[11px] text-muted-foreground">
           {[`#${item.id}`, status, owner, lane ? '' : item.pullRequests.length > 0 ? t('deliveryMap.tab.count', { count: item.pullRequests.length }) : ''].filter(Boolean).join(' · ')}
@@ -169,13 +169,16 @@ type PlanItemDetailProps = {
   hasPullRequest: boolean;
   onSelect: (id: number) => void;
   onClose: () => void;
-  onOpenSession?: (sessionId: string) => void;
-  /** This session's own PRs of the item, as lanes. */
+  /** Opens a session on this page; null for one this page cannot show, which gets a link instead. */
+  openerOf: (session: { nodeId: string; sessionId: string }) => (() => void) | null;
+  /** The item's PRs nobody here opened. */
+  unknown?: string[];
+  /** The PRs this page can move on, as lanes. */
   children?: ReactNode;
 };
 
 /** Rendered by DeliveryMap below a graph: the item picked in it, what it waits for and what waits for it, and its PRs. */
-export function PlanItemDetail({ plan, item, listed, hasPullRequest, onSelect, onClose, onOpenSession, children }: PlanItemDetailProps) {
+export function PlanItemDetail({ plan, item, listed, hasPullRequest, onSelect, onClose, openerOf, unknown = [], children }: PlanItemDetailProps) {
   const { t } = useTranslation();
   const laneText = useLaneText();
   const inside = new Map(plan.nodes.map((node) => [node.id, node]));
@@ -185,16 +188,12 @@ export function PlanItemDetail({ plan, item, listed, hasPullRequest, onSelect, o
       <span className="text-muted-foreground">{label}</span>
       {ids.map((id) => {
         const node = inside.get(id);
-        if (node) return <button key={id} type="button" onClick={() => onSelect(id)} className={cn(LINK, 'text-left')}><Mark status={node.status} /> {node.title}</button>;
+        if (node) return <button key={id} type="button" onClick={() => onSelect(id)} className={cn(LINK, 'text-left')}><PlanMark status={node.status} /> {node.title}</button>;
         const other = outside.get(id);
-        return other ? <a key={id} href={other.url} target="_blank" rel="noopener noreferrer" className={LINK}><Mark status={other.status} /> {other.title}</a> : null;
+        return other ? <a key={id} href={other.url} target="_blank" rel="noopener noreferrer" className={LINK}><PlanMark status={other.status} /> {other.title}</a> : null;
       })}
     </p>
   ));
-  const transport = useNodeTransport();
-  const here = transport.nodeId !== 'standalone' && transport.isPortalSso
-    ? transport.nodeId
-    : getCodeySessionAddress('x')?.slice('codey://'.length).split('/')[0];
   return (
     <section className="space-y-2.5 rounded-xl border border-primary/40 p-3 sm:p-4" aria-label={item.title}>
       <div className="flex items-start justify-between gap-3">
@@ -216,6 +215,7 @@ export function PlanItemDetail({ plan, item, listed, hasPullRequest, onSelect, o
       {children}
       {listed.map(({ lane, session }) => {
         const at = laneText(lane);
+        const open = session && openerOf(session);
         return (
           <div key={lane.key} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-border/70 px-3 py-2 text-xs">
             <a href={lane.pr.url} target="_blank" rel="noopener noreferrer" className={cn(LINK, 'min-w-0 font-medium text-foreground')}>
@@ -224,8 +224,8 @@ export function PlanItemDetail({ plan, item, listed, hasPullRequest, onSelect, o
             </a>
             <StepStrip lane={lane} />
             <ToneChip tone={at.tone}>{at.text}</ToneChip>
-            {session && (session.nodeId === here && onOpenSession ? (
-              <button type="button" onClick={() => onOpenSession(session.sessionId)} className={cn(LINK, 'text-muted-foreground')}>
+            {session && (open ? (
+              <button type="button" onClick={open} className={cn(LINK, 'text-muted-foreground')}>
                 {t('deliveryMap.graph.otherSession')}<ArrowUpRight className="h-3 w-3" aria-hidden="true" />
               </button>
             ) : (
@@ -236,6 +236,16 @@ export function PlanItemDetail({ plan, item, listed, hasPullRequest, onSelect, o
           </div>
         );
       })}
+      {unknown.length > 0 && (
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          {unknown.map((url) => (
+            <a key={url} href={url} target="_blank" rel="noopener noreferrer" className={LINK}>
+              PR #{/(\d+)\/?$/.exec(url)?.[1] ?? ''}<ExternalLink className="h-3 w-3 shrink-0 opacity-50" aria-hidden="true" />
+            </a>
+          ))}
+          <span>{t('deliveryMap.graph.unknownPullRequest')}</span>
+        </p>
+      )}
       {!hasPullRequest && !item.group && <p className="text-xs text-muted-foreground">{t('deliveryMap.graph.noPullRequest')}</p>}
     </section>
   );

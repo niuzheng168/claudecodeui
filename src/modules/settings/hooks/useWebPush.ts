@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import { api } from '@/shared/api';
+import { readyNodeServiceWorker, useNodeTransport } from '@/shared/transport';
 
 type WebPushState = {
   permission: NotificationPermission | 'unsupported';
@@ -22,6 +22,8 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
 }
 
 export function useWebPush(): WebPushState {
+  const transport = useNodeTransport();
+  const { api } = transport;
   const [permission, setPermission] = useState<NotificationPermission | 'unsupported'>(() => {
     if (
       typeof window === 'undefined'
@@ -40,14 +42,14 @@ export function useWebPush(): WebPushState {
   useEffect(() => {
     if (permission === 'unsupported') return;
 
-    navigator.serviceWorker.ready.then((registration) => {
+    readyNodeServiceWorker(transport).then((registration) => {
       registration.pushManager.getSubscription().then((sub) => {
         setIsSubscribed(sub !== null);
       });
     }).catch(() => {
       // SW not ready yet
     });
-  }, [permission]);
+  }, [permission, transport]);
 
   const subscribe = useCallback(async () => {
     if (permission === 'unsupported') return;
@@ -61,7 +63,7 @@ export function useWebPush(): WebPushState {
       const keyRes = await api.settings.push.vapidPublicKey();
       const { publicKey } = await keyRes.json();
 
-      const registration = await navigator.serviceWorker.ready;
+      const registration = await readyNodeServiceWorker(transport);
       const subscription = await registration.pushManager.subscribe({
         userVisibleOnly: true,
         applicationServerKey: urlBase64ToUint8Array(publicKey).buffer as ArrayBuffer,
@@ -79,12 +81,12 @@ export function useWebPush(): WebPushState {
     } finally {
       setIsLoading(false);
     }
-  }, [permission]);
+  }, [api, permission, transport]);
 
   const unsubscribe = useCallback(async () => {
     setIsLoading(true);
     try {
-      const registration = await navigator.serviceWorker.ready;
+      const registration = await readyNodeServiceWorker(transport);
       const subscription = await registration.pushManager.getSubscription();
       if (subscription) {
         const endpoint = subscription.endpoint;
@@ -97,7 +99,7 @@ export function useWebPush(): WebPushState {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [api, transport]);
 
   return { permission, isSubscribed, isLoading, subscribe, unsubscribe };
 }

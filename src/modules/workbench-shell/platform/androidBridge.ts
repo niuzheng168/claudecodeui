@@ -21,6 +21,7 @@ export type AndroidBiometricState = {
   userId?: string;
   username?: string;
   credentialId?: string;
+  deviceName?: string;
   [key: string]: unknown;
 };
 
@@ -247,6 +248,33 @@ export function clearAndroidBiometricCredential(): void {
   }
 }
 
+/** Keeps the passkey `createBiometricPasskey` made, now that the Portal knows it; false when the phone could not. */
+export function confirmAndroidPasskey(credentialId: string, userId: string, username: string): boolean {
+  try {
+    return Boolean(getAndroidBridge()?.confirmBiometricPasskey?.(credentialId, userId, username));
+  } catch {
+    return false;
+  }
+}
+
+/** Drops the passkey `createBiometricPasskey` made when the Portal did not take it. */
+export function cancelPendingAndroidPasskey(): void {
+  try {
+    getAndroidBridge()?.cancelPendingBiometricPasskey?.();
+  } catch {
+    // Ignore native bridge exceptions.
+  }
+}
+
+/** Shows a short native message on the phone. */
+export function showAndroidToast(message: string): void {
+  try {
+    getAndroidBridge()?.showToast?.(message);
+  } catch {
+    // Ignore native bridge exceptions.
+  }
+}
+
 /** Flushes WebView cookies to persistent Android storage. */
 export function flushAndroidCookies(): void {
   try {
@@ -256,7 +284,11 @@ export function flushAndroidCookies(): void {
   }
 }
 
-/** Toggles Android biometric app lock when supported; returns the requested next value. */
+/**
+ * Asks the app to turn its fingerprint lock on or off. The phone asks for the
+ * fingerprint first, so the lock has changed only when `biometric-changed`
+ * arrives. Returns false when the app has no such lock.
+ */
 export function toggleAndroidBiometricLock(): boolean {
   const bridge = getAndroidBridge();
   if (
@@ -266,9 +298,8 @@ export function toggleAndroidBiometricLock(): boolean {
   ) {
     return false;
   }
-  const next = !bridge.isBiometricEnabled();
-  bridge.setBiometricEnabled(next);
-  return next;
+  bridge.setBiometricEnabled(!bridge.isBiometricEnabled());
+  return true;
 }
 
 /** Triggers an Android APK update check using the Portal latest manifest or native fallback. */

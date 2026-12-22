@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
 
-import { api } from '@/shared/api';
 import { useNodeTransport } from '@/shared/transport';
-import { subscribeToUserPreferences } from '@/shared/userSettings';
 import { usePaletteOps } from '@/modules/command-palette';
 import type { ArchivedProjectListItem, ArchivedSessionListItem, ConversationProjectResult, ConversationSearchResults, LLMProvider, Project, ProjectSession, ProjectSortOrder, RecentConversationListItem, SearchProgress, ActiveSidebarRename, PendingSidebarDeletion, SessionTitleSearchResult, SessionWithProvider, SidebarSearchMode, SidebarSessionSelection } from '@/shared/types';
 import {
@@ -140,6 +138,8 @@ export function useSidebarController({
   sidebarVisible,
   keepProjectsExpanded = false,
 }: UseSidebarControllerArgs) {
+  const transport = useNodeTransport();
+  const { api, preferences } = transport;
   const paletteOps = usePaletteOps();
   // Remember whether a saved set existed before the first persistence effect.
   const restoredExpandedProjects = useRef<Set<string> | null>(null);
@@ -182,7 +182,6 @@ export function useSidebarController({
   // session cannot both be mid-rename. See ActiveSidebarRename.
   const [activeRename, setActiveRename] = useState<ActiveSidebarRename | null>(null);
   const [showNewProject, setShowNewProject] = useState(false);
-  const transport = useNodeTransport();
   const [initialSessionsLoaded, setInitialSessionsLoaded] = useState<Set<string>>(new Set());
   const [currentTime, setCurrentTime] = useState(new Date());
   const [projectSortOrder, setProjectSortOrder] = useState<ProjectSortOrder>('name');
@@ -287,12 +286,12 @@ export function useSidebarController({
   // notifies on every write and on every hydrate, so both are unnecessary.
   useEffect(() => {
     const loadSortOrder = () => {
-      setProjectSortOrder(readProjectSortOrder());
+      setProjectSortOrder(readProjectSortOrder(preferences));
     };
 
     loadSortOrder();
-    return subscribeToUserPreferences(loadSortOrder);
-  }, []);
+    return preferences.subscribe(loadSortOrder);
+  }, [preferences]);
 
   useEffect(() => {
     onRefreshRef.current = onRefresh;
@@ -330,7 +329,7 @@ export function useSidebarController({
     } finally {
       setIsArchivedSessionsLoading(false);
     }
-  }, []);
+  }, [api]);
 
   const fetchRecentConversationsPage = useCallback(async (offset: number, append: boolean) => {
     const requestSequence = ++recentConversationsSeqRef.current;
@@ -381,7 +380,7 @@ export function useSidebarController({
         setIsLoadingMoreRecentConversations(false);
       }
     }
-  }, []);
+  }, [api]);
 
   const reloadRecentConversations = useCallback(() => {
     void fetchRecentConversationsPage(0, false);
@@ -423,7 +422,7 @@ export function useSidebarController({
     };
 
     void migrateLegacyStars();
-  }, [onRefresh]);
+  }, [api, onRefresh]);
 
   useEffect(() => {
     void fetchArchivedSessions();
@@ -764,7 +763,7 @@ export function useSidebarController({
     };
 
     void updateStar();
-  }, [resolveProjectStarState, t]);
+  }, [api, resolveProjectStarState, t]);
 
   const isProjectStarred = useCallback(
     (projectId: string) => resolveProjectStarState(projectId),
@@ -953,7 +952,7 @@ export function useSidebarController({
         setActiveRename(null);
       }
     },
-    [paletteOps],
+    [api, paletteOps],
   );
 
   const showDeleteSessionConfirmation = useCallback(
@@ -1002,7 +1001,7 @@ export function useSidebarController({
         ? t('messages.deleteSessionError')
         : t('messages.archiveSessionError', 'Error archiving session. Please try again.'));
     }
-  }, [fetchArchivedSessions, onSessionDelete, t]);
+  }, [api, fetchArchivedSessions, onSessionDelete, t]);
 
   // Archiving is reversible from the archive list, so it skips the confirmation
   // that guards a permanent delete.
@@ -1142,7 +1141,7 @@ export function useSidebarController({
         }),
       );
     }
-  }, [activeSessions, backgroundSessionIds, fetchArchivedSessions, onSessionDelete, pendingDeletion, recentConversations, sessionSelection, t]);
+  }, [api, activeSessions, backgroundSessionIds, fetchArchivedSessions, onSessionDelete, pendingDeletion, recentConversations, sessionSelection, t]);
 
   const requestProjectDelete = useCallback(
     (project: Project) => {
@@ -1189,7 +1188,7 @@ export function useSidebarController({
         return next;
       });
     }
-  }, [pendingDeletion, onProjectDelete, t]);
+  }, [api, pendingDeletion, onProjectDelete, t]);
 
   const handleProjectSelect = useCallback(
     (project: Project) => {
@@ -1245,7 +1244,7 @@ export function useSidebarController({
       console.error('[Sidebar] Error restoring project:', error);
       alert(t('messages.restoreProjectError', 'Error restoring project. Please try again.'));
     }
-  }, [fetchArchivedSessions, onRefresh, t]);
+  }, [api, fetchArchivedSessions, onRefresh, t]);
 
   const restoreArchivedSession = useCallback(async (sessionId: string) => {
     try {
@@ -1268,7 +1267,7 @@ export function useSidebarController({
       console.error('[Sidebar] Error restoring session:', error);
       alert(t('messages.restoreSessionError', 'Error restoring session. Please try again.'));
     }
-  }, [fetchArchivedSessions, onRefresh, t]);
+  }, [api, fetchArchivedSessions, onRefresh, t]);
 
   const refreshProjects = useCallback(async () => {
     setIsRefreshing(true);
@@ -1318,7 +1317,7 @@ export function useSidebarController({
         setActiveRename(null);
       }
     },
-    [onRefresh, t],
+    [api, onRefresh, t],
   );
 
   /**
@@ -1349,7 +1348,7 @@ export function useSidebarController({
         alert(error instanceof Error ? error.message : t('messages.forkSessionError'));
       }
     },
-    [onSessionSelect, t],
+    [api, onSessionSelect, t],
   );
 
   const detachSession = useCallback(
@@ -1380,7 +1379,7 @@ export function useSidebarController({
         alert(t('messages.detachSessionError', 'Error detaching session from parent. Please try again.'));
       }
     },
-    [onSessionDetach, t],
+    [api, onSessionDetach, t],
   );
 
   const detachDesktopSession = useCallback(
@@ -1414,7 +1413,7 @@ export function useSidebarController({
         alert(t('messages.detachDesktopError', 'Error detaching session from Antigravity Desktop. Please try again.'));
       }
     },
-    [onSessionDetachDesktop, t],
+    [api, onSessionDetachDesktop, t],
   );
 
   const collapseSidebar = useCallback(() => {

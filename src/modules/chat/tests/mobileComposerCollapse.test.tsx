@@ -192,6 +192,41 @@ test('unified composer shelf starts folded on mobile with a summary bar and expa
   expect(desktop.container.querySelector('[data-slot="queued-message"]')).toBeTruthy();
 });
 
+test('a queued or scheduled message that was not sent keeps the shelf open on mobile', () => {
+  const shelf = (f: ReturnType<typeof fixture>) => f.container.querySelector('[data-slot="composer-shelf"]');
+  const drafts = [{ id: 'one', content: 'First', attachments: [] }, { id: 'two', content: 'Second', attachments: [] }];
+
+  const refused = fixture({ isLoading: true, canSteer: true, onSteerQueued: vi.fn(), queuedDrafts: drafts, steeringMessageId: 'two', steerError: 'turn ended' });
+  expect(shelf(refused)?.getAttribute('data-folded')).toBe('false');
+  expect(refused.container.textContent).toContain('turn ended');
+  refused.unmount();
+
+  const held = fixture({ queuedDrafts: [{ ...drafts[0], steerHold: 'unconfirmed' as const }] });
+  expect(shelf(held)?.getAttribute('data-folded')).toBe('false');
+  expect(screen.getByRole('alert').textContent).toContain('input.queue.reviewHint');
+  held.unmount();
+
+  // An error about a message no longer queued is no reason to unfold.
+  const other = fixture({ queuedDrafts: drafts, steeringMessageId: 'gone', steerError: 'turn ended' });
+  expect(shelf(other)?.getAttribute('data-folded')).toBe('true');
+});
+
+test('folding the shelf by hand holds until a message in it needs attention', () => {
+  const queuedDrafts = [{ id: 'one', content: 'First', attachments: [] }];
+  const f = fixture({ queuedDrafts });
+  const shelf = () => f.container.querySelector('[data-slot="composer-shelf"]');
+  const bar = () => shelf()!.querySelector<HTMLButtonElement>('button.codey-shelf-bar')!;
+  fireEvent.click(bar());
+  fireEvent.click(bar());
+  expect(shelf()?.getAttribute('data-folded')).toBe('true');
+
+  const held = { ...f.props, queuedDrafts: [{ ...queuedDrafts[0], steerHold: 'unconfirmed' as const }] };
+  f.rerender(<ChatComposer {...held} />);
+  expect(shelf()?.getAttribute('data-folded')).toBe('false');
+  fireEvent.click(bar());
+  expect(shelf()?.getAttribute('data-folded')).toBe('true');
+});
+
 test.each([320, 390, 1024])('queued steering sits beside Edit/Delete outside the form at %ipx', (width) => {
   resizeViewport(width);
   const onSteerQueued = vi.fn();

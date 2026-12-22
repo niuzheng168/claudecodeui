@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import type { Project, WorktreeInfo } from '@/shared/types';
 
 /**
@@ -40,6 +40,7 @@ export function generatedWorktreeBranch(now = new Date()): string {
 }
 
 export function useNewSessionWorktree(selectedProject: Project | null, isNewSession: boolean): NewSessionWorktree {
+  const api = useNodeApi();
   const projectId = isNewSession ? selectedProject?.projectId ?? null : null;
   const [repository, setRepository] = useState<{ projectId: string; baseBranch: string | null } | null>(null);
   const [enabled, setEnabled] = useState(false);
@@ -77,7 +78,7 @@ export function useNewSessionWorktree(selectedProject: Project | null, isNewSess
     return () => {
       cancelled = true;
     };
-  }, [projectId]);
+  }, [api, projectId]);
 
   const available = Boolean(projectId && repository?.projectId === projectId);
   const stateRef = useRef({ available, enabled, branch, projectId, baseBranch: repository?.baseBranch ?? null });
@@ -107,7 +108,7 @@ export function useNewSessionWorktree(selectedProject: Project | null, isNewSess
     } finally {
       setCreating(false);
     }
-  }, []);
+  }, [api]);
 
   return {
     available,

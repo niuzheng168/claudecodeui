@@ -1,12 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
 
-import { api } from '@/shared/api';
-import {
-  readUserPreference,
-  subscribeToUserPreferences,
-  writeUserPreference,
-} from '@/shared/userSettings';
+import { useNodeTransport } from '@/shared/transport';
 
 type TaskMasterInstallationStatus = {
   isReady?: boolean;
@@ -54,8 +49,9 @@ export const useTasksSettings = () => {
 
 /** Mounted by App.tsx; supplies the tasks-enabled preference and TaskMaster installation status that the chat, sidebar, settings and project-workspace modules read through useTasksSettings. */
 export const TasksSettingsProvider = ({ children }: { children: ReactNode }) => {
+  const { api, preferences } = useNodeTransport();
   const [tasksEnabled, setTasksEnabled] = useState<boolean>(
-    () => readUserPreference('tasksEnabled', TASKS_ENABLED_DEFAULT),
+    () => preferences.read('tasksEnabled', TASKS_ENABLED_DEFAULT),
   );
 
   const [isTaskMasterInstalled, setIsTaskMasterInstalled] = useState<boolean | null>(null);
@@ -70,15 +66,15 @@ export const TasksSettingsProvider = ({ children }: { children: ReactNode }) => 
   const chooseTasksEnabled = useCallback<Dispatch<SetStateAction<boolean>>>((update) => {
     setTasksEnabled((previous) => {
       const next = typeof update === 'function' ? update(previous) : update;
-      writeUserPreference('tasksEnabled', next);
+      preferences.write('tasksEnabled', next);
       return next;
     });
-  }, []);
+  }, [preferences]);
 
   // A choice made on another device arrives with the hydrated preferences.
-  useEffect(() => subscribeToUserPreferences(() => {
-    setTasksEnabled(readUserPreference('tasksEnabled', TASKS_ENABLED_DEFAULT));
-  }), []);
+  useEffect(() => preferences.subscribe(() => {
+    setTasksEnabled(preferences.read('tasksEnabled', TASKS_ENABLED_DEFAULT));
+  }), [preferences]);
 
   // Check TaskMaster installation status asynchronously on component mount
   useEffect(() => {
@@ -94,7 +90,7 @@ export const TasksSettingsProvider = ({ children }: { children: ReactNode }) => 
           // If TaskMaster is not installed and the user has never made a
           // choice, disable tasks automatically — but never override a user
           // who deliberately turned them on.
-          const userChoice = readUserPreference<boolean | null>('tasksEnabled', null);
+          const userChoice = preferences.read<boolean | null>('tasksEnabled', null);
           if (!data.installation?.isInstalled && userChoice === null) {
             setTasksEnabled(false);
           }
@@ -114,7 +110,7 @@ export const TasksSettingsProvider = ({ children }: { children: ReactNode }) => 
 
     // Run check asynchronously without blocking initial render
     setTimeout(checkInstallation, 0);
-  }, []);
+  }, [preferences, api]);
 
   const toggleTasksEnabled = useCallback(() => {
     chooseTasksEnabled(prev => !prev);

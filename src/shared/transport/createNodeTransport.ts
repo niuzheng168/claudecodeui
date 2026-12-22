@@ -1,22 +1,6 @@
 import { api, authenticatedFetch, createAuthenticatedFetch, createNodeApi } from '@/shared/api';
 import { expireAuthSession, getStoredAuthToken, isAuthTokenExpired } from '@/shared/authToken';
-import {
-  clearQueuedMessage,
-  createNodeDraftStore,
-  enqueueQueuedMessage,
-  flushChatDraft,
-  forgetQueuedMessage,
-  holdQueuedMessage,
-  hydrateChatDrafts,
-  readDraftText,
-  readQueuedMessage,
-  readQueuedMessages,
-  resetChatDrafts,
-  subscribeToChatDrafts,
-  writeDraftText,
-  writeQueuedMessage,
-} from '@/shared/chatDrafts';
-import type { NodeDraftStore } from '@/shared/chatDrafts';
+import { createNodeDraftStore, standaloneDraftStore } from '@/shared/chatDrafts';
 import { NodeConnectionPool } from '@/shared/transport/NodeConnectionPool';
 import type { NodeConnectionPoolOptions } from '@/shared/transport/NodeConnectionPool';
 import { createNodeSessionRunBuffer } from '@/shared/transport/NodeSessionRunBuffer';
@@ -32,16 +16,8 @@ import type { ServerEvent } from '@/shared/types';
 import {
   SHELL_GLOBAL_PREFERENCES_STORAGE_KEY,
   createNodePreferencesStore,
-  hasHydratedUserPreferences,
-  hydrateUserPreferences,
-  readUserPreference,
-  resetUserPreferences,
-  subscribeToUserPreferences,
-  userPreferencesEpoch,
-  writeUserPreference,
-  writeUserPreferences,
+  standalonePreferencesStore,
 } from '@/shared/userSettings';
-import type { NodePreferencesStore } from '@/shared/userSettings';
 import {
   IS_PLATFORM,
   createSessionHistoryCache,
@@ -51,7 +27,6 @@ import {
   normalizeDeploymentBasePath,
   resolveBasePathUrl,
   scopedStorageKey,
-  setActiveNodeBasePath,
   withDeploymentBasePath,
 } from '@/shared/utils';
 
@@ -248,14 +223,6 @@ export function createNodeTransportRegistry(
     },
     setActiveNode(nodeId: NodeId | null): void {
       pool.setActiveNode(nodeId);
-      if (!nodeId) {
-        setActiveNodeBasePath(null);
-      } else {
-        const existing = transports.get(nodeId);
-        setActiveNodeBasePath(
-          existing ? existing.basePath : resolveNodeBasePath(nodeId, options.gatewayPrefix),
-        );
-      }
     },
     getActiveNode(): NodeId | null {
       return pool.getActiveNode();
@@ -264,7 +231,6 @@ export function createNodeTransportRegistry(
       return pool.onEvent(listener);
     },
     dispose(): void {
-      setActiveNodeBasePath(null);
       for (const transport of transports.values()) {
         transport.dispose();
       }
@@ -301,35 +267,6 @@ export function getStandaloneNodeTransport(): NodeTransport {
     acquire: () => noop,
   };
 
-  const standaloneDrafts: NodeDraftStore = {
-    readDraftText,
-    writeDraftText,
-    readQueuedMessage,
-    readQueuedMessages,
-    enqueueQueuedMessage,
-    writeQueuedMessage,
-    clearQueuedMessage,
-    flushChatDraft,
-    forgetQueuedMessage,
-    holdQueuedMessage,
-    subscribe: subscribeToChatDrafts,
-    hydrate: hydrateChatDrafts,
-    reset: resetChatDrafts,
-    dispose: noop,
-  };
-
-  const standalonePreferences: NodePreferencesStore = {
-    read: readUserPreference,
-    write: writeUserPreference,
-    writeMany: writeUserPreferences,
-    subscribe: subscribeToUserPreferences,
-    hydrate: hydrateUserPreferences,
-    hasHydrated: hasHydratedUserPreferences,
-    epoch: userPreferencesEpoch,
-    reset: resetUserPreferences,
-    dispose: noop,
-  };
-
   const standaloneRunBuffer = createNodeSessionRunBuffer({ nodeId: 'standalone' });
   const standaloneHistoryCache = createSessionHistoryCache(null);
 
@@ -361,8 +298,8 @@ export function getStandaloneNodeTransport(): NodeTransport {
       return wsUrl ? new WebSocket(wsUrl) : null;
     },
     openEventSource: (path: string) => new EventSource(resolveUrl(path)),
-    drafts: standaloneDrafts,
-    preferences: standalonePreferences,
+    drafts: standaloneDraftStore,
+    preferences: standalonePreferencesStore,
     historyCache: standaloneHistoryCache,
     createHistoryCache: (owner: string | null) => createSessionHistoryCache(owner),
     runBuffer: standaloneRunBuffer,

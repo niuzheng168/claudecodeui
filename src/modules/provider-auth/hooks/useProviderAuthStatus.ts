@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import type {
   LLMProvider,
   ProviderAuthStatus,
@@ -65,6 +65,7 @@ type UseProviderAuthStatusOptions = {
 export function useProviderAuthStatus(
   { initialLoading = true }: UseProviderAuthStatusOptions = {},
 ) {
+  const api = useNodeApi();
   const [providerAuthStatus, setProviderAuthStatus] = useState<ProviderAuthStatusMap>(() => (
     createInitialProviderAuthStatusMap(initialLoading)
   ));
@@ -121,7 +122,7 @@ export function useProviderAuthStatus(
       setProviderStatus(provider, status);
       return status;
     }
-  }, [setProviderLoading, setProviderStatus]);
+  }, [api, setProviderLoading, setProviderStatus]);
 
   const refreshProviderAuthStatuses = useCallback(async (providers: LLMProvider[] = cliProviders) => {
     await Promise.all(providers.map((provider) => checkProviderAuthStatus(provider)));

@@ -1,5 +1,7 @@
 import { useEffect } from 'react';
 
+import { useWorkspaceVisible } from '@/shared/context/WorkspaceHostContext';
+
 type UsePrdKeyboardShortcutsArgs = {
   onSave: () => void;
   onClose: () => void;
@@ -9,7 +11,12 @@ export function usePrdKeyboardShortcuts({
   onSave,
   onClose,
 }: UsePrdKeyboardShortcutsArgs): void {
+  const isWorkspaceVisible = useWorkspaceVisible();
   useEffect(() => {
+    if (!isWorkspaceVisible) {
+      return undefined;
+    }
+
     // Keep shortcuts global so the editor behaves consistently in fullscreen and modal mode.
     const handleKeyDown = (event: KeyboardEvent) => {
       const loweredKey = event.key.toLowerCase();
@@ -30,5 +37,5 @@ export function usePrdKeyboardShortcuts({
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [onClose, onSave]);
+  }, [isWorkspaceVisible, onClose, onSave]);
 }

@@ -9,7 +9,6 @@ export type { ParseWorkbenchRouteOptions } from '@/modules/workbench-shell/routi
 export { useWorkbenchRoute } from '@/modules/workbench-shell/routing/useWorkbenchRoute';
 export type {
   NavigateOptions,
-  OpenNewSessionParams,
   UseWorkbenchRouteOptions,
   UseWorkbenchRouteResult,
 } from '@/modules/workbench-shell/routing/useWorkbenchRoute';

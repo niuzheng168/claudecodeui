@@ -6,13 +6,14 @@ import { useTasksSettings } from '@/modules/task-master';
 import { useAuth } from '@/modules/auth';
 import { usePaletteOpsRegister } from '@/modules/command-palette';
 import { useWebSocket } from '@/shared/context/WebSocketContext';
+import { useWorkspaceVisible } from '@/shared/context/WorkspaceHostContext';
 import PermissionContext from '@/modules/chat/context/PermissionContext';
 import { TranscriptFollowupContext } from '@/modules/chat/context/TranscriptFollowupContext';
 import { TranscriptSessionContext } from '@/modules/chat/context/TranscriptSessionContext';
 import { SubagentViewerContext, type SubagentViewerTarget } from '@/modules/chat/context/SubagentViewerContext';
 import { SubagentTranscriptDrawer } from '@/modules/chat/tools/SubagentTranscriptDrawer';
 import { usePublishSessionBackgroundWork } from '@/modules/chat/utils/backgroundWork';
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import type {
   ChatMessage,
   LLMProvider,
@@ -119,6 +120,7 @@ function ChatInterface({
   externalFocusRequest = 0,
   inheritedCutoff = null,
 }: ChatInterfaceProps) {
+  const api = useNodeApi();
   const isSideVariant = variant === 'side';
   const rootContainerRef = useRef<HTMLDivElement | null>(null);
   const { tasksEnabled, isTaskMasterInstalled } = useTasksSettings();
@@ -334,8 +336,9 @@ function ChatInterface({
   }, [sessionSwarm.refresh, swarmSessionId]);
 
   // Match Antigravity Desktop App's Alt+S shortcut to toggle the Swarm Board.
+  const isWorkspaceVisible = useWorkspaceVisible();
   useEffect(() => {
-    if (isSideVariant || !isActive || effectiveSessionProvider !== 'antigravity') return;
+    if (isSideVariant || !isActive || !isWorkspaceVisible || effectiveSessionProvider !== 'antigravity') return;
     if (!sessionSwarm.swarm && !swarmBoardExpanded) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.key.toLowerCase() === 's') {
@@ -345,7 +348,7 @@ function ChatInterface({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [effectiveSessionProvider, handleToggleSwarmBoard, isActive, isSideVariant, sessionSwarm.swarm, swarmBoardExpanded]);
+  }, [effectiveSessionProvider, handleToggleSwarmBoard, isActive, isSideVariant, isWorkspaceVisible, sessionSwarm.swarm, swarmBoardExpanded]);
 
   /**
    * Clears the open session's context: the conversation stays on screen, with
@@ -381,7 +384,7 @@ function ChatInterface({
       const message = error instanceof Error ? error.message : String(error);
       addMessage({ type: 'error', content: t('misc.clearContextFailed', { message }), timestamp: Date.now() });
     }
-  }, [addMessage, currentSessionId, requestLatestMessages, selectedSession?.id, setTokenBudget, supportsContextClearing, t]);
+  }, [api, addMessage, currentSessionId, requestLatestMessages, selectedSession?.id, setTokenBudget, supportsContextClearing, t]);
 
   // The button asks first: unlike a typed `/clear`, a click can be a slip.
   const handleClearContextClick = useCallback(() => {
@@ -421,7 +424,7 @@ function ChatInterface({
         timestamp: new Date(),
       });
     }
-  }, [addMessage, currentSessionId, onNavigateToSession, selectedSession?.id]);
+  }, [api, addMessage, currentSessionId, onNavigateToSession, selectedSession?.id]);
 
   const {
     input,
@@ -592,7 +595,7 @@ function ChatInterface({
     } finally {
       setIsDetachingDesktop(false);
     }
-  }, [isDetachingDesktop, onSessionDetachDesktop, selectedSession?.id, t, textareaRef]);
+  }, [api, isDetachingDesktop, onSessionDetachDesktop, selectedSession?.id, t, textareaRef]);
 
   useChatRealtimeHandlers({
     isActive,
@@ -711,7 +714,7 @@ function ChatInterface({
       console.error('Error forking session:', error);
       window.alert(error instanceof Error ? error.message : 'Could not fork this session.');
     }
-  }, [onNavigateToSession, selectedSession?.id]);
+  }, [api, onNavigateToSession, selectedSession?.id]);
 
   /**
    * Hands the composer's current text to the server to send later, and clears

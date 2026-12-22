@@ -1,7 +1,7 @@
 import { DownloadIcon, FileArchiveIcon, FileCodeIcon, FileIcon, FileTextIcon } from 'lucide-react';
 import { useState } from 'react';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import type { ChatAttachment } from '@/shared/types';
 import { getAudioMimeType } from '@/shared/utils';
 import { ChatAudioPreview } from '@/modules/chat/transcript/ChatAudioPreview';
@@ -27,6 +27,7 @@ const getFileIcon = (file: ChatAttachment) => {
 };
 
 function ChatMessageFile({ file }: { file: ChatAttachment }) {
+  const api = useNodeApi();
   const [isDownloading, setIsDownloading] = useState(false);
   const name = file.name || file.path?.split(/[\\/]/).pop() || 'Attached file';
   const storedName = file.path?.split(/[\\/]/).pop();

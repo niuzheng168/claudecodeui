@@ -17,6 +17,7 @@ export type {
   EditorTabId,
   EditorTabMode,
   EditorTabsController,
+  EditorTabsState,
   PendingClosePrompt,
   TabViewSnapshot,
   UseEditorTabsOptions,

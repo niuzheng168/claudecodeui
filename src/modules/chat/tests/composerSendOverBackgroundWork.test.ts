@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, test, vi } from 'vitest';
+import type { MockInstance } from 'vitest';
 
 import '@/modules/i18n';
 import { useChatComposerState } from '@/modules/chat/hooks/useChatComposerState';
-import { clearQueuedMessage, readQueuedMessages } from '@/shared/chatDrafts';
-import type * as ChatDrafts from '@/shared/chatDrafts';
+import { clearQueuedMessage, readQueuedMessages, standaloneDraftStore } from '@/shared/chatDrafts';
 import type { BackgroundSendChoice, PermissionMode, Project, ProjectSession, SessionActivityMap } from '@/shared/types';
 
 /**
@@ -23,18 +23,7 @@ import type { BackgroundSendChoice, PermissionMode, Project, ProjectSession, Ses
  * the session's FIFO queue, the same as queueing during a turn.
  */
 
-const { enqueueQueuedMessage } = vi.hoisted(() => ({ enqueueQueuedMessage: vi.fn() }));
-
-vi.mock('@/shared/chatDrafts', async (importOriginal) => {
-  const actual = await importOriginal<typeof ChatDrafts>();
-  return {
-    ...actual,
-    enqueueQueuedMessage: (...args: Parameters<typeof actual.enqueueQueuedMessage>) => {
-      enqueueQueuedMessage(...args);
-      return actual.enqueueQueuedMessage(...args);
-    },
-  };
-});
+let enqueueQueuedMessage: MockInstance<typeof standaloneDraftStore.enqueueQueuedMessage>;
 
 const PROJECT: Project = { projectId: 'project-1', displayName: 'Project One', fullPath: '/tmp/project-one' };
 const SESSION: ProjectSession = { id: 'session-1' };
@@ -116,7 +105,7 @@ beforeEach(() => {
   // The drafts store is module state; a message queued by one test must not
   // be restored into the next one's composer.
   clearQueuedMessage(SESSION.id);
-  enqueueQueuedMessage.mockReset();
+  enqueueQueuedMessage = vi.spyOn(standaloneDraftStore, 'enqueueQueuedMessage');
   localStorage.clear();
 });
 

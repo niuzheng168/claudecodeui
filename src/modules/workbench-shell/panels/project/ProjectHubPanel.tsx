@@ -1,11 +1,13 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import { ArrowLeft, FolderGit2, Plus, RefreshCw } from 'lucide-react';
+import { ArrowLeft, FolderGit2, Loader2, MoreHorizontal, Plus } from 'lucide-react';
 
 import { ProjectAutomationsPanel } from '@/modules/automations';
 import type { ProjectAutomationsSummary } from '@/modules/automations';
+import { useWorkbenchActions } from '@/modules/workbench-shell/actions';
 import type { PortalApiClient } from '@/modules/workbench-shell/api/portalApi';
-import { PROJECT_TABS, TAB_LABELS, readTab } from '@/modules/workbench-shell/model';
+import { useWorkbenchMenus } from '@/modules/workbench-shell/menus';
+import { PROJECT_TABS, TAB_LABELS } from '@/modules/workbench-shell/model';
 import type { ProjectTabId } from '@/modules/workbench-shell/model';
 import {
   adaptPortalAutomationsHost,
@@ -14,203 +16,87 @@ import {
   toAutomationProjectSummary,
 } from '@/modules/workbench-shell/panels/project/automationsAdapter';
 import { ProjectAdoTab } from '@/modules/workbench-shell/panels/project/ProjectAdoTab';
+import { ProjectDeliveryTab } from '@/modules/workbench-shell/panels/project/ProjectDeliveryTab';
 import { ProjectMemoryTab } from '@/modules/workbench-shell/panels/project/ProjectMemoryTab';
-import type { ProjectMemorySummary } from '@/modules/workbench-shell/panels/project/ProjectMemoryTab';
 import { ProjectPrsTab } from '@/modules/workbench-shell/panels/project/ProjectPrsTab';
-import { ProjectSessionsTab } from '@/modules/workbench-shell/panels/project/ProjectSessionsTab';
-import type { NewSessionLaunchParams } from '@/modules/workbench-shell/panels/project/ProjectSessionsTab';
 import { ProjectSettingsTab } from '@/modules/workbench-shell/panels/project/ProjectSettingsTab';
-import {
-  sessionBelongsToProject,
-  useOptionalWorkbenchStore,
-} from '@/modules/workbench-shell/panels/project/projectPanelUtils';
-import type { NotifyFn } from '@/modules/workbench-shell/panels/project/projectPanelUtils';
-import { pushWorkbenchToast } from '@/modules/workbench-shell/store';
+import { useWorkbenchKey } from '@/modules/workbench-shell/store';
 import type {
   WorkbenchMachineSummary,
   WorkbenchProject,
-  WorkbenchSessionActivity,
   WorkbenchSessionSummary,
 } from '@/modules/workbench-shell/store';
 import type { NodeTransportRegistry } from '@/shared/transport';
-import { useNodeTransportRegistry } from '@/shared/transport';
 import { Badge, Button } from '@/shared/ui';
 import { cn } from '@/shared/utils';
 
 export type ProjectHubPanelProps = {
-  /** Active project metadata (including 0.4.27 `home`, `repos`, `branchPrefix`, and `directories`). */
   project: WorkbenchProject;
-  /** Full list of account projects (used by ADO intake cross-project forwarding). */
-  projects?: readonly WorkbenchProject[];
-  /** Account machines with live online/offline status. */
+  /** The account's projects, which a work item can be forwarded to. */
+  projects: readonly WorkbenchProject[];
   machines: readonly WorkbenchMachineSummary[];
-  /** All known workbench sessions (filtered internally to this project). */
   sessions: readonly WorkbenchSessionSummary[];
-  /** Live session activity map keyed by `${nodeId}/${sessionId}`. */
-  activityByKey: Readonly<Record<string, WorkbenchSessionActivity>>;
-  /** Unified Portal API client. */
   portalApi: PortalApiClient;
-  /** Optional multi-node transport registry (auto-resolved from context when omitted). */
-  transportRegistry?: NodeTransportRegistry | null;
-  /** URL-synced active tab ID (`sessions` | `prs` | `ado` | `memory` | `automations` | `settings`). */
+  registry: NodeTransportRegistry;
   activeTab: ProjectTabId;
-  /** Invoked whenever the user switches tabs so the shell router can update `?overview=<id>&tab=<tab>`. */
   onTabChange: (tab: ProjectTabId) => void;
-  /** Currently open session key (`${nodeId}/${sessionId}`), if any. */
-  activeSessionKey?: string;
-  /** Feature flag mirroring `runtime.features.automations !== false`. Defaults to `true`. */
   automationsEnabled?: boolean;
-  /** Optional back-navigation handler to return to Overview / Focus. */
-  onBackToOverview?: () => void;
-  /** Opens a session in the retained native workspace host. */
-  onOpenSession: (nodeId: string, sessionId: string) => void;
-  /** Launches a new session (ordinary directory or 0.4.27 task folder). */
-  onNewSession?: (params: NewSessionLaunchParams) => void;
-  /** Marks project sessions as read. */
-  onMarkReads?: (reads: Array<{ nodeId: string; sessionId: string; at: number }>) => Promise<void> | void;
-  /** Called after project settings/home/directories change so the shell can sync store state. */
-  onProjectUpdated?: (updated?: WorkbenchProject) => Promise<void> | void;
-  /** Called after the project is deleted. */
-  onProjectDeleted?: (projectId: string) => void;
-  /** Triggers a manual workbench data refresh. */
-  onRefresh?: () => Promise<void> | void;
-  /** Global toast notifier; defaults to pushing into `WorkbenchStore` if mounted inside one. */
-  onNotify?: NotifyFn;
-  className?: string;
 };
 
+/** What a tab says beside its name: something waits for the user (`dot`), else how many there are. */
+type TabMark = { count?: number; dot?: string };
+type TabMarks = Partial<Record<ProjectTabId, TabMark>>;
+
 /**
- * Unified React Shell Project Hub Panel.
- * Hosts the 6 calm orchestration tabs (`sessions`, `prs`, `ado`, `memory`, `automations`, `settings`)
- * without introducing top-level Terminal or Git tabs.
+ * A project's page: its header and the tabs 全面贯彻, PR, Work Items, 记忆,
+ * 自动化 and 设置. Its sessions are in the sidebar, not in a tab. Mounted once
+ * per project (keyed by its ID), so no tab shows another project's data.
  */
 export function ProjectHubPanel({
   project,
   projects,
   machines,
   sessions,
-  activityByKey,
   portalApi,
-  transportRegistry,
+  registry,
   activeTab,
   onTabChange,
-  activeSessionKey,
   automationsEnabled = true,
-  onBackToOverview,
-  onOpenSession,
-  onNewSession,
-  onMarkReads,
-  onProjectUpdated,
-  onProjectDeleted,
-  onRefresh,
-  onNotify,
-  className,
 }: ProjectHubPanelProps) {
-  const contextRegistry = useNodeTransportRegistry();
-  const registry = transportRegistry ?? contextRegistry;
-  const store = useOptionalWorkbenchStore();
+  const actions = useWorkbenchActions();
+  const menus = useWorkbenchMenus();
+  const preparing = useWorkbenchKey('preparing') > 0;
+  const [marks, setMarks] = useState<TabMarks>({});
 
-  const notify = useCallback<NotifyFn>(
-    (message, tone = 'info') => {
-      if (onNotify) {
-        onNotify(message, tone);
-      } else if (store) {
-        pushWorkbenchToast(store, message, tone);
-      }
-    },
-    [onNotify, store],
-  );
+  const tabs: readonly ProjectTabId[] = PROJECT_TABS.filter((item) => automationsEnabled || item !== 'automations');
+  const tab = tabs.includes(activeTab) ? activeTab : PROJECT_TABS[0];
+  const machineCount = new Set(project.directories.map((directory) => directory.nodeId)).size;
 
-  // Per-tab dynamic badge summaries (scoped by project.id so switching projects resets cleanly)
-  const [prCountByProject, setPrCountByProject] = useState<Record<string, number>>({});
-  const [adoCountByProject, setAdoCountByProject] = useState<Record<string, number>>({});
-  const [memorySummaryByProject, setMemorySummaryByProject] = useState<
-    Record<string, ProjectMemorySummary>
-  >({});
-  const [autoSummaryByProject, setAutoSummaryByProject] = useState<
-    Record<string, ProjectAutomationsSummary>
-  >({});
+  const mark = useCallback((of: ProjectTabId, next: TabMark) => {
+    setMarks((current) => (current[of]?.count === next.count && current[of]?.dot === next.dot ? current : { ...current, [of]: next }));
+  }, []);
+  const markDelivery = useCallback(({ needsYou, total }: { needsYou: number; total: number }) =>
+    mark('delivery', { count: total, dot: needsYou ? `${needsYou} 个 PR 需要你` : undefined }), [mark]);
+  const markPrs = useCallback((count: number) => mark('prs', { count }), [mark]);
+  const markAdo = useCallback((count: number) => mark('ado', { count }), [mark]);
+  const markMemory = useCallback(({ totalCount, proposalCount }: { totalCount: number; proposalCount: number }) =>
+    mark('memory', { count: totalCount, dot: proposalCount ? `${proposalCount} 条会话提交的记录等你确认` : undefined }), [mark]);
+  const markAutomations = useCallback(({ enabledCount, failedCount }: ProjectAutomationsSummary) =>
+    mark('automations', { count: enabledCount, dot: failedCount ? `${failedCount} 条自动化最近一次运行失败` : undefined }), [mark]);
 
-  const visibleTabs = useMemo(
-    () => (automationsEnabled ? PROJECT_TABS : PROJECT_TABS.filter((tab) => tab !== 'automations')),
-    [automationsEnabled],
-  );
+  // Notes sessions proposed wait for the user wherever they are on the page.
+  useEffect(() => {
+    const controller = new AbortController();
+    portalApi.projects.data.list(project.id, 'memory', {}, controller.signal)
+      .then((answer) => markMemory({
+        totalCount: typeof answer?.total === 'number' ? answer.total : Array.isArray(answer?.memory) ? answer.memory.length : 0,
+        proposalCount: Array.isArray(answer?.proposals) ? answer.proposals.length : 0,
+      }))
+      // The 记忆 tab says what went wrong.
+      .catch(() => {});
+    return () => controller.abort();
+  }, [markMemory, portalApi, project.id]);
 
-  const normalizedTab = useMemo<ProjectTabId>(() => {
-    const parsed = readTab(activeTab);
-    if (parsed === 'automations' && !automationsEnabled) return 'sessions';
-    return parsed;
-  }, [activeTab, automationsEnabled]);
-
-  const projectSessionCount = useMemo(
-    () => sessions.filter((session) => !session.archived && sessionBelongsToProject(session, project)).length,
-    [project, sessions],
-  );
-
-  const machineCount = useMemo(
-    () => new Set(project.directories.map((dir) => dir.nodeId)).size,
-    [project.directories],
-  );
-
-  const prCount = prCountByProject[project.id] ?? 0;
-  const adoCount = adoCountByProject[project.id] ?? 0;
-  const memorySummary = memorySummaryByProject[project.id];
-  const autoSummary = autoSummaryByProject[project.id];
-
-  const handlePrCountChange = useCallback(
-    (count: number) => {
-      setPrCountByProject((prev) =>
-        prev[project.id] === count ? prev : { ...prev, [project.id]: count },
-      );
-    },
-    [project.id],
-  );
-
-  const handleAdoCountChange = useCallback(
-    (count: number) => {
-      setAdoCountByProject((prev) =>
-        prev[project.id] === count ? prev : { ...prev, [project.id]: count },
-      );
-    },
-    [project.id],
-  );
-
-  const handleMemoryCountChange = useCallback(
-    (summary: ProjectMemorySummary) => {
-      setMemorySummaryByProject((prev) => {
-        const current = prev[project.id];
-        if (
-          current
-          && current.totalCount === summary.totalCount
-          && current.proposalCount === summary.proposalCount
-          && current.candidateCount === summary.candidateCount
-        ) {
-          return prev;
-        }
-        return { ...prev, [project.id]: summary };
-      });
-    },
-    [project.id],
-  );
-
-  const handleAutomationsSummaryChange = useCallback(
-    (summary: ProjectAutomationsSummary) => {
-      setAutoSummaryByProject((prev) => {
-        const current = prev[project.id];
-        if (
-          current
-          && current.enabledCount === summary.enabledCount
-          && current.failedCount === summary.failedCount
-        ) {
-          return prev;
-        }
-        return { ...prev, [project.id]: summary };
-      });
-    },
-    [project.id],
-  );
-
-  // Track 4 ProjectAutomationsPanel adapters (memoized to avoid re-fetching)
   const automationsHost = useMemo(() => adaptPortalAutomationsHost(portalApi), [portalApi]);
   const automationProject = useMemo(() => toAutomationProjectSummary(project), [project]);
   const automationMachines = useMemo(() => toAutomationMachines(machines), [machines]);
@@ -219,61 +105,36 @@ export function ProjectHubPanel({
     [portalApi, project.id, registry],
   );
 
-  const handleTabKeyDown = useCallback(
-    (event: KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
-      if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft' && event.key !== 'Home' && event.key !== 'End') {
-        return;
-      }
-      event.preventDefault();
-      let nextIndex = currentIndex;
-      if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % visibleTabs.length;
-      else if (event.key === 'ArrowLeft') {
-        nextIndex = (currentIndex - 1 + visibleTabs.length) % visibleTabs.length;
-      } else if (event.key === 'Home') nextIndex = 0;
-      else if (event.key === 'End') nextIndex = visibleTabs.length - 1;
-      onTabChange(visibleTabs[nextIndex]);
-    },
-    [onTabChange, visibleTabs],
-  );
+  const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: tabs.length - 1 }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    const target = tabs[(next + tabs.length) % tabs.length];
+    onTabChange(target);
+    document.getElementById(`wb-project-tab-${target}`)?.focus();
+  };
 
-  const handleQuickNewSession = useCallback(() => {
-    if (!onNewSession) return;
-    const firstDir = project.directories[0];
-    if (!firstDir) {
-      onTabChange('settings');
-      return;
-    }
-    onNewSession({
-      nodeId: firstDir.nodeId,
-      directory: firstDir.path,
-      workbenchProjectId: project.id,
-    });
-  }, [onNewSession, onTabChange, project.directories, project.id]);
+  const openSession = (nodeId: string, sessionId: string) => actions.openSession(nodeId, sessionId);
 
   return (
     <div
-      className={cn('mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-4 sm:px-6', className)}
+      className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-4 sm:px-6"
       data-testid="project-hub-panel"
     >
-      {/* Project Header */}
-      <header className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-3">
+      <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            {onBackToOverview && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
-                onClick={onBackToOverview}
-              >
-                <ArrowLeft className="size-3.5" />
-                总览
-              </Button>
-            )}
-            <h1 className="truncate text-lg font-semibold tracking-tight text-foreground">
-              {project.name}
-            </h1>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+              onClick={() => actions.openOverview()}
+            >
+              <ArrowLeft className="size-3.5" />
+              待处理
+            </Button>
+            <h1 className="truncate text-lg font-semibold tracking-tight text-foreground">{project.name}</h1>
             {project.home && (
               <Badge variant="outline" className="gap-1 font-mono text-[11px]">
                 <FolderGit2 className="size-3" />
@@ -286,116 +147,81 @@ export function ProjectHubPanel({
               title="在项目设置里管理目录"
               className="rounded-md border border-border/70 bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
             >
-              {project.directories.length > 0
-                ? `${machineCount} 机器 · ${project.directories.length} 目录`
-                : '未配置目录'}
+              {project.directories.length > 0 ? `${machineCount} 机器 · ${project.directories.length} 目录` : '未配置目录'}
             </button>
           </div>
-          {project.description && (
-            <p className="text-xs text-muted-foreground">{project.description}</p>
-          )}
+          {project.description && <p className="text-xs text-muted-foreground">{project.description}</p>}
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
-          {onNewSession && project.directories.length > 0 && (
+          {project.directories.length > 0 && (
             <Button
               type="button"
               size="sm"
               className="h-8 gap-1.5 text-xs"
+              title="在项目的目录里新建会话"
+              disabled={preparing}
               data-testid="project-hub-new-session-btn"
-              onClick={handleQuickNewSession}
+              onClick={() => void actions.startNewSession({ projectId: project.id })}
             >
-              <Plus className="size-3.5" />
+              {preparing ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Plus className="size-3.5" aria-hidden />}
               新建会话
             </Button>
           )}
-          {onRefresh && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-8 px-2"
-              aria-label="刷新项目数据"
-              onClick={() => void onRefresh()}
-            >
-              <RefreshCw className="size-3.5" />
-            </Button>
-          )}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-8 px-2"
+            aria-label={`${project.name}：更多操作`}
+            aria-haspopup="menu"
+            onClick={(event) => menus.openProjectMenu(project.id, { anchor: event.currentTarget })}
+          >
+            <MoreHorizontal className="size-4" aria-hidden />
+          </Button>
         </div>
       </header>
 
-      {/* 6-Tab Navigation Bar */}
       <nav
         role="tablist"
         aria-label={`${project.name} 的标签`}
-        className="flex flex-wrap items-center gap-1 border-b border-border pb-2"
+        className="flex items-center gap-1 overflow-x-auto border-b border-border pb-2"
         data-testid="project-hub-tablist"
       >
-        {visibleTabs.map((tab, index) => {
-          const selected = tab === normalizedTab;
-          let countBadge: number | null = null;
-          let alertDotTitle: string | null = null;
-
-          if (tab === 'sessions') {
-            countBadge = projectSessionCount;
-          } else if (tab === 'prs' && prCount > 0) {
-            countBadge = prCount;
-          } else if (tab === 'ado' && adoCount > 0) {
-            countBadge = adoCount;
-          } else if (tab === 'memory' && memorySummary) {
-            if (memorySummary.proposalCount > 0) {
-              alertDotTitle = `${memorySummary.proposalCount} 条会话提交的记录等你确认`;
-            } else if (memorySummary.candidateCount > 0) {
-              alertDotTitle = `${memorySummary.candidateCount} 条候选记忆等你采纳`;
-            } else if (memorySummary.totalCount > 0) {
-              countBadge = memorySummary.totalCount;
-            }
-          } else if (tab === 'automations' && autoSummary) {
-            if (autoSummary.failedCount > 0) {
-              alertDotTitle = `${autoSummary.failedCount} 条自动化最近一次运行失败`;
-            } else if (autoSummary.enabledCount > 0) {
-              countBadge = autoSummary.enabledCount;
-            }
-          }
-
+        {tabs.map((item, index) => {
+          const selected = item === tab;
+          const { dot, count } = marks[item] ?? {};
           return (
             <button
-              key={tab}
-              id={`wb-project-tab-${tab}`}
+              key={item}
+              id={`wb-project-tab-${item}`}
               type="button"
               role="tab"
               aria-selected={selected}
-              aria-controls={`wb-project-panel-${tab}`}
+              aria-controls={`wb-project-panel-${item}`}
               tabIndex={selected ? 0 : -1}
-              data-testid={`project-tab-${tab}`}
-              onClick={() => onTabChange(tab)}
+              data-testid={`project-tab-${item}`}
+              onClick={() => onTabChange(item)}
               onKeyDown={(event) => handleTabKeyDown(event, index)}
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
+                'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
                 selected
                   ? 'bg-primary/10 text-foreground shadow-sm ring-1 ring-primary/30'
                   : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
               )}
             >
-              <span>{TAB_LABELS[tab]}</span>
-              {alertDotTitle ? (
-                <span
-                  className="size-2 rounded-full bg-amber-500"
-                  title={alertDotTitle}
-                  aria-label={alertDotTitle}
-                  data-testid={`project-tab-dot-${tab}`}
-                />
-              ) : countBadge !== null ? (
+              <span>{TAB_LABELS[item]}</span>
+              {dot ? (
+                <span className="size-2 rounded-full bg-amber-500" title={dot} role="img" aria-label={dot} data-testid={`project-tab-dot-${item}`} />
+              ) : count ? (
                 <span
                   className={cn(
-                    'rounded-full px-1.5 py-0 text-[10px] tabular-nums',
-                    selected
-                      ? 'bg-primary/15 text-foreground'
-                      : 'bg-muted text-muted-foreground',
+                    'rounded-full px-1.5 text-[10px] tabular-nums',
+                    selected ? 'bg-primary/15 text-foreground' : 'bg-muted text-muted-foreground',
                   )}
-                  data-testid={`project-tab-count-${tab}`}
+                  data-testid={`project-tab-count-${item}`}
                 >
-                  {countBadge}
+                  {count}
                 </span>
               ) : null}
             </button>
@@ -403,93 +229,68 @@ export function ProjectHubPanel({
         })}
       </nav>
 
-      {/* Active Tab Panel */}
-      <div
-        id={`wb-project-panel-${normalizedTab}`}
-        role="tabpanel"
-        aria-labelledby={`wb-project-tab-${normalizedTab}`}
-        className="min-w-0 flex-1"
-      >
-        {normalizedTab === 'sessions' && (
-          <ProjectSessionsTab
-            project={project}
-            machines={machines}
-            sessions={sessions}
-            activityByKey={activityByKey}
-            portalApi={portalApi}
-            transportRegistry={registry}
-            activeSessionKey={activeSessionKey}
-            onOpenSession={onOpenSession}
-            onNewSession={onNewSession}
-            onSelectTab={onTabChange}
-            onMarkReads={onMarkReads}
-            onRefresh={onRefresh}
-            onNotify={notify}
-          />
+      <div id={`wb-project-panel-${tab}`} role="tabpanel" aria-labelledby={`wb-project-tab-${tab}`} className="min-w-0 flex-1">
+        {tab === 'delivery' && (
+          <ProjectDeliveryTab projectId={project.id} portalApi={portalApi} registry={registry} onCountsChange={markDelivery} />
         )}
-
-        {normalizedTab === 'prs' && (
+        {tab === 'prs' && (
           <ProjectPrsTab
             project={project}
             machines={machines}
             sessions={sessions}
             portalApi={portalApi}
-            onOpenSession={onOpenSession}
-            onNotify={notify}
-            onCountChange={handlePrCountChange}
+            onOpenSession={openSession}
+            onNotify={actions.notify}
+            onCountChange={markPrs}
           />
         )}
-
-        {normalizedTab === 'ado' && (
+        {tab === 'ado' && (
           <ProjectAdoTab
-            key={project.id}
             project={project}
             projects={projects}
             machines={machines}
             portalApi={portalApi}
-            onOpenSession={onOpenSession}
+            onOpenSession={openSession}
             onSelectTab={onTabChange}
-            onNotify={notify}
-            onCountChange={handleAdoCountChange}
+            onNotify={actions.notify}
+            onCountChange={markAdo}
           />
         )}
-
-        {normalizedTab === 'memory' && (
+        {tab === 'memory' && (
           <ProjectMemoryTab
             project={project}
             machines={machines}
             sessions={sessions}
             portalApi={portalApi}
-            onOpenSession={onOpenSession}
-            onNotify={notify}
-            onCountChange={handleMemoryCountChange}
+            onOpenSession={openSession}
+            onNotify={actions.notify}
+            onCountChange={markMemory}
           />
         )}
-
-        {normalizedTab === 'automations' && automationsEnabled && (
-          <div data-testid="project-automations-tab">
-            <ProjectAutomationsPanel
-              project={automationProject}
-              machines={automationMachines}
-              portalApi={automationsHost}
-              fetchStartOptions={fetchStartOptions}
-              onOpenSession={onOpenSession}
-              onNotify={notify}
-              onSummaryChange={handleAutomationsSummaryChange}
-            />
-          </div>
+        {tab === 'automations' && (
+          <ProjectAutomationsPanel
+            project={automationProject}
+            machines={automationMachines}
+            portalApi={automationsHost}
+            fetchStartOptions={fetchStartOptions}
+            onOpenSession={openSession}
+            onNotify={actions.notify}
+            onSummaryChange={markAutomations}
+          />
         )}
-
-        {normalizedTab === 'settings' && (
+        {tab === 'settings' && (
           <ProjectSettingsTab
             project={project}
             machines={machines}
             portalApi={portalApi}
             transportRegistry={registry}
-            onProjectUpdated={onProjectUpdated}
-            onProjectDeleted={onProjectDeleted}
+            onProjectUpdated={actions.reloadProjects}
+            onProjectDeleted={() => {
+              void actions.reloadProjects();
+              actions.openOverview();
+            }}
             onSelectTab={onTabChange}
-            onNotify={notify}
+            onNotify={actions.notify}
           />
         )}
       </div>

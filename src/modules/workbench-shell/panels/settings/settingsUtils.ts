@@ -82,3 +82,85 @@ export function describeMachineSetup(
     runtimePackage,
   };
 }
+
+export type CodeyComponentInfo = {
+  source?: string;
+  version?: string;
+  commit?: string;
+  releaseId?: string;
+  nodeMajor?: number | string;
+};
+
+export type SettingsNodeHealth = {
+  reachable?: boolean;
+  version?: string | null;
+  checkedAt?: number;
+  codey?: CodeyComponentInfo;
+};
+
+/** A machine of the account, from `/api/settings`. */
+export type SettingsNodeRecord = {
+  id: string;
+  name?: string;
+  accent?: string;
+  networkMode?: string;
+  platform?: string;
+  region?: string;
+  workspaceAvailable?: boolean;
+  workspaceHealth?: SettingsNodeHealth | null;
+  components?: {
+    codey?: CodeyComponentInfo | null;
+  } | null;
+  [key: string]: unknown;
+};
+
+/** The machines in a `/api/settings` or `/api/settings/node-status` answer. */
+export function readSettingsNodes(payload: unknown): SettingsNodeRecord[] {
+  const nodes = payload && typeof payload === 'object' ? (payload as { nodes?: unknown }).nodes : null;
+  return (Array.isArray(nodes) ? nodes : []).filter(
+    (node): node is SettingsNodeRecord =>
+      Boolean(node && typeof node === 'object' && typeof (node as SettingsNodeRecord).id === 'string' && (node as SettingsNodeRecord).id),
+  );
+}
+
+/** `/api/settings/node-status` answers only each machine's health; the rest of what is known about it stays. */
+export function mergeNodeStatus(
+  nodes: readonly SettingsNodeRecord[],
+  status: readonly SettingsNodeRecord[],
+): SettingsNodeRecord[] {
+  const byId = new Map(status.map((node) => [node.id, node]));
+  return nodes.map((node) => (byId.has(node.id) ? { ...node, ...byId.get(node.id) } : node));
+}
+
+/**
+ * The Codey a machine's health check saw running. A health check that names no
+ * Codey may still carry CloudCLI's own version, which says nothing about Codey.
+ */
+export function verifiedCodey(node: Pick<SettingsNodeRecord, 'workspaceHealth' | 'components'>): CodeyComponentInfo | null {
+  const health = node.workspaceHealth;
+  const component = node.components?.codey;
+  if (health?.reachable && component?.source === 'workspace_health' && component.version === health.version) {
+    return component;
+  }
+  return health?.codey?.version ? health.codey : null;
+}
+
+/** When something last happened, in words. */
+export function relativeTime(time: number | null | undefined, now: number): string {
+  if (!time) return '';
+  const minutes = Math.round((now - time) / 60_000);
+  if (minutes < 1) return '刚刚';
+  if (minutes < 60) return `${minutes} 分钟前`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} 小时前`;
+  const days = Math.round(hours / 24);
+  if (days < 7) return `${days} 天前`;
+  return new Date(time).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
+}
+
+/** A date and time as the settings pages write it. */
+export function formatFullTime(value: string | number | null | undefined): string {
+  if (!value) return '—';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString('zh-CN', { hour12: false });
+}

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 
 import { cn } from '@/shared/utils';
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import { useTaskMaster } from '@/modules/task-master/context/TaskMasterContext';
 import { useTaskBoardState } from '@/modules/task-master/hooks/useTaskBoardState';
 import type { PrdFile, TaskBoardView, TaskMasterProject, TaskMasterTask, TaskSelection } from '@/shared/types';
@@ -38,6 +38,7 @@ export default function TaskBoard({
   existingPRDs = [],
   onRefreshPRDs = null,
 }: TaskBoardProps) {
+  const api = useNodeApi();
   const { projectTaskMaster, refreshTasks, setCurrentProject } = useTaskMaster();
 
   const [showCreateModal, setShowCreateModal] = useState(false);

@@ -22,6 +22,8 @@ export type {
   CreateNodeTransportOptions,
   CreateNodeTransportRegistryOptions,
 } from '@/shared/transport/createNodeTransport';
+export { createPerNodeCache } from '@/shared/transport/perNodeCache';
+export { readyNodeServiceWorker, registerNodeServiceWorker } from '@/shared/transport/serviceWorker';
 export {
   NodeTransportProvider,
   NodeTransportRegistryProvider,

@@ -1,12 +1,19 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import type { ReactElement } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { publishWorkspacePalette } from '@/modules/command-palette';
+import { i18n } from '@/modules/i18n';
+import { WorkbenchActionsContext } from '@/modules/workbench-shell/actions';
+import type { WorkbenchActions } from '@/modules/workbench-shell/actions';
 import { UnifiedCommandPalette } from '@/modules/workbench-shell/palette';
 import {
   WorkbenchStoreContext,
   createWorkbenchStore,
 } from '@/modules/workbench-shell/store';
 import type { WorkbenchStore } from '@/modules/workbench-shell/store';
+import { onOpenNodeSettings } from '@/modules/workbench-shell/workspace/nodeSettings';
+import { createNodeTransport } from '@/shared/transport';
 
 function createPaletteStore(): WorkbenchStore {
   return createWorkbenchStore({
@@ -14,7 +21,7 @@ function createPaletteStore(): WorkbenchStore {
     nodeIds: ['gpu-box', 'mac-offline'],
     nodesById: {
       'gpu-box': { id: 'gpu-box', name: 'GPU Workstation', online: true },
-      'mac-offline': { id: 'mac-offline', name: 'Office Mac', online: false },
+      'mac-offline': { id: 'mac-offline', name: 'Office Mac', online: false, reachable: false },
     },
     projectIds: ['proj-shell', 'proj-auto'],
     projectsById: {
@@ -40,7 +47,7 @@ function createPaletteStore(): WorkbenchStore {
         projectId: 'proj-shell',
         title: 'Debug WebSocket pooling',
         provider: 'claude',
-        updatedAt: Date.UTC(2026, 11, 18, 12, 0, 0),
+        time: Date.UTC(2026, 11, 18, 12, 0, 0),
       },
       'gpu-box/s-102': {
         key: 'gpu-box/s-102',
@@ -49,7 +56,7 @@ function createPaletteStore(): WorkbenchStore {
         projectId: 'proj-auto',
         title: 'Inspect cron webhook secret',
         provider: 'codex',
-        updatedAt: Date.UTC(2026, 11, 18, 11, 0, 0),
+        time: Date.UTC(2026, 11, 18, 11, 0, 0),
       },
     },
     activityByKey: {
@@ -57,177 +64,208 @@ function createPaletteStore(): WorkbenchStore {
         key: 'gpu-box/s-101',
         nodeId: 'gpu-box',
         sessionId: 's-101',
-        status: 'running',
+        state: 'running',
       },
     },
   });
 }
 
+const actions = {
+  navigate: vi.fn(),
+  openSession: vi.fn(),
+  openProject: vi.fn(),
+  openOverview: vi.fn(),
+  openShared: vi.fn(),
+  startNewSession: vi.fn(async () => undefined),
+} satisfies Partial<WorkbenchActions>;
+
+const renderPalette = (store: WorkbenchStore, palette: ReactElement) => render(
+  <WorkbenchStoreContext.Provider value={store}>
+    <WorkbenchActionsContext.Provider value={actions as unknown as WorkbenchActions}>
+      {palette}
+    </WorkbenchActionsContext.Provider>
+  </WorkbenchStoreContext.Provider>,
+);
+
+const SEARCH = { name: '搜索机器、项目、会话或操作' };
+
+/** Opens the palette, types and picks the option. */
+const pick = (query: string, option: RegExp, group?: string) => {
+  fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
+  fireEvent.change(screen.getByRole('combobox', SEARCH), { target: { value: query } });
+  const root = group
+    ? screen.getByRole('dialog').querySelector<HTMLElement>(`[data-group="${group}"]`)
+    : screen.getByRole('dialog');
+  expect(root).not.toBeNull();
+  fireEvent.click(within(root!).getByRole('option', { name: option }));
+  expect(screen.queryByTestId('unified-command-palette')).toBeNull();
+};
+
+afterEach(() => {
+  Object.values(actions).forEach((action) => action.mockClear());
+});
+
 describe('UnifiedCommandPalette', () => {
-  it('opens and closes with Cmd+K, Ctrl+K, Escape, and backdrop click', () => {
-    const store = createPaletteStore();
-
-    render(
-      <WorkbenchStoreContext.Provider value={store}>
-        <UnifiedCommandPalette />
-      </WorkbenchStoreContext.Provider>,
-    );
-
+  it('opens via Cmd/Ctrl+K, focuses the search input, and closes on Escape and backdrop click', () => {
+    renderPalette(createPaletteStore(), <UnifiedCommandPalette />);
     expect(screen.queryByTestId('unified-command-palette')).toBeNull();
 
-    // Open with Cmd+K
-    fireEvent.keyDown(document, { key: 'k', metaKey: true });
-    expect(screen.getByTestId('unified-command-palette')).toBeTruthy();
+    fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
+    const input = screen.getByRole('combobox', SEARCH);
+    expect(document.activeElement).toBe(input);
 
-    // Close with Escape
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByTestId('unified-command-palette')).toBeNull();
 
-    // Open with Ctrl+K
-    fireEvent.keyDown(document, { key: 'K', ctrlKey: true });
-    expect(screen.getByTestId('unified-command-palette')).toBeTruthy();
-
-    // Close with backdrop click
+    fireEvent.keyDown(document, { key: 'k', metaKey: true });
     fireEvent.click(screen.getByTestId('palette-backdrop'));
     expect(screen.queryByTestId('unified-command-palette')).toBeNull();
 
-    // Open and toggle closed with Ctrl+K
     fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
-    expect(screen.getByTestId('unified-command-palette')).toBeTruthy();
     fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
     expect(screen.queryByTestId('unified-command-palette')).toBeNull();
   });
 
-  it('filters across machines, projects, sessions, views, and actions without adding shell/git top-level tabs', () => {
-    const store = createPaletteStore();
-    const onNavigate = vi.fn();
-    const onNewSession = vi.fn();
-    const onOpenProjectAutomations = vi.fn();
-    const onSwitchToLegacy = vi.fn();
-
-    render(
-      <WorkbenchStoreContext.Provider value={store}>
-        <UnifiedCommandPalette
-          onNavigate={onNavigate}
-          onNewSession={onNewSession}
-          onOpenProjectAutomations={onOpenProjectAutomations}
-          onSwitchToLegacy={onSwitchToLegacy}
-          isAdmin={false}
-        />
-      </WorkbenchStoreContext.Provider>,
-    );
+  it('finds sessions, projects, machines, pages and actions, and carries them out through the actions', () => {
+    renderPalette(createPaletteStore(), <UnifiedCommandPalette />);
 
     fireEvent.keyDown(document, { key: 'k', metaKey: true });
-    const dialog = screen.getByRole('dialog');
-    const viewsGroup = dialog.querySelector<HTMLElement>('[data-group="views"]');
-    expect(viewsGroup).not.toBeNull();
+    const views = screen.getByRole('dialog').querySelector<HTMLElement>('[data-group="views"]');
+    expect(within(views!).getByText('总览')).toBeTruthy();
+    expect(within(views!).queryByText('管理')).toBeNull();
+    // No workspace is on screen, so there is nothing to offer in one.
+    expect(screen.getByRole('dialog').querySelector('[data-group="workspace"]')).toBeNull();
+    fireEvent.keyDown(document, { key: 'Escape' });
 
-    // Top-level views contain Overview, Usage, Settings — no Admin (isAdmin=false) and no Terminal/Git tabs.
-    expect(within(viewsGroup!).getByText('总览')).toBeTruthy();
-    expect(within(viewsGroup!).getByText('用量')).toBeTruthy();
-    expect(within(viewsGroup!).getByText('设置')).toBeTruthy();
-    expect(within(viewsGroup!).queryByText('管理')).toBeNull();
-    expect(within(viewsGroup!).queryByText(/Terminal|终端|Git|Source Control/i)).toBeNull();
+    pick('WebSocket pooling', /Debug WebSocket pooling/);
+    expect(actions.openSession).toHaveBeenCalledWith('gpu-box', 's-101');
 
-    const input = screen.getByRole('combobox', { name: '搜索机器、项目、会话或操作' });
+    pick('automations', /打开项目自动化/);
+    expect(actions.openProject).toHaveBeenLastCalledWith('proj-shell', 'automations');
+    pick('Nightly Pipelines automations', /打开「Nightly Pipelines」自动化/);
+    expect(actions.openProject).toHaveBeenLastCalledWith('proj-auto', 'automations');
 
-    // Filter to a session and select it.
-    fireEvent.change(input, { target: { value: 'WebSocket pooling' } });
-    fireEvent.click(screen.getByRole('option', { name: /Debug WebSocket pooling/ }));
-    expect(onNavigate).toHaveBeenCalledWith({
-      kind: 'session',
-      nodeId: 'gpu-box',
-      sessionId: 's-101',
-      projectId: 'proj-shell',
-    });
-    expect(screen.queryByTestId('unified-command-palette')).toBeNull();
+    // A project's page opens where openProject says: 全面贯彻, its first tab.
+    pick('Nightly Pipelines', /Nightly Pipelines/, 'projects');
+    expect(actions.openProject).toHaveBeenLastCalledWith('proj-auto');
 
-    // Reopen, filter to project automations action (defaults to first ordered project: Nightly Pipelines -> proj-auto).
+    pick('GPU Workstation', /打开它的完整 Workspace/, 'machines');
+    expect(actions.navigate).toHaveBeenCalledWith({ kind: 'machine', nodeId: 'gpu-box' });
+    pick('Office Mac', /机器离线/, 'machines');
+    expect(actions.openOverview).toHaveBeenCalledWith('settings');
+
     fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
-    const input2 = screen.getByRole('combobox', { name: '搜索机器、项目、会话或操作' });
-    fireEvent.change(input2, { target: { value: 'automations' } });
-    fireEvent.click(screen.getByRole('option', { name: /打开项目自动化/ }));
-    expect(onOpenProjectAutomations).toHaveBeenCalledWith('proj-auto');
-
-    // Reopen, search specifically for Unified Shell automations.
-    fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
-    const input2b = screen.getByRole('combobox', { name: '搜索机器、项目、会话或操作' });
-    fireEvent.change(input2b, { target: { value: 'Unified Shell automations' } });
-    fireEvent.click(screen.getByRole('option', { name: /打开「Unified Shell」自动化/ }));
-    expect(onOpenProjectAutomations).toHaveBeenCalledWith('proj-shell');
-
-    // Reopen, filter to Switch to Legacy Workbench (/workbench?legacy=1).
-    fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
-    const input3 = screen.getByRole('combobox', { name: '搜索机器、项目、会话或操作' });
-    fireEvent.change(input3, { target: { value: 'legacy' } });
-    fireEvent.click(screen.getByRole('option', { name: /切换经典工作台/ }));
-    expect(onSwitchToLegacy).toHaveBeenCalledWith('/workbench?legacy=1');
-
-    // Reopen, filter to online machine -> launches new session on that machine.
-    fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
-    const input4 = screen.getByRole('combobox', { name: '搜索机器、项目、会话或操作' });
-    fireEvent.change(input4, { target: { value: 'GPU Workstation' } });
-    const machinesGroup = screen.getByRole('dialog').querySelector<HTMLElement>('[data-group="machines"]');
-    expect(machinesGroup).not.toBeNull();
-    fireEvent.click(within(machinesGroup!).getByRole('option', { name: /GPU Workstation/ }));
-    expect(onNewSession).toHaveBeenCalledWith({ nodeId: 'gpu-box' });
-
-    // Reopen, filter to project -> navigates to project sessions tab.
-    fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
-    const input5 = screen.getByRole('combobox', { name: '搜索机器、项目、会话或操作' });
-    fireEvent.change(input5, { target: { value: 'Nightly Pipelines' } });
-    const projectsGroup = screen.getByRole('dialog').querySelector<HTMLElement>('[data-group="projects"]');
-    expect(projectsGroup).not.toBeNull();
-    fireEvent.click(within(projectsGroup!).getByRole('option', { name: /Nightly Pipelines/ }));
-    expect(onNavigate).toHaveBeenCalledWith({
-      kind: 'project',
-      projectId: 'proj-auto',
-      tab: 'sessions',
-    });
-
-    // Reopen, verify empty state when nothing matches.
-    fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
-    const input6 = screen.getByRole('combobox', { name: '搜索机器、项目、会话或操作' });
-    fireEvent.change(input6, { target: { value: 'zz-nonexistent-query-999' } });
+    fireEvent.change(screen.getByRole('combobox', SEARCH), { target: { value: 'zz-nonexistent-query-999' } });
     expect(screen.getByTestId('palette-empty')).toBeTruthy();
   });
 
-  it('navigates items with ArrowDown / ArrowUp and executes highlighted item on Enter', () => {
+  it('starts new sessions only through the action, in the place on screen first', () => {
     const store = createPaletteStore();
-    const onNavigate = vi.fn();
+    renderPalette(store, <UnifiedCommandPalette />);
 
-    render(
-      <WorkbenchStoreContext.Provider value={store}>
-        <UnifiedCommandPalette open onNavigate={onNavigate} isAdmin />
-      </WorkbenchStoreContext.Provider>,
-    );
+    pick('新建会话', /^新建会话/);
+    expect(actions.startNewSession).toHaveBeenLastCalledWith({ projectId: 'proj-shell' });
+    pick('Nightly 新建会话', /在「Nightly Pipelines」新建会话/);
+    expect(actions.startNewSession).toHaveBeenLastCalledWith({ projectId: 'proj-auto' });
 
-    const input = screen.getByRole('combobox', { name: '搜索机器、项目、会话或操作' });
-    // Narrow down to the views: 总览, 用量, 设置, 管理 by searching 'usage' vs broader view filter.
-    fireEvent.change(input, { target: { value: '视图' } });
+    act(() => store.setState({ activeRoute: { kind: 'session', nodeId: 'gpu-box', sessionId: 's-102' } }));
+    pick('新建会话', /^新建会话/);
+    expect(actions.startNewSession).toHaveBeenLastCalledWith({ projectId: 'proj-auto' });
+    expect(actions.navigate).not.toHaveBeenCalled();
+  });
 
-    // Reset and test with empty query arrow movement across options.
-    fireEvent.change(input, { target: { value: '' } });
+  it("opens a machine's settings dialog", () => {
+    const opened: string[][] = [];
+    const stop = onOpenNodeSettings((nodeId, tab) => opened.push([nodeId, tab]));
+    renderPalette(createPaletteStore(), <UnifiedCommandPalette />);
+    pick('GPU 设置', /GPU Workstation 的设置/);
+    stop();
+    expect(opened).toEqual([['gpu-box', 'agents']]);
+  });
+
+  it('navigates items with ArrowDown / ArrowUp and executes highlighted item on Enter', () => {
+    renderPalette(createPaletteStore(), <UnifiedCommandPalette open isAdmin />);
+
+    const input = screen.getByRole('combobox', SEARCH);
     const options = screen.getAllByRole('option');
     expect(options.length).toBeGreaterThan(4);
     expect(options[0].getAttribute('aria-selected')).toBe('true');
 
-    // ArrowDown moves selection to item 1, ArrowUp wraps back to 0 and then last item.
     fireEvent.keyDown(input, { key: 'ArrowDown' });
     expect(options[1].getAttribute('aria-selected')).toBe('true');
+    expect(input.getAttribute('aria-activedescendant')).toBe(options[1].id);
 
     fireEvent.keyDown(input, { key: 'ArrowUp' });
-    expect(options[0].getAttribute('aria-selected')).toBe('true');
-
     fireEvent.keyDown(input, { key: 'ArrowUp' });
     expect(options[options.length - 1].getAttribute('aria-selected')).toBe('true');
 
-    // Filter specifically to Usage view and hit Enter.
     fireEvent.change(input, { target: { value: 'usage' } });
-    const usageOption = screen.getByRole('option', { name: /用量/ });
-    expect(usageOption.getAttribute('aria-selected')).toBe('true');
-
+    expect(screen.getByRole('option', { name: /用量/ }).getAttribute('aria-selected')).toBe('true');
     fireEvent.keyDown(input, { key: 'Enter' });
-    expect(onNavigate).toHaveBeenCalledWith({ kind: 'overview', tab: 'usage' });
+    expect(actions.openOverview).toHaveBeenCalledWith('usage');
+  });
+});
+
+describe('UnifiedCommandPalette in a workspace', () => {
+  it("searches the workspace on screen through its own machine's transport", async () => {
+    await i18n.changeLanguage('zh-CN');
+    const requests: string[] = [];
+    const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } });
+    const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      requests.push(url);
+      if (url.includes('/files')) return json([{ type: 'file', name: 'palette.ts', path: 'src/palette.ts' }]);
+      if (url.includes('/commits')) return json({ commits: [{ hash: 'abcdef123456', message: 'Add palette', author: 'zhn' }] });
+      if (url.includes('/branches')) return json({ localBranches: ['feature/palette'] });
+      return json({});
+    });
+    vi.stubGlobal('fetch', fetchFn);
+    const transport = createNodeTransport({ nodeId: 'gpu-box', gatewayPrefix: '/cloudcli' });
+    const palette = {
+      transport,
+      project: { projectId: 'dir-1', displayName: 'codey', fullPath: '/repos/codey' },
+      showTab: vi.fn(),
+      openFile: vi.fn(),
+      openSettings: vi.fn(),
+    };
+    const withdraw = publishWorkspacePalette(palette);
+    // A second machine stays mounted behind it and is never asked.
+    const other = createNodeTransport({ nodeId: 'mac-offline', gatewayPrefix: '/cloudcli' });
+    const withdrawOther = publishWorkspacePalette({ ...palette, transport: other });
+
+    const store = createPaletteStore();
+    store.setState({ activeRoute: { kind: 'session', nodeId: 'gpu-box', sessionId: 's-101' } });
+    renderPalette(store, <UnifiedCommandPalette />);
+
+    pick('终端', /前往终端/);
+    expect(palette.showTab).toHaveBeenLastCalledWith('shell');
+
+    fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
+    fireEvent.change(screen.getByRole('combobox', SEARCH), { target: { value: 'palette' } });
+    fireEvent.click(await screen.findByRole('option', { name: /src\/palette\.ts/ }));
+    expect(palette.openFile).toHaveBeenCalledWith('src/palette.ts');
+
+    fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
+    fireEvent.change(screen.getByRole('combobox', SEARCH), { target: { value: 'palette' } });
+    await screen.findByRole('option', { name: /Add palette/ });
+    fireEvent.click(await screen.findByRole('option', { name: /feature\/palette/ }));
+    expect(requests.some((url) => url.includes('/api/git/checkout'))).toBe(true);
+    expect(palette.showTab).toHaveBeenLastCalledWith('git');
+
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    pick('localhost:5173/docs', /localhost:5173\/docs/);
+    expect(open).toHaveBeenCalledWith('/preview/gpu-box/5173/docs', '_blank', 'noopener');
+
+    pick('浏览器', /浏览器/, 'machine-settings');
+    expect(palette.openSettings).toHaveBeenCalledWith('browser');
+
+    expect(requests.length).toBeGreaterThan(0);
+    expect(requests.every((url) => url.startsWith('/cloudcli/gpu-box/'))).toBe(true);
+
+    withdraw();
+    withdrawOther();
+    transport.dispose();
+    other.dispose();
+    vi.unstubAllGlobals();
   });
 });

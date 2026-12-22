@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Folder, GitBranch, GitFork } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
-import { api, readApiJson } from '@/shared/api';
+import { readApiJson } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import { useWorkbenchFiles } from '@/shared/codeyWorkbench';
 import type { DirectoryRevealRequest, Project, WorkbenchFileContext, WorkbenchFileRoot } from '@/shared/types';
 import FileTree from '@/modules/file-tree/FileTree';
@@ -44,6 +45,7 @@ function RootFiles({ root, onFileOpen, onFileRenamed, onFileDeleted, revealDirec
   onFileDeleted?: ProjectFileTreeProps['onFileDeleted'];
   revealDirectory?: DirectoryRevealRequest | null;
 }) {
+  const api = useNodeApi();
   const { t } = useTranslation();
   // Node-local ID for a folder that has never hosted a session, plus its load diagnostic.
   const [resolution, setResolution] = useState<{ project?: Project; error?: string } | null>(null);
@@ -64,7 +66,7 @@ function RootFiles({ root, onFileOpen, onFileRenamed, onFileDeleted, revealDirec
         }
       });
     return () => controller.abort();
-  }, [root.projectId, root.path, root.basePath, retry, t]);
+  }, [api, root.projectId, root.path, root.basePath, retry, t]);
 
   if (!root.projectId && !resolution) return <FileTreeLoadingState />;
   if (resolution?.error && !root.projectId) {

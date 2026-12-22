@@ -7,6 +7,7 @@ import { useComposerMenuAnchor } from '@/modules/chat/hooks/useComposerMenuAncho
 import { ComposerMenuHeading, ComposerMenuItem, ComposerMenuSeparator, ComposerMenuSurface } from '@/modules/chat/composer/ComposerMenuPrimitives';
 import { PromptInputButton } from '@/modules/chat/composer/PromptInput';
 import { ScheduleMessagePicker } from '@/modules/chat/composer/ScheduleMessagePicker';
+import { useLayerContainer } from '@/shared/context/WorkspaceHostContext';
 
 type Props = {
   commandsCount: number;
@@ -24,6 +25,7 @@ export function ComposerToolsMenu({
   commandsCount, onShowCommands, hasInput, onClearInput, canSchedule, onSchedule, onQueueUntilTurnEnds,
 }: Props) {
   const { t } = useTranslation('chat');
+  const layerContainer = useLayerContainer();
   // Secondary actions are disclosed only when requested, not on every keystroke.
   const [isOpen, setIsOpen] = useState(false);
   // The scheduler shares this surface so portalled child clicks cannot dismiss their parent.
@@ -81,7 +83,7 @@ export function ComposerToolsMenu({
               <ScheduleMessagePicker disabled={!canSchedule} onSchedule={(date) => select(() => onSchedule(date))} />
             </>
           )}
-        </ComposerMenuSurface>, document.body,
+        </ComposerMenuSurface>, layerContainer,
       )}
     </>
   );

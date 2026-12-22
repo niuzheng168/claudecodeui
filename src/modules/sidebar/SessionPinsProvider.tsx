@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import { SessionPinsContext } from '@/modules/sidebar/context/SessionPinsContext';
 import type { Project, PinnedConversationListItem } from '@/shared/types';
 
@@ -26,6 +26,7 @@ async function requestPins(request: (signal: AbortSignal) => Promise<Response>, 
 
 /** Sidebar owns this store so Projects, Conversations and their row controls share one server-backed pin list. */
 export function SessionPinsProvider({ projects, children }: { projects: Project[]; children: ReactNode }) {
+  const api = useNodeApi();
   // Keep the last confirmed server order available during refresh and retry.
   const [sessions, setSessions] = useState<PinnedConversationListItem[]>([]);
   // Enable pin controls only after the initial server state is available.
@@ -58,7 +59,7 @@ export function SessionPinsProvider({ projects, children }: { projects: Project[
     } finally {
       readingRef.current = false;
     }
-  }, []);
+  }, [api]);
 
   const setPinned = useCallback(async (sessionId: string, isPinned: boolean) => {
     // Serialize mutations and invalidate older reads. A slow poll must never
@@ -82,7 +83,7 @@ export function SessionPinsProvider({ projects, children }: { projects: Project[
       pendingRef.current = null;
       if (mountedRef.current) setPendingSessionId(null);
     }
-  }, []);
+  }, [api]);
 
   useEffect(() => {
     mountedRef.current = true;

@@ -1,11 +1,10 @@
-import { memo, useCallback, useMemo } from 'react';
-import { MemoryRouter, useNavigate } from 'react-router-dom';
-import type { NavigateFunction, NavigateOptions, To } from 'react-router-dom';
+import { memo, useEffect, useMemo, useRef } from 'react';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate, useNavigationType, useParams } from 'react-router-dom';
 
 import { AuthProvider } from '@/modules/auth';
 import { PaletteOpsProvider } from '@/modules/command-palette';
 import { PluginsProvider } from '@/modules/plugins';
-import { ProjectsStateProvider } from '@/modules/project-workspace/context/ProjectsStateContext';
+import { ProjectsStateProvider, useProjectMainState } from '@/modules/project-workspace/context/ProjectsStateContext';
 import ProjectWorkspaceShell from '@/modules/project-workspace/ProjectWorkspaceShell';
 import { TaskMasterProvider, TasksSettingsProvider } from '@/modules/task-master';
 import { WorkbenchHostBridgeContext } from '@/shared/codeyWorkbench';
@@ -14,139 +13,131 @@ import {
   SessionProtectionProvider,
   useSessionProtectionActions,
 } from '@/shared/context/SessionProtectionContext';
+import { NodeThemeProvider } from '@/shared/context/ThemeContext';
+import { UiPreferencesProvider } from '@/shared/context/UiPreferencesContext';
 import { WebSocketProvider, useWebSocket } from '@/shared/context/WebSocketContext';
-import { NodeTransportProvider } from '@/shared/transport';
+import { WorkspaceHostProvider } from '@/shared/context/WorkspaceHostContext';
+import { NodeTransportProvider, registerNodeServiceWorker } from '@/shared/transport';
 import type { NodeTransport, WorkbenchRuntimePrincipal } from '@/shared/transport';
+
+/** Where a workspace went by itself. */
+export type WorkspaceNavigation = {
+  replace: boolean;
+  /** The directory whose new session page it shows, when that is where it went. */
+  draft?: { projectId: string; path: string; name: string };
+};
 
 export type EmbeddedWorkspaceProps = {
   nodeId: string;
   transport: NodeTransport;
   portalPrincipal: WorkbenchRuntimePrincipal | null;
+  /** The session it opens on. A mounted workspace is asked for another one through `hostBridge`. */
   activeSessionId: string | null;
-  initialProjectId?: string | null;
-  initialWorkbenchProjectId?: string | null;
   isMobile: boolean;
+  /** False while the shell shows another page and keeps this one mounted. */
+  isVisible?: boolean;
+  /** The machine's whole workspace, with CloudCLI's own sidebar. */
+  showSidebar?: boolean;
   hostBridge: WorkbenchHostBridge;
   editorPersistenceScopeKey?: string | null;
   onEditorDirtyStateChange?: (hasDirtyTabs: boolean) => void;
-  onSessionNavigate?: (
-    nodeId: string,
-    sessionId: string | null,
-    options?: { replace?: boolean },
-  ) => void;
+  onSessionNavigate?: (nodeId: string, sessionId: string | null, navigation: WorkspaceNavigation) => void;
   onEmbeddedMenuClick?: () => void;
 };
 
-function parseSessionIdFromTo(to: To): { matched: boolean; sessionId: string | null } {
-  const pathname = typeof to === 'string'
-    ? to.split(/[?#]/, 1)[0] ?? ''
-    : typeof to === 'object' && to && typeof to.pathname === 'string'
-      ? to.pathname
-      : '';
-  if (!pathname) {
-    return { matched: false, sessionId: null };
-  }
-  const match = pathname.match(/^\/session\/([^/]+)\/?$/);
-  if (match?.[1]) {
-    try {
-      return { matched: true, sessionId: decodeURIComponent(match[1]) };
-    } catch {
-      return { matched: true, sessionId: match[1] };
+type EmbeddedWorkspaceRouteProps = Pick<
+  EmbeddedWorkspaceProps,
+  | 'nodeId'
+  | 'isMobile'
+  | 'showSidebar'
+  | 'editorPersistenceScopeKey'
+  | 'onEditorDirtyStateChange'
+  | 'onSessionNavigate'
+  | 'onEmbeddedMenuClick'
+>;
+
+/** Tells the shell each place the workspace goes: a draft that became a session, a link in a chat, its own sidebar. */
+function NavigationReport({ nodeId, onSessionNavigate }: Pick<EmbeddedWorkspaceProps, 'nodeId' | 'onSessionNavigate'>) {
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const { sessionId = null } = useParams<{ sessionId?: string }>();
+  const { selectedProject } = useProjectMainState();
+  const reportedKeyRef = useRef(location.key);
+
+  useEffect(() => {
+    if (reportedKeyRef.current === location.key) {
+      return;
     }
-  }
-  if (pathname === '/') {
-    return { matched: true, sessionId: null };
-  }
-  return { matched: false, sessionId: null };
+    reportedKeyRef.current = location.key;
+    onSessionNavigate?.(nodeId, sessionId, {
+      replace: navigationType === 'REPLACE',
+      ...(!sessionId && selectedProject ? {
+        draft: {
+          projectId: selectedProject.projectId,
+          path: selectedProject.fullPath || selectedProject.path || '',
+          name: selectedProject.displayName,
+        },
+      } : {}),
+    });
+  }, [location.key, navigationType, nodeId, onSessionNavigate, selectedProject, sessionId]);
+
+  return null;
 }
 
-type EmbeddedWorkspaceInnerProps = {
-  nodeId: string;
-  activeSessionId: string | null;
-  initialProjectId?: string | null;
-  initialWorkbenchProjectId?: string | null;
-  isMobile: boolean;
-  editorPersistenceScopeKey?: string | null;
-  onEditorDirtyStateChange?: (hasDirtyTabs: boolean) => void;
-  onSessionNavigate?: (
-    nodeId: string,
-    sessionId: string | null,
-    options?: { replace?: boolean },
-  ) => void;
-  onEmbeddedMenuClick?: () => void;
-};
-
-function EmbeddedWorkspaceInner({
+/** The embedded counterpart of ProjectWorkspaceRoute. */
+const EmbeddedWorkspaceRoute = memo(function EmbeddedWorkspaceRoute({
   nodeId,
-  activeSessionId,
-  initialProjectId,
-  initialWorkbenchProjectId,
   isMobile,
+  showSidebar = false,
   editorPersistenceScopeKey,
   onEditorDirtyStateChange,
   onSessionNavigate,
   onEmbeddedMenuClick,
-}: EmbeddedWorkspaceInnerProps) {
-  const memoryNavigate = useNavigate();
+}: EmbeddedWorkspaceRouteProps) {
+  const navigate = useNavigate();
+  const { sessionId } = useParams<{ sessionId?: string }>();
   const { ws, sendMessage, subscribe } = useWebSocket();
   const { isSessionProcessing } = useSessionProtectionActions();
 
-  const navigate = useCallback<NavigateFunction>((to: To | number, options?: NavigateOptions) => {
-    if (typeof to === 'number') {
-      memoryNavigate(to);
-      return;
-    }
-    memoryNavigate(to, options);
-    if (onSessionNavigate) {
-      const parsed = parseSessionIdFromTo(to);
-      if (parsed.matched) {
-        onSessionNavigate(nodeId, parsed.sessionId, { replace: Boolean(options?.replace) });
-      }
-    }
-  }, [memoryNavigate, nodeId, onSessionNavigate]);
-
   return (
     <ProjectsStateProvider
-      sessionId={activeSessionId ?? undefined}
+      sessionId={sessionId}
       navigate={navigate}
       subscribe={subscribe}
       isMobile={isMobile}
       isSessionProcessing={isSessionProcessing}
       embedded
-      initialProjectId={initialProjectId}
-      initialWorkbenchProjectId={initialWorkbenchProjectId}
     >
+      <NavigationReport nodeId={nodeId} onSessionNavigate={onSessionNavigate} />
       <ProjectWorkspaceShell
         isMobile={isMobile}
         ws={ws}
         sendMessage={sendMessage}
         navigate={navigate}
         embedded
+        showSidebar={showSidebar}
         editorPersistenceScopeKey={editorPersistenceScopeKey}
         onEditorDirtyStateChange={onEditorDirtyStateChange}
         onEmbeddedMenuClick={onEmbeddedMenuClick}
       />
     </ProjectsStateProvider>
   );
-}
-
-const MemoizedEmbeddedWorkspaceInner = memo(EmbeddedWorkspaceInner);
+});
 
 /**
- * Native React mount of a single remote machine's CloudCLI workspace inside
- * Unified React Shell (`RetainedWorkspaceHost`), replacing the legacy per-node
- * `<iframe>`. Reuses the shell's I18nextProvider, ThemeProvider, and
- * UiPreferencesProvider while isolating transport, WebSocket, plugins, and
- * session state per node.
+ * One machine's CloudCLI workspace inside the unified shell
+ * (`RetainedWorkspaceHost`), which keeps several mounted. It has the providers
+ * App gives a page of its own; only the language and the theme are the shell's.
+ * Its requests, socket, preferences, drafts and routes are its machine's.
  */
 function EmbeddedWorkspace({
   nodeId,
   transport,
   portalPrincipal,
   activeSessionId,
-  initialProjectId,
-  initialWorkbenchProjectId,
   isMobile,
+  isVisible = true,
+  showSidebar = false,
   hostBridge,
   editorPersistenceScopeKey,
   onEditorDirtyStateChange,
@@ -155,42 +146,53 @@ function EmbeddedWorkspace({
 }: EmbeddedWorkspaceProps) {
   const initialEntries = useMemo(
     () => [activeSessionId ? `/session/${encodeURIComponent(activeSessionId)}` : '/'],
-    // MemoryRouter only reads initialEntries once on mount; session switches flow via activeSessionId prop.
+    // Read when it mounts; later sessions are asked for through hostBridge.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
+  );
+  useEffect(() => registerNodeServiceWorker(transport), [transport]);
+  const route = (
+    <EmbeddedWorkspaceRoute
+      nodeId={nodeId}
+      isMobile={isMobile}
+      showSidebar={showSidebar}
+      editorPersistenceScopeKey={editorPersistenceScopeKey}
+      onEditorDirtyStateChange={onEditorDirtyStateChange}
+      onSessionNavigate={onSessionNavigate}
+      onEmbeddedMenuClick={onEmbeddedMenuClick}
+    />
   );
 
   return (
     <NodeTransportProvider transport={transport}>
-      <WorkbenchHostBridgeContext.Provider value={hostBridge}>
-        <AuthProvider portalPrincipal={portalPrincipal}>
-          <WebSocketProvider transport={transport}>
-            <PluginsProvider>
-              <TasksSettingsProvider>
-                <TaskMasterProvider>
-                  <SessionProtectionProvider>
-                    <PaletteOpsProvider>
-                      <MemoryRouter initialEntries={initialEntries}>
-                        <MemoizedEmbeddedWorkspaceInner
-                          nodeId={nodeId}
-                          activeSessionId={activeSessionId}
-                          initialProjectId={initialProjectId}
-                          initialWorkbenchProjectId={initialWorkbenchProjectId}
-                          isMobile={isMobile}
-                          editorPersistenceScopeKey={editorPersistenceScopeKey}
-                          onEditorDirtyStateChange={onEditorDirtyStateChange}
-                          onSessionNavigate={onSessionNavigate}
-                          onEmbeddedMenuClick={onEmbeddedMenuClick}
-                        />
-                      </MemoryRouter>
-                    </PaletteOpsProvider>
-                  </SessionProtectionProvider>
-                </TaskMasterProvider>
-              </TasksSettingsProvider>
-            </PluginsProvider>
-          </WebSocketProvider>
-        </AuthProvider>
-      </WorkbenchHostBridgeContext.Provider>
+      <WorkspaceHostProvider isVisible={isVisible}>
+        <WorkbenchHostBridgeContext.Provider value={hostBridge}>
+          <NodeThemeProvider>
+            <UiPreferencesProvider>
+              <AuthProvider portalPrincipal={portalPrincipal}>
+                <WebSocketProvider transport={transport}>
+                  <PluginsProvider>
+                    <TasksSettingsProvider>
+                      <TaskMasterProvider>
+                        <SessionProtectionProvider>
+                          <PaletteOpsProvider>
+                            <MemoryRouter initialEntries={initialEntries}>
+                              <Routes>
+                                <Route path="/" element={route} />
+                                <Route path="/session/:sessionId" element={route} />
+                              </Routes>
+                            </MemoryRouter>
+                          </PaletteOpsProvider>
+                        </SessionProtectionProvider>
+                      </TaskMasterProvider>
+                    </TasksSettingsProvider>
+                  </PluginsProvider>
+                </WebSocketProvider>
+              </AuthProvider>
+            </UiPreferencesProvider>
+          </NodeThemeProvider>
+        </WorkbenchHostBridgeContext.Provider>
+      </WorkspaceHostProvider>
     </NodeTransportProvider>
   );
 }

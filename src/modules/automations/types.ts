@@ -175,7 +175,10 @@ export type AutomationProjectSummary = {
   id: string;
   name: string;
   description?: string | null;
+  /** Where work may run; for a main folder holding repositories, each repository rather than the folder. */
   directories: readonly AutomationProjectDirectory[];
+  /** The machine a new automation starts from: one with the project's main folder. */
+  homeNodeId?: string | null;
   home?: string | null;
   repos?: readonly { name: string; url?: string }[] | null;
   branchPrefix?: string | null;
@@ -210,7 +213,7 @@ export type PortalAutomationsApi = {
     projectId: string,
     automationId: string,
     payload: AutomationUpdateInput,
-  ) => Promise<{ automation: AutomationRecord }>;
+  ) => Promise<{ automation: AutomationRecord; webhookSecret?: string | null }>;
   delete?: (projectId: string, automationId: string) => Promise<unknown>;
   remove?: (projectId: string, automationId: string) => Promise<unknown>;
   runNow: (

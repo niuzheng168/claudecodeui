@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
-import { test, vi } from 'vitest';
+import { afterEach, test, vi } from 'vitest';
 
 import type { CodeEditorFile, Project } from '@/shared/types';
 
@@ -42,6 +42,10 @@ vi.mock('@uiw/react-codemirror', () => {
 
 const { default: CodeEditor } = await import('@/modules/code-editor/CodeEditor');
 const { useEditorSidebar } = await import('@/modules/code-editor/hooks/useEditorSidebar');
+
+afterEach(() => {
+  window.localStorage.clear();
+});
 
 const file: CodeEditorFile = { name: 'a.txt', path: '/repo/a.txt', projectId: 'p1' };
 const otherFile: CodeEditorFile = { name: 'b.txt', path: '/repo/b.txt', projectId: 'p1' };
@@ -378,11 +382,11 @@ test('opening another file while dirty opens a second tab and preserves the dirt
   const { result } = renderHook(() => useEditorSidebar({ selectedProject: project, isMobile: false, storage: null }));
 
   act(() => { result.current.handleFileOpen('/repo/a.txt'); });
-  await waitFor(() => assert.equal(result.current.tabsController.activeTab?.doc.loadStatus, 'loaded'));
-  const tabAId = result.current.tabsController.activeTabId!;
+  await waitFor(() => assert.equal(result.current.tabsController.getState().activeTab?.doc.loadStatus, 'loaded'));
+  const tabAId = result.current.tabsController.getState().activeTabId!;
 
   act(() => { result.current.tabsController.updateTabContent(tabAId, 'hello edited'); });
-  assert.equal(result.current.tabsController.hasAnyDirtyTabs, true);
+  assert.equal(result.current.tabsController.getState().hasAnyDirtyTabs, true);
 
   let opened: boolean | null = null;
   act(() => { opened = result.current.handleFileOpen('/repo/b.txt'); });
@@ -390,8 +394,8 @@ test('opening another file while dirty opens a second tab and preserves the dirt
   assert.equal(confirm.mock.calls.length, 0);
   assert.equal(opened, true);
   assert.equal(result.current.editingFile?.path, '/repo/b.txt');
-  assert.equal(result.current.tabsController.tabs.length, 2);
-  const tabA = result.current.tabsController.tabs.find((tab) => tab.id === tabAId);
+  assert.equal(result.current.tabsController.getState().tabs.length, 2);
+  const tabA = result.current.tabsController.getState().tabs.find((tab) => tab.id === tabAId);
   assert.equal(tabA?.doc.draftContent, 'hello edited');
   assert.equal(tabA?.doc.isDirty, true);
 });
@@ -403,18 +407,18 @@ test('opening a same-named file on another root keeps both roots open as distinc
   const rootB = { ...project, fileApiBasePath: '/cloudcli/b/', fileRootLabel: 'B · repo · main' };
 
   act(() => { result.current.handleFileOpen('/repo/a.txt', null, null, rootA); });
-  await waitFor(() => assert.equal(result.current.tabsController.activeTab?.doc.loadStatus, 'loaded'));
-  const tabAId = result.current.tabsController.activeTabId!;
+  await waitFor(() => assert.equal(result.current.tabsController.getState().activeTab?.doc.loadStatus, 'loaded'));
+  const tabAId = result.current.tabsController.getState().activeTabId!;
   act(() => { result.current.tabsController.updateTabContent(tabAId, 'root A draft'); });
 
   act(() => {
     assert.equal(result.current.handleFileOpen('/repo/a.txt', null, null, rootB), true);
   });
   assert.equal(confirm.mock.calls.length, 0);
-  assert.equal(result.current.tabsController.tabs.length, 2);
+  assert.equal(result.current.tabsController.getState().tabs.length, 2);
   assert.equal(result.current.editingFile?.fileApiBasePath, '/cloudcli/b/');
   assert.equal(result.current.editingFile?.fileRootLabel, 'B · repo · main');
-  assert.equal(result.current.tabsController.tabs.find((t) => t.id === tabAId)?.doc.draftContent, 'root A draft');
+  assert.equal(result.current.tabsController.getState().tabs.find((t) => t.id === tabAId)?.doc.draftContent, 'root A draft');
 
   // Chat's project has not changed; its next open still uses the original scope.
   act(() => { result.current.handleFileOpen('/repo/chat.txt'); });
@@ -426,46 +430,124 @@ test('re-opening an already open dirty file reuses its tab and never asks', asyn
   const { result } = renderHook(() => useEditorSidebar({ selectedProject: project, isMobile: false, storage: null }));
 
   act(() => { result.current.handleFileOpen('/repo/a.txt'); });
-  await waitFor(() => assert.equal(result.current.tabsController.activeTab?.doc.loadStatus, 'loaded'));
-  const tabAId = result.current.tabsController.activeTabId!;
+  await waitFor(() => assert.equal(result.current.tabsController.getState().activeTab?.doc.loadStatus, 'loaded'));
+  const tabAId = result.current.tabsController.getState().activeTabId!;
   act(() => { result.current.tabsController.updateTabContent(tabAId, 'draft'); });
 
   act(() => { result.current.handleFileOpen('/repo/a.txt'); });
   assert.equal(confirm.mock.calls.length, 0);
-  assert.equal(result.current.tabsController.tabs.length, 1);
-  assert.equal(result.current.tabsController.activeTab?.doc.draftContent, 'draft');
+  assert.equal(result.current.tabsController.getState().tabs.length, 1);
+  assert.equal(result.current.tabsController.getState().activeTab?.doc.draftContent, 'draft');
 });
 
 test('re-opening a dirty diff tab with a new diff payload prompts via pendingClosePrompt', () => {
   const { result } = renderHook(() => useEditorSidebar({ selectedProject: project, isMobile: false, storage: null }));
 
   act(() => { result.current.handleFileOpen('/repo/a.txt', { old_string: 'a', new_string: 'b' }); });
-  const diffTabId = result.current.tabsController.activeTabId!;
+  const diffTabId = result.current.tabsController.getState().activeTabId!;
   act(() => { result.current.tabsController.updateTabContent(diffTabId, 'b edited'); });
   act(() => { result.current.handleFileOpen('/repo/a.txt', { old_string: 'a', new_string: 'c' }); });
 
-  assert.equal(result.current.tabsController.pendingClosePrompt?.kind, 'replace-diff');
+  assert.equal(result.current.tabsController.getState().pendingClosePrompt?.kind, 'replace-diff');
   assert.equal(result.current.editingFile?.diffInfo?.new_string, 'b');
 
   act(() => { result.current.tabsController.confirmDiscardAndClose(); });
-  assert.equal(result.current.tabsController.pendingClosePrompt, null);
+  assert.equal(result.current.tabsController.getState().pendingClosePrompt, null);
   assert.equal(result.current.editingFile?.diffInfo?.new_string, 'c');
 });
 
-test('the same path in another project opens a distinct tab scoped to that project', async () => {
+test('the same path in another project is a different file: the unsaved one stays open, and closing it asks first', async () => {
+  // Nested projects list the same absolute paths.
   const nestedProject: Project = { projectId: 'p2', displayName: 'sub', fullPath: '/repo/sub', path: '/repo/sub' };
   const { result, rerender } = renderHook(
-    ({ selectedProject }) => useEditorSidebar({ selectedProject, isMobile: false, storage: null }),
+    ({ selectedProject }) => useEditorSidebar({ selectedProject, isMobile: false }),
     { initialProps: { selectedProject: project } },
   );
+  const editor = result.current.tabsController;
 
   act(() => { result.current.handleFileOpen('/repo/sub/a.txt'); });
-  await waitFor(() => assert.equal(result.current.tabsController.activeTab?.doc.loadStatus, 'loaded'));
-  const p1TabId = result.current.tabsController.activeTabId!;
-  act(() => { result.current.tabsController.updateTabContent(p1TabId, 'p1 draft'); });
+  await waitFor(() => assert.equal(editor.getState().activeTab?.doc.loadStatus, 'loaded'));
+  const p1TabId = editor.getState().activeTabId!;
+  act(() => { editor.updateTabContent(p1TabId, 'p1 draft'); });
 
   rerender({ selectedProject: nestedProject });
+  assert.equal(editor.getState().activeTab?.doc.draftContent, 'p1 draft');
   act(() => { result.current.handleFileOpen('/repo/sub/a.txt'); });
-
   assert.equal(result.current.editingFile?.projectId, 'p2');
+  assert.equal(editor.getState().tabs.length, 2);
+
+  act(() => { editor.requestCloseAllTabs(); });
+  assert.deepEqual(editor.getState().pendingClosePrompt?.dirtyTabs.map((tab) => tab.id), [p1TabId]);
+  act(() => { editor.cancelPendingClose(); });
+  assert.equal(editor.getState().tabs.find((tab) => tab.id === p1TabId)?.doc.draftContent, 'p1 draft');
+});
+
+test('a new session of a Portal project, or no project at all, leaves unsaved edits alone', async () => {
+  const { result, rerender } = renderHook(
+    ({ selectedProject }: { selectedProject: Project | null }) => useEditorSidebar({ selectedProject, isMobile: false }),
+    { initialProps: { selectedProject: project as Project | null } },
+  );
+  const editor = result.current.tabsController;
+  act(() => { result.current.handleFileOpen('/repo/a.txt'); });
+  await waitFor(() => assert.equal(editor.getState().activeTab?.doc.loadStatus, 'loaded'));
+  act(() => { editor.updateTabContent(editor.getState().activeTabId!, 'draft'); });
+
+  rerender({ selectedProject: { ...project, workbenchProjectId: 'p-0123456789abcdef' } });
+  rerender({ selectedProject: null });
+
+  assert.equal(result.current.tabsController, editor);
+  assert.equal(editor.getState().activeTab?.doc.draftContent, 'draft');
+  assert.equal(editor.getState().hasAnyDirtyTabs, true);
+});
+
+test('open tabs are stored per machine, so another machine\'s page does not open them', async () => {
+  const page = window as Window & { __CLOUDCLI_BASE_PATH__?: string };
+  const newSession: Project = { ...project, workbenchProjectId: 'p-0123456789abcdef' };
+  const openPage = (nodeId: string) => {
+    page.__CLOUDCLI_BASE_PATH__ = `/cloudcli/${nodeId}/`;
+    return renderHook(() => useEditorSidebar({ selectedProject: newSession, isMobile: false }));
+  };
+  try {
+    const onA = openPage('node-a');
+    act(() => { onA.result.current.handleFileOpen('/home/a/repo/x.md'); });
+    onA.unmount();
+    // The key the unified shell gives the same machine.
+    assert.ok(window.localStorage.getItem('codey.editorTabs.v1:node:node-a'));
+
+    const onB = openPage('node-b');
+    assert.deepEqual(onB.result.current.tabsController.getState().tabs, []);
+    onB.unmount();
+
+    const backOnA = openPage('node-a');
+    assert.equal(backOnA.result.current.editingFile?.path, '/home/a/repo/x.md');
+  } finally {
+    delete page.__CLOUDCLI_BASE_PATH__;
+  }
+});
+
+test('editing, moving the cursor and scrolling do not render the workspace', async () => {
+  let renders = 0;
+  const { result } = renderHook(() => {
+    renders += 1;
+    return useEditorSidebar({ selectedProject: project, isMobile: false, storage: null });
+  });
+  act(() => { result.current.handleFileOpen('/repo/a.txt'); });
+  const editor = result.current.tabsController;
+  await waitFor(() => assert.equal(editor.getState().activeTab?.doc.loadStatus, 'loaded'));
+  const tabId = editor.getState().activeTabId!;
+  const { handleFileOpen, handleToggleEditorExpand } = result.current;
+  // Turning dirty is reported once.
+  act(() => { editor.updateTabContent(tabId, 'h'); });
+
+  const before = renders;
+  act(() => { editor.updateTabContent(tabId, 'he'); });
+  act(() => { editor.recordTabCursorPos(tabId, { line: 1, col: 3, anchor: 2, head: 2 }); });
+  act(() => { editor.recordTabScrollTop(tabId, 120); });
+  assert.equal(renders, before);
+
+  // Opening another file renders it, with the callbacks the memoised chat and file tree hold unchanged.
+  act(() => { result.current.handleFileOpen('/repo/b.txt'); });
+  assert.equal(result.current.tabsController, editor);
+  assert.equal(result.current.handleFileOpen, handleFileOpen);
+  assert.equal(result.current.handleToggleEditorExpand, handleToggleEditorExpand);
 });

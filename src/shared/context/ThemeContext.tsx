@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 
+import { useNodeTransport } from '@/shared/transport';
 import type { ThemeMode } from '@/shared/types';
 import {
   readUserPreference,
@@ -140,6 +141,30 @@ export const ThemeProvider = ({ children }: { children: ReactNode }) => {
     () => ({ isDarkMode, toggleDarkMode, themeMode, setThemeMode }),
     [isDarkMode, toggleDarkMode, themeMode, setThemeMode],
   );
+
+  return (
+    <ThemeContext.Provider value={value}>
+      {children}
+    </ThemeContext.Provider>
+  );
+};
+
+/**
+ * Mounted by each embedded workspace of the Unified React Shell, whose one theme
+ * the ThemeProvider above it applies: a theme picked in a machine's settings is
+ * saved on that machine as well, and reaches the shell through the preferences
+ * they share.
+ */
+export const NodeThemeProvider = ({ children }: { children: ReactNode }) => {
+  const { preferences } = useNodeTransport();
+  const { isDarkMode, themeMode } = useTheme();
+
+  const value = useMemo<ThemeContextValue>(() => ({
+    isDarkMode,
+    themeMode,
+    setThemeMode: (mode) => preferences.write('theme', mode),
+    toggleDarkMode: () => preferences.write('theme', isDarkMode ? 'light' : 'dark'),
+  }), [isDarkMode, preferences, themeMode]);
 
   return (
     <ThemeContext.Provider value={value}>

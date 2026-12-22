@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { api } from '@/shared/api';
+import type { NodeApiClient } from '@/shared/api';
 import { MCP_GLOBAL_SUPPORTED_TRANSPORTS, MCP_PROVIDER_NAMES, MCP_SUPPORTED_SCOPES } from '@/shared/constants';
+import { createPerNodeCache, useNodeApi } from '@/shared/transport';
 import type { McpFormState, McpProject, McpProvider, McpScope, McpTransport, ProviderMcpServer, UpsertProviderMcpServerPayload } from '@/shared/types';
 import {
   createMcpPayloadFromForm,
@@ -63,7 +64,7 @@ type ScopedProjectRequest = {
 };
 
 const MCP_CACHE_TTL_MS = 30_000;
-const mcpServersCache = new Map<string, McpServersCacheEntry>();
+const mcpServersCacheOf = createPerNodeCache(() => new Map<string, McpServersCacheEntry>());
 
 // Settings users often switch between provider tabs repeatedly. A short module
 // cache prevents those tab switches from refetching every project config file.
@@ -154,6 +155,7 @@ const createProjectTargets = (projects: McpProject[]): ProjectTarget[] => {
 };
 
 const fetchProviderScopeServers = async (
+  api: NodeApiClient,
   provider: McpProvider,
   scope: McpScope,
   project?: ProjectTarget,
@@ -172,6 +174,7 @@ const fetchProviderScopeServers = async (
 };
 
 const deleteProviderServer = async (
+  api: NodeApiClient,
   provider: McpProvider,
   server: ProviderMcpServer,
 ): Promise<void> => {
@@ -187,6 +190,7 @@ const deleteProviderServer = async (
 };
 
 const saveProviderServer = async (
+  api: NodeApiClient,
   provider: McpProvider,
   payload: UpsertProviderMcpServerPayload,
 ): Promise<void> => {
@@ -199,6 +203,7 @@ const saveProviderServer = async (
 };
 
 const saveGlobalServer = async (
+  api: NodeApiClient,
   payload: UpsertProviderMcpServerPayload,
 ): Promise<GlobalMcpServerResult[]> => {
   const response = await api.providers.saveGlobalMcpServer(payload);
@@ -301,6 +306,8 @@ type McpServerFormState =
   | null;
 
 export function useMcpServers({ selectedProvider, currentProjects }: UseMcpServersArgs) {
+  const api = useNodeApi();
+  const mcpServersCache = mcpServersCacheOf(api);
   const { t } = useTranslation('settings');
   const [servers, setServers] = useState<ProviderMcpServer[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -350,7 +357,7 @@ export function useMcpServers({ selectedProvider, currentProjects }: UseMcpServe
     // are appended below as background requests instead of blocking this render.
     if (supportedScopes.includes('user')) {
       try {
-        const userServers = await fetchProviderScopeServers(selectedProvider, 'user');
+        const userServers = await fetchProviderScopeServers(api, selectedProvider, 'user');
         if (activeLoadIdRef.current !== loadId) {
           return;
         }
@@ -392,7 +399,7 @@ export function useMcpServers({ selectedProvider, currentProjects }: UseMcpServe
     // slowest project before showing servers from faster config files.
     await Promise.all(projectScopeRequests.map(async ({ scope, project }) => {
       try {
-        const scopedServers = await fetchProviderScopeServers(selectedProvider, scope, project);
+        const scopedServers = await fetchProviderScopeServers(api, selectedProvider, scope, project);
         if (activeLoadIdRef.current !== loadId) {
           return;
         }
@@ -413,7 +420,7 @@ export function useMcpServers({ selectedProvider, currentProjects }: UseMcpServe
     setServers(finalServers);
     setLoadError(firstError);
     setIsLoadingProjectScopes(false);
-  }, [cacheKey, projectTargets, selectedProvider]);
+  }, [api, cacheKey, mcpServersCache, projectTargets, selectedProvider]);
 
   const openForm = useCallback((server?: ProviderMcpServer) => {
     setServerForm({ scope: 'provider', editingServer: server || null });
@@ -434,10 +441,10 @@ export function useMcpServers({ selectedProvider, currentProjects }: UseMcpServe
         throw new Error(t('mcpServersAddErrors.selectProjectRequired'));
       }
 
-      await saveProviderServer(selectedProvider, payload);
+      await saveProviderServer(api, selectedProvider, payload);
 
       if (serverBeingEdited && didServerIdentityChange(serverBeingEdited, payload)) {
-        await deleteProviderServer(selectedProvider, serverBeingEdited);
+        await deleteProviderServer(api, selectedProvider, serverBeingEdited);
       }
 
       mcpServersCache.delete(cacheKey);
@@ -445,7 +452,7 @@ export function useMcpServers({ selectedProvider, currentProjects }: UseMcpServe
       setSaveStatus('success');
       closeForm();
     },
-    [cacheKey, closeForm, refreshServers, selectedProvider, t],
+    [api, cacheKey, closeForm, mcpServersCache, refreshServers, selectedProvider, t],
   );
 
   const submitGlobalForm = useCallback(
@@ -468,7 +475,7 @@ export function useMcpServers({ selectedProvider, currentProjects }: UseMcpServe
 
       // The global endpoint updates every provider, so clear every provider
       // cache entry instead of only the currently visible provider tab.
-      const results = await saveGlobalServer(payload);
+      const results = await saveGlobalServer(api, payload);
       mcpServersCache.clear();
       await refreshServers({ force: true });
 
@@ -481,7 +488,7 @@ export function useMcpServers({ selectedProvider, currentProjects }: UseMcpServe
       setSaveStatus('success');
       closeForm();
     },
-    [closeForm, refreshServers, selectedProvider, t],
+    [api, closeForm, mcpServersCache, refreshServers, selectedProvider, t],
   );
 
   const deleteServer = useCallback(
@@ -492,7 +499,7 @@ export function useMcpServers({ selectedProvider, currentProjects }: UseMcpServe
 
       setDeleteError(null);
       try {
-        await deleteProviderServer(selectedProvider, server);
+        await deleteProviderServer(api, selectedProvider, server);
         mcpServersCache.delete(cacheKey);
         await refreshServers({ force: true });
         setSaveStatus('success');
@@ -501,7 +508,7 @@ export function useMcpServers({ selectedProvider, currentProjects }: UseMcpServe
         setSaveStatus('error');
       }
     },
-    [cacheKey, refreshServers, selectedProvider, t],
+    [api, cacheKey, mcpServersCache, refreshServers, selectedProvider, t],
   );
 
   useEffect(() => {

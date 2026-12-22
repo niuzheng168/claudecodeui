@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import type { AudioPreviewSource } from '@/shared/types';
 
 /** ChatAudioPreview uses authenticated blobs for node files and keeps public audio outside the credentialed API. */
 export function useAudioPreviewSrc(projectId: string | null, source: AudioPreviewSource) {
+  const api = useNodeApi();
   const { kind, value, mimeType } = source;
   const scopedProjectId = kind === 'file' ? projectId : null;
   /** Retrying invalidates a failed request without changing the message or attachment. */
@@ -53,7 +54,7 @@ export function useAudioPreviewSrc(projectId: string | null, source: AudioPrevie
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [key, kind, value, mimeType, scopedProjectId]);
+  }, [api, key, kind, value, mimeType, scopedProjectId]);
 
   const retry = useCallback(() => setAttempt((previous) => previous + 1), []);
   const markFailed = useCallback(() => setResult({ key, src: null, failed: true }), [key]);

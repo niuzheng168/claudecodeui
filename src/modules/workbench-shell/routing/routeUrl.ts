@@ -1,10 +1,14 @@
-import { readTab } from '@/modules/workbench-shell/model/projectModel';
+import { PROJECT_TABS, readTab } from '@/modules/workbench-shell/model/projectModel';
 import type {
   WorkbenchOverviewTab,
   WorkbenchRoute,
 } from '@/modules/workbench-shell/store';
 
+/** `?overview=none`: the sessions in no project. */
 export const OVERVIEW_UNGROUPED_ID = 'none';
+
+/** What a machine ID may be; anything else would not name a workspace address. */
+const NODE_ID = /^[a-zA-Z0-9_-]+$/;
 
 export type ParseWorkbenchRouteOptions = {
   /** Whether the current principal has admin role (guards `?tab=admin` and `#admin-section`). Defaults to true when unknown. */
@@ -16,7 +20,6 @@ export type ParseWorkbenchRouteOptions = {
 const VALID_OVERVIEW_TABS = new Set<WorkbenchOverviewTab>([
   'activity',
   'usage',
-  'messages',
   'settings',
   'security',
   'admin',
@@ -67,41 +70,31 @@ export function parseWorkbenchRoute(
   }
 
   const nodeId = params.get('node')?.trim();
-  if (nodeId) {
-    const newSession = params.get('newSession');
-    if (newSession !== null) {
-      const trimmedNew = newSession.trim();
-      const projectId = trimmedNew && trimmedNew !== '1' && trimmedNew !== 'true' ? trimmedNew : null;
-      const workbenchProjectId = params.get('workbenchProject')?.trim() || undefined;
-      const directory = params.get('directory')?.trim() || undefined;
+  if (nodeId && NODE_ID.test(nodeId)) {
+    const sessionId = params.get('session')?.trim();
+    if (sessionId) {
+      return { kind: 'session', nodeId, sessionId };
+    }
+    // The machine's own project ID; `1` stood for none in earlier addresses.
+    const projectId = params.get('newSession')?.trim();
+    const directory = params.get('directory')?.trim();
+    if (projectId && projectId !== '1' && projectId !== 'true' && directory) {
+      const workbenchProjectId = params.get('workbenchProject')?.trim();
       return {
         kind: 'new-session',
         nodeId,
         projectId,
+        directory,
         ...(workbenchProjectId ? { workbenchProjectId } : {}),
-        ...(directory ? { directory } : {}),
       };
     }
-
-    const sessionId = params.get('session')?.trim();
-    if (sessionId) {
-      const projectId = params.get('project')?.trim() || undefined;
-      return {
-        kind: 'session',
-        nodeId,
-        sessionId,
-        ...(projectId ? { projectId } : {}),
-      };
-    }
-
-    return {
-      kind: 'new-session',
-      nodeId,
-      projectId: null,
-    };
+    return { kind: 'machine', nodeId };
   }
 
   const overviewProject = params.get('overview')?.trim();
+  if (overviewProject === OVERVIEW_UNGROUPED_ID) {
+    return { kind: 'ungrouped' };
+  }
   if (overviewProject) {
     return {
       kind: 'project',
@@ -146,9 +139,15 @@ export function serializeWorkbenchRoute(
       break;
     case 'project':
       url.searchParams.set('overview', route.projectId);
-      if (route.tab !== 'sessions') {
+      if (route.tab !== PROJECT_TABS[0]) {
         url.searchParams.set('tab', route.tab);
       }
+      break;
+    case 'ungrouped':
+      url.searchParams.set('overview', OVERVIEW_UNGROUPED_ID);
+      break;
+    case 'machine':
+      url.searchParams.set('node', route.nodeId);
       break;
     case 'session':
       url.searchParams.set('node', route.nodeId);
@@ -156,13 +155,11 @@ export function serializeWorkbenchRoute(
       break;
     case 'new-session':
       url.searchParams.set('node', route.nodeId);
-      url.searchParams.set('newSession', route.projectId ? route.projectId : '1');
+      url.searchParams.set('newSession', route.projectId);
       if (route.workbenchProjectId) {
         url.searchParams.set('workbenchProject', route.workbenchProjectId);
       }
-      if (route.directory) {
-        url.searchParams.set('directory', route.directory);
-      }
+      url.searchParams.set('directory', route.directory);
       break;
     case 'shared-session':
       url.searchParams.set('shared', route.grantId);
@@ -185,21 +182,20 @@ export function routesEqual(left: WorkbenchRoute, right: WorkbenchRoute): boolea
         right.kind === 'session'
         && left.nodeId === right.nodeId
         && left.sessionId === right.sessionId
-        && (left.projectId ?? null) === (right.projectId ?? null)
       );
+    case 'ungrouped':
+      return right.kind === 'ungrouped';
+    case 'machine':
+      return right.kind === 'machine' && left.nodeId === right.nodeId;
     case 'new-session':
       return (
         right.kind === 'new-session'
         && left.nodeId === right.nodeId
-        && (left.projectId ?? null) === (right.projectId ?? null)
-        && (left.directory ?? undefined) === (right.directory ?? undefined)
+        && left.projectId === right.projectId
+        && left.directory === right.directory
         && (left.workbenchProjectId ?? undefined) === (right.workbenchProjectId ?? undefined)
       );
     case 'shared-session':
-      return (
-        right.kind === 'shared-session'
-        && left.grantId === right.grantId
-        && (left.apiRoot ?? undefined) === (right.apiRoot ?? undefined)
-      );
+      return right.kind === 'shared-session' && left.grantId === right.grantId;
   }
 }

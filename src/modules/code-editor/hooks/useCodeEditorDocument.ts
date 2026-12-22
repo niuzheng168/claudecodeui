@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import type { CodeEditorFile } from '@/shared/types';
 import { downloadBlob } from '@/shared/utils';
 import { isBinaryFile } from '@/modules/code-editor/utils/binaryFile';
@@ -50,6 +50,7 @@ const normalizeLineEndings = (text: string) => text.replace(/\r\n?/g, '\n');
 
 /** CodeEditor uses this hook to load, edit, and save one project-scoped document. */
 export const useCodeEditorDocument = ({ file, projectPath }: UseCodeEditorDocumentParams) => {
+  const api = useNodeApi();
   // Holds the loaded text and subsequent edits shown by CodeMirror.
   const [content, setContent] = useState('');
   // The text as last loaded from disk or written back by a save. The buffer is
@@ -166,7 +167,7 @@ export const useCodeEditorDocument = ({ file, projectPath }: UseCodeEditorDocume
     };
 
     void loadFileContent();
-  }, [file.diffInfo, file.name, fileDiffNewString, fileDiffOldString, fileName, filePath, fileProjectId, apiBasePath]);
+  }, [api, file.diffInfo, file.name, fileDiffNewString, fileDiffOldString, fileName, filePath, fileProjectId, apiBasePath]);
 
   const handleSave = useCallback(async () => {
     // Preview-only and binary files have no editable text buffer; never write
@@ -220,7 +221,7 @@ export const useCodeEditorDocument = ({ file, projectPath }: UseCodeEditorDocume
         setSaving(false);
       }
     }
-  }, [content, filePath, fileProjectId, apiBasePath, previewKind, fileName, loading, loadError]);
+  }, [api, content, filePath, fileProjectId, apiBasePath, previewKind, fileName, loading, loadError]);
 
   const handleDownload = useCallback(() => {
     if (loading || loadError) return;
@@ -241,7 +242,7 @@ export const useCodeEditorDocument = ({ file, projectPath }: UseCodeEditorDocume
     }
 
     downloadBlob(await response.blob(), fileName);
-  }, [fileName, filePath, fileProjectId, apiBasePath]);
+  }, [api, fileName, filePath, fileProjectId, apiBasePath]);
 
   // The baseline only changes on load and save, so it is not re-normalised on
   // every keystroke.

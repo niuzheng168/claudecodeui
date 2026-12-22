@@ -1,16 +1,18 @@
 import { useEffect, useState } from 'react';
 
-import { api } from '@/shared/api';
+import type { NodeApiClient } from '@/shared/api';
 import { useUiPreferences } from '@/shared/context/UiPreferencesContext';
+import { createPerNodeCache, useNodeApi } from '@/shared/transport';
 import { readVoiceConfig, VOICE_CONFIG_SYNC_EVENT } from '@/shared/voiceConfig';
 import { isCodeyPortalSso } from '@/shared/utils';
 
 // Voice UI is gated on the `voiceEnabled` UI preference (toggled in Quick Settings /
 // the Settings modal) and a configured voice backend.
-let healthRequest: Promise<boolean> | null = null;
+const healthRequestOf = createPerNodeCache(() => ({ pending: null as Promise<boolean> | null }));
 
-function checkVoiceHealth(): Promise<boolean> {
-  if (healthRequest) return healthRequest;
+function checkVoiceHealth(api: NodeApiClient): Promise<boolean> {
+  const healthRequest = healthRequestOf(api);
+  if (healthRequest.pending) return healthRequest.pending;
   const request = api.voice.health()
     .then(async (response) => {
       if (!response.ok) throw new Error(`Voice health check failed (${response.status})`);
@@ -18,13 +20,14 @@ function checkVoiceHealth(): Promise<boolean> {
       return data?.configured === true;
     })
     .finally(() => {
-      healthRequest = null;
+      healthRequest.pending = null;
     });
-  healthRequest = request;
+  healthRequest.pending = request;
   return request;
 }
 
 export function useVoiceAvailable(): boolean {
+  const api = useNodeApi();
   const managed = isCodeyPortalSso();
   // Read through the shared preferences owner. This used to re-parse the
   // preferences blob and register its own storage + sync listeners, once per
@@ -48,7 +51,7 @@ export function useVoiceAvailable(): boolean {
       }
       const id = ++requestId;
       try {
-        const result = await checkVoiceHealth();
+        const result = await checkVoiceHealth(api);
         if (active && id === requestId) setAvailable(result);
       } catch {
         if (active && id === requestId) setAvailable(false);
@@ -61,7 +64,7 @@ export function useVoiceAvailable(): boolean {
       active = false;
       window.removeEventListener(VOICE_CONFIG_SYNC_EVENT, check);
     };
-  }, [enabled, managed]);
+  }, [api, enabled, managed]);
 
   return !managed && enabled && available;
 }

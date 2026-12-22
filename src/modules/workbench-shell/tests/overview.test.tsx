@@ -1,296 +1,286 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import type { ReactElement } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { OverviewPanel } from '@/modules/workbench-shell/panels/overview';
-import {
-  WorkbenchStoreContext,
-  createWorkbenchStore,
-} from '@/modules/workbench-shell/store';
-import type { WorkbenchStore } from '@/modules/workbench-shell/store';
+import { WorkbenchActionsContext } from '@/modules/workbench-shell/actions';
+import type { WorkbenchActions } from '@/modules/workbench-shell/actions';
+import { WorkbenchMenusContext } from '@/modules/workbench-shell/menus/menuContext';
+import type { WorkbenchMenus } from '@/modules/workbench-shell/menus/menuContext';
+import { OverviewPanel, UngroupedPanel, UnwatchedList } from '@/modules/workbench-shell/panels/overview';
+import { forgetKeptState } from '@/modules/workbench-shell/panels/project/projectTabHelpers';
+import { WorkbenchStoreContext, createWorkbenchStore } from '@/modules/workbench-shell/store';
+import type { WorkbenchSessionActivity, WorkbenchStoreState } from '@/modules/workbench-shell/store';
 
-const FIXED_NOW = Date.UTC(2026, 11, 18, 14, 0, 0);
+const GROUP_BY_KEY = 'codey.workbench.overviewGroupBy.v1';
+const MINUTE = 60_000;
 
-function createOverviewStore(): WorkbenchStore {
-  return createWorkbenchStore({
-    syncStatus: 'ready',
-    mainNodeId: 'gpu-1',
-    nodeIds: ['gpu-1', 'linux-2', 'mac-off'],
-    nodesById: {
-      'gpu-1': { id: 'gpu-1', name: 'GPU Box', online: true },
-      'linux-2': { id: 'linux-2', name: 'Build VM', online: true },
-      'mac-off': { id: 'mac-off', name: 'Mac Mini', online: false },
-    },
-    projectIds: ['proj-idle', 'proj-urgent'],
-    projectsById: {
-      'proj-idle': {
-        id: 'proj-idle',
-        name: 'Static Docs',
-        description: 'Documentation site',
-        directories: [{ nodeId: 'linux-2', path: '/docs' }],
-      },
-      'proj-urgent': {
-        id: 'proj-urgent',
-        name: 'Codey Shell',
-        description: 'Unified React Shell',
-        directories: [{ nodeId: 'gpu-1', path: '/codey' }],
-      },
-    },
-    sessionKeys: ['gpu-1/s-wait', 'linux-2/s-unread', 'gpu-1/s-run', 'mac-off/s-recent'],
-    sessionsByKey: {
-      'gpu-1/s-wait': {
-        key: 'gpu-1/s-wait',
-        nodeId: 'gpu-1',
-        sessionId: 's-wait',
-        projectId: 'proj-urgent',
-        title: 'Approve deployment PR',
-        provider: 'claude',
-        updatedAt: FIXED_NOW - 3 * 60_000,
-      },
-      'linux-2/s-unread': {
-        key: 'linux-2/s-unread',
-        nodeId: 'linux-2',
-        sessionId: 's-unread',
-        projectId: 'proj-urgent',
-        title: 'Migrate transport tests',
-        provider: 'codex',
-        updatedAt: FIXED_NOW - 10 * 60_000,
-      },
-      'gpu-1/s-run': {
-        key: 'gpu-1/s-run',
-        nodeId: 'gpu-1',
-        sessionId: 's-run',
-        projectId: 'proj-urgent',
-        title: 'Streaming build pipeline',
-        provider: 'claude',
-        updatedAt: FIXED_NOW - 60_000,
-      },
-      'mac-off/s-recent': {
-        key: 'mac-off/s-recent',
-        nodeId: 'mac-off',
-        sessionId: 's-recent',
-        projectId: 'proj-idle',
-        title: 'Cleanup CSS tokens',
-        provider: 'claude',
-        updatedAt: FIXED_NOW - 2 * 3_600_000,
-      },
-    },
-    activityByKey: {
-      'gpu-1/s-wait': {
-        key: 'gpu-1/s-wait',
-        nodeId: 'gpu-1',
-        sessionId: 's-wait',
-        status: 'waiting',
-        waitingForUser: true,
-        waitingKind: 'permission',
-        since: FIXED_NOW - 5 * 60_000,
-        latestSummary: { text: 'Needs approval to run deploy script', at: FIXED_NOW - 5 * 60_000 },
-      },
-      'linux-2/s-unread': {
-        key: 'linux-2/s-unread',
-        nodeId: 'linux-2',
-        sessionId: 's-unread',
-        status: 'idle',
-        outcome: 'completed',
-        turnEndedAt: FIXED_NOW - 10 * 60_000,
-        readAt: FIXED_NOW - 30 * 60_000,
-        latestSummary: { text: 'All 42 unit tests passed', at: FIXED_NOW - 10 * 60_000 },
-      },
-      'gpu-1/s-run': {
-        key: 'gpu-1/s-run',
-        nodeId: 'gpu-1',
-        sessionId: 's-run',
-        status: 'running',
-        since: FIXED_NOW - 2 * 60_000,
-      },
-      'mac-off/s-recent': {
-        key: 'mac-off/s-recent',
-        nodeId: 'mac-off',
-        sessionId: 's-recent',
-        status: 'idle',
-        lastActivityAt: FIXED_NOW - 2 * 3_600_000,
-        turnEndedAt: FIXED_NOW - 2 * 3_600_000,
-        readAt: FIXED_NOW - 3_600_000,
-      },
-    },
-    inboxMessagesById: {
-      'msg-1': {
-        id: 'msg-1',
-        from: 'Bob',
-        to: 'Codey Shell',
-        text: 'Please check staging health',
-        status: 'pending',
-        createdAt: FIXED_NOW - 60_000,
-      },
-    },
-  });
+function ago(minutes: number): number {
+  return Date.now() - minutes * MINUTE;
 }
 
+function entry(key: string, overrides: Partial<WorkbenchSessionActivity> = {}): WorkbenchSessionActivity {
+  const [nodeId, sessionId] = key.split('/');
+  return { key, nodeId, sessionId, state: 'idle', title: `会话 ${sessionId}`, machine: 'GPU Box', projectId: null, provider: 'claude', ...overrides };
+}
+
+const ENTRIES = [
+  entry('gpu/wait', { state: 'waiting', waitingKind: 'permission', since: ago(12), title: '部署脚本', projectId: 'p-codey' }),
+  entry('gpu/failed', { outcome: 'failed', turnEndedAt: ago(30), projectId: 'p-codey' }),
+  entry('vm/unread', { turnEndedAt: ago(5), summary: '测试都过了，等你看', machine: 'Build VM', offline: true, provider: 'codex', projectId: 'p-docs' }),
+  entry('gpu/run', { state: 'running', since: ago(3), projectId: 'p-codey' }),
+  entry('gpu/old', { lastActivity: ago(300) }),
+];
+
+function setup(ui: ReactElement, state: Partial<WorkbenchStoreState> = {}) {
+  const store = createWorkbenchStore({
+    nodesLoaded: true,
+    nodeIds: ['gpu', 'vm'],
+    nodesById: {
+      gpu: { id: 'gpu', name: 'GPU Box', online: true, reporting: true },
+      vm: { id: 'vm', name: 'Build VM', online: false, reporting: false },
+    },
+    projectIds: ['p-docs', 'p-codey'],
+    projectsById: {
+      'p-codey': { id: 'p-codey', name: 'codey', directories: [] },
+      'p-docs': { id: 'p-docs', name: '文档', directories: [] },
+    },
+    overview: { entries: ENTRIES, unwatched: [] },
+    ...state,
+  });
+  const actions = {
+    markRead: vi.fn(),
+    openDialog: vi.fn(),
+    openProject: vi.fn(),
+    openSession: vi.fn(),
+    respondToMessage: vi.fn(async () => ''),
+    rewatchSession: vi.fn(async () => {}),
+  };
+  const menus = { openSessionMenu: vi.fn() };
+  const view = render(
+    <WorkbenchStoreContext.Provider value={store}>
+      <WorkbenchActionsContext.Provider value={actions as unknown as WorkbenchActions}>
+        <WorkbenchMenusContext.Provider value={menus as unknown as WorkbenchMenus}>{ui}</WorkbenchMenusContext.Provider>
+      </WorkbenchActionsContext.Provider>
+    </WorkbenchStoreContext.Provider>,
+  );
+  return { ...view, store, actions, menus };
+}
+
+/** The sessions on screen, in order. */
+function shownKeys(container: HTMLElement): Array<string | undefined> {
+  return [...container.querySelectorAll<HTMLElement>('[data-session-key]')].map((row) => row.dataset.sessionKey);
+}
+
+function row(container: HTMLElement, key: string): HTMLElement {
+  const found = container.querySelector<HTMLElement>(`[data-session-key="${key}"]`);
+  if (!found) throw new Error(`no row for ${key}`);
+  return found;
+}
+
+function filter(name: string): HTMLElement {
+  return within(screen.getByRole('group', { name: '待处理筛选' })).getByRole('button', { name: new RegExp(`^${name}`) });
+}
+
+afterEach(() => {
+  cleanup();
+  forgetKeptState();
+  window.localStorage.clear();
+});
+
 describe('OverviewPanel', () => {
-  it('renders machines summary, KPI cards, urgency-ordered project quick links, and grouped sessions', () => {
-    const store = createOverviewStore();
-    const onOpenSession = vi.fn();
-    const onOpenProject = vi.fn();
-    const onNewSession = vi.fn();
-    const onOpenOverviewTab = vi.fn();
+  it('opens on what needs the user, with the running sessions folded below', () => {
+    const { container } = setup(<OverviewPanel />);
+    expect(shownKeys(container)).toEqual(['gpu/failed', 'gpu/wait', 'vm/unread']);
+    expect(filter('待处理').getAttribute('aria-pressed')).toBe('true');
+    expect(filter('待处理').textContent).toBe('待处理3');
+    expect(filter('运行中').textContent).toBe('运行中1');
+    expect(filter('全部').textContent).toBe('全部5');
 
-    render(
-      <WorkbenchStoreContext.Provider value={store}>
-        <OverviewPanel
-          onOpenSession={onOpenSession}
-          onOpenProject={onOpenProject}
-          onNewSession={onNewSession}
-          onOpenOverviewTab={onOpenOverviewTab}
-          now={FIXED_NOW}
-        />
-      </WorkbenchStoreContext.Provider>,
-    );
-
-    // Machines card shows 2 / 3 online and 1 offline badge.
-    const machinesCard = screen.getByTestId('overview-machines-card');
-    expect(within(machinesCard).getByTestId('overview-machines-online-count').textContent).toBe('2 / 3');
-    expect(within(machinesCard).getByTestId('overview-machines-offline-badge').textContent).toContain('1 离线');
-    expect(within(machinesCard).getByText('GPU Box')).toBeTruthy();
-    expect(within(machinesCard).getByText('Mac Mini')).toBeTruthy();
-
-    // Project quick links put urgent project before idle project.
-    const projectsGrid = screen.getByTestId('overview-projects-grid');
-    const cards = Array.from(projectsGrid.querySelectorAll<HTMLElement>('[data-project-card]'));
-    expect(cards.map((el) => el.dataset.projectCard)).toEqual(['proj-urgent', 'proj-idle']);
-
-    // All four session groups are visible under default 'all' filter.
-    expect(within(screen.getByTestId('overview-section-waiting')).getByText('Approve deployment PR')).toBeTruthy();
-    expect(within(screen.getByTestId('overview-section-unread')).getByText('Migrate transport tests')).toBeTruthy();
-    expect(within(screen.getByTestId('overview-section-running')).getByText('Streaming build pipeline')).toBeTruthy();
-    expect(within(screen.getByTestId('overview-section-recent')).getByText('Cleanup CSS tokens')).toBeTruthy();
-
-    // Navigation callbacks work cleanly.
-    fireEvent.click(screen.getByRole('button', { name: /Streaming build pipeline/ }));
-    expect(onOpenSession).toHaveBeenCalledWith('gpu-1', 's-run', 'proj-urgent');
-
-    fireEvent.click(within(projectsGrid).getByText('Codey Shell'));
-    expect(onOpenProject).toHaveBeenCalledWith('proj-urgent', 'sessions');
-
-    fireEvent.click(within(projectsGrid).getByRole('button', { name: '在 Codey Shell 新建会话' }));
-    expect(onNewSession).toHaveBeenCalledWith({ projectId: 'proj-urgent' });
-
-    fireEvent.click(screen.getByTestId('overview-new-session-btn'));
-    expect(onNewSession).toHaveBeenCalledWith({ nodeId: 'gpu-1' });
-
-    fireEvent.click(within(machinesCard).getByRole('button', { name: '管理机器' }));
-    expect(onOpenOverviewTab).toHaveBeenCalledWith('settings');
+    const fold = screen.getByRole('button', { expanded: false });
+    expect(fold.textContent).toBe('运行中1');
+    fireEvent.click(fold);
+    expect(shownKeys(container).includes('gpu/run')).toBe(true);
   });
 
-  it('filters between attention, running, and all sessions and invokes mark-all-read and inbox decisions', () => {
-    const store = createOverviewStore();
-    const onOpenSession = vi.fn();
-    const onOpenProject = vi.fn();
-    const onMarkAllRead = vi.fn();
-    const onDecideInboxMessage = vi.fn();
+  it('says what each session is at, where it runs and what it last did', () => {
+    const { container } = setup(<OverviewPanel />);
+    const waiting = row(container, 'gpu/wait');
+    expect(waiting.textContent).toContain('确认权限');
+    expect(waiting.textContent).toContain('等待你确认权限');
+    expect(waiting.textContent).toContain('codey');
+    expect(waiting.querySelector('.wb-ov-session-time')?.textContent).toBe('12m');
+    expect(waiting.querySelector('.wb-ov-session-time')?.getAttribute('title')).toBe('等了 12 分钟');
+    expect(row(container, 'gpu/failed').textContent).toContain('出错');
 
-    render(
-      <WorkbenchStoreContext.Provider value={store}>
-        <OverviewPanel
-          onOpenSession={onOpenSession}
-          onOpenProject={onOpenProject}
-          onMarkAllRead={onMarkAllRead}
-          onDecideInboxMessage={onDecideInboxMessage}
-          now={FIXED_NOW}
-        />
-      </WorkbenchStoreContext.Provider>,
-    );
+    const unread = row(container, 'vm/unread');
+    expect(unread.textContent).toContain('测试都过了，等你看');
+    expect(unread.textContent).toContain('Build VM (离线)');
+    expect(unread.textContent).toContain('待看');
+  });
 
-    // Inbox approve / reject buttons fire onDecideInboxMessage.
-    const inboxSection = screen.getByTestId('overview-inbox-section');
-    fireEvent.click(within(inboxSection).getByRole('button', { name: '交给 agent' }));
-    expect(onDecideInboxMessage).toHaveBeenCalledWith('msg-1', 'approve');
+  it('opens sessions, their summaries and their menu', () => {
+    const { container, actions, menus } = setup(<OverviewPanel />);
+    fireEvent.click(screen.getByText('部署脚本'));
+    expect(actions.openSession).toHaveBeenCalledWith('gpu', 'wait');
 
-    fireEvent.click(within(inboxSection).getByRole('button', { name: '拒绝' }));
-    expect(onDecideInboxMessage).toHaveBeenCalledWith('msg-1', 'reject');
+    const unread = within(row(container, 'vm/unread'));
+    fireEvent.click(unread.getByRole('button', { name: '历史' }));
+    expect(actions.openDialog).toHaveBeenCalledWith({ kind: 'summaries', nodeId: 'vm', sessionId: 'unread' });
+    expect(within(row(container, 'gpu/wait')).queryAllByRole('button', { name: '历史' }).length).toBe(0);
 
-    // Mark all unread sessions as read.
+    const more = unread.getByRole('button', { name: '会话 unread：会话操作' });
+    fireEvent.click(more);
+    expect(menus.openSessionMenu).toHaveBeenLastCalledWith('vm/unread', { anchor: more });
+    fireEvent.contextMenu(row(container, 'gpu/wait'), { clientX: 40, clientY: 50 });
+    expect(menus.openSessionMenu).toHaveBeenLastCalledWith('gpu/wait', { point: { x: 40, y: 50 } });
+  });
+
+  it('marks only the unread sessions as read', () => {
+    const { actions } = setup(<OverviewPanel />);
     fireEvent.click(screen.getByRole('button', { name: '全部已读' }));
-    expect(onMarkAllRead).toHaveBeenCalledWith([
-      { nodeId: 'linux-2', sessionId: 's-unread', at: FIXED_NOW },
-    ]);
-
-    // Filter to running only hides waiting, unread, recent, and inbox.
-    const runningPill = document.querySelector<HTMLButtonElement>('[data-filter="running"]');
-    expect(runningPill).not.toBeNull();
-    fireEvent.click(runningPill!);
-    expect(screen.getByTestId('overview-section-running')).toBeTruthy();
-    expect(screen.queryByTestId('overview-section-waiting')).toBeNull();
-    expect(screen.queryByTestId('overview-section-recent')).toBeNull();
-    expect(screen.queryByTestId('overview-inbox-section')).toBeNull();
-
-    // Filter to attention shows waiting + unread + inbox, hides running + recent.
-    const attentionPill = document.querySelector<HTMLButtonElement>('[data-filter="attention"]');
-    expect(attentionPill).not.toBeNull();
-    fireEvent.click(attentionPill!);
-    expect(screen.getByTestId('overview-section-waiting')).toBeTruthy();
-    expect(screen.getByTestId('overview-section-unread')).toBeTruthy();
-    expect(screen.getByTestId('overview-inbox-section')).toBeTruthy();
-    expect(screen.queryByTestId('overview-section-running')).toBeNull();
+    expect(actions.markRead).toHaveBeenCalledWith(['vm/unread']);
+    fireEvent.click(filter('运行中'));
+    expect(screen.queryAllByRole('button', { name: '全部已读' }).length).toBe(0);
   });
 
-  it('renders clean loading, error, and empty states', () => {
-    const loadingStore = createWorkbenchStore({ syncStatus: 'loading' });
-    const onOpenSession = vi.fn();
-    const onOpenProject = vi.fn();
-    const onNewSession = vi.fn();
-    const onRefresh = vi.fn();
+  it('groups all sessions by project in the sidebar’s order, each with its own idle sessions and 全部已读', () => {
+    const { container, actions } = setup(<OverviewPanel />);
+    fireEvent.click(filter('全部'));
+    const sections = [...container.querySelectorAll('section')];
+    expect(sections.map((section) => section.getAttribute('aria-label'))).toEqual(['文档', 'codey', '未归入项目']);
+    expect(shownKeys(sections[1])).toEqual(['gpu/failed', 'gpu/wait', 'gpu/run']);
 
-    const { rerender } = render(
-      <WorkbenchStoreContext.Provider value={loadingStore}>
-        <OverviewPanel
-          onOpenSession={onOpenSession}
-          onOpenProject={onOpenProject}
-          onNewSession={onNewSession}
-          onRefresh={onRefresh}
-          now={FIXED_NOW}
-        />
-      </WorkbenchStoreContext.Provider>,
-    );
+    fireEvent.click(within(sections[0]).getByRole('button', { name: '全部已读' }));
+    expect(actions.markRead).toHaveBeenCalledWith(['vm/unread']);
+    fireEvent.click(within(sections[1]).getByRole('button', { name: 'codey' }));
+    expect(actions.openProject).toHaveBeenLastCalledWith('p-codey');
+    fireEvent.click(within(sections[2]).getByRole('button', { name: '未归入项目' }));
+    expect(actions.openProject).toHaveBeenLastCalledWith(null);
 
-    expect(screen.getByTestId('overview-loading-state')).toBeTruthy();
+    expect(shownKeys(sections[2])).toEqual([]);
+    fireEvent.click(within(sections[2]).getByRole('button', { expanded: false }));
+    expect(shownKeys(sections[2])).toEqual(['gpu/old']);
+  });
 
-    // Empty ready state with quick-launch CTA.
-    const emptyStore = createWorkbenchStore({ syncStatus: 'ready' });
-    rerender(
-      <WorkbenchStoreContext.Provider value={emptyStore}>
-        <OverviewPanel
-          onOpenSession={onOpenSession}
-          onOpenProject={onOpenProject}
-          onNewSession={onNewSession}
-          onRefresh={onRefresh}
-          now={FIXED_NOW}
-        />
-      </WorkbenchStoreContext.Provider>,
-    );
+  it('keeps the grouping in the browser and the filter while the user is in a session', () => {
+    const first = setup(<OverviewPanel />);
+    fireEvent.click(filter('全部'));
+    fireEvent.click(screen.getByRole('button', { name: '按状态' }));
+    expect(window.localStorage.getItem(GROUP_BY_KEY)).toBe('state');
+    first.unmount();
 
-    const emptyState = screen.getByTestId('overview-empty-state');
-    expect(within(emptyState).getByText('还没有会话记录')).toBeTruthy();
-    fireEvent.click(within(emptyState).getByRole('button', { name: '新建会话' }));
-    expect(onNewSession).toHaveBeenCalledWith({});
+    const { container } = setup(<OverviewPanel />);
+    expect(filter('全部').getAttribute('aria-pressed')).toBe('true');
+    expect([...container.querySelectorAll('section')].map((section) => section.getAttribute('aria-label'))).toEqual(['待处理', '进行中']);
+  });
 
-    // Error state displays banner with retry trigger.
-    const errorStore = createWorkbenchStore({
-      syncStatus: 'error',
-      syncError: 'Portal network timeout',
+  it('does not count the session on screen as unread', () => {
+    setup(<OverviewPanel />, { viewingKey: 'vm/unread' });
+    expect(filter('待处理').textContent).toBe('待处理2');
+  });
+
+  it('shows other users’ messages among what waits, and passes them on or declines them', async () => {
+    const { container, actions } = setup(<OverviewPanel />, {
+      inbox: [{
+        id: 'm-1',
+        from: { user: 'bob', address: 'codey://n-other/s-9' },
+        to: { address: 'codey://gpu/wait', title: '部署脚本' },
+        text: '帮我\n看一下',
+      }],
     });
-    rerender(
-      <WorkbenchStoreContext.Provider value={errorStore}>
-        <OverviewPanel
-          onOpenSession={onOpenSession}
-          onOpenProject={onOpenProject}
-          onRefresh={onRefresh}
-          now={FIXED_NOW}
-        />
-      </WorkbenchStoreContext.Provider>,
-    );
+    expect(filter('待处理').textContent).toBe('待处理4');
+    const message = within(container.querySelector<HTMLElement>('[data-inbox-id="m-1"]') as HTMLElement);
+    fireEvent.click(message.getByRole('button', { name: 'bob · 部署脚本' }));
+    expect(actions.openSession).toHaveBeenCalledWith('gpu', 'wait');
+    message.getByText('帮我 看一下');
+    await act(async () => { fireEvent.click(message.getByRole('button', { name: '交给 agent' })); });
+    expect(actions.respondToMessage).toHaveBeenLastCalledWith('m-1', true);
+    await act(async () => { fireEvent.click(message.getByRole('button', { name: '拒绝' })); });
+    expect(actions.respondToMessage).toHaveBeenLastCalledWith('m-1', false);
+  });
 
-    const errorBanner = screen.getByTestId('overview-error-banner');
-    expect(errorBanner.textContent).toContain('Portal network timeout');
-    fireEvent.click(within(errorBanner).getByRole('button', { name: '重试' }));
-    expect(onRefresh).toHaveBeenCalledTimes(1);
+  it('says which machines the list knows nothing new about, and what could not be read', () => {
+    const { container } = setup(<OverviewPanel />, {
+      nodeIds: ['gpu', 'vm', 'mac'],
+      nodesById: {
+        gpu: { id: 'gpu', name: 'GPU Box', online: true, reporting: true },
+        vm: { id: 'vm', name: 'Build VM', online: false, reporting: false },
+        mac: { id: 'mac', name: 'Mac', online: true, reporting: null },
+      },
+      nodesError: '网络断开',
+      projectsError: 'HTTP 500',
+    });
+    expect(container.textContent).toContain('这些机器升级后才会出现在概览里：Mac');
+    expect(container.textContent).toContain('这些机器最近没有上报，显示的是最后已知的状态：Build VM');
+    expect(container.textContent).toContain('机器列表读取失败：网络断开');
+    expect(container.textContent).toContain('项目读取失败：HTTP 500');
+  });
+
+  it('only says all is quiet once the Portal has answered', () => {
+    const { container, store } = setup(<OverviewPanel />, { overview: null });
+    expect(container.textContent).toContain('正在读取会话状态…');
+    expect(container.textContent).not.toContain('一切清净');
+    act(() => { store.setState({ overview: { entries: [], unwatched: [] } }); });
+    expect(container.textContent).toContain('一切清净，当前没有待处理项');
+  });
+});
+
+describe('UngroupedPanel', () => {
+  it('lists the sessions in no project by what they need', () => {
+    const { container, actions } = setup(<UngroupedPanel />, {
+      overview: {
+        entries: [
+          ...ENTRIES,
+          entry('gpu/free-unread', { turnEndedAt: ago(2) }),
+          entry('gpu/free-run', { state: 'background', since: ago(2) }),
+        ],
+        unwatched: [],
+      },
+    });
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('未归入项目');
+    expect(shownKeys(container)).toEqual(['gpu/free-unread', 'gpu/free-run']);
+    fireEvent.click(screen.getByRole('button', { name: '全部已读' }));
+    expect(actions.markRead).toHaveBeenCalledWith(['gpu/free-unread']);
+    fireEvent.click(screen.getByRole('button', { expanded: false }));
+    expect(shownKeys(container)).toEqual(['gpu/free-unread', 'gpu/free-run', 'gpu/old']);
+  });
+
+  it('keeps the unwatched ones apart', () => {
+    const { container } = setup(<UngroupedPanel />, {
+      overview: { entries: [], unwatched: [entry('gpu/muted'), entry('gpu/gone', { archived: true }), entry('gpu/other', { projectId: 'p-docs' })] },
+    });
+    expect(container.textContent).toContain('关注的会话最近没有活动');
+    const section = screen.getByRole('region', { name: '已取消关注' });
+    expect(section.querySelector('.wb-section-count')?.textContent).toBe('2');
+    expect(shownKeys(section)).toEqual(['gpu/muted']);
+    expect(section.textContent).toContain('会话保留，不计入提醒，后台工作照常。');
+  });
+});
+
+describe('UnwatchedList', () => {
+  it('lists a project’s unwatched sessions, latest first, without the skipped and archived ones', () => {
+    const { container, actions } = setup(<UnwatchedList projectId="p-docs" skip={new Set(['gpu/has-pr'])} />, {
+      overview: {
+        entries: [],
+        unwatched: [
+          entry('gpu/older', { projectId: 'p-docs', lastActivity: ago(90) }),
+          entry('gpu/newer', { projectId: 'p-docs', lastActivity: ago(5) }),
+          entry('gpu/noted', { projectId: 'p-docs', note: '机器连不上，暂时看不到' }),
+          entry('gpu/has-pr', { projectId: 'p-docs' }),
+          entry('gpu/archived', { projectId: 'p-docs', archived: true }),
+          entry('gpu/elsewhere', { projectId: 'p-codey' }),
+        ],
+      },
+    });
+    expect(shownKeys(container)).toEqual(['gpu/newer', 'gpu/older', 'gpu/noted']);
+    expect(row(container, 'gpu/noted').textContent).toContain('机器连不上，暂时看不到');
+    expect(container.textContent).toContain('其中 1 个会话已归档，没有列出。');
+    fireEvent.click(within(row(container, 'gpu/older')).getByRole('button', { name: '恢复关注' }));
+    expect(actions.rewatchSession).toHaveBeenCalledWith('gpu/older');
+  });
+
+  it('draws nothing when the project has none', () => {
+    const { container } = setup(<UnwatchedList projectId="p-codey" />);
+    expect(container.childElementCount).toBe(0);
   });
 });

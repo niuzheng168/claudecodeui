@@ -85,6 +85,20 @@ function preferredEffort(efforts?: readonly string[]): string {
   return '';
 }
 
+/** A click beside a dialog must not throw away what was typed, or a secret shown once; Esc and the buttons close it. */
+function useStaysOpenBeside(onOpenChange: (open: boolean) => void) {
+  const besideRef = useRef(false);
+  return {
+    onPointerDownOutside: () => {
+      besideRef.current = true;
+    },
+    onOpenChange: (open: boolean) => {
+      if (open || !besideRef.current) onOpenChange(open);
+      besideRef.current = false;
+    },
+  };
+}
+
 const selectClass =
   'h-9 w-full rounded-md border border-input bg-background px-2.5 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50';
 
@@ -104,9 +118,10 @@ function AutomationEditorForm({
 }: Omit<AutomationEditorModalProps, 'open' | 'onOpenChange'> & { onClose: () => void }) {
   const initialNodeId = useMemo(() => {
     if (existing?.targetNodeId) return existing.targetNodeId;
+    if (project.homeNodeId) return project.homeNodeId;
     if (project.directories.length > 0) return project.directories[0].nodeId;
     return machines.length > 0 ? machineIdOf(machines[0]) : '';
-  }, [existing, machines, project.directories]);
+  }, [existing, machines, project.directories, project.homeNodeId]);
 
   const initialMode: AutomationExecutionMode =
     existing?.executionMode ?? (project.home ? 'new_task_folder' : 'new_worktree');
@@ -137,12 +152,14 @@ function AutomationEditorForm({
   const [targetNodeId, setTargetNodeId] = useState(initialNodeId);
   const [executionMode, setExecutionMode] = useState<AutomationExecutionMode>(initialMode);
   const [targetPath, setTargetPath] = useState(initialPath);
+  const [customPath, setCustomPath] = useState(false);
   const [branchPrefix, setBranchPrefix] = useState(existing?.branchPrefix ?? project.branchPrefix ?? '');
   const [reuseSessionId, setReuseSessionId] = useState(existing?.reuseSessionId ?? '');
 
   const [provider, setProvider] = useState(existing?.provider ?? 'claude');
   const [model, setModel] = useState(existing?.model ?? '');
-  const [effort, setEffort] = useState(existing?.effort ?? '');
+  // Null follows what the chosen model prefers.
+  const [chosenEffort, setChosenEffort] = useState<string | null>(existing ? (existing.effort ?? '') : null);
   const [permissionMode, setPermissionMode] = useState(existing?.permissionMode ?? '');
   const [agentsState, setAgentsState] = useState<{
     nodeId: string;
@@ -187,6 +204,8 @@ function AutomationEditorForm({
     () => project.directories.filter((d) => d.nodeId === targetNodeId),
     [project.directories, targetNodeId],
   );
+
+  const typesPath = customPath || !dirsForNode.some((d) => d.path === targetPath);
 
   const tzOptions = useMemo(() => timeZoneChoices(timezone), [timezone]);
 
@@ -246,6 +265,8 @@ function AutomationEditorForm({
     const selected = model || activeAgent?.defaultModel || '';
     return activeAgent?.models.find((m) => m.value === selected) ?? null;
   }, [activeAgent, model]);
+
+  const effort = chosenEffort ?? preferredEffort(activeModelOption?.efforts);
 
   const effortOptions = useMemo(() => {
     const list = [...(activeModelOption?.efforts ?? [])];
@@ -390,7 +411,8 @@ function AutomationEditorForm({
     try {
       if (existing) {
         const res = await api.update(project.id, existing.id, payload);
-        onSaved(res.automation, null);
+        // An automation that becomes a webhook gets its secret now, shown once.
+        onSaved(res.automation, res.webhookSecret ?? null);
       } else {
         const res = await api.create(project.id, payload);
         onSaved(res.automation, res.webhookSecret ?? null);
@@ -411,7 +433,7 @@ function AutomationEditorForm({
 
   return (
     <form className="flex max-h-[82vh] flex-col gap-4 overflow-y-auto pr-1" onSubmit={handleSubmit}>
-      <DialogTitle className="text-base font-semibold text-foreground">
+      <DialogTitle className="not-sr-only text-base font-semibold text-foreground">
         {existing ? `编辑自动化：${existing.name}` : '新建项目自动化'}
       </DialogTitle>
 
@@ -674,8 +696,10 @@ function AutomationEditorForm({
               onChange={(e) => {
                 const nextNode = e.target.value;
                 setTargetNodeId(nextNode);
-                const firstDir = project.directories.find((d) => d.nodeId === nextNode);
-                if (firstDir) setTargetPath(firstDir.path);
+                setTargetPath(project.directories.find((d) => d.nodeId === nextNode)?.path ?? '');
+                setCustomPath(false);
+                setModel('');
+                setChosenEffort(null);
               }}
               className={selectClass}
             >
@@ -716,8 +740,9 @@ function AutomationEditorForm({
                 <span className="font-medium text-foreground">项目目录</span>
                 <select
                   aria-label="项目目录"
-                  value={dirsForNode.some((d) => d.path === targetPath) ? targetPath : '__custom__'}
+                  value={typesPath ? '__custom__' : targetPath}
                   onChange={(e) => {
+                    setCustomPath(e.target.value === '__custom__');
                     if (e.target.value !== '__custom__') setTargetPath(e.target.value);
                   }}
                   className={selectClass}
@@ -731,7 +756,7 @@ function AutomationEditorForm({
                 </select>
               </label>
             )}
-            {(dirsForNode.length === 0 || !dirsForNode.some((d) => d.path === targetPath)) && (
+            {typesPath && (
               <label className="block space-y-1 text-xs">
                 <span className="font-medium text-foreground">目标工作区路径</span>
                 <Input
@@ -775,9 +800,7 @@ function AutomationEditorForm({
                 const next = e.target.value;
                 setProvider(next);
                 setModel('');
-                const nextAgent = agents?.[next];
-                const defaultModelEntry = nextAgent?.models.find((m) => m.value === nextAgent.defaultModel);
-                setEffort(preferredEffort(defaultModelEntry?.efforts));
+                setChosenEffort(null);
               }}
               className={selectClass}
             >
@@ -794,10 +817,8 @@ function AutomationEditorForm({
               aria-label="模型"
               value={model}
               onChange={(e) => {
-                const nextModel = e.target.value;
-                setModel(nextModel);
-                const found = activeAgent?.models.find((m) => m.value === (nextModel || activeAgent.defaultModel));
-                setEffort(preferredEffort(found?.efforts));
+                setModel(e.target.value);
+                setChosenEffort(null);
               }}
               className={selectClass}
             >
@@ -816,7 +837,7 @@ function AutomationEditorForm({
             <select
               aria-label="Effort"
               value={effort}
-              onChange={(e) => setEffort(e.target.value)}
+              onChange={(e) => setChosenEffort(e.target.value)}
               className={selectClass}
             >
               <option value="">
@@ -1018,9 +1039,10 @@ function AutomationEditorForm({
 
 export function AutomationEditorModal(props: AutomationEditorModalProps) {
   const { open, onOpenChange, existing } = props;
+  const dialog = useStaysOpenBeside(onOpenChange);
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="w-full max-w-2xl p-5">
+    <Dialog open={open} onOpenChange={dialog.onOpenChange}>
+      <DialogContent className="w-full max-w-2xl p-5" onPointerDownOutside={dialog.onPointerDownOutside}>
         {open && (
           <AutomationEditorForm
             key={existing?.id ?? 'new'}
@@ -1048,6 +1070,7 @@ export function WebhookSecretRevealModal({
   previousExpiresAt,
   onNotify,
 }: WebhookSecretRevealModalProps) {
+  const dialog = useStaysOpenBeside(onOpenChange);
   const webhookUrl =
     automation?.webhookUrl ||
     (automation && typeof window !== 'undefined'
@@ -1065,10 +1088,10 @@ export function WebhookSecretRevealModal({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="w-full max-w-xl p-5">
+    <Dialog open={open} onOpenChange={dialog.onOpenChange}>
+      <DialogContent className="w-full max-w-xl p-5" onPointerDownOutside={dialog.onPointerDownOutside}>
         <div className="space-y-3">
-          <DialogTitle className="flex items-center gap-2 text-base font-semibold text-foreground">
+          <DialogTitle className="not-sr-only flex items-center gap-2 text-base font-semibold text-foreground">
             <ShieldAlert className="size-4 text-amber-500" />
             <span>Webhook 签名密钥（仅展示一次）</span>
           </DialogTitle>
@@ -1167,7 +1190,7 @@ export function RotateWebhookSecretModal({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="w-full max-w-md p-5">
         <form className="space-y-3" onSubmit={handleConfirm}>
-          <DialogTitle className="text-base font-semibold text-foreground">
+          <DialogTitle className="not-sr-only text-base font-semibold text-foreground">
             轮换 Webhook 密钥{automation ? `：${automation.name}` : ''}
           </DialogTitle>
           <p className="text-xs text-muted-foreground">

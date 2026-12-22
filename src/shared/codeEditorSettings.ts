@@ -1,6 +1,7 @@
 import { CODE_EDITOR_DEFAULTS } from '@/shared/constants';
 import type { CodeEditorSettingsState } from '@/shared/types';
-import { readUserPreference, writeUserPreference } from '@/shared/userSettings';
+import { standalonePreferencesStore } from '@/shared/userSettings';
+import type { NodePreferencesStore } from '@/shared/userSettings';
 
 /**
  * The single reader and writer for the four code-editor display settings.
@@ -34,8 +35,10 @@ const readStoredBoolean = (stored: unknown, defaultValue: boolean): boolean => {
  * `fontSize` stays a string. The settings dialog binds it to a select; the
  * editor turns it into a number.
  */
-export const readCodeEditorSettings = (): CodeEditorSettingsState => {
-  const stored = readUserPreference<StoredCodeEditorSettings>('codeEditorSettings', {});
+export const readCodeEditorSettings = (
+  preferences: NodePreferencesStore = standalonePreferencesStore,
+): CodeEditorSettingsState => {
+  const stored = preferences.read<StoredCodeEditorSettings>('codeEditorSettings', {});
 
   return {
     wordWrap: readStoredBoolean(stored.wordWrap, CODE_EDITOR_DEFAULTS.wordWrap),
@@ -50,8 +53,11 @@ export const readCodeEditorSettings = (): CodeEditorSettingsState => {
  * synchronously, including in the writing tab, so the editor re-reads without
  * a separate same-tab event. Called only from a user edit.
  */
-export const writeCodeEditorSettings = (settings: CodeEditorSettingsState) => {
-  writeUserPreference('codeEditorSettings', {
+export const writeCodeEditorSettings = (
+  settings: CodeEditorSettingsState,
+  preferences: NodePreferencesStore = standalonePreferencesStore,
+) => {
+  preferences.write('codeEditorSettings', {
     wordWrap: settings.wordWrap,
     showMinimap: settings.showMinimap,
     lineNumbers: settings.lineNumbers,

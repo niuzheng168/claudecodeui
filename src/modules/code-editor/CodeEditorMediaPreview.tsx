@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 
+import { useNodeApi } from '@/shared/transport';
 import type { CodeEditorFile, PreviewKind } from '@/shared/types';
 import type { EditorFileClient } from '@/modules/code-editor/types/editorTabs';
-import { defaultEditorFileClient } from '@/modules/code-editor/utils/defaultFileClient';
+import { editorFileClientOf } from '@/modules/code-editor/utils/defaultFileClient';
 import { getPreviewMimeType } from '@/modules/code-editor/utils/previewableFile';
 
 type CodeEditorMediaPreviewProps = {
@@ -44,11 +45,13 @@ export default function CodeEditorMediaPreview({
   isSidebar,
   isFullscreen,
   embeddedInTabShell = false,
-  fileClient = defaultEditorFileClient,
+  fileClient: injectedFileClient,
   onClose,
   onToggleFullscreen,
   labels,
 }: CodeEditorMediaPreviewProps) {
+  const api = useNodeApi();
+  const fileClient = injectedFileClient ?? editorFileClientOf(api);
   const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);

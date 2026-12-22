@@ -18,6 +18,7 @@ import { useTranslation } from 'react-i18next';
 import { useBackgroundTaskStops, useSessionBackgroundWork, type BackgroundWorkItem } from '@/modules/chat';
 import { isDriveActive } from '@/modules/delivery-map';
 import { useChildSessions } from '@/modules/project-workspace/hooks/useChildSessions';
+import { useLayerContainer, useWorkspaceVisible } from '@/shared/context/WorkspaceHostContext';
 import { useProcessingSessions } from '@/shared/context/SessionProtectionContext';
 import type { ChildSessionSummary, PrAutoDriveState, ProjectSession, SessionActivity } from '@/shared/types';
 import { LLMProviderLogo, Tooltip } from '@/shared/ui';
@@ -101,6 +102,8 @@ export default function BackgroundWorkMenu({
   onShowChat,
 }: BackgroundWorkMenuProps) {
   const { t } = useTranslation();
+  const layerContainer = useLayerContainer();
+  const isWorkspaceVisible = useWorkspaceVisible();
   const work = useSessionBackgroundWork(sessionId);
   const stops = useBackgroundTaskStops(sessionId);
   const children = useChildSessions(sessionId, projectSessions);
@@ -134,7 +137,7 @@ export default function BackgroundWorkMenu({
   }, []);
 
   useEffect(() => {
-    if (!isOpen) return undefined;
+    if (!isOpen || !isWorkspaceVisible) return undefined;
     const handleMouseDown = (event: MouseEvent) => {
       const target = event.target as Node;
       if (!triggerRef.current?.contains(target) && !popoverRef.current?.contains(target)) {
@@ -159,7 +162,7 @@ export default function BackgroundWorkMenu({
       document.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('resize', handleResize);
     };
-  }, [close, isOpen, measure, sessionId]);
+  }, [close, isOpen, isWorkspaceVisible, measure, sessionId]);
 
   const toggle = () => {
     if (isOpen) {
@@ -407,7 +410,7 @@ export default function BackgroundWorkMenu({
           </div>
         )}
       </div>,
-      document.body,
+      layerContainer,
     )
     : null;
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-import { api, transcribeVoice } from '@/shared/api';
+import { transcribeVoice } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import type { CodeyVoicePreferences, VoiceInputState } from '@/shared/types';
 import { recordingToWave } from '@/modules/chat/utils/recordingWav';
 
@@ -35,6 +36,7 @@ export function useVoiceInput(
   onError?: (message: string) => void,
   options: VoiceOptions = {},
 ) {
+  const api = useNodeApi();
   // The UI snapshot retains the original destination even if another tab changes preferences mid-recording.
   const [view, setView] = useState<{ state: VoiceInputState; activePreferences?: VoiceOptions['managed'] }>({ state: 'idle' });
   const state = view.state;
@@ -152,7 +154,7 @@ export function useVoiceInput(
             );
           } else {
             const extension = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm';
-            response = await transcribeVoice(audio, `recording.${extension}`, recording.controller.signal);
+            response = await transcribeVoice(api, audio, `recording.${extension}`, recording.controller.signal);
           }
           const result = await response.json();
           if (!active()) return;
@@ -178,7 +180,7 @@ export function useVoiceInput(
       const name = (error as { name?: string })?.name;
       callbacks.current.onError?.(name === 'NotAllowedError' ? 'VOICE_MIC_DENIED' : name === 'NotFoundError' ? 'VOICE_MIC_MISSING' : 'VOICE_RECORDING_FAILED');
     }
-  }, [cancel, dispose, stop, setState]);
+  }, [api, cancel, dispose, stop, setState]);
 
   const toggle = useCallback(() => {
     if (state === 'recording') stop();

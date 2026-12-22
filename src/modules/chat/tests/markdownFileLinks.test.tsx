@@ -7,7 +7,7 @@ import StreamingMarkdown from '@/modules/chat/transcript/StreamingMarkdown';
 import { PaletteOpsProvider, usePaletteOpsRegister } from '@/modules/command-palette';
 import { api } from '@/shared/api';
 
-type OpenFile = (path: string, line?: number | null) => void;
+type OpenFile = (path: string, line?: number | null, col?: number | null) => void;
 
 function FileLinkHandler({ children, onOpen }: { children: ReactNode; onOpen: OpenFile }) {
   usePaletteOpsRegister({ openFileInEditor: onOpen });
@@ -43,24 +43,33 @@ test.each([
   ['output/literal%2520.json', 'output/literal%20.json'],
   ['output/literal%252F.json', 'output/literal%2F.json'],
   ['output/记录%23one%3Ftwo.json', 'output/记录#one?two.json'],
-  ['output/记录.json:12:3', 'output/记录.json', 12],
+  ['output/记录.json:12', 'output/记录.json', 12],
+  ['output/记录.json:12:3', 'output/记录.json', 12, 3],
   // An encoded colon is part of the filename, not a line suffix.
   ['output/literal.json%3A12', 'output/literal.json:12'],
   ['output/%E0%A4.json', 'output/%E0%A4.json'],
-])('opens the literal filesystem path for Markdown href %s', (href, expectedPath, expectedLine?: number) => {
+])('opens the literal filesystem path for Markdown href %s', (href, expectedPath, expectedLine?: number, expectedCol?: number) => {
   const { onOpen } = renderFileLinks(<Markdown>{`[Open](<${href}>)`}</Markdown>);
   fireEvent.click(screen.getByRole('link', { name: 'Open' }));
-  expect(onOpen).toHaveBeenCalledExactlyOnceWith(expectedPath, expectedLine ?? null);
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith(
+    expectedPath,
+    expectedLine ?? null,
+    ...(expectedCol === undefined ? [] : [expectedCol]),
+  );
 });
 
 test.each([
   ['[解压记录.json]()', '解压记录.json'],
   ['[`output/literal%20.json`]()', 'output/literal%20.json'],
-  ['[output/记录.json:12:3]()', 'output/记录.json', 12],
-])('keeps fallback link text literal rather than URL-decoding it: %s', (content, expectedPath, expectedLine?: number) => {
+  ['[output/记录.json:12:3]()', 'output/记录.json', 12, 3],
+])('keeps fallback link text literal rather than URL-decoding it: %s', (content, expectedPath, expectedLine?: number, expectedCol?: number) => {
   const { onOpen } = renderFileLinks(<Markdown>{content}</Markdown>);
   fireEvent.click(screen.getByRole('link'));
-  expect(onOpen).toHaveBeenCalledExactlyOnceWith(expectedPath, expectedLine ?? null);
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith(
+    expectedPath,
+    expectedLine ?? null,
+    ...(expectedCol === undefined ? [] : [expectedCol]),
+  );
 });
 
 test.each([false, true])('historical and streaming replies decode both settled and pending file links (streaming=%s)', (isStreaming) => {

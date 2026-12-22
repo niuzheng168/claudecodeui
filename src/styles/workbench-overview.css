@@ -1,0 +1,116 @@
+/* The overview (待处理), 未归入项目 and the unwatched sessions: what workbench-shell.css has no rule for. */
+
+.wb-ov-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wb-ov-toolbar-right {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.wb-ov-section-link {
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--wb-text);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.wb-ov-section-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.wb-ov-notices {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wb-ov-notices:empty {
+  display: none;
+}
+
+.wb-ov-hint {
+  margin: 0;
+  color: var(--wb-text-muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.wb-ov-hint.is-error {
+  color: var(--wb-danger);
+}
+
+.wb-ov-fold {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wb-ov-fold-caret {
+  flex: none;
+  transition: transform 120ms ease;
+}
+
+.wb-ov-fold-caret.is-open {
+  transform: rotate(90deg);
+}
+
+.wb-ov-session-project,
+.wb-ov-session-machine {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-ov-inbox-title {
+  max-width: 100%;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--wb-text);
+  font-size: 13.5px;
+  font-weight: 500;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+button.wb-ov-inbox-title {
+  cursor: pointer;
+}
+
+button.wb-ov-inbox-title:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@media (max-width: 767px) {
+  /* Above its buttons, a row's text gets the row's width to shorten in. */
+  .wb-ov-session-main,
+  .wb-inbox-row-main {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wb-ov-fold-caret {
+    transition: none;
+  }
+}

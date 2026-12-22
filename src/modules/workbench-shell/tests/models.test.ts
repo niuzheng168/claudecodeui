@@ -543,7 +543,7 @@ describe('projectModel', () => {
     expect(readTab('automations')).toBe('automations');
     expect(readTab('resources')).toBe('memory');
     expect(readTab('tasks')).toBe('ado');
-    expect(readTab('invalid')).toBe('sessions');
+    expect(readTab('invalid')).toBe('delivery');
 
     expect(taskState({ status: 'draft' }, { state: 'waiting' })).toBe('draft');
     expect(taskState({ status: 'active' }, { state: 'waiting' })).toBe('waiting');

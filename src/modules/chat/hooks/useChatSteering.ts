@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { useTranslation } from 'react-i18next';
 
 import { useWebSocket } from '@/shared/context/WebSocketContext';
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import type { ServerEvent, SteerChatMessage } from '@/shared/types';
 
 type PendingSteer = {
@@ -29,6 +29,7 @@ function unconfirmedError(message: string): Error {
 
 /** ChatInterface uses this to discover native steering and await one correlated acknowledgement without affecting the run. */
 export function useChatSteering(sessionId: string | null) {
+  const api = useNodeApi();
   const { sendMessage, subscribe, isConnected } = useWebSocket();
   const { t } = useTranslation('chat');
   // Keep the reason as well as the run token so old nodes do not silently hide the action.
@@ -176,7 +177,7 @@ export function useChatSteering(sessionId: string | null) {
         failPending(error instanceof Error ? error : new Error(String(error)));
       }
     });
-  }, [failPending, receiveSteerResult, sendMessage, sessionCapabilities, t]);
+  }, [api, failPending, receiveSteerResult, sendMessage, sessionCapabilities, t]);
 
   const capability = sessionId ? sessionCapabilities.get(sessionId) : undefined;
   const canSteer = isConnected && Boolean(capability?.runId);

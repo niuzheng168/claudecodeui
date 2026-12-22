@@ -6,6 +6,7 @@ import { useProjectSlashCommands } from '@/shared/hooks/useProjectSlashCommands'
 import { useSelectedProvider } from '@/shared/hooks/useSelectedProvider';
 import { useUiPreferences, useSetUiPreference } from '@/shared/context/UiPreferencesContext';
 import { useTheme } from '@/shared/context/ThemeContext';
+import { useWorkspaceVisible } from '@/shared/context/WorkspaceHostContext';
 import { useQuickSettingsDrag } from '@/modules/quick-settings-panel/hooks/useQuickSettingsDrag';
 import { useQuickSettingsPanelState } from '@/modules/quick-settings-panel/hooks/useQuickSettingsPanelState';
 import type {
@@ -40,6 +41,7 @@ function QuickSettingsPanelView({
 }: QuickSettingsPanelViewProps) {
   const { isMobile } = useDeviceSettings({ trackPWA: false });
   const canPin = !isMobile;
+  const isWorkspaceVisible = useWorkspaceVisible();
   const {
     isOpen,
     isPinned,
@@ -167,7 +169,7 @@ function QuickSettingsPanelView({
   // consume it; window capture runs ahead of both. Keys another layer already
   // consumed (e.g. the composer's own `/` menu closing) are left alone.
   useEffect(() => {
-    if (!isOpen || isPinned) {
+    if (!isOpen || isPinned || !isWorkspaceVisible) {
       return undefined;
     }
 
@@ -184,7 +186,7 @@ function QuickSettingsPanelView({
     return () => {
       window.removeEventListener('keydown', handleKeyDown, { capture: true });
     };
-  }, [close, isOpen, isPinned]);
+  }, [close, isOpen, isPinned, isWorkspaceVisible]);
 
   const panelBody = (
     <div className="flex h-full flex-col">

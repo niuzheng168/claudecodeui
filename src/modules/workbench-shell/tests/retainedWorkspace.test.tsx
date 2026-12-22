@@ -1,7 +1,10 @@
 import { act, cleanup, render } from '@testing-library/react';
+import { useEffect } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { EmbeddedWorkspaceProps } from '@/modules/project-workspace';
+import { WorkbenchActionsContext } from '@/modules/workbench-shell/actions';
+import type { WorkbenchActions } from '@/modules/workbench-shell/actions';
 import {
   WorkbenchStoreContext,
   createWorkbenchStore,
@@ -11,8 +14,12 @@ import {
 import type { WorkbenchRoute } from '@/modules/workbench-shell/store';
 import {
   RetainedWorkspaceHost,
+  SharedSessionInline,
   evictRetainedSlots,
+  openNodeSettings,
 } from '@/modules/workbench-shell/workspace';
+import type { RetainedWorkspaceHostProps } from '@/modules/workbench-shell/workspace';
+import { requestWorkbenchDelivery, clearWorkbenchDeliveryRequest } from '@/shared/codeyWorkbench';
 import {
   NodeTransportRegistryProvider,
   createNodeTransportRegistry,
@@ -170,8 +177,8 @@ describe('RetainedWorkspaceHost', () => {
             key: `node-b/s-b${i}`,
             nodeId: 'node-b',
             sessionId: `s-b${i}`,
-            status: 'running',
-            lastActivityAt: 1000 + i,
+            state: 'running',
+            lastActivity: 1000 + i,
           },
         });
       }
@@ -184,7 +191,7 @@ describe('RetainedWorkspaceHost', () => {
     // Mutate paneA.scrollTop as if browser reset hidden container scroll, then switch back to node-a.
     paneA.scrollTop = 0;
     view.rerender(
-      renderHost({ kind: 'session', nodeId: 'node-a', sessionId: 's-a2' }),
+      renderHost({ kind: 'session', nodeId: 'node-a', sessionId: 's-a1' }),
     );
 
     expect(registry.getActiveNode()).toBe('node-a');
@@ -193,7 +200,12 @@ describe('RetainedWorkspaceHost', () => {
     // Scroll position restored and latest store activity caught up in one resume commit.
     expect(paneA.scrollTop).toBe(420);
     expect(observedActivityCounts.get('node-a')).toBe(8);
-    // Switching sessions on the already-mounted slot also dispatched onOpenSession.
+    // It shows that session already; only another one is asked for, whose scroll position is its own.
+    expect(openedSessions.filter((e) => e.sessionId !== '__sub__')).toEqual([]);
+    paneA.scrollTop = 0;
+    view.rerender(renderHost({ kind: 'session', nodeId: 'node-b', sessionId: 's-b1' }));
+    view.rerender(renderHost({ kind: 'session', nodeId: 'node-a', sessionId: 's-a2' }));
+    expect(paneA.scrollTop).toBe(0);
     expect(openedSessions.some((e) => e.nodeId === 'node-a' && e.sessionId === 's-a2')).toBe(true);
 
     // Navigating to an Overview route hides the workspace host and clears active node.
@@ -262,5 +274,210 @@ describe('RetainedWorkspaceHost', () => {
     expect(view.queryByTestId('retained-slot-n5')).not.toBeNull();
 
     registry.dispose();
+  });
+});
+
+/** The host with a workspace that only records what it is given and asked. */
+function mountHost(props: Partial<RetainedWorkspaceHostProps> = {}, actions: Partial<WorkbenchActions> = {}) {
+  const store = createWorkbenchStore({
+    nodeIds: ['n1', 'n2'],
+    nodesById: { n1: { id: 'n1', name: 'One', online: true }, n2: { id: 'n2', name: 'Two', online: true } },
+  });
+  const registry = createNodeTransportRegistry();
+  const asked: unknown[][] = [];
+  const workspaces = new Map<string, EmbeddedWorkspaceProps>();
+
+  function Workspace(workspace: EmbeddedWorkspaceProps) {
+    const { nodeId, hostBridge } = workspace;
+    workspaces.set(nodeId, workspace);
+    useEffect(() => {
+      const stops = [
+        hostBridge.onOpenSession?.((sessionId, delivery) => asked.push([nodeId, 'session', sessionId, delivery])),
+        hostBridge.onNewSession?.((request) => asked.push([nodeId, 'new', request])),
+        hostBridge.onOpenSettings?.((tab) => asked.push([nodeId, 'settings', tab])),
+      ];
+      return () => stops.forEach((stop) => stop?.());
+    }, [hostBridge, nodeId]);
+    return null;
+  }
+
+  const host = (route: WorkbenchRoute) => (
+    <WorkbenchStoreContext.Provider value={store}>
+      <WorkbenchActionsContext.Provider value={actions as WorkbenchActions}>
+        <NodeTransportRegistryProvider registry={registry}>
+          <RetainedWorkspaceHost
+            portalPrincipal={null}
+            isMobile={false}
+            renderWorkspace={(workspace) => <Workspace {...workspace} />}
+            {...props}
+            route={route}
+          />
+        </NodeTransportRegistryProvider>
+      </WorkbenchActionsContext.Provider>
+    </WorkbenchStoreContext.Provider>
+  );
+  const view = render(host({ kind: 'overview', tab: 'activity' }));
+  return {
+    store,
+    asked,
+    workspaces,
+    view,
+    go: (route: WorkbenchRoute) => view.rerender(host(route)),
+    /** The workspace of a machine went somewhere by itself. */
+    moved: (nodeId: string, sessionId: string | null, draft?: { projectId: string; path: string; name: string }) => act(() => {
+      workspaces.get(nodeId)!.onSessionNavigate!(nodeId, sessionId, { replace: false, ...(draft ? { draft } : {}) });
+    }),
+  };
+}
+
+const DRAFT: WorkbenchRoute = {
+  kind: 'new-session', nodeId: 'n1', projectId: 'dir-7', directory: '/work/codey', name: 'codey', workbenchProjectId: 'p-0123456789abcdef',
+};
+const DRAFT_REQUEST = { projectId: 'dir-7', path: '/work/codey', name: 'codey', workbenchProjectId: 'p-0123456789abcdef' };
+
+describe('What a retained workspace is asked to show', () => {
+  it('starts a fresh draft with the ids of the route, on a new slot and on a mounted one', () => {
+    const { go, asked, moved, workspaces } = mountHost();
+    go(DRAFT);
+    expect(asked).toEqual([['n1', 'new', DRAFT_REQUEST]]);
+    expect(workspaces.get('n1')?.activeSessionId).toBeNull();
+
+    go({ kind: 'session', nodeId: 'n1', sessionId: 's1' });
+    moved('n1', 's1');
+    go(DRAFT);
+    expect(asked.slice(1)).toEqual([['n1', 'session', 's1', false], ['n1', 'new', DRAFT_REQUEST]]);
+
+    // Back to the same draft after another machine: again a fresh one.
+    go({ kind: 'session', nodeId: 'n2', sessionId: 's2' });
+    go(DRAFT);
+    expect(asked.slice(3)).toEqual([['n1', 'new', DRAFT_REQUEST]]);
+  });
+
+  it('keeps a request until the workspace listens', () => {
+    let listen: ((listener: (sessionId: string) => void) => void) | undefined;
+    const { go } = mountHost({
+      renderWorkspace: ({ hostBridge }) => {
+        listen = hostBridge.onOpenSession;
+        return null;
+      },
+    });
+    go({ kind: 'session', nodeId: 'n1', sessionId: 's1' });
+    go({ kind: 'session', nodeId: 'n1', sessionId: 's2' });
+    go({ kind: 'session', nodeId: 'n1', sessionId: 's3' });
+    const heard: string[] = [];
+    listen!((sessionId) => heard.push(sessionId));
+    expect(heard).toEqual(['s3']);
+  });
+
+  it('says when the session is opened at a step of its pull request', () => {
+    const { go, asked } = mountHost();
+    go({ kind: 'session', nodeId: 'n1', sessionId: 's1' });
+    requestWorkbenchDelivery({ sessionId: 's2', prUrl: 'https://pr/1', step: 'review' });
+    go({ kind: 'session', nodeId: 'n1', sessionId: 's2' });
+    clearWorkbenchDeliveryRequest();
+    go({ kind: 'session', nodeId: 'n1', sessionId: 's3' });
+    expect(asked).toEqual([['n1', 'session', 's2', true], ['n1', 'session', 's3', false]]);
+  });
+
+  it("shows a machine's whole workspace with its sidebar, where it was", () => {
+    const onSessionNavigate = vi.fn();
+    const { go, asked, moved, workspaces, store } = mountHost({ onSessionNavigate });
+    go({ kind: 'session', nodeId: 'n1', sessionId: 's1' });
+    expect(workspaces.get('n1')).toMatchObject({ showSidebar: false, isVisible: true });
+    go({ kind: 'machine', nodeId: 'n1' });
+    expect(workspaces.get('n1')).toMatchObject({ showSidebar: true, isVisible: true });
+    expect(asked).toEqual([]);
+
+    // Its sidebar opens sessions without the route; the store says which.
+    moved('n1', 's9');
+    expect(onSessionNavigate).not.toHaveBeenCalled();
+    expect(store.getState().retainedSlots[0].sessionId).toBe('s9');
+
+    go({ kind: 'session', nodeId: 'n1', sessionId: 's1' });
+    expect(asked).toEqual([['n1', 'session', 's1', false]]);
+    expect(workspaces.get('n1')?.showSidebar).toBe(false);
+  });
+
+  it('tells the shell where the workspace on screen went, and only that one', () => {
+    const onSessionNavigate = vi.fn();
+    const onBackgroundSession = vi.fn();
+    const { go, moved } = mountHost({ onSessionNavigate, onBackgroundSession });
+    go(DRAFT);
+    // The draft page it was asked for is no news; another directory's is, and so is the session it becomes.
+    moved('n1', null, { projectId: 'dir-7', path: '/work/codey', name: 'codey' });
+    expect(onSessionNavigate).not.toHaveBeenCalled();
+    const other = { projectId: 'dir-8', path: '/work/codey-tree', name: 'codey-tree' };
+    moved('n1', null, other);
+    expect(onSessionNavigate).toHaveBeenLastCalledWith('n1', null, { replace: false, draft: other });
+    moved('n1', 's5');
+    expect(onSessionNavigate).toHaveBeenLastCalledWith('n1', 's5', { replace: false });
+
+    // The user left before the first message went through: the page stays, the session is still filed.
+    onSessionNavigate.mockClear();
+    go({ kind: 'session', nodeId: 'n2', sessionId: 's2' });
+    go(DRAFT);
+    moved('n1', null, { projectId: 'dir-7', path: '/work/codey', name: 'codey' });
+    go({ kind: 'session', nodeId: 'n2', sessionId: 's2' });
+    moved('n1', 's6');
+    expect(onSessionNavigate).not.toHaveBeenCalled();
+    expect(onBackgroundSession).toHaveBeenCalledTimes(1);
+    expect(onBackgroundSession).toHaveBeenCalledWith('n1', 's6', 'p-0123456789abcdef');
+  });
+
+  it("opens a machine's settings from any page, in a hidden workspace when it has none", () => {
+    const { asked, workspaces, view, go } = mountHost();
+    act(() => openNodeSettings('n2', 'plugins'));
+    expect(asked).toEqual([['n2', 'settings', 'plugins']]);
+    expect(workspaces.get('n2')?.isVisible).toBe(false);
+    expect(view.getByTestId('retained-slot-n2').hidden).toBe(true);
+
+    go({ kind: 'session', nodeId: 'n2', sessionId: 's2' });
+    expect(asked.slice(1)).toEqual([['n2', 'session', 's2', false]]);
+    act(() => openNodeSettings('n2'));
+    expect(asked.slice(2)).toEqual([['n2', 'settings', 'agents']]);
+  });
+
+  it('drops the workspace of a machine that left the account', () => {
+    const { go, store, view } = mountHost();
+    go({ kind: 'session', nodeId: 'n1', sessionId: 's1' });
+    go({ kind: 'session', nodeId: 'n2', sessionId: 's2' });
+    store.setState({ nodesLoaded: true, nodesById: { n2: { id: 'n2', name: 'Two', online: true } } });
+    go({ kind: 'session', nodeId: 'n2', sessionId: 's3' });
+    expect(view.queryByTestId('retained-slot-n1')).toBeNull();
+    expect(view.queryByTestId('retained-slot-n2')).not.toBeNull();
+  });
+
+  it("opens the session of a clicked notification on the machine whose worker says so", () => {
+    const worker = new EventTarget();
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: worker });
+    const openSession = vi.fn();
+    const { view } = mountHost({}, { openSession });
+    const click = (scope: string, port: { postMessage: () => void }) => worker.dispatchEvent(Object.assign(new Event('message'), {
+      data: { type: 'notification:navigate', sessionId: 's4', scope }, ports: [port],
+    }));
+    const answer = vi.fn();
+    click('/cloudcli/unknown/', { postMessage: answer });
+    expect(answer).not.toHaveBeenCalled();
+    click('/cloudcli/n2/', { postMessage: answer });
+    expect(answer).toHaveBeenCalledTimes(1);
+    expect(openSession).toHaveBeenCalledWith('n2', 's4');
+    view.unmount();
+    Reflect.deleteProperty(navigator, 'serviceWorker');
+  });
+});
+
+describe('SharedSessionInline', () => {
+  it("shows the Portal's page of the grant in a frame and keeps it while another page is on screen", () => {
+    const view = render(<SharedSessionInline grantId={null} />);
+    expect(view.container.querySelector('iframe')).toBeNull();
+    view.rerender(<SharedSessionInline grantId="g 1" />);
+    const frame = view.getByTitle('共享会话') as HTMLIFrameElement;
+    expect(frame.getAttribute('src')).toBe('/shared-sessions/g%201/');
+    expect(frame.hidden).toBe(false);
+    view.rerender(<SharedSessionInline grantId={null} />);
+    expect(view.getByTitle('共享会话')).toBe(frame);
+    expect(frame.hidden).toBe(true);
+    view.rerender(<SharedSessionInline grantId="g2" />);
+    expect(view.getByTitle('共享会话').getAttribute('src')).toBe('/shared-sessions/g2/');
   });
 });

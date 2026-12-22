@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import type { ScheduledMessage, ServerEvent } from '@/shared/types';
 
 /**
@@ -21,6 +21,7 @@ export function useScheduledMessages(
   sessionId: string | null,
   subscribe?: (listener: (event: ServerEvent) => void) => () => void,
 ) {
+  const api = useNodeApi();
   const [scheduledMessages, setScheduledMessages] = useState<ScheduledMessage[]>([]);
   // Which session the list on screen belongs to. A fetch that resolves after
   // the user has moved on must not put the old session's banner on the new one.
@@ -48,7 +49,7 @@ export function useScheduledMessages(
     } catch (error) {
       console.error('Failed to load scheduled messages:', error);
     }
-  }, [sessionId]);
+  }, [api, sessionId]);
 
   // Cleared during the switch render, not by the fetch that follows: the
   // previous session's banner must never paint over the new session, not even
@@ -104,7 +105,7 @@ export function useScheduledMessages(
       console.error('Failed to schedule message:', error);
       return false;
     }
-  }, [refresh, sessionId]);
+  }, [api, refresh, sessionId]);
 
   const cancel = useCallback(async (id: string) => {
     try {
@@ -113,7 +114,7 @@ export function useScheduledMessages(
       console.error('Failed to cancel scheduled message:', error);
     }
     await refresh();
-  }, [refresh]);
+  }, [api, refresh]);
 
   return { scheduledMessages, schedule, cancel, refresh };
 }

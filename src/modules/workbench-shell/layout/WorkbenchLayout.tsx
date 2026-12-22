@@ -11,19 +11,20 @@ import {
   useWorkbenchKey,
   useWorkbenchStore,
 } from '@/modules/workbench-shell/store';
+import type { WorkbenchToast } from '@/modules/workbench-shell/store';
 import { cn } from '@/shared/utils';
 
 export const WORKBENCH_SIDEBAR_WIDTH_STORAGE_KEY = 'codey.workbench.sidebarWidth.v1';
-export const WORKBENCH_SIDEBAR_DEFAULT_WIDTH = 280;
+export const WORKBENCH_SIDEBAR_DEFAULT_WIDTH = 320;
 export const WORKBENCH_SIDEBAR_MIN_WIDTH = 220;
-export const WORKBENCH_SIDEBAR_MAX_WIDTH = 520;
+export const WORKBENCH_SIDEBAR_MAX_WIDTH = 640;
 export const WORKBENCH_SIDEBAR_STEP_PX = 16;
+/** What the page beside the sidebar keeps at least. */
+const MAIN_MIN_WIDTH = 360;
 
 function clampWidth(value: number): number {
-  return Math.min(
-    WORKBENCH_SIDEBAR_MAX_WIDTH,
-    Math.max(WORKBENCH_SIDEBAR_MIN_WIDTH, Math.round(value)),
-  );
+  const max = Math.max(WORKBENCH_SIDEBAR_MIN_WIDTH, Math.min(WORKBENCH_SIDEBAR_MAX_WIDTH, window.innerWidth - MAIN_MIN_WIDTH));
+  return Math.min(max, Math.max(WORKBENCH_SIDEBAR_MIN_WIDTH, Math.round(value)));
 }
 
 function readStoredSidebarWidth(): number | null {
@@ -55,6 +56,38 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return target.isContentEditable;
 }
 
+/** A notice leaves by itself; one with a button (undo) gives time to press it. */
+export const WORKBENCH_TOAST_MS = 6_000;
+export const WORKBENCH_TOAST_ACTION_MS = 12_000;
+
+function ToastNotice({ toast, onDismiss }: { toast: WorkbenchToast; onDismiss: (id: string) => void }) {
+  const { id, action } = toast;
+  useEffect(() => {
+    const timer = window.setTimeout(() => onDismiss(id), action ? WORKBENCH_TOAST_ACTION_MS : WORKBENCH_TOAST_MS);
+    return () => window.clearTimeout(timer);
+  }, [action, id, onDismiss]);
+  return (
+    <div role={toast.tone === 'error' ? 'alert' : 'status'} className={cn('wb-toast', `is-${toast.tone}`)}>
+      <span className="wb-toast-message">{toast.message}</span>
+      {action && (
+        <button
+          type="button"
+          className="wb-toast-action"
+          onClick={() => {
+            onDismiss(id);
+            action.run();
+          }}
+        >
+          {action.label}
+        </button>
+      )}
+      <button type="button" className="wb-toast-close" aria-label="关闭通知" onClick={() => onDismiss(id)}>
+        <X className="h-3.5 w-3.5" aria-hidden />
+      </button>
+    </div>
+  );
+}
+
 export type WorkbenchLayoutProps = {
   /** Left sidebar component (rendered inline on desktop, inside slide-out drawer on mobile). */
   sidebar: ReactNode;
@@ -62,6 +95,8 @@ export type WorkbenchLayoutProps = {
   children: ReactNode;
   /** Optional title displayed in the compact mobile header (`<768px`). */
   mobileTitle?: string;
+  /** Leaves the compact mobile header out, over a page with a header and menu button of its own. */
+  hideMobileTopbar?: boolean;
   /** Optional right-side actions in the compact mobile header. */
   mobileHeaderActions?: ReactNode;
   /** Optional custom banner node rendered above the main region. */
@@ -91,6 +126,7 @@ export function WorkbenchLayout({
   sidebar,
   children,
   mobileTitle = 'Codey',
+  hideMobileTopbar = false,
   mobileHeaderActions,
   banner,
   mobileDrawerOpen: controlledDrawerOpen,
@@ -112,6 +148,8 @@ export function WorkbenchLayout({
   const [isDragging, setIsDragging] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
   const drawerRef = useRef<HTMLDivElement | null>(null);
+
+  const dismissToast = useCallback((id: string) => dismissWorkbenchToast(store, id), [store]);
 
   const isDrawerControlled = controlledDrawerOpen !== undefined;
   const drawerOpen = isDrawerControlled ? controlledDrawerOpen : internalDrawerOpen;
@@ -364,7 +402,7 @@ export function WorkbenchLayout({
 
       {/* Main region */}
       <div className="wb-main-column">
-        {isMobile && (
+        {isMobile && !hideMobileTopbar && (
           <header className="wb-mobile-topbar">
             <button
               ref={menuButtonRef}
@@ -426,19 +464,7 @@ export function WorkbenchLayout({
       {/* Floating toast notices */}
       {toasts.length > 0 && (
         <div className="wb-toast-stack" aria-live="polite" aria-atomic="false">
-          {toasts.map((toast) => (
-            <div key={toast.id} role="status" className={cn('wb-toast', `is-${toast.tone}`)}>
-              <span className="wb-toast-message">{toast.message}</span>
-              <button
-                type="button"
-                className="wb-toast-close"
-                aria-label="关闭通知"
-                onClick={() => dismissWorkbenchToast(store, toast.id)}
-              >
-                <X className="h-3.5 w-3.5" aria-hidden />
-              </button>
-            </div>
-          ))}
+          {toasts.map((toast) => <ToastNotice key={toast.id} toast={toast} onDismiss={dismissToast} />)}
         </div>
       )}
     </div>

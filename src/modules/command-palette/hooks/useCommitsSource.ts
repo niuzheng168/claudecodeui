@@ -1,4 +1,4 @@
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import { useApiSource } from '@/modules/command-palette/hooks/useApiSource';
 
 export type CommitResult = {
@@ -16,6 +16,7 @@ type CommitsResponse = {
 };
 
 export function useCommitsSource(projectId: string | undefined, enabled: boolean) {
+  const api = useNodeApi();
   return useApiSource<CommitResult, CommitsResponse>({
     enabled: enabled && !!projectId,
     deps: [projectId],

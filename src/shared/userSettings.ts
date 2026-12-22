@@ -1,7 +1,7 @@
 import { api } from '@/shared/api';
 import type { NodeApiClient } from '@/shared/api';
 import { CODE_EDITOR_STORAGE_KEYS } from '@/shared/constants';
-import { deploymentStorageKey, getDeploymentBasePath } from '@/shared/utils';
+import { deploymentStorageKey, getDeploymentBasePath, isUnifiedShell } from '@/shared/utils';
 
 /**
  * The one reader and writer for the settings that used to live in browser
@@ -95,8 +95,13 @@ export type NodePreferencesStoreConfig = {
   basePath: string;
   api: Pick<NodeApiClient, 'user'>;
   dispatchWindowEvent?: boolean;
-  /** When set (Unified Shell multi-node mode), SHELL_GLOBAL_PREFERENCE_KEYS share this mirror across nodes. */
+  /**
+   * When set (Unified Shell multi-node mode), SHELL_GLOBAL_PREFERENCE_KEYS share this mirror across nodes.
+   * It takes a machine's value when it has none, and a choice made anywhere replaces it.
+   */
   globalMirrorKey?: string;
+  /** The shell's own store: this browser keeps it, no machine does. */
+  localOnly?: boolean;
 };
 
 export type NodePreferencesStore = {
@@ -110,6 +115,9 @@ export type NodePreferencesStore = {
   reset: () => void;
   dispose: () => void;
 };
+
+/** The stores sharing the shell-global values: a choice made through one reaches the readers of all. */
+const globalValueStores = new Set<() => void>();
 
 const isRecord = (value: unknown): value is Record<string, unknown> => (
   Boolean(value) && typeof value === 'object' && !Array.isArray(value)
@@ -237,17 +245,36 @@ export function createNodePreferencesStore(config: NodePreferencesStoreConfig): 
     return readStorageJson(globalMirrorKey)[key];
   }
 
-  function writeGlobalValues(updates: PreferenceRecord): void {
-    if (!globalMirrorKey || typeof localStorage === 'undefined') return;
+  /** Keeps the shell-global part of `updates`; tells whether there was one. */
+  function writeGlobalValues(updates: PreferenceRecord): boolean {
+    if (!globalMirrorKey || typeof localStorage === 'undefined') return false;
     const globalUpdates: PreferenceRecord = {};
     for (const [key, value] of Object.entries(updates) as Array<[UserPreferenceKey, unknown]>) {
       if (SHELL_GLOBAL_PREFERENCE_KEYS.has(key)) {
         globalUpdates[key] = value;
       }
     }
-    if (Object.keys(globalUpdates).length === 0) return;
+    if (Object.keys(globalUpdates).length === 0) return false;
     const current = readStorageJson(globalMirrorKey);
     writeStorageJson(globalMirrorKey, { ...current, ...globalUpdates });
+    return true;
+  }
+
+  /** The shell-global values this machine has and the shell does not. */
+  function unknownGlobalValues(): PreferenceRecord {
+    if (!globalMirrorKey) return {};
+    const known = readStorageJson(globalMirrorKey);
+    return Object.fromEntries([...SHELL_GLOBAL_PREFERENCE_KEYS]
+      .filter((key) => (known[key] ?? null) === null && (preferences[key] ?? null) !== null)
+      .map((key) => [key, preferences[key]]));
+  }
+
+  /** Whether writing `value` would change nothing, here or in the shell. */
+  function isCurrentValue(key: UserPreferenceKey, value: unknown): boolean {
+    const wanted = JSON.stringify(value);
+    if (JSON.stringify(preferences[key]) !== wanted) return false;
+    return !globalMirrorKey || !SHELL_GLOBAL_PREFERENCE_KEYS.has(key)
+      || JSON.stringify(readGlobalValue(key)) === wanted;
   }
 
   function readMirror(): PreferenceRecord {
@@ -258,7 +285,13 @@ export function createNodePreferencesStore(config: NodePreferencesStoreConfig): 
     writeStorageJson(mirrorStorageKey, preferences);
   }
 
-  function notifyListeners(): void {
+  function notifyListeners(globalValuesChanged = false): void {
+    if (globalValuesChanged) {
+      for (const notifyStore of [...globalValueStores]) {
+        notifyStore();
+      }
+      return;
+    }
     for (const listener of listeners) {
       listener();
     }
@@ -289,6 +322,9 @@ export function createNodePreferencesStore(config: NodePreferencesStoreConfig): 
   }
 
   function queueServerWrite(updates: PreferenceRecord): void {
+    if (config.localOnly) {
+      return;
+    }
     pendingServerWrites = { ...pendingServerWrites, ...updates };
 
     if (serverWriteTimer !== null) {
@@ -309,27 +345,21 @@ export function createNodePreferencesStore(config: NodePreferencesStoreConfig): 
   }
 
   function write(key: UserPreferenceKey, value: unknown): void {
-    const current = globalMirrorKey && SHELL_GLOBAL_PREFERENCE_KEYS.has(key)
-      ? readGlobalValue(key) ?? preferences[key]
-      : preferences[key];
-    if (JSON.stringify(current) === JSON.stringify(value)) {
+    if (isCurrentValue(key, value)) {
       return;
     }
 
     preferences = { ...preferences, [key]: value };
-    writeGlobalValues({ [key]: value });
+    const globalValuesChanged = writeGlobalValues({ [key]: value });
     writeMirror();
     queueServerWrite({ [key]: value });
-    notifyListeners();
+    notifyListeners(globalValuesChanged);
   }
 
   function writeMany(updates: PreferenceRecord): void {
     const changed: PreferenceRecord = {};
     for (const [key, value] of Object.entries(updates) as Array<[UserPreferenceKey, unknown]>) {
-      const current = globalMirrorKey && SHELL_GLOBAL_PREFERENCE_KEYS.has(key)
-        ? readGlobalValue(key) ?? preferences[key]
-        : preferences[key];
-      if (JSON.stringify(current) !== JSON.stringify(value)) {
+      if (!isCurrentValue(key, value)) {
         changed[key] = value;
       }
     }
@@ -339,10 +369,10 @@ export function createNodePreferencesStore(config: NodePreferencesStoreConfig): 
     }
 
     preferences = { ...preferences, ...changed };
-    writeGlobalValues(changed);
+    const globalValuesChanged = writeGlobalValues(changed);
     writeMirror();
     queueServerWrite(changed);
-    notifyListeners();
+    notifyListeners(globalValuesChanged);
   }
 
   function subscribe(listener: () => void): () => void {
@@ -353,6 +383,9 @@ export function createNodePreferencesStore(config: NodePreferencesStoreConfig): 
   }
 
   async function hydrate(): Promise<void> {
+    if (config.localOnly) {
+      return;
+    }
     const currentEpoch = ++hydrationEpoch;
     let serverPreferences: PreferenceRecord = {};
 
@@ -402,7 +435,7 @@ export function createNodePreferencesStore(config: NodePreferencesStoreConfig): 
       queueServerWrite(migrated);
     }
 
-    notifyListeners();
+    notifyListeners(writeGlobalValues(unknownGlobalValues()));
   }
 
   function reset(): void {
@@ -429,6 +462,12 @@ export function createNodePreferencesStore(config: NodePreferencesStoreConfig): 
       serverWriteTimer = null;
     }
     listeners.clear();
+    globalValueStores.delete(notifyOwnListeners);
+  }
+
+  const notifyOwnListeners = () => notifyListeners();
+  if (globalMirrorKey) {
+    globalValueStores.add(notifyOwnListeners);
   }
 
   // The mirror is read at creation rather than on first use because the theme
@@ -451,12 +490,19 @@ export function createNodePreferencesStore(config: NodePreferencesStoreConfig): 
   };
 }
 
-/** The current deployment's mirror, never another node's settings on the same origin. */
-const standalonePreferencesStore = createNodePreferencesStore({
+/**
+ * The current deployment's settings, never another node's on the same origin:
+ * the store of a page that serves one machine. In the Unified React Shell each
+ * machine's transport has its own instead (`useNodeTransport().preferences`),
+ * so helpers that read a preference take the store as a parameter; this one
+ * then holds only the shell's language and theme.
+ */
+export const standalonePreferencesStore = createNodePreferencesStore({
   storageKey: deploymentStorageKey('user-preferences'),
   basePath: getDeploymentBasePath(),
   api,
   dispatchWindowEvent: true,
+  ...(isUnifiedShell() ? { globalMirrorKey: SHELL_GLOBAL_PREFERENCES_STORAGE_KEY, localOnly: true } : {}),
 });
 
 /**

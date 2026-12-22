@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { test, vi } from 'vitest';
 
 import type { Project } from '@/shared/types';
+import type { EditorTab } from '@/modules/code-editor/types/editorTabs';
+import { savePersistedWorkspaceTabs } from '@/modules/code-editor/utils/tabPersistence';
 
 /**
  * Regression guard for #870: `EditorSidebar` keeps a single editor shell slot
@@ -193,4 +195,132 @@ test('an editor opened on mobile is floating from the start', async () => {
   assert.ok(isFloating(container));
   assert.equal(isDocked(), false);
   assert.equal(screen.queryByTitle('Open in modal'), null);
+});
+
+/** A page load with a stored tab: nothing opens a file by itself. */
+function RestoredHarness({ isMobile, storage }: { isMobile: boolean; storage: Storage }) {
+  const [isExpanded, setIsExpanded] = useState(false);
+  const controller = useEditorTabs({ persistenceScopeKey: 'node:a', defaultProject: project, storage });
+  return (
+    <div>
+      <button type="button" onClick={() => controller.openFile('/repo/link.txt')}>open link</button>
+      <EditorSidebar
+        controller={controller}
+        isMobile={isMobile}
+        editorExpanded={isExpanded}
+        editorWidth={600}
+        hasManualWidth={false}
+        resizeHandleRef={{ current: null }}
+        onResizeStart={() => undefined}
+        onToggleEditorExpand={() => setIsExpanded((previous) => !previous)}
+        projectPath="/repo"
+      />
+      <output data-testid="expanded">{String(isExpanded)}</output>
+    </div>
+  );
+}
+
+const storedTabs = () => {
+  window.localStorage.clear();
+  savePersistedWorkspaceTabs('node:a', {
+    tabs: [{
+      id: 'x', file: { name: 'a.txt', path: '/repo/a.txt', projectId: 'p1' }, mode: 'file',
+      isPinned: false, isPreview: false, markdownPreview: false, cursorPos: null, scrollTop: 0,
+    } as unknown as EditorTab],
+    activeTabId: 'x',
+  }, window.localStorage);
+  return window.localStorage;
+};
+
+const SHOW_EDITOR = /tabs\.showEditor|Open files/;
+
+test('tabs restored on a phone stay behind the chat until asked for, and "back to chat" puts them away again', async () => {
+  containerWidth = 390;
+  const { container } = render(<RestoredHarness isMobile storage={storedTabs()} />);
+  assert.equal(isFloating(container), false);
+
+  const show = screen.getByRole('button', { name: SHOW_EDITOR });
+  assert.match(show.textContent ?? '', /1/);
+  fireEvent.click(show);
+  assert.ok(isFloating(container));
+  const editor = await screen.findByTestId<HTMLTextAreaElement>('editor');
+  typeInto(editor, 'hello edited');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Back to chat' }));
+  assert.equal(isFloating(container), false);
+  // Escape belongs to the chat now, not to the editor out of sight.
+  fireEvent.keyDown(document, { key: 'Escape' });
+  assert.equal(screen.queryByRole('dialog') !== null, false);
+
+  fireEvent.click(screen.getByRole('button', { name: SHOW_EDITOR }));
+  assert.ok(isFloating(container));
+  assert.equal(screen.getByTestId<HTMLTextAreaElement>('editor').value, 'hello edited');
+});
+
+test('opening a file on a phone shows the editor again', async () => {
+  containerWidth = 390;
+  const { container } = render(<RestoredHarness isMobile storage={storedTabs()} />);
+  assert.equal(isFloating(container), false);
+  fireEvent.click(screen.getByText('open link'));
+  assert.ok(isFloating(container));
+  await waitFor(() => assert.equal(screen.getAllByRole('tab').length, 2));
+});
+
+test('restored tabs dock where there is room, and do not pop up over the chat where there is not', async () => {
+  containerWidth = 1400;
+  const wide = render(<RestoredHarness isMobile={false} storage={storedTabs()} />);
+  assert.ok(isDocked());
+  wide.unmount();
+
+  containerWidth = 300;
+  const { container } = render(<RestoredHarness isMobile={false} storage={storedTabs()} />);
+  assert.equal(isDocked(), false);
+  assert.equal(isFloating(container), false);
+  assert.ok(screen.getByRole('button', { name: SHOW_EDITOR }));
+});
+
+test('"back to chat" from a popped-out editor leaves the expanded layout, which hides the chat', async () => {
+  containerWidth = 1400;
+  const { container } = render(<RestoredHarness isMobile={false} storage={storedTabs()} />);
+  await screen.findByTestId('editor');
+  fireEvent.click(screen.getByTitle('Expand editor to full width'));
+  assert.equal(screen.getByTestId('expanded').textContent, 'true');
+  fireEvent.click(screen.getByTitle('Open in modal'));
+  assert.ok(isFloating(container));
+  fireEvent.click(screen.getByRole('button', { name: 'Back to chat' }));
+  assert.equal(isFloating(container), false);
+  assert.equal(screen.getByTestId('expanded').textContent, 'false');
+});
+
+test('a file changed on disk under unsaved edits offers both versions', async () => {
+  containerWidth = 1400;
+  render(<RestoredHarness isMobile={false} storage={storedTabs()} />);
+  const editor = await screen.findByTestId<HTMLTextAreaElement>('editor');
+  typeInto(editor, 'hello edited');
+  saveFile.mockClear();
+  readFile.mockResolvedValue({ ok: true, json: async () => ({ content: 'by the agent' }) });
+  try {
+    fireEvent.keyDown(document, { key: 's', ctrlKey: true });
+    await screen.findByRole('alert');
+    assert.equal(saveFile.mock.calls.length, 0);
+    assert.equal(screen.getByTestId<HTMLTextAreaElement>('editor').value, 'hello edited');
+
+    fireEvent.click(screen.getByText('Load the version on disk'));
+    // Only discarding is offered: saving is what was just refused.
+    assert.equal(screen.queryByText('Save & Close') !== null, false);
+    fireEvent.click(await screen.findByText('Discard'));
+    await waitFor(() => assert.equal(screen.getByTestId<HTMLTextAreaElement>('editor').value, 'by the agent'));
+  } finally {
+    readFile.mockImplementation(async () => ({ ok: true, json: async () => ({ content: 'hello' }) }));
+  }
+});
+
+test('a workspace taken off screen and shown again keeps its editor docked', async () => {
+  const { container } = await renderSidebar();
+  for (const width of [0, 1400]) {
+    containerWidth = width;
+    act(() => { window.dispatchEvent(new Event('resize')); });
+  }
+  assert.ok(isDocked());
+  assert.equal(isFloating(container), false);
 });

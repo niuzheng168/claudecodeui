@@ -4,13 +4,14 @@ import type { NavigateFunction } from 'react-router-dom';
 import { useWorkbenchNewSession } from '@/shared/codeyWorkbench';
 import type { WorkbenchNewSession } from '@/shared/codeyWorkbench';
 import { setProjectsForSpokenNames } from '@/shared/spokenSessionNames';
-import { useNodeApi } from '@/shared/transport';
+import { useNodeTransport } from '@/shared/transport';
 import type { ServerEvent,
   AppTab,
   LLMProvider,
   LoadingProgress,
   Project,
   ProjectSession,IsSessionProcessing } from '@/shared/types';
+import { useWorkspaceVisible } from '@/shared/context/WorkspaceHostContext';
 import { mergeProjectSelectionMetadata } from '@/modules/project-workspace/utils/projectSelectionMetadata';
 import { readSelectedProvider } from '@/shared/selectedProvider';
 import { getDefaultProvider } from '@/shared/utils';
@@ -22,9 +23,8 @@ type UseProjectsStateArgs = {
   subscribe: (listener: (event: ServerEvent) => void) => () => void;
   isMobile: boolean;
   isSessionProcessing: IsSessionProcessing;
+  /** True in the unified shell, whose address says nothing about this workspace. */
   embedded?: boolean;
-  initialProjectId?: string | null;
-  initialWorkbenchProjectId?: string | null;
 };
 
 /**
@@ -433,10 +433,8 @@ export function useProjectsState({
   isMobile,
   isSessionProcessing,
   embedded = false,
-  initialProjectId = null,
-  initialWorkbenchProjectId = null,
 }: UseProjectsStateArgs) {
-  const nodeApi = useNodeApi();
+  const { api: nodeApi, preferences } = useNodeTransport();
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
   const [selectedSession, setSelectedSession] = useState<ProjectSession | null>(null);
@@ -506,14 +504,16 @@ export function useProjectsState({
   projectsRef.current = projects;
   const sessionIdRef = useRef(sessionId);
   sessionIdRef.current = sessionId;
+  const isLoadingProjectsRef = useRef(isLoadingProjects);
+  isLoadingProjectsRef.current = isLoadingProjects;
 
   // Chat holds only the viewed session, so the spoken session names read this
   // list to name the run end of any loaded session. Withdrawn on unmount, so a
   // later user never hears an earlier user's session names.
   useEffect(() => {
-    setProjectsForSpokenNames(projects);
-    return () => setProjectsForSpokenNames([]);
-  }, [projects]);
+    setProjectsForSpokenNames(projects, preferences);
+    return () => setProjectsForSpokenNames([], preferences);
+  }, [preferences, projects]);
 
   /** URL session id whose backend lookup already ran (or is in flight) — one attempt per id. */
   const sessionLookupRef = useRef<string | null>(null);
@@ -760,6 +760,17 @@ export function useProjectsState({
     setSettingsInitialTab(tab);
     setShowSettings(true);
   }, []);
+
+  // The dialog covers the page, so it goes with a workspace the unified shell
+  // hides; the shell may still open it while the workspace stays hidden.
+  const isWorkspaceVisible = useWorkspaceVisible();
+  const wasWorkspaceVisibleRef = useRef(isWorkspaceVisible);
+  useEffect(() => {
+    if (wasWorkspaceVisibleRef.current && !isWorkspaceVisible) {
+      setShowSettings(false);
+    }
+    wasWorkspaceVisibleRef.current = isWorkspaceVisible;
+  }, [isWorkspaceVisible]);
 
   useEffect(() => {
     if (mountFetchStartedRef.current) {
@@ -1059,7 +1070,7 @@ export function useProjectsState({
 
         setSelectedSession({
           id: sessionId,
-          __provider: readSelectedProvider(),
+          __provider: readSelectedProvider(preferences),
           __projectId: fallbackProject.projectId,
           summary: '',
         });
@@ -1111,7 +1122,7 @@ export function useProjectsState({
         __provider:
           typeof details.provider === 'string' && details.provider.trim()
             ? (details.provider as LLMProvider)
-            : readSelectedProvider(),
+            : readSelectedProvider(preferences),
         __projectId: resolvedProjectId,
       };
 
@@ -1121,7 +1132,7 @@ export function useProjectsState({
           : resolvedSession,
       );
     })();
-  }, [navigate, nodeApi, sessionId, projects, selectedProject, selectedSession?.id, selectedSession?.__provider, selectedSession?.desktopOwned]);
+  }, [preferences, navigate, nodeApi, sessionId, projects, selectedProject, selectedSession?.id, selectedSession?.__provider, selectedSession?.desktopOwned]);
 
   const handleProjectSelect = useCallback(
     (project: Project) => {
@@ -1182,18 +1193,14 @@ export function useProjectsState({
 
   // `/?project=<projectId>` opens a new session in that project, as the
   // sidebar's "New Session" does. The Codey Workbench links here: it lists the
-  // sessions itself and hides this sidebar. Read once, when the page opens.
-  // In embedded Unified Shell mode, read initial props rather than window.location.search.
+  // sessions itself and hides this sidebar. Read once, when the page opens; the
+  // unified shell asks through its bridge instead (handleWorkbenchNewSession).
   const requestedProjectIdRef = useRef<string | null>(
-    embedded
-      ? initialProjectId
-      : new URLSearchParams(window.location.search).get('project'),
+    embedded ? null : new URLSearchParams(window.location.search).get('project'),
   );
   // Keep the initial Portal placement until asynchronous Workspace projects finish loading.
   const requestedMemoryProjectRef = useRef<string | null>(
-    embedded
-      ? initialWorkbenchProjectId
-      : new URLSearchParams(window.location.search).get('workbenchProject'),
+    embedded ? null : new URLSearchParams(window.location.search).get('workbenchProject'),
   );
   useEffect(() => {
     const requestedProjectId = requestedProjectIdRef.current;
@@ -1217,7 +1224,7 @@ export function useProjectsState({
   // A Workbench frame or retained Unified Shell slot that is already open is
   // asked directly instead of reloading the page. The Workbench may have just
   // added the directory to this machine: until the list has it, the request
-  // says what it is.
+  // says what it is. The unified shell also asks while the list first loads.
   const handleWorkbenchNewSession = useCallback(
     ({ projectId, path, name, workbenchProjectId }: WorkbenchNewSession) => {
       const listed = projectsRef.current.find((candidate) => candidate.projectId === projectId);
@@ -1230,7 +1237,7 @@ export function useProjectsState({
         sessions: [],
         sessionMeta: { hasMore: false, total: 0 },
       }, workbenchProjectId);
-      if (!listed) {
+      if (!listed && !isLoadingProjectsRef.current) {
         void refreshProjectsSilently();
       }
     },

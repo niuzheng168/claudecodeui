@@ -8,6 +8,7 @@ import { Terminal } from '@xterm/xterm';
 import type { ITerminalOptions } from '@xterm/xterm';
 
 import { useTheme } from '@/shared/context/ThemeContext';
+import { useNodeTransport } from '@/shared/transport';
 import type { MobileTerminalSelectionManager, Project } from '@/shared/types';
 import { copyTextToClipboard, getPortPreviewHref } from '@/shared/utils';
 import { TERMINAL_INIT_DELAY_MS } from '@/shared/constants';
@@ -19,7 +20,7 @@ import { ensureXtermFocusStyles } from '@/modules/shell/utils/terminalStyles';
  * The web-links addon's own opener (a blank window without an opener), except
  * that a `localhost` address opens this machine's server as a Codey port preview.
  */
-function openTerminalLink(_event: MouseEvent, uri: string): void {
+function openTerminalLink(uri: string, basePath: string): void {
   const newWindow = window.open();
   if (!newWindow) return;
   try {
@@ -27,7 +28,7 @@ function openTerminalLink(_event: MouseEvent, uri: string): void {
   } catch {
     // Some browsers do not allow clearing it; the preview needs no opener either way.
   }
-  newWindow.location.href = new URL(getPortPreviewHref(uri) ?? uri, window.location.href).href;
+  newWindow.location.href = new URL(getPortPreviewHref(uri, basePath) ?? uri, window.location.href).href;
 }
 
 const TERMINAL_RESIZE_DELAY_MS = 50;
@@ -199,6 +200,7 @@ export function useShellTerminal({
   isRestarting,
   closeSocket,
 }: UseShellTerminalOptions): UseShellTerminalResult {
+  const { basePath } = useNodeTransport();
   const { isDarkMode } = useTheme();
   const [isInitialized, setIsInitialized] = useState(false);
   // Read through a ref when the terminal is created: with the theme in that
@@ -258,7 +260,7 @@ export function useShellTerminal({
 
     // Avoid wrapped partial links in compact login flows.
     if (!minimal) {
-      nextTerminal.loadAddon(new WebLinksAddon(openTerminalLink));
+      nextTerminal.loadAddon(new WebLinksAddon((_event, uri) => openTerminalLink(uri, basePath)));
     }
 
     try {
@@ -420,6 +422,7 @@ export function useShellTerminal({
       disposeTerminal();
     };
   }, [
+    basePath,
     closeSocket,
     disposeTerminal,
     fitAddonRef,

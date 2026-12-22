@@ -445,4 +445,63 @@ describe('ProjectAutomationsPanel', () => {
       'whsec_rotated_secret_999',
     );
   });
+
+  test('starts from the main folder’s machine and runs in one of its repositories or a path typed in', async () => {
+    const api = createMockApi();
+    const agents = {
+      claude: {
+        available: true,
+        models: [{ value: 'opus', label: 'Opus', efforts: ['high', 'xhigh'] }],
+        defaultModel: 'opus',
+        permissionModes: ['default'],
+        defaultPermissionMode: 'default',
+      },
+    };
+    render(
+      <ProjectAutomationsPanel
+        project={{
+          ...PROJECT,
+          directories: [
+            { nodeId: 'n-gpu', path: '/srv/codey' },
+            { nodeId: 'n-main', path: '/home/dev/core/web' },
+            { nodeId: 'n-main', path: '/home/dev/core/service' },
+          ],
+          homeNodeId: 'n-main',
+        }}
+        machines={MACHINES}
+        portalApi={{ automations: api }}
+        fetchStartOptions={vi.fn().mockResolvedValue({ agents })}
+        onOpenSession={vi.fn()}
+        onNotify={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(screen.getByText('工作日构建巡检')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: '新建自动化' }));
+    const select = (name: string) => screen.getByLabelText(name) as HTMLSelectElement;
+    expect(select('目标机器').value).toBe('n-main');
+
+    fireEvent.change(select('执行模式'), { target: { value: 'new_worktree' } });
+    expect([...select('项目目录').options].map((option) => option.value)).toEqual([
+      '/home/dev/core/web',
+      '/home/dev/core/service',
+      '__custom__',
+    ]);
+    fireEvent.change(select('项目目录'), { target: { value: '__custom__' } });
+    fireEvent.change(screen.getByPlaceholderText('/path/to/repo'), { target: { value: '/home/dev/other' } });
+    // Another machine has no such path.
+    fireEvent.change(select('目标机器'), { target: { value: 'n-gpu' } });
+    expect(select('项目目录').value).toBe('/srv/codey');
+    fireEvent.change(select('目标机器'), { target: { value: 'n-main' } });
+    fireEvent.change(select('项目目录'), { target: { value: '/home/dev/core/service' } });
+    await waitFor(() => expect(select('Effort').value).toBe('xhigh'));
+
+    fireEvent.change(screen.getByPlaceholderText('例如：每日构建健康巡检'), { target: { value: '巡检' } });
+    fireEvent.change(screen.getByPlaceholderText('描述 Agent 每次触发时要执行的任务…'), { target: { value: '巡检服务' } });
+    fireEvent.click(screen.getByRole('button', { name: '创建自动化' }));
+    await waitFor(() =>
+      expect(api.create).toHaveBeenCalledWith(
+        PROJECT.id,
+        expect.objectContaining({ targetNodeId: 'n-main', targetPath: '/home/dev/core/service', effort: 'xhigh' }),
+      ));
+  });
 });

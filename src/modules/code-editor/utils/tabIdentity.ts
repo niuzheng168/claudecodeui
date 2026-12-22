@@ -42,6 +42,16 @@ export function normalizeRootKey(
 }
 
 /**
+ * The one set of tabs a machine has, whatever page shows it: `node:<nodeId>`, as the
+ * Unified React Shell names it. Every node page of the Portal shares one origin's
+ * storage, so the key has to name the machine; it names no project, so opening
+ * another project or a new session keeps the open tabs and their unsaved edits.
+ */
+export function editorTabsScopeOf(deploymentBasePath: string): string {
+  return `node:${normalizeRootKey(undefined, deploymentBasePath === '/' ? undefined : deploymentBasePath)}`;
+}
+
+/**
  * Normalizes a filesystem path for canonical tab matching:
  * - trims surrounding whitespace and converts `\` to `/`
  * - collapses repeated slashes while preserving UNC `//` prefix

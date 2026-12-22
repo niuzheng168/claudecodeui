@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import type { LLMProvider, PermissionMode, ProjectSession } from '@/shared/types';
 
 export type ActiveSideChat = {
@@ -68,6 +68,7 @@ export function useSideChat({
   sendMessage,
   initialWidth = DEFAULT_SIDE_CHAT_WIDTH,
 }: UseSideChatOptions) {
+  const api = useNodeApi();
   const [activeSideChat, setActiveSideChat] = useState<ActiveSideChat | null>(null);
   const [isOpening, setIsOpening] = useState(false);
   const [openError, setOpenError] = useState<string | null>(null);
@@ -96,7 +97,7 @@ export function useSideChat({
     void api.destroySideChat(sideChatSessionId, options.keepalive ? { keepalive: true } : {}).catch((error) => {
       console.error('Failed to destroy ephemeral side chat:', error);
     });
-  }, [sendMessage]);
+  }, [api, sendMessage]);
 
   const closeSideChat = useCallback(() => {
     openSequenceRef.current += 1;
@@ -196,7 +197,7 @@ export function useSideChat({
         setIsOpening(false);
       }
     }
-  }, [burnSideChat, mainPermissionModeRef, selectedSession]);
+  }, [api, burnSideChat, mainPermissionModeRef, selectedSession]);
 
   const toggleSideChat = useCallback(() => {
     if (activeSideChatRef.current || isOpening || openError) {

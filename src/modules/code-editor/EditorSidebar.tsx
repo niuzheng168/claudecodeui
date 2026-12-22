@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { FileText } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 import { usePaletteOps } from '@/modules/command-palette';
 import { useTheme } from '@/shared/context/ThemeContext';
 import type { EditorSidebarProps, EditorTab } from '@/modules/code-editor/types/editorTabs';
 import { useEditorKeyboardShortcuts } from '@/modules/code-editor/hooks/useEditorKeyboardShortcuts';
+import { useEditorTabsState } from '@/modules/code-editor/hooks/useEditorTabs';
 import CodeEditorView from '@/modules/code-editor/CodeEditorView';
 import EditorTabBar from '@/modules/code-editor/EditorTabBar';
 import UnsavedChangesDialog from '@/modules/code-editor/UnsavedChangesDialog';
@@ -34,6 +37,7 @@ export default function EditorSidebar({
   onDirtyStateChange,
   onAllTabsClosed,
 }: EditorSidebarProps) {
+  const { t } = useTranslation('codeEditor');
   const { isDarkMode: themeDarkMode } = useTheme();
   const paletteOps = usePaletteOps();
   const isDarkMode = explicitDarkMode ?? themeDarkMode;
@@ -47,7 +51,7 @@ export default function EditorSidebar({
   const editorShellRef = useRef<HTMLDivElement>(null);
   const hadTabsRef = useRef(false);
 
-  const { tabs, activeTab, activeTabId, hasAnyDirtyTabs, pendingClosePrompt } = controller;
+  const { tabs, activeTab, activeTabId, hasAnyDirtyTabs, pendingClosePrompt, isHidden } = useEditorTabsState(controller);
   const hasTabs = tabs.length > 0;
 
   // Report dirty state when caller subscribes on EditorSidebar directly.
@@ -83,7 +87,8 @@ export default function EditorSidebar({
     const updateAvailableWidth = () => {
       const container = containerRef.current;
       const parentElement = container?.parentElement;
-      if (!container || !parentElement) {
+      // Not drawn (another machine's workspace is shown) is not too narrow.
+      if (!container || !parentElement || parentElement.clientWidth === 0) {
         return;
       }
 
@@ -129,8 +134,9 @@ export default function EditorSidebar({
     : Math.min(editorWidth, maxEditorWidth);
 
   const handlePopOut = useCallback(() => {
+    controller.showEditor();
     setPoppedOut(true);
-  }, []);
+  }, [controller]);
 
   const handleDockBack = useCallback(() => {
     setIsFullscreen(false);
@@ -171,6 +177,18 @@ export default function EditorSidebar({
     void controller.saveActiveTab();
   }, [controller]);
 
+  const handleOverwriteActive = useCallback(() => {
+    if (activeTabId) {
+      void controller.saveTab(activeTabId, { overwrite: true });
+    }
+  }, [activeTabId, controller]);
+
+  const handleReloadActive = useCallback(() => {
+    if (activeTabId) {
+      controller.requestReloadTab(activeTabId);
+    }
+  }, [activeTabId, controller]);
+
   const handleCloseActive = useCallback(() => {
     if (activeTabId) {
       controller.requestCloseTab(activeTabId);
@@ -192,6 +210,16 @@ export default function EditorSidebar({
   }, [activeTabId, controller]);
 
   const isFloating = isMobile || poppedOut;
+  // A docked editor leaves the chat in sight; only a floating one is ever put away.
+  const isAway = isFloating && isHidden;
+
+  const handleBackToChat = useCallback(() => {
+    // The chat is not drawn while the editor is expanded.
+    if (editorExpanded) {
+      onToggleEditorExpand();
+    }
+    controller.hideEditor();
+  }, [controller, editorExpanded, onToggleEditorExpand]);
 
   useEditorKeyboardShortcuts({
     onSave: handleSaveActive,
@@ -201,7 +229,7 @@ export default function EditorSidebar({
     onTogglePin: handleTogglePinActive,
     containerRef: editorShellRef,
     isFocusedOverlay: isFloating || editorExpanded,
-    enabled: hasTabs,
+    enabled: hasTabs && !isAway,
   });
 
   const handleActiveContentChange = useCallback(
@@ -288,11 +316,36 @@ export default function EditorSidebar({
         </div>
       )}
 
+      {/* On the edge, clear of the header and composer controls of whatever tab is under it. */}
+      {isAway && (
+        <div className="relative w-0 shrink-0">
+          <button
+            type="button"
+            onClick={controller.showEditor}
+            title={t('tabs.showEditor', { count: tabs.length, defaultValue: 'Open files ({{count}})' })}
+            aria-label={t('tabs.showEditor', { count: tabs.length, defaultValue: 'Open files ({{count}})' })}
+            className="absolute right-0 top-1/3 z-20 flex h-9 touch-manipulation items-center gap-1 rounded-l-full border border-r-0 border-border bg-background/90 pl-2.5 pr-1.5 text-xs text-muted-foreground shadow-sm transition-colors hover:bg-accent hover:text-foreground"
+          >
+            <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{tabs.length}</span>
+            {hasAnyDirtyTabs && (
+              <span
+                role="img"
+                aria-label={t('unsavedChanges.indicator', 'Unsaved changes')}
+                className="h-1.5 w-1.5 rounded-full bg-amber-500"
+              />
+            )}
+          </button>
+        </div>
+      )}
+
       <div
         className={
-          isFloating
-            ? `fixed inset-0 z-[9999] md:flex md:items-center md:justify-center md:bg-black/50 md:p-4 ${isFullscreen ? 'md:p-0' : ''}`
-            : `h-full overflow-hidden border-l border-gray-200 dark:border-gray-700 ${useFlexLayout ? 'min-w-0 flex-1' : ''}`
+          isAway
+            ? 'hidden'
+            : isFloating
+              ? `fixed inset-0 z-[9999] md:flex md:items-center md:justify-center md:bg-black/50 md:p-4 ${isFullscreen ? 'md:p-0' : ''}`
+              : `h-full overflow-hidden border-l border-gray-200 dark:border-gray-700 ${useFlexLayout ? 'min-w-0 flex-1' : ''}`
         }
         style={isFloating || useFlexLayout ? undefined : { width: `${effectiveWidth}px`, minWidth: `${MIN_EDITOR_WIDTH}px` }}
       >
@@ -308,6 +361,7 @@ export default function EditorSidebar({
         >
           <EditorTabBar
             controller={controller}
+            onBackToChat={isFloating ? handleBackToChat : null}
             isFloating={isFloating}
             isMobile={isMobile}
             isExpanded={!isFloating && editorExpanded}
@@ -332,6 +386,9 @@ export default function EditorSidebar({
             fileProjectId={activeProjectId}
             hasUnsavedChanges={activeTab.doc.isDirty}
             deletedOnDisk={activeTab.doc.deletedOnDisk}
+            changedOnDisk={activeTab.doc.changedOnDisk}
+            onOverwrite={handleOverwriteActive}
+            onLoadFromDisk={activeTab.mode === 'file' ? handleReloadActive : undefined}
             showDiff={activeTab.showDiff}
             onToggleDiff={handleActiveToggleDiff}
             markdownPreview={activeTab.markdownPreview}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 
 type GitConfigResponse = {
   gitName?: string;
@@ -11,6 +11,7 @@ type GitConfigResponse = {
 type SaveStatus = 'success' | 'error' | null;
 
 export function useGitSettings() {
+  const api = useNodeApi();
   const [gitName, setGitName] = useState('');
   const [gitEmail, setGitEmail] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -34,7 +35,7 @@ export function useGitSettings() {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [api]);
 
   const saveGitConfig = useCallback(async () => {
     try {
@@ -59,7 +60,7 @@ export function useGitSettings() {
     } finally {
       setIsSaving(false);
     }
-  }, [gitEmail, gitName]);
+  }, [api, gitEmail, gitName]);
 
   useEffect(() => {
     void loadGitConfig();

@@ -3,7 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { Download, Loader2 } from 'lucide-react';
 
 import { Button } from '@/shared/ui';
-import { api, readApiJson, ApiRequestError } from '@/shared/api';
+import { readApiJson, ApiRequestError } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import SettingsCard from '@/modules/settings/SettingsCard';
 import SettingsRow from '@/modules/settings/SettingsRow';
 import SettingsSection from '@/modules/settings/SettingsSection';
@@ -38,6 +39,7 @@ function localizeApiError(err: unknown, fallbackKey: string, t: (key: string) =>
 }
 
 export default function BrowserUseSettingsTab() {
+  const api = useNodeApi();
   const { t } = useTranslation('settings');
   const [settings, setSettings] = useState<BrowserUseSettings | null>(null);
   const [status, setStatus] = useState<BrowserUseStatus | null>(null);
@@ -51,13 +53,13 @@ export default function BrowserUseSettingsTab() {
     const settingsResponse = await api.browserUse.settings();
     const settingsData = await readApiJson<{ data: { settings: BrowserUseSettings } }>(settingsResponse);
     setSettings(settingsData.data.settings);
-  }, [t]);
+  }, [api, t]);
 
   const loadStatus = useCallback(async () => {
     const statusResponse = await api.browserUse.status();
     const statusData = await readApiJson<{ data: BrowserUseStatus }>(statusResponse);
     setStatus(statusData.data);
-  }, [t]);
+  }, [api, t]);
 
   useEffect(() => {
     setError(null);

@@ -1,12 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, RefObject } from 'react';
 
-import { api } from '@/shared/api';
-import {
-  hasHydratedUserPreferences, readUserPreference, subscribeToUserPreferences,
-  userPreferencesEpoch, writeUserPreference,
-} from '@/shared/userSettings';
-import { getDeploymentBasePath, selectComposerHistory } from '@/shared/utils';
+import { useNodeTransport } from '@/shared/transport';
+import type { NodePreferencesStore } from '@/shared/userSettings';
+import { selectComposerHistory } from '@/shared/utils';
 import type {
   ChatMessage, ComposerCompletionCandidate, ComposerCompletionConfig,
   ComposerCompletionRequest, ComposerCompletionResult, ComposerPreferences,
@@ -33,11 +30,11 @@ const EMPTY_VIEW: View = { candidate: null, undo: null, phase: 'idle', notice: n
 const SECRET = /-----BEGIN [^-]*PRIVATE KEY-----|\bBearer\s+\S+|\b(?:sk-|gh[pousr]_|github_pat_)[A-Za-z0-9_-]{4,}|\b(?:api[_-]?key|password|token|secret)\s*[:=]\s*["']?[^\s"',;]+/i;
 const UNSAFE_SUFFIX = /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/;
 
-function preferencesSnapshot() {
-  const value = readUserPreference<Partial<ComposerPreferences> | null>('composerPreferences', null);
+function preferencesSnapshot(store: NodePreferencesStore) {
+  const value = store.read<Partial<ComposerPreferences> | null>('composerPreferences', null);
   return {
     preferences: { completionEnabled: value?.completionEnabled === true, useHistory: value?.useHistory !== false },
-    hydrated: hasHydratedUserPreferences(), epoch: userPreferencesEpoch(),
+    hydrated: store.hasHydrated(), epoch: store.epoch(),
   };
 }
 
@@ -63,13 +60,14 @@ function eligiblePrefix(prefix: string, maxBytes: number): boolean {
 
 /** ChatComposer owns the only automatic text-assistance lifecycle; no proposal is a draft until a guarded edit commits. */
 export function useInlineCompletion(options: Options) {
+  const { api, basePath, preferences: store } = useNodeTransport();
   // Consent comes from this login's hydrated preferences, never an unverified local mirror.
-  const [preferenceState, setPreferenceState] = useState(preferencesSnapshot);
+  const [preferenceState, setPreferenceState] = useState(() => preferencesSnapshot(store));
   // Scope-tagged capabilities cannot carry an identity from a previous node/login.
   const [capability, setCapability] = useState<{ key: string; data: ComposerCompletionConfig | null }>({ key: '', data: null });
   // Rendering state contains only transient proposals and the last confirmed local edit.
   const [view, setView] = useState<View>(EMPTY_VIEW);
-  const configKey = JSON.stringify([getDeploymentBasePath(), preferenceState.epoch]);
+  const configKey = JSON.stringify([basePath, preferenceState.epoch]);
   const hasContext = Boolean(options.contextKey);
   const config = options.managed && options.active && preferenceState.hydrated && hasContext &&
     capability.key === configKey ? capability.data : null;
@@ -120,7 +118,7 @@ export function useInlineCompletion(options: Options) {
     setView((previous) => previous === EMPTY_VIEW ? previous : EMPTY_VIEW);
   }, [abort]);
 
-  useEffect(() => subscribeToUserPreferences(() => setPreferenceState(preferencesSnapshot())), []);
+  useEffect(() => store.subscribe(() => setPreferenceState(preferencesSnapshot(store))), [store]);
 
   useEffect(() => {
     if (!options.managed || !options.active || !preferenceState.hydrated || !hasContext) {
@@ -137,7 +135,7 @@ export function useInlineCompletion(options: Options) {
       if (!controller.signal.aborted) setCapability({ key: configKey, data: null });
     });
     return () => controller.abort();
-  }, [options.managed, options.active, hasContext, preferenceState.hydrated, configKey]);
+  }, [api, options.managed, options.active, hasContext, preferenceState.hydrated, configKey]);
 
   useLayoutEffect(() => {
     const previous = latest.current;
@@ -294,7 +292,7 @@ export function useInlineCompletion(options: Options) {
         if (request.current === controller) request.current = null;
       });
     }, delay);
-  }, [abort, atEnd, keyFor]);
+  }, [api, abort, atEnd, keyFor]);
 
   const dismiss = useCallback(() => {
     dismissed.current = keyFor(latest.current.draft);
@@ -351,7 +349,7 @@ export function useInlineCompletion(options: Options) {
       // Revoking consent must remain possible even while the service is unavailable.
       if (!preferenceState.hydrated || (patch.completionEnabled === true && !config?.configured)) return;
       invalidate();
-      writeUserPreference('composerPreferences', { ...preferenceState.preferences, ...patch });
+      store.write('composerPreferences', { ...preferenceState.preferences, ...patch });
     },
     receiveUserInput, onKeyDown, accept, dismiss, invalidate, undo, onSelectionChange,
     canUndo: Boolean(view.undo && view.undo.scope === scope && view.undo.context === context && view.undo.after === options.draft),

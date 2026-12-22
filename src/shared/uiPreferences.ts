@@ -1,4 +1,5 @@
-import { readUserPreference } from '@/shared/userSettings';
+import { standalonePreferencesStore } from '@/shared/userSettings';
+import type { NodePreferencesStore } from '@/shared/userSettings';
 
 /**
  * The boolean UI preferences and their reducer, kept separate from the provider
@@ -59,8 +60,10 @@ const parseBoolean = (value: unknown, fallback: boolean): boolean => {
  * never toggled. Synchronous, because the sidebar's visibility and the composer's
  * send-key are needed on the very first render.
  */
-export const readStoredUiPreferences = (): UiPreferences => {
-  const stored = readUserPreference<Record<string, unknown>>('uiPreferences', {});
+export const readStoredUiPreferences = (
+  preferences: NodePreferencesStore = standalonePreferencesStore,
+): UiPreferences => {
+  const stored = preferences.read<Record<string, unknown>>('uiPreferences', {});
 
   return PREFERENCE_KEYS.reduce((acc, key) => {
     acc[key] = parseBoolean(stored[key], DEFAULTS[key]);

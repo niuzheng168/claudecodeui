@@ -295,7 +295,8 @@ export default function ChatComposer({
   const { t, i18n } = useTranslation('chat');
   const { isMobile } = useDeviceSettings({ trackPWA: false });
   const isZh = (i18n?.language || '').toLowerCase().startsWith('zh');
-  const [shelfCollapsedManual, setShelfCollapsedManual] = useState<boolean | null>(null);
+  // Folding or unfolding by hand holds until a message in the shelf starts or stops needing attention.
+  const [shelfFoldChoice, setShelfFoldChoice] = useState<{ folded: boolean; needsAttention: boolean } | null>(null);
   // Folding applies to the current focus request. A new transcript suggestion
   // reveals the draft directly, without an effect/state-update round trip.
   const [collapsedAtFocusRequest, setCollapsedAtFocusRequest] = useState<number | null>(null);
@@ -478,7 +479,13 @@ export default function ChatComposer({
   );
   const hasShelfItems = visibleScheduled.length > 0 || queue.length > 0;
   const useUnifiedShelf = Boolean(!hasQuestionPanel && !isComposerCollapsed && hasShelfItems);
-  const isShelfFolded = shelfCollapsedManual !== null ? shelfCollapsedManual : isMobile;
+  // Folded to one line on phones, except while a message in it was not sent: its reason must not need a tap to be seen.
+  const shelfNeedsAttention = visibleScheduled.some((message) => message.status === 'failed')
+    || queue.some((draft) => Boolean(draft.steerHold)
+      || (Boolean(steerError) && (!steeringMessageId || draft.id === steeringMessageId)));
+  const isShelfFolded = shelfFoldChoice?.needsAttention === shelfNeedsAttention
+    ? shelfFoldChoice.folded
+    : isMobile && !shelfNeedsAttention;
   const shelfSummaryParts: string[] = [];
   if (visibleScheduled.length > 0) {
     shelfSummaryParts.push(isZh ? `定时 ${visibleScheduled.length}` : `Scheduled ${visibleScheduled.length}`);
@@ -701,7 +708,7 @@ export default function ChatComposer({
               type="button"
               className="codey-shelf-bar"
               aria-expanded={!isShelfFolded}
-              onClick={() => setShelfCollapsedManual(!isShelfFolded)}
+              onClick={() => setShelfFoldChoice({ folded: !isShelfFolded, needsAttention: shelfNeedsAttention })}
             >
               <span className="codey-shelf-counts">{shelfSummaryParts.join(' · ')}</span>
               {isShelfFolded && shelfPreviewText && (

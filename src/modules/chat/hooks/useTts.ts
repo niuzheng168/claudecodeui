@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { voicePlayer, voiceId } from '@/modules/chat/utils/voicePlayer';
+import { useNodeApi } from '@/shared/transport';
 import type { VoiceSnapshot } from '@/shared/types';
 
 export type TtsState = VoiceSnapshot['state'];
@@ -11,6 +12,7 @@ export type TtsState = VoiceSnapshot['state'];
  * audio off. This hook just reflects the player's state for one message and forwards taps.
  */
 export function useTts(getText: () => string) {
+  const api = useNodeApi();
   const content = getText();
   const id = voiceId(content);
 
@@ -28,8 +30,8 @@ export function useTts(getText: () => string) {
 
   const toggle = useCallback(() => {
     voicePlayer.unlock(); // synchronous, within the click gesture (iOS)
-    voicePlayer.toggle(content);
-  }, [content]);
+    voicePlayer.toggle(api, content);
+  }, [api, content]);
 
   return { state: snap.state, toggle, error: snap.error };
 }

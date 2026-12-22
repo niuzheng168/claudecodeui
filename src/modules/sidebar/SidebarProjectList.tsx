@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 
 import type { SidebarProjectListProps } from '@/shared/types';
-import { getPageTitle } from '@/shared/utils';
+import { getPageTitle, isUnifiedShell } from '@/shared/utils';
 import SidebarProjectItem from '@/modules/sidebar/SidebarProjectItem';
 import SidebarProjectsState from '@/modules/sidebar/SidebarProjectsState';
 
@@ -67,7 +67,8 @@ export default function SidebarProjectList({
   );
 
   useEffect(() => {
-    document.title = pageTitle;
+    // The Workbench page names itself; a machine shown inside it does not.
+    if (!isUnifiedShell()) document.title = pageTitle;
   }, [pageTitle]);
 
   const showProjects = !isLoading && projects.length > 0 && filteredProjects.length > 0;

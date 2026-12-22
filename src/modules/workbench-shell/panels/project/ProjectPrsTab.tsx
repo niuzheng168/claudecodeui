@@ -1,22 +1,47 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  AlertTriangle,
-  ChevronDown,
-  ChevronRight,
-  ExternalLink,
-  GitPullRequest,
-  Loader2,
-  RefreshCw,
-} from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronRight, ExternalLink, GitPullRequest, Loader2, RefreshCw } from 'lucide-react';
 
 import type { PortalApiClient } from '@/modules/workbench-shell/api/portalApi';
 import { sessionKey } from '@/modules/workbench-shell/model';
 import {
+  DEFAULT_PR_FILTER,
+  DRIVE_LABELS,
+  PR_TONE_CLASSES,
+  autoDriveNote,
+  changePrFilter,
+  deployLabel,
+  deployTone,
+  driveTone,
+  matchesPrFilter,
+  pullRequestBadges,
+  pullRequestKey,
+  pullRequestTitle,
+  rangeQuery,
+  readProjectPullRequests,
+} from '@/modules/workbench-shell/panels/project/projectPullRequests';
+import type {
+  PrBadge,
+  PrDeployProgress,
+  PrDrive,
+  PrFilter,
+  PrNodeReport,
+  PrReviewRequest,
+  ProjectPullRequest,
+  ProjectPullRequestList,
+} from '@/modules/workbench-shell/panels/project/projectPullRequests';
+import {
   errorMessage,
-  formatClockTime,
   machineNameOf,
+  toEpochMs,
+  useNowMs,
 } from '@/modules/workbench-shell/panels/project/projectPanelUtils';
 import type { NotifyFn } from '@/modules/workbench-shell/panels/project/projectPanelUtils';
+import {
+  clockTime,
+  laterTime,
+  relativeTime,
+  useKeptState,
+} from '@/modules/workbench-shell/panels/project/projectTabHelpers';
 import type {
   WorkbenchMachineSummary,
   WorkbenchProject,
@@ -24,73 +49,6 @@ import type {
 } from '@/modules/workbench-shell/store';
 import { Badge, Button, Input } from '@/shared/ui';
 import { cn } from '@/shared/utils';
-
-type PrRangeKey = '7d' | '30d' | '90d' | 'all' | 'custom';
-type PrStatusFilter = 'all' | 'open' | 'draft' | 'merged' | 'closed';
-
-type PrReviewRequest = {
-  state?: string;
-  chatTopic?: string;
-  at?: string;
-  again?: boolean;
-  messageUrl?: string;
-};
-
-type PrDeployStage = {
-  name: string;
-  state: string;
-  e2e?: { state?: string; summary?: string } | null;
-};
-
-type PrDeployProgress = {
-  status: string;
-  summary?: string;
-  stages?: PrDeployStage[];
-};
-
-type PrDriveRecord = {
-  id?: string;
-  status: string;
-  nodeId?: string;
-  workerSessionId?: string;
-  summary?: string;
-  error?: string;
-  progress?: {
-    summary?: string;
-    reviewRequest?: PrReviewRequest | null;
-    deploy?: PrDeployProgress | null;
-  } | null;
-};
-
-type PrSessionLink = {
-  nodeId: string;
-  sessionId: string;
-  role: string;
-  title?: string;
-};
-
-type PullRequestEntry = {
-  url: string;
-  title?: string;
-  number?: number | string;
-  platform?: string;
-  repository?: string;
-  isDraft?: boolean;
-  status?: { state?: string; isDraft?: boolean } | null;
-  drives?: PrDriveRecord[];
-  autoDrive?: { state?: string; detail?: string } | null;
-  sessions?: PrSessionLink[];
-  createdAt?: string;
-  updatedAt?: string;
-  firstSeenAt?: string;
-};
-
-type PrNodeReport = {
-  nodeId: string;
-  name?: string;
-  status?: string;
-  error?: string;
-};
 
 export type ProjectPrsTabProps = {
   project: WorkbenchProject;
@@ -102,45 +60,26 @@ export type ProjectPrsTabProps = {
   onCountChange?: (count: number) => void;
 };
 
-const RANGE_OPTIONS: ReadonlyArray<{ id: PrRangeKey; label: string; days?: number }> = [
-  { id: '7d', label: '最近 7 天', days: 7 },
-  { id: '30d', label: '最近 30 天', days: 30 },
-  { id: '90d', label: '最近 90 天', days: 90 },
-  { id: 'all', label: '全部时间' },
-  { id: 'custom', label: '自定义…' },
+const RANGE_OPTIONS: ReadonlyArray<readonly [PrFilter['range'], string]> = [
+  ['7d', '最近 7 天'],
+  ['30d', '最近 30 天'],
+  ['90d', '最近 90 天'],
+  ['all', '全部时间'],
+  ['custom', '自定义…'],
 ];
 
-const STATUS_OPTIONS: ReadonlyArray<{ id: PrStatusFilter; label: string }> = [
-  { id: 'all', label: '全部状态' },
-  { id: 'open', label: '打开' },
-  { id: 'draft', label: '草稿' },
-  { id: 'merged', label: '已合并' },
-  { id: 'closed', label: '已关闭' },
+const STATUS_OPTIONS: ReadonlyArray<readonly [PrFilter['status'], string]> = [
+  ['all', '全部状态'],
+  ['open', '打开'],
+  ['draft', '草稿'],
+  ['merged', '已合并'],
+  ['closed', '已关闭'],
 ];
 
 const ROLE_LABELS: Readonly<Record<string, string>> = Object.freeze({
   created: '创建',
   linked: '手动关联',
   worker: '后台推进',
-});
-
-const DRIVE_LABELS: Readonly<Record<string, string>> = Object.freeze({
-  watching: '有序推进',
-  driving: '攻坚克难中…',
-  waiting_approval: '待批复',
-  merged: '顺利收官',
-  closed: '已关闭',
-  stopped: '已暂缓',
-  error: '请示汇报',
-});
-
-const DEPLOY_LABELS: Readonly<Record<string, string>> = Object.freeze({
-  tracking: '深化落实中',
-  succeeded: '落实到位',
-  failed: '落实受阻',
-  needs_human: '请示汇报',
-  stopped: '已暂缓',
-  error: '需要关注',
 });
 
 const STAGE_LABELS: Readonly<Record<string, string>> = Object.freeze({
@@ -161,104 +100,298 @@ const E2E_LABELS: Readonly<Record<string, string>> = Object.freeze({
   skipped: 'E2E 跳过',
 });
 
-const ACTIVE_DRIVES = new Set(['watching', 'driving', 'waiting_approval']);
-const DONE_STAGES = new Set(['deployed', 'succeeded', 'skipped']);
+const controlClass = 'h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground';
+const linkClass = 'text-primary underline-offset-2 hover:underline';
 
-function prKey(url: string): string {
-  return String(url || '').trim().toLowerCase().replace(/\/+$/, '');
+function ToneBadge({ badge }: { badge: PrBadge }) {
+  return (
+    <Badge variant="outline" title={badge.title} className={cn('px-1.5 py-0 text-[11px]', PR_TONE_CLASSES[badge.tone])}>
+      {badge.label}
+    </Badge>
+  );
 }
 
-function isDraftPr(pr: PullRequestEntry): boolean {
-  return (pr.status?.state ?? 'open') === 'open' && Boolean(pr.status?.isDraft || pr.isDraft === true);
+/** Machines that did not answer, or answered only in part, by name. */
+function NodeNotes({ nodes, machines }: { nodes: readonly PrNodeReport[]; machines: readonly WorkbenchMachineSummary[] }) {
+  const failed = nodes.filter((node) => !node.ok);
+  const partial = nodes.filter((node) => node.ok && (node.truncated || node.error || node.pending));
+  if (!failed.length && !partial.length) return null;
+  return (
+    <div
+      role="status"
+      className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300"
+    >
+      <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+      <div className="space-y-0.5">
+        {failed.length > 0 && (
+          <p>
+            这些机器上的 PR 没有读到：
+            {failed.map((node) => `${machineNameOf(machines, node.nodeId)}（${node.error || '连不上'}）`).join('、')}
+          </p>
+        )}
+        {partial.length > 0 && (
+          <p>
+            {partial
+              .map((node) => {
+                const notes = [
+                  node.truncated ? '会话太多，只读了最近的一部分' : '',
+                  node.pending ? `还有 ${node.pending} 个会话第一次读取没读完，稍后刷新` : '',
+                  node.error,
+                ];
+                return `${machineNameOf(machines, node.nodeId)}：${notes.filter(Boolean).join('，')}`;
+              })
+              .join('；')}
+          </p>
+        )}
+      </div>
+    </div>
+  );
 }
 
-function prStateBadge(pr: PullRequestEntry): { label: string; className: string } | null {
-  const state = pr.status?.state ?? null;
-  if ((state === 'open' || state === null) && isDraftPr(pr)) {
-    return {
-      label: '草稿',
-      className: 'border-border bg-muted/60 text-muted-foreground',
-    };
-  }
-  const isAdo = pr.platform === 'ado';
-  if (state === 'open') {
-    return {
-      label: isAdo ? '进行中' : '开放中',
-      className: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
-    };
-  }
-  if (state === 'merged') {
-    return {
-      label: isAdo ? '已完成' : '已合并',
-      className: 'border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300',
-    };
-  }
-  if (state === 'closed') {
-    return {
-      label: isAdo ? '已废弃' : '已关闭',
-      className: 'border-border bg-muted text-muted-foreground',
-    };
-  }
-  if (state === 'unknown') {
-    return {
-      label: '状态未知',
-      className: 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300',
-    };
-  }
-  return null;
+function ReviewLine({ request, now }: { request: PrReviewRequest; now: number }) {
+  const topic = request.chatTopic ? `「${request.chatTopic}」` : '';
+  const text =
+    request.state === 'failed'
+      ? `Teams 评审请求发送失败${topic ? `（${topic}）` : ''}`
+      : request.state === 'already_posted'
+        ? `Teams ${topic}里已有这个 PR，未重复发送`
+        : request.again
+          ? `有新提交，已在 Teams ${topic}再次请求评审`
+          : `已在 Teams ${topic}请求评审`;
+  const at = relativeTime(request.at, now);
+  return (
+    <p className={request.state === 'failed' ? 'text-destructive' : 'text-muted-foreground'}>
+      {text}
+      {at && ` · ${at}`}{' '}
+      {request.messageUrl && (
+        <a href={request.messageUrl} target="_blank" rel="noopener noreferrer" className={linkClass}>
+          查看消息 ↗
+        </a>
+      )}
+    </p>
+  );
 }
 
-function buildRangeQuery(range: PrRangeKey, from: string, to: string): string {
-  const preset = RANGE_OPTIONS.find((item) => item.id === range);
-  if (preset?.days) return `days=${preset.days}`;
-  if (range !== 'custom') return '';
-  const parseBoundary = (value: string, nextDay: boolean): string => {
-    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-    if (!match) return '';
-    const ms = new Date(
-      Number(match[1]),
-      Number(match[2]) - 1,
-      Number(match[3]) + (nextDay ? 1 : 0),
-    ).getTime();
-    return Number.isFinite(ms) ? new Date(ms).toISOString() : '';
-  };
-  const after = parseBoundary(from, false);
-  const before = parseBoundary(to, true);
-  return [
-    after ? `after=${encodeURIComponent(after)}` : '',
-    before ? `before=${encodeURIComponent(before)}` : '',
-  ]
-    .filter(Boolean)
-    .join('&');
+function DeployProgress({ deploy, now }: { deploy: PrDeployProgress; now: number }) {
+  const tracking = deploy.status === 'tracking';
+  const next = toEpochMs(deploy.nextCheckAt);
+  const ends = toEpochMs(deploy.endsAt);
+  const marked = toEpochMs(deploy.markedDoneAt);
+  const head = [
+    `深化落实：${deployLabel(deploy)}`,
+    tracking && next ? `${laterTime(next, now)}再核查` : '',
+    tracking && ends ? `跟踪到 ${clockTime(ends)}` : '',
+    marked ? `${clockTime(marked)} 由你标记` : '',
+  ];
+  return (
+    <div className="space-y-1.5 border-t border-border/60 pt-2">
+      <p className={cn('font-medium', deployTone(deploy.status) === 'failed' ? 'text-destructive' : 'text-foreground')}>
+        {head.filter(Boolean).join(' · ')}
+      </p>
+      {deploy.summary && <p className="text-muted-foreground">{deploy.summary}</p>}
+      {deploy.stages && deploy.stages.length > 0 && (
+        <ol className="space-y-1">
+          {deploy.stages.map((stage) => (
+            <li key={stage.name} className="flex flex-wrap items-center gap-1.5">
+              <span className="font-medium text-foreground">{stage.name}</span>
+              <Badge
+                variant="outline"
+                className={cn('px-1.5 py-0 text-[10px]', stage.state === 'failed' && PR_TONE_CLASSES.failed)}
+              >
+                {STAGE_LABELS[stage.state] ?? stage.state}
+              </Badge>
+              {stage.e2e && E2E_LABELS[stage.e2e] && (
+                <Badge
+                  variant="outline"
+                  className={cn('px-1.5 py-0 text-[10px]', stage.e2e === 'failed' && PR_TONE_CLASSES.failed)}
+                >
+                  {E2E_LABELS[stage.e2e]}
+                </Badge>
+              )}
+              {stage.detail && <span className="text-muted-foreground">{stage.detail}</span>}
+              {stage.url && (
+                <a
+                  href={stage.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={`打开 ${stage.name}`}
+                  className={linkClass}
+                >
+                  ↗
+                </a>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
 }
 
-function drivePillClass(status: string): string {
-  if (status === 'error') return 'border-destructive/40 bg-destructive/10 text-destructive';
-  if (status === 'waiting_approval') {
-    return 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300';
-  }
-  if (ACTIVE_DRIVES.has(status)) {
-    return 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300';
-  }
-  if (status === 'merged') {
-    return 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300';
-  }
-  return 'border-border bg-muted/60 text-muted-foreground';
+/** One drive of the PR: its stage, rounds and latest word, the Teams review request, and the deployment it tracks. */
+function DriveProgress({
+  drive,
+  machineName,
+  now,
+  onOpenSession,
+}: {
+  drive: PrDrive;
+  machineName: string;
+  now: number;
+  onOpenSession: (nodeId: string, sessionId: string) => void;
+}) {
+  const progress = drive.progress;
+  const workerSessionId = drive.workerSessionId;
+  const head = [
+    `统筹推进：${DRIVE_LABELS[drive.status] ?? drive.status}`,
+    progress?.maxWakeups ? `第 ${progress.wakeups ?? 0}/${progress.maxWakeups} 轮` : '',
+    machineName,
+  ];
+  return (
+    <div className="space-y-2 rounded-md border border-border bg-background p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className={cn('font-medium', driveTone(drive.status) === 'failed' ? 'text-destructive' : 'text-foreground')}>
+          {head.filter(Boolean).join(' · ')}
+        </p>
+        {workerSessionId && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-6 px-2 text-xs"
+            onClick={() => onOpenSession(drive.nodeId, workerSessionId)}
+          >
+            打开推进会话
+          </Button>
+        )}
+      </div>
+      {progress?.detail && (
+        <p className={cn('whitespace-pre-wrap break-words', progress.failed ? 'text-destructive' : 'text-muted-foreground')}>
+          {progress.detail}
+        </p>
+      )}
+      {progress?.reviewRequest && <ReviewLine request={progress.reviewRequest} now={now} />}
+      {progress?.deploy && <DeployProgress deploy={progress.deploy} now={now} />}
+    </div>
+  );
 }
 
-function deployPillClass(status: string): string {
-  if (status === 'failed' || status === 'needs_human' || status === 'error') {
-    return 'border-destructive/40 bg-destructive/10 text-destructive';
-  }
-  if (status === 'succeeded') {
-    return 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300';
-  }
-  if (status === 'tracking') {
-    return 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300';
-  }
-  return 'border-border bg-muted/60 text-muted-foreground';
+type PullRequestCardProps = {
+  pr: ProjectPullRequest;
+  expanded: boolean;
+  machines: readonly WorkbenchMachineSummary[];
+  sessionTitle: (nodeId: string, sessionId: string) => string;
+  now: number;
+  onToggle: () => void;
+  onOpenSession: (nodeId: string, sessionId: string) => void;
+};
+
+function PullRequestCard({ pr, expanded, machines, sessionTitle, now, onToggle, onOpenSession }: PullRequestCardProps) {
+  const title = pullRequestTitle(pr);
+  const platform = pr.platform === 'ado' ? 'ADO' : 'GitHub';
+  const created = relativeTime(pr.createdAt, now);
+  const sessions = pr.sessions ?? [];
+  const drives = pr.drives ?? [];
+  const autoDrive = autoDriveNote(pr);
+  return (
+    <div className="overflow-hidden rounded-lg border border-border bg-card transition-colors">
+      <div className="flex items-start justify-between gap-3 px-4 py-3">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={onToggle}
+          className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
+        >
+          {expanded ? (
+            <ChevronDown className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+          ) : (
+            <ChevronRight className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+          )}
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-medium text-foreground">{title}</span>
+              {pullRequestBadges(pr).map((badge) => (
+                <ToneBadge key={badge.label} badge={badge} />
+              ))}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {[
+                platform,
+                pr.repository,
+                pr.number ? `#${pr.number}` : '',
+                created ? `创建于 ${created}` : '',
+                `${sessions.length} 个会话`,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </p>
+          </div>
+        </button>
+        <a
+          href={pr.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={`在 ${platform} 打开 ${title}`}
+          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+        >
+          打开
+          <ExternalLink className="size-3" />
+        </a>
+      </div>
+
+      {expanded && (
+        <div className="space-y-3 border-t border-border bg-muted/20 px-4 py-3 text-xs">
+          {drives.map((drive) => (
+            <DriveProgress
+              key={`${drive.nodeId}/${drive.sessionId}`}
+              drive={drive}
+              machineName={machineNameOf(machines, drive.nodeId)}
+              now={now}
+              onOpenSession={onOpenSession}
+            />
+          ))}
+          {autoDrive && (
+            <p className={autoDrive.tone === 'failed' ? 'text-destructive' : 'text-muted-foreground'}>{autoDrive.title}</p>
+          )}
+          <div className="space-y-1.5">
+            <div className="font-medium text-foreground">会话</div>
+            {sessions.length === 0 ? (
+              <p className="text-muted-foreground">没有会话</p>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {sessions.map((session) => (
+                  <button
+                    key={`${sessionKey(session.nodeId, session.sessionId)}-${session.role}`}
+                    type="button"
+                    onClick={() => onOpenSession(session.nodeId, session.sessionId)}
+                    className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-left transition-colors hover:border-primary/50 hover:bg-muted/50"
+                  >
+                    <span className="truncate font-medium text-foreground">
+                      {sessionTitle(session.nodeId, session.sessionId)}
+                    </span>
+                    <span className="shrink-0 text-[11px] text-muted-foreground">
+                      {machineNameOf(machines, session.nodeId)}
+                    </span>
+                    <Badge variant="outline" className="shrink-0 px-1 py-0 text-[10px]">
+                      {ROLE_LABELS[session.role] ?? session.role}
+                    </Badge>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
+/**
+ * The project page's PR tab: every pull request the project's sessions created
+ * or were linked to. Only the time window is read anew; status and repository
+ * filter what was read. A PR unfolds into its 统筹推进 and 深化落实 progress and
+ * its sessions.
+ */
 export function ProjectPrsTab({
   project,
   machines,
@@ -268,175 +401,131 @@ export function ProjectPrsTab({
   onNotify,
   onCountChange,
 }: ProjectPrsTabProps) {
-  const [range, setRange] = useState<PrRangeKey>('7d');
-  const [customFrom, setCustomFrom] = useState('');
-  const [customTo, setCustomTo] = useState('');
-  const [statusFilter, setStatusFilter] = useState<PrStatusFilter>('all');
-  const [repoFilter, setRepoFilter] = useState('');
-  const [searchText, setSearchText] = useState('');
-  const [expandedKeys, setExpandedKeys] = useState<Set<string>>(() => new Set());
-  const [refreshNonce, setRefreshNonce] = useState(0);
-
-  const [state, setState] = useState<{
-    loadedKey: string;
-    pullRequests: PullRequestEntry[];
-    nodes: PrNodeReport[];
-    generatedAt: string | null;
-    error: string;
-  }>({
-    loadedKey: '',
-    pullRequests: [],
-    nodes: [],
-    generatedAt: null,
+  const now = useNowMs(60_000);
+  const [filter, setFilter] = useKeptState<PrFilter>(`prs-filter:${project.id}`, () => DEFAULT_PR_FILTER);
+  const [searchText, setSearchText] = useKeptState(`prs-search:${project.id}`, () => '');
+  const [expandedKeys, setExpandedKeys] = useKeptState<ReadonlySet<string>>(`prs-expanded:${project.id}`, () => new Set());
+  // The window the last read was for, and whether that read asks the machines again.
+  const [request, setRequest] = useState({ refresh: false, nonce: 0 });
+  const [state, setState] = useState<{ key: string; range: string; list: ProjectPullRequestList | null; error: string }>({
+    key: '',
+    range: '',
+    list: null,
     error: '',
   });
 
-  const rangeQuery = useMemo(
-    () => buildRangeQuery(range, customFrom, customTo),
-    [customFrom, customTo, range],
-  );
-  const requestKey = `${project.id}|${rangeQuery}|${refreshNonce}`;
-  const loading = state.loadedKey !== requestKey;
+  const range = rangeQuery(filter);
+  const requestKey = `${project.id}|${range}|${request.nonce}`;
+  const loading = state.key !== requestKey;
+  // What was read is for another window.
+  const list = state.range === `${project.id}|${range}` ? state.list : null;
 
   useEffect(() => {
     const controller = new AbortController();
-    let cancelled = false;
-    const isRefresh = refreshNonce > 0;
-
-    async function fetchPullRequests() {
-      try {
-        let data: Record<string, unknown>;
-        if (typeof portalApi.request === 'function') {
-          const queryParts = [isRefresh ? 'refresh=1' : '', rangeQuery].filter(Boolean);
-          const suffix = queryParts.length ? `?${queryParts.join('&')}` : '';
-          data = await portalApi.request<Record<string, unknown>>(
-            `/api/workbench/projects/${encodeURIComponent(project.id)}/pull-requests${suffix}`,
-            { method: 'GET', signal: controller.signal },
-          );
-        } else {
-          data = await portalApi.projects.pullRequests(
-            project.id,
-            { refresh: isRefresh },
-            controller.signal,
-          );
-        }
-        if (cancelled) return;
-        const list = Array.isArray(data.pullRequests)
-          ? (data.pullRequests as PullRequestEntry[])
-          : [];
-        const nodes = Array.isArray(data.nodes) ? (data.nodes as PrNodeReport[]) : [];
-        const generatedAt = typeof data.generatedAt === 'string' ? data.generatedAt : null;
-        setState({
-          loadedKey: requestKey,
-          pullRequests: list,
-          nodes,
-          generatedAt,
-          error: '',
-        });
-        onCountChange?.(list.filter((pr) => (pr.status?.state ?? 'open') === 'open').length);
-      } catch (error) {
-        if (cancelled || controller.signal.aborted) return;
-        const message = errorMessage(error, '加载 PR 列表失败');
-        setState((prev) => ({
-          ...prev,
-          loadedKey: requestKey,
-          error: message,
-        }));
+    readProjectPullRequests(portalApi, project.id, range, { refresh: request.refresh, signal: controller.signal }).then(
+      (next) => {
+        if (controller.signal.aborted) return;
+        setState({ key: requestKey, range: `${project.id}|${range}`, list: next, error: '' });
+        onCountChange?.(next.pullRequests.length);
+      },
+      (err: unknown) => {
+        if (controller.signal.aborted) return;
+        const message = errorMessage(err, '加载 PR 列表失败');
+        setState((prev) => ({ ...prev, key: requestKey, error: message }));
         onNotify?.(message, 'error');
-      }
-    }
+      },
+    );
+    return () => controller.abort();
+  }, [onCountChange, onNotify, portalApi, project.id, range, request.refresh, requestKey]);
 
-    void fetchPullRequests();
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [onCountChange, onNotify, portalApi, project.id, rangeQuery, refreshNonce, requestKey]);
+  const changeFilter = (change: Partial<PrFilter>) => {
+    const next = changePrFilter(filter, change);
+    setFilter(next);
+    // Another window is read from the Portal's cache; only 刷新 asks the machines again.
+    if (rangeQuery(next) !== range) setRequest((prev) => ({ ...prev, refresh: false }));
+  };
+  const refresh = () => setRequest((prev) => ({ refresh: true, nonce: prev.nonce + 1 }));
 
-  const sessionTitlesByKey = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const session of sessions) {
-      map.set(
-        sessionKey(session.nodeId, session.sessionId),
-        session.title || session.summary || session.sessionId.slice(0, 12),
-      );
-    }
-    return map;
-  }, [sessions]);
-
-  const repositories = useMemo(() => {
-    const set = new Set<string>();
-    for (const pr of state.pullRequests) {
-      if (pr.repository) set.add(pr.repository);
-    }
-    return [...set].sort((a, b) => a.localeCompare(b));
-  }, [state.pullRequests]);
-
-  const filteredPullRequests = useMemo(() => {
-    const needle = searchText.trim().toLowerCase();
-    return state.pullRequests.filter((pr) => {
-      if (repoFilter && pr.repository !== repoFilter) return false;
-      if (statusFilter === 'draft' && !isDraftPr(pr)) return false;
-      if (statusFilter === 'open' && (pr.status?.state !== 'open' || isDraftPr(pr))) return false;
-      if (
-        (statusFilter === 'merged' || statusFilter === 'closed') &&
-        pr.status?.state !== statusFilter
-      ) {
-        return false;
-      }
-      if (!needle) return true;
-      const haystack = `${pr.title ?? ''} ${pr.number ?? ''} ${pr.repository ?? ''} ${pr.url}`.toLowerCase();
-      return haystack.includes(needle);
-    });
-  }, [repoFilter, searchText, state.pullRequests, statusFilter]);
-
-  const nodeWarnings = useMemo(
-    () => state.nodes.filter((node) => Boolean(node.error) || (node.status && node.status !== 'ok')),
-    [state.nodes],
+  const titles = useMemo(
+    () => new Map(sessions.map((session) => [sessionKey(session.nodeId, session.sessionId), session.title || session.summary])),
+    [sessions],
+  );
+  const sessionTitle = useCallback(
+    (nodeId: string, sessionId: string) => titles.get(sessionKey(nodeId, sessionId)) || sessionId.slice(0, 12),
+    [titles],
   );
 
-  const toggleExpand = useCallback((key: string) => {
+  const repositories = useMemo(() => {
+    const names = new Set((list?.pullRequests ?? []).map((pr) => pr.repository ?? '').filter(Boolean));
+    // A chosen repository stays on offer when this window has no PR of it.
+    if (filter.repository) names.add(filter.repository);
+    return [...names].sort((a, b) => a.localeCompare(b));
+  }, [filter.repository, list]);
+
+  const shown = useMemo(() => {
+    const needle = searchText.trim().toLowerCase();
+    return (list?.pullRequests ?? []).filter(
+      (pr) =>
+        matchesPrFilter(pr, filter)
+        && (!needle || `${pr.title ?? ''} ${pr.number ?? ''} ${pr.repository ?? ''} ${pr.url}`.toLowerCase().includes(needle)),
+    );
+  }, [filter, list, searchText]);
+
+  const toggle = (key: string) =>
     setExpandedKeys((prev) => {
       const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
+      if (!next.delete(key)) next.add(key);
       return next;
     });
-  }, []);
+
+  const total = list?.pullRequests.length ?? 0;
+  const emptyText = total
+    ? '没有符合筛选条件的 PR。'
+    : list?.nodes.some((node) => !node.ok)
+      ? '能读到的机器上没有 PR。'
+      : range
+        ? '这段时间里项目的会话没有创建或关联 PR。'
+        : '项目的会话还没有创建或关联 PR。';
 
   return (
-    <div className="space-y-4">
-      {/* Toolbar & Filters */}
+    <div className="space-y-4" data-testid="project-prs-tab">
+      <p className="text-xs text-muted-foreground">
+        项目会话创建或手动关联的 PR，以及在后台推进它们的会话。点 PR 展开它的推进进度和会话，点会话打开。
+        {Boolean(project.autoDrive) && ' 自动推进已打开：项目会话新建的 PR 会自动统筹推进（在设置里改）。'}
+      </p>
+
       <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-border bg-card p-3">
         <div className="flex flex-wrap items-center gap-2">
           <select
             aria-label="PR 时间范围"
-            value={range}
-            onChange={(event) => setRange(event.target.value as PrRangeKey)}
-            className="h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
+            value={filter.range}
+            onChange={(event) => changeFilter({ range: event.target.value as PrFilter['range'] })}
+            className={controlClass}
           >
-            {RANGE_OPTIONS.map((option) => (
-              <option key={option.id} value={option.id}>
-                {option.label}
+            {RANGE_OPTIONS.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
               </option>
             ))}
           </select>
 
-          {range === 'custom' && (
+          {filter.range === 'custom' && (
             <div className="flex items-center gap-1.5">
               <Input
                 type="date"
                 aria-label="开始日期"
-                value={customFrom}
-                onChange={(event) => setCustomFrom(event.target.value)}
+                value={filter.from}
+                max={filter.to || undefined}
+                onChange={(event) => changeFilter({ from: event.target.value })}
                 className="h-8 w-36 text-xs"
               />
               <span className="text-xs text-muted-foreground">至</span>
               <Input
                 type="date"
                 aria-label="结束日期"
-                value={customTo}
-                onChange={(event) => setCustomTo(event.target.value)}
+                value={filter.to}
+                min={filter.from || undefined}
+                onChange={(event) => changeFilter({ to: event.target.value })}
                 className="h-8 w-36 text-xs"
               />
             </div>
@@ -444,13 +533,13 @@ export function ProjectPrsTab({
 
           <select
             aria-label="PR 状态筛选"
-            value={statusFilter}
-            onChange={(event) => setStatusFilter(event.target.value as PrStatusFilter)}
-            className="h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
+            value={filter.status}
+            onChange={(event) => changeFilter({ status: event.target.value as PrFilter['status'] })}
+            className={controlClass}
           >
-            {STATUS_OPTIONS.map((option) => (
-              <option key={option.id} value={option.id}>
-                {option.label}
+            {STATUS_OPTIONS.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
               </option>
             ))}
           </select>
@@ -458,14 +547,14 @@ export function ProjectPrsTab({
           {repositories.length > 0 && (
             <select
               aria-label="PR 仓库筛选"
-              value={repoFilter}
-              onChange={(event) => setRepoFilter(event.target.value)}
-              className="h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
+              value={filter.repository}
+              onChange={(event) => changeFilter({ repository: event.target.value })}
+              className={controlClass}
             >
-              <option value="">全部仓库 ({repositories.length})</option>
-              {repositories.map((repo) => (
-                <option key={repo} value={repo}>
-                  {repo}
+              <option value="">全部仓库</option>
+              {repositories.map((repository) => (
+                <option key={repository} value={repository}>
+                  {repository}
                 </option>
               ))}
             </select>
@@ -473,6 +562,7 @@ export function ProjectPrsTab({
 
           <Input
             type="search"
+            aria-label="搜索 PR"
             value={searchText}
             onChange={(event) => setSearchText(event.target.value)}
             placeholder="搜索标题、编号或仓库…"
@@ -481,10 +571,8 @@ export function ProjectPrsTab({
         </div>
 
         <div className="flex items-center gap-2">
-          {state.generatedAt && (
-            <span className="text-[11px] text-muted-foreground">
-              更新于 {formatClockTime(state.generatedAt)}
-            </span>
+          {list?.generatedAt && (
+            <span className="text-[11px] text-muted-foreground">{relativeTime(list.generatedAt, now)}读取</span>
           )}
           <Button
             type="button"
@@ -492,320 +580,61 @@ export function ProjectPrsTab({
             size="sm"
             className="h-8 gap-1.5 text-xs"
             disabled={loading}
-            onClick={() => setRefreshNonce((value) => value + 1)}
+            onClick={refresh}
           >
             {loading ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
-            刷新 PR
+            {loading ? '读取中…' : '刷新'}
           </Button>
         </div>
       </div>
 
-      {/* Node partial warnings */}
-      {nodeWarnings.length > 0 && (
-        <div className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
-          <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-          <div className="space-y-0.5">
-            <div className="font-medium">部分机器未能返回完整 PR 数据</div>
-            <div className="text-[11px] opacity-90">
-              {nodeWarnings
-                .map(
-                  (node) =>
-                    `${node.name || machineNameOf(machines, node.nodeId)}：${node.error || node.status || '不可达'}`,
-                )
-                .join('；')}
-            </div>
+      {list && total > 0 && (
+        <p className="text-xs text-muted-foreground">
+          {shown.length === total ? `${total} 个 PR` : `显示 ${shown.length} / ${total} 个 PR`}
+        </p>
+      )}
+
+      {state.error && !loading && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+        >
+          {list ? `刷新失败，以下是上次读取的结果：${state.error}` : `读取失败：${state.error}`}
+          <Button type="button" variant="outline" size="sm" className="h-6 px-2 text-xs" onClick={refresh}>
+            重试
+          </Button>
+        </div>
+      )}
+
+      {list && <NodeNotes nodes={list.nodes} machines={machines} />}
+
+      {!list ? (
+        loading && (
+          <div className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
+            <Loader2 className="size-4 animate-spin" />
+            正在读取各台机器上的 PR…
           </div>
-        </div>
-      )}
-
-      {/* Error banner */}
-      {state.error && (
-        <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-          {state.error}
-        </div>
-      )}
-
-      {/* Loading / Empty / List */}
-      {loading && state.pullRequests.length === 0 ? (
-        <div className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
-          <Loader2 className="size-4 animate-spin" />
-          正在汇总各机器上的 Pull Request…
-        </div>
-      ) : filteredPullRequests.length === 0 ? (
+        )
+      ) : shown.length === 0 ? (
         <div className="rounded-lg border border-dashed border-border bg-muted/20 px-6 py-10 text-center">
           <GitPullRequest className="mx-auto size-7 text-muted-foreground/60" />
-          <p className="mt-2 text-sm font-medium text-foreground">
-            {state.pullRequests.length === 0 ? '该时间范围内没有关联的 PR' : '当前筛选下没有匹配的 PR'}
-          </p>
-          <p className="mt-1 text-xs text-muted-foreground">
-            可尝试扩大时间范围，或在会话中创建 / 关联 PR 后刷新查看。
-          </p>
+          <p className="mt-2 text-sm text-foreground">{emptyText}</p>
         </div>
       ) : (
         <div className="space-y-2.5">
-          {filteredPullRequests.map((pr) => {
-            const key = prKey(pr.url);
-            const expanded = expandedKeys.has(key);
-            const statusBadge = prStateBadge(pr);
-            const drives = Array.isArray(pr.drives) ? pr.drives : [];
-            const activeDrive = drives.find(
-              (entry) => ACTIVE_DRIVES.has(entry.status) || entry.status === 'error' || entry.status === 'stopped',
-            );
-            const deploy = drives.map((entry) => entry.progress?.deploy).find(Boolean) ?? null;
-            const stages = deploy?.stages ?? [];
-            const doneStagesCount = stages.filter((stage) => DONE_STAGES.has(stage.state)).length;
-            const linkedSessions = Array.isArray(pr.sessions) ? pr.sessions : [];
-            const title = pr.title || (pr.number ? `Pull Request #${pr.number}` : 'Pull Request');
-
+          {shown.map((pr) => {
+            const key = pullRequestKey(pr.url);
             return (
-              <div
+              <PullRequestCard
                 key={key}
-                className="overflow-hidden rounded-lg border border-border bg-card transition-colors"
-              >
-                <div className="flex items-start justify-between gap-3 px-4 py-3">
-                  <button
-                    type="button"
-                    aria-expanded={expanded}
-                    onClick={() => toggleExpand(key)}
-                    className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
-                  >
-                    {expanded ? (
-                      <ChevronDown className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                    ) : (
-                      <ChevronRight className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                    )}
-                    <div className="min-w-0 flex-1 space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-medium text-foreground">{title}</span>
-                        {pr.number !== undefined && (
-                          <span className="font-mono text-xs text-muted-foreground">#{pr.number}</span>
-                        )}
-                        {statusBadge && (
-                          <Badge variant="outline" className={cn('px-1.5 py-0 text-[11px]', statusBadge.className)}>
-                            {statusBadge.label}
-                          </Badge>
-                        )}
-                        {activeDrive && (
-                          <Badge
-                            variant="outline"
-                            className={cn('px-1.5 py-0 text-[11px]', drivePillClass(activeDrive.status))}
-                          >
-                            统筹推进 · {DRIVE_LABELS[activeDrive.status] ?? activeDrive.status}
-                          </Badge>
-                        )}
-                        {deploy && (
-                          <Badge
-                            variant="outline"
-                            className={cn('px-1.5 py-0 text-[11px]', deployPillClass(deploy.status))}
-                          >
-                            深化落实 · {DEPLOY_LABELS[deploy.status] ?? deploy.status}
-                            {stages.length > 0 ? ` ${doneStagesCount}/${stages.length}` : ''}
-                          </Badge>
-                        )}
-                        {!activeDrive && pr.autoDrive?.state === 'pending' && (
-                          <Badge
-                            variant="outline"
-                            className="border-amber-500/30 bg-amber-500/10 px-1.5 py-0 text-[11px] text-amber-700 dark:text-amber-300"
-                          >
-                            等待自动推进
-                          </Badge>
-                        )}
-                        {!activeDrive && pr.autoDrive?.state === 'failed' && (
-                          <Badge
-                            variant="outline"
-                            className="border-destructive/40 bg-destructive/10 px-1.5 py-0 text-[11px] text-destructive"
-                          >
-                            自动推进失败
-                          </Badge>
-                        )}
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                        <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
-                          {pr.platform === 'ado' ? 'ADO' : 'GitHub'}
-                        </Badge>
-                        {pr.repository && <span className="font-mono">{pr.repository}</span>}
-                        <span>{linkedSessions.length} 个关联会话</span>
-                        {(pr.updatedAt || pr.createdAt || pr.firstSeenAt) && (
-                          <span>{formatClockTime(pr.updatedAt ?? pr.createdAt ?? pr.firstSeenAt)}</span>
-                        )}
-                      </div>
-                    </div>
-                  </button>
-
-                  <a
-                    href={pr.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
-                  >
-                    打开 PR
-                    <ExternalLink className="size-3" />
-                  </a>
-                </div>
-
-                {expanded && (
-                  <div className="space-y-3 border-t border-border bg-muted/20 px-4 py-3 text-xs">
-                    {/* Auto-drive pre-start note */}
-                    {pr.autoDrive?.state && (
-                      <div className="rounded-md border border-border bg-background px-3 py-2 text-muted-foreground">
-                        {pr.autoDrive.state === 'pending'
-                          ? pr.autoDrive.detail
-                            ? `自动推进上次没开始（${pr.autoDrive.detail}），稍后再试`
-                            : '自动推进：等创建它的会话停下后开始统筹推进'
-                          : `自动推进没有开始${pr.autoDrive.detail ? `：${pr.autoDrive.detail}` : ''}`}
-                      </div>
-                    )}
-
-                    {/* Auto-Land (统筹推进) & Deploy Verify (深化落实) details */}
-                    {drives.length > 0 && (
-                      <div className="space-y-2">
-                        <div className="font-medium text-foreground">统筹推进 & 深化落实</div>
-                        {drives.map((drive, index) => {
-                          const review = drive.progress?.reviewRequest;
-                          const deployInfo = drive.progress?.deploy;
-                          return (
-                            <div
-                              key={drive.id || `${key}-drive-${index}`}
-                              className="space-y-2 rounded-md border border-border bg-background p-3"
-                            >
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <Badge
-                                    variant="outline"
-                                    className={cn('px-1.5 py-0 text-[11px]', drivePillClass(drive.status))}
-                                  >
-                                    {DRIVE_LABELS[drive.status] ?? drive.status}
-                                  </Badge>
-                                  {drive.nodeId && (
-                                    <span className="text-muted-foreground">
-                                      机器：{machineNameOf(machines, drive.nodeId)}
-                                    </span>
-                                  )}
-                                </div>
-                                {drive.nodeId && drive.workerSessionId && (
-                                  <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="sm"
-                                    className="h-6 px-2 text-xs"
-                                    onClick={() => onOpenSession(drive.nodeId!, drive.workerSessionId!)}
-                                  >
-                                    打开推进会话
-                                  </Button>
-                                )}
-                              </div>
-
-                              {(drive.progress?.summary || drive.summary || drive.error) && (
-                                <p className={cn(drive.error ? 'text-destructive' : 'text-muted-foreground')}>
-                                  {drive.error || drive.progress?.summary || drive.summary}
-                                </p>
-                              )}
-
-                              {review && (
-                                <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
-                                  <span>
-                                    {review.state === 'failed'
-                                      ? `Teams 评审请求发送失败${review.chatTopic ? `（「${review.chatTopic}」）` : ''}`
-                                      : review.state === 'already_posted'
-                                        ? `Teams ${review.chatTopic ? `「${review.chatTopic}」` : ''}里已有这个 PR，未重复发送`
-                                        : review.again
-                                          ? `有新提交，已在 Teams ${review.chatTopic ? `「${review.chatTopic}」` : ''}再次请求评审`
-                                          : `已在 Teams ${review.chatTopic ? `「${review.chatTopic}」` : ''}请求评审`}
-                                  </span>
-                                  {review.messageUrl && (
-                                    <a
-                                      href={review.messageUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="text-primary underline-offset-2 hover:underline"
-                                    >
-                                      查看消息 ↗
-                                    </a>
-                                  )}
-                                </div>
-                              )}
-
-                              {deployInfo && (
-                                <div className="space-y-1.5 border-t border-border/60 pt-2">
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <Badge
-                                      variant="outline"
-                                      className={cn(
-                                        'px-1.5 py-0 text-[11px]',
-                                        deployPillClass(deployInfo.status),
-                                      )}
-                                    >
-                                      深化落实 · {DEPLOY_LABELS[deployInfo.status] ?? deployInfo.status}
-                                    </Badge>
-                                    {deployInfo.summary && (
-                                      <span className="text-muted-foreground">{deployInfo.summary}</span>
-                                    )}
-                                  </div>
-                                  {deployInfo.stages && deployInfo.stages.length > 0 && (
-                                    <div className="flex flex-wrap gap-1.5">
-                                      {deployInfo.stages.map((stage) => (
-                                        <span
-                                          key={stage.name}
-                                          className="inline-flex items-center gap-1 rounded border border-border bg-muted/40 px-2 py-0.5 text-[11px]"
-                                        >
-                                          <span className="font-medium text-foreground">{stage.name}</span>
-                                          <span className="text-muted-foreground">
-                                            {STAGE_LABELS[stage.state] ?? stage.state}
-                                          </span>
-                                          {stage.e2e?.state && stage.e2e.state !== 'n/a' && (
-                                            <span className="text-[10px] text-primary">
-                                              · {E2E_LABELS[stage.e2e.state] ?? stage.e2e.state}
-                                            </span>
-                                          )}
-                                        </span>
-                                      ))}
-                                    </div>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    {/* Linked sessions */}
-                    <div className="space-y-1.5">
-                      <div className="font-medium text-foreground">关联会话</div>
-                      {linkedSessions.length === 0 ? (
-                        <p className="text-muted-foreground">暂无关联会话。</p>
-                      ) : (
-                        <div className="flex flex-wrap gap-1.5">
-                          {linkedSessions.map((session) => {
-                            const keyId = sessionKey(session.nodeId, session.sessionId);
-                            const label =
-                              session.title ||
-                              sessionTitlesByKey.get(keyId) ||
-                              session.sessionId.slice(0, 12);
-                            return (
-                              <button
-                                key={`${keyId}-${session.role}`}
-                                type="button"
-                                onClick={() => onOpenSession(session.nodeId, session.sessionId)}
-                                className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-left transition-colors hover:border-primary/50 hover:bg-muted/50"
-                              >
-                                <span className="font-medium text-foreground">{label}</span>
-                                <span className="text-[11px] text-muted-foreground">
-                                  {machineNameOf(machines, session.nodeId)}
-                                </span>
-                                <Badge variant="outline" className="px-1 py-0 text-[10px]">
-                                  {ROLE_LABELS[session.role] ?? session.role}
-                                </Badge>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
+                pr={pr}
+                expanded={expandedKeys.has(key)}
+                machines={machines}
+                sessionTitle={sessionTitle}
+                now={now}
+                onToggle={() => toggle(key)}
+                onOpenSession={onOpenSession}
+              />
             );
           })}
         </div>

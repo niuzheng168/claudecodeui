@@ -1,12 +1,12 @@
 import { createContext, useContext, useEffect, useMemo, useReducer, useRef } from 'react';
 import type { ReactNode } from 'react';
 
+import { useNodeTransport } from '@/shared/transport';
 import {
   readStoredUiPreferences,
   uiPreferencesReducer,
 } from '@/shared/uiPreferences';
 import type { UiPreferenceKey, UiPreferences } from '@/shared/uiPreferences';
-import { subscribeToUserPreferences, writeUserPreference } from '@/shared/userSettings';
 
 type UiPreferenceActions = {
   setPreference: (key: UiPreferenceKey, value: boolean) => void;
@@ -16,7 +16,7 @@ const UiPreferencesStateContext = createContext<UiPreferences | null>(null);
 const UiPreferencesActionsContext = createContext<UiPreferenceActions | null>(null);
 
 /**
- * Mounted once by App; owns the boolean UI preferences that the sidebar, quick
+ * Mounted once per machine, by App or by an embedded workspace; owns the boolean UI preferences that the sidebar, quick
  * settings, the workspace and the voice controls all read.
  *
  * This used to be a plain hook, which meant every call site held its own reducer
@@ -27,12 +27,13 @@ const UiPreferencesActionsContext = createContext<UiPreferenceActions | null>(nu
  * change to another tab or another device.
  */
 export function UiPreferencesProvider({ children }: { children: ReactNode }) {
+  const { preferences: store } = useNodeTransport();
   // The single copy of the preferences. Every consumer used to hold its own
   // reducer and reconcile through an event, so one toggle wrote localStorage
   // once per consumer and re-rendered all of them.
   const [preferences, dispatch] = useReducer(
     uiPreferencesReducer,
-    undefined,
+    store,
     readStoredUiPreferences,
   );
 
@@ -50,14 +51,14 @@ export function UiPreferencesProvider({ children }: { children: ReactNode }) {
       return;
     }
     lastPersistedRef.current = serialized;
-    writeUserPreference('uiPreferences', preferences);
-  }, [preferences]);
+    store.write('uiPreferences', preferences);
+  }, [preferences, store]);
 
-  useEffect(() => subscribeToUserPreferences(() => {
-    const stored = readStoredUiPreferences();
+  useEffect(() => store.subscribe(() => {
+    const stored = readStoredUiPreferences(store);
     lastPersistedRef.current = JSON.stringify(stored);
     dispatch({ type: 'set_many', value: stored });
-  }), []);
+  }), [store]);
 
   const actions = useMemo<UiPreferenceActions>(() => ({
     setPreference: (key, value) => dispatch({ type: 'set', key, value }),

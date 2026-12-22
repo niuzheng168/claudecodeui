@@ -1,4 +1,4 @@
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import { useApiSource } from '@/modules/command-palette/hooks/useApiSource';
 
 export type BranchResult = { name: string };
@@ -8,6 +8,7 @@ type BranchesResponse = {
 };
 
 export function useBranchesSource(projectId: string | undefined, enabled: boolean) {
+  const api = useNodeApi();
   return useApiSource<BranchResult, BranchesResponse>({
     enabled: enabled && !!projectId,
     deps: [projectId],

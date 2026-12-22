@@ -2,6 +2,7 @@ import { FolderOpen, Globe, X } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
+import { useLayerContainer } from '@/shared/context/WorkspaceHostContext';
 import { Button, Input } from '@/shared/ui';
 import { MCP_PROVIDER_NAMES, MCP_SUPPORTED_SCOPES, MCP_SUPPORTED_TRANSPORTS, MCP_SUPPORTS_WORKING_DIRECTORY } from '@/shared/constants';
 import { useMcpServerForm } from '@/modules/mcp/hooks/useMcpServerForm';
@@ -68,6 +69,7 @@ export default function McpServerFormModal({
   onSubmit,
 }: McpServerFormModalProps) {
   const { t } = useTranslation('settings');
+  const layerContainer = useLayerContainer();
   const isGlobalMode = mode === 'global';
   const availableScopes = supportedScopes ?? MCP_SUPPORTED_SCOPES[provider];
   const availableTransports = supportedTransports ?? MCP_SUPPORTED_TRANSPORTS[provider];
@@ -416,6 +418,6 @@ export default function McpServerFormModal({
         </form>
       </div>
     </div>,
-    document.body,
+    layerContainer,
   );
 }

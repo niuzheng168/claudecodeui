@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, test, vi } from 'vitest';
+import type { MockInstance } from 'vitest';
 
 import '@/modules/i18n';
 import { useChatComposerState } from '@/modules/chat/hooks/useChatComposerState';
-import { clearQueuedMessage } from '@/shared/chatDrafts';
-import type * as ChatDrafts from '@/shared/chatDrafts';
+import { clearQueuedMessage, standaloneDraftStore } from '@/shared/chatDrafts';
 import type { PermissionMode, Project, ProjectSession, SessionActivityMap } from '@/shared/types';
 
 /**
@@ -29,18 +29,7 @@ import type { PermissionMode, Project, ProjectSession, SessionActivityMap } from
  * test that expects a frame passes true; the gate tests at the end pass false.
  */
 
-const { enqueueQueuedMessage } = vi.hoisted(() => ({ enqueueQueuedMessage: vi.fn() }));
-
-vi.mock('@/shared/chatDrafts', async (importOriginal) => {
-  const actual = await importOriginal<typeof ChatDrafts>();
-  return {
-    ...actual,
-    enqueueQueuedMessage: (...args: Parameters<typeof actual.enqueueQueuedMessage>) => {
-      enqueueQueuedMessage(...args);
-      return actual.enqueueQueuedMessage(...args);
-    },
-  };
-});
+let enqueueQueuedMessage: MockInstance<typeof standaloneDraftStore.enqueueQueuedMessage>;
 
 const PROJECT: Project = { projectId: 'project-1', displayName: 'Project One', fullPath: '/tmp/project-one' };
 const SESSION: ProjectSession = { id: 'session-1' };
@@ -153,7 +142,7 @@ beforeEach(() => {
     return new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } });
   }));
   clearQueuedMessage(SESSION.id);
-  enqueueQueuedMessage.mockReset();
+  enqueueQueuedMessage = vi.spyOn(standaloneDraftStore, 'enqueueQueuedMessage');
   localStorage.clear();
 });
 

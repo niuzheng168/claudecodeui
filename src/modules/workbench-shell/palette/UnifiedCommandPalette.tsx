@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import {
   BarChart3,
   Bot,
-  CornerDownLeft,
   FolderKanban,
   History,
   Inbox,
@@ -19,6 +18,15 @@ import {
   X,
 } from 'lucide-react';
 
+import { useWorkspacePalette } from '@/modules/command-palette';
+import type { WorkspacePalette } from '@/modules/command-palette';
+import { useWorkbenchActions } from '@/modules/workbench-shell/actions';
+import type { NewSessionTarget } from '@/modules/workbench-shell/actions';
+import { sessionKey } from '@/modules/workbench-shell/model';
+import { sharedMeta, sharedTitle } from '@/modules/workbench-shell/model/sharedModel';
+import { paletteSections, searchTokens } from '@/modules/workbench-shell/palette/paletteItems';
+import type { PaletteItem } from '@/modules/workbench-shell/palette/paletteItems';
+import { useWorkspaceItems } from '@/modules/workbench-shell/palette/useWorkspaceItems';
 import {
   deriveSessionSidebarStatus,
   getSessionDisplayTitle,
@@ -27,121 +35,58 @@ import {
   orderProjects,
   statusAriaLabel,
 } from '@/modules/workbench-shell/sidebar/sidebarModel';
-import {
-  setWorkbenchRoute,
-  useWorkbenchKey,
-  useWorkbenchStore,
-} from '@/modules/workbench-shell/store';
-import type { WorkbenchRoute } from '@/modules/workbench-shell/store';
+import { useWorkbenchKey } from '@/modules/workbench-shell/store';
+import { openNodeSettings } from '@/modules/workbench-shell/workspace/nodeSettings';
+import { NodeTransportProvider } from '@/shared/transport';
 import { LLMProviderLogo } from '@/shared/ui';
 import { cn } from '@/shared/utils';
-
-const DEFAULT_LEGACY_FALLBACK_URL = '/workbench?legacy=1';
-const DEFAULT_SESSION_BROWSE_LIMIT = 8;
-const SEARCH_SESSION_LIMIT = 20;
-
-export type UnifiedCommandPaletteExtraAction = {
-  id: string;
-  label: string;
-  subtitle?: string;
-  keywords?: readonly string[];
-  group?: string;
-  badge?: string;
-  onSelect: () => void;
-};
 
 export type UnifiedCommandPaletteProps = {
   /** Controlled open state. Omit to let the palette manage its own open state via Cmd/Ctrl+K. */
   open?: boolean;
   /** Called whenever open state changes (Cmd/Ctrl+K, Escape, backdrop click, item selection). */
   onOpenChange?: (open: boolean) => void;
-  /** Navigation handler. Defaults to updating `WorkbenchStore.activeRoute`. */
-  onNavigate?: (route: WorkbenchRoute) => void;
-  /** Launches a new session (optionally scoped to a machine or project). */
-  onNewSession?: (target?: { nodeId?: string; projectId?: string | null; directory?: string }) => void;
-  /** Opens a project's Track 4 Automations tab. Defaults to navigating to `{ kind: 'project', projectId, tab: 'automations' }`. */
-  onOpenProjectAutomations?: (projectId: string) => void;
-  /** Switches to the legacy Portal Workbench escape hatch. Defaults to `window.location.assign(url)`. */
-  onSwitchToLegacy?: (url: string) => void;
-  /** Legacy escape-hatch URL. Defaults to `'/workbench?legacy=1'`. */
-  legacyFallbackUrl?: string;
+  /** The classic Workbench at the page on screen. */
+  legacyUrl?: () => string;
   /** Whether the signed-in user has admin role (controls Admin view entry). */
   isAdmin?: boolean;
-  /** Whether Track 4 Automations actions are enabled. Defaults to true. */
+  /** Whether Automations are offered. Defaults to true. */
   automationsEnabled?: boolean;
   /** Optional theme toggle callback (adds theme toggle action when provided). */
   onToggleTheme?: () => void;
   /** Optional sidebar collapse toggle callback (adds sidebar toggle action when provided). */
   onToggleSidebar?: () => void;
-  /** Optional additional context-scoped actions. */
-  extraActions?: readonly UnifiedCommandPaletteExtraAction[];
-  /** Whether to register the global `Cmd/Ctrl+K` listener. Defaults to true. */
-  enableGlobalShortcut?: boolean;
 };
 
-type PaletteGroupId = 'actions' | 'views' | 'projects' | 'sessions' | 'machines' | 'shared';
-
-type PaletteItem = {
-  id: string;
-  group: PaletteGroupId;
-  groupLabel: string;
-  label: string;
-  subtitle?: string;
-  badge?: string;
-  badgeTone?: 'default' | 'online' | 'offline' | 'waiting' | 'running';
-  keywords: readonly string[];
-  icon: ReactNode;
-  onSelect: () => void;
-};
-
-const GROUP_ORDER: readonly PaletteGroupId[] = [
-  'actions',
-  'views',
-  'projects',
-  'sessions',
-  'machines',
-  'shared',
-];
-
-function matchesTokens(item: PaletteItem, tokens: readonly string[]): boolean {
-  if (tokens.length === 0) return true;
-  const corpus = [item.label, item.subtitle ?? '', item.badge ?? '', ...item.keywords]
-    .join(' ')
-    .toLowerCase();
-  return tokens.every((token) => corpus.includes(token));
-}
-
-type PaletteDialogBodyProps = Omit<
-  UnifiedCommandPaletteProps,
-  'open' | 'onOpenChange' | 'enableGlobalShortcut'
-> & {
+type PaletteDialogBodyProps = Omit<UnifiedCommandPaletteProps, 'open' | 'onOpenChange'> & {
+  /** The workspace of the machine on screen, when the page is one. */
+  workspace: WorkspacePalette | null;
   onClose: () => void;
 };
 
+const defaultLegacyUrl = () => '/workbench?legacy=1';
+
 function UnifiedCommandPaletteDialog({
+  workspace,
   onClose,
-  onNavigate,
-  onNewSession,
-  onOpenProjectAutomations,
-  onSwitchToLegacy,
-  legacyFallbackUrl = DEFAULT_LEGACY_FALLBACK_URL,
+  legacyUrl = defaultLegacyUrl,
   isAdmin = false,
   automationsEnabled = true,
   onToggleTheme,
   onToggleSidebar,
-  extraActions = [],
 }: PaletteDialogBodyProps) {
-  const store = useWorkbenchStore();
+  const actions = useWorkbenchActions();
   const nodeIds = useWorkbenchKey('nodeIds');
   const nodesById = useWorkbenchKey('nodesById');
   const projectIds = useWorkbenchKey('projectIds');
   const projectsById = useWorkbenchKey('projectsById');
+  const repositories = useWorkbenchKey('repositories');
   const sessionsByKey = useWorkbenchKey('sessionsByKey');
   const activityByKey = useWorkbenchKey('activityByKey');
-  const sharedGrantsById = useWorkbenchKey('sharedGrantsById');
-  const ordersByScope = useWorkbenchKey('ordersByScope');
+  const sharedWithMe = useWorkbenchKey('sharedWithMe');
   const mainNodeId = useWorkbenchKey('mainNodeId');
   const activeRoute = useWorkbenchKey('activeRoute');
+  const viewingKey = useWorkbenchKey('viewingKey');
 
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -173,154 +118,80 @@ function UnifiedCommandPaletteDialog({
     return () => document.removeEventListener('keydown', handleKeyDown, true);
   }, [onClose]);
 
-  const navigateTo = useCallback(
-    (route: WorkbenchRoute) => {
-      if (onNavigate) {
-        onNavigate(route);
-      } else {
-        setWorkbenchRoute(store, route);
-      }
-    },
-    [onNavigate, store],
-  );
+  const orderedMachines = useMemo(() => orderMachines(nodeIds, nodesById), [nodeIds, nodesById]);
+  const orderedProjects = useMemo(() => orderProjects(projectIds, projectsById), [projectIds, projectsById]);
 
-  const orderedMachines = useMemo(
-    () => orderMachines(nodeIds, nodesById, ordersByScope, mainNodeId),
-    [mainNodeId, nodeIds, nodesById, ordersByScope],
-  );
+  const tokens = useMemo(() => searchTokens(query), [query]);
+  const isSearching = tokens.length > 0;
+  const workspaceMachine = workspace ? nodesById[workspace.transport.nodeId]?.name ?? workspace.transport.nodeId : '';
+  const workspaceItems = useWorkspaceItems(workspace, workspaceMachine, query);
 
-  const orderedProjects = useMemo(
-    () => orderProjects(projectIds, projectsById, ordersByScope),
-    [ordersByScope, projectIds, projectsById],
-  );
-
-  const preferredOnlineNodeId = useMemo(() => {
-    if (mainNodeId && nodesById[mainNodeId]?.online) return mainNodeId;
-    return orderedMachines.find((machine) => machine.online)?.id;
-  }, [mainNodeId, nodesById, orderedMachines]);
-
-  const activeProjectId = useMemo(() => {
-    if (activeRoute.kind === 'project') return activeRoute.projectId;
-    if (activeRoute.kind === 'session' && activeRoute.projectId) return activeRoute.projectId;
-    if (activeRoute.kind === 'new-session' && activeRoute.workbenchProjectId) {
-      return activeRoute.workbenchProjectId;
-    }
-    return orderedProjects[0]?.id ?? null;
-  }, [activeRoute, orderedProjects]);
-
-  const launchNewSession = useCallback(
-    (target?: { nodeId?: string; projectId?: string | null; directory?: string }) => {
-      if (onNewSession) {
-        onNewSession(target);
-        return;
-      }
-      const targetNodeId = target?.nodeId ?? preferredOnlineNodeId;
-      if (targetNodeId) {
-        navigateTo({
-          kind: 'new-session',
-          nodeId: targetNodeId,
-          projectId: target?.projectId ?? null,
-          ...(target?.directory ? { directory: target.directory } : {}),
-        });
-      }
-    },
-    [navigateTo, onNewSession, preferredOnlineNodeId],
-  );
-
-  const openAutomationsForProject = useCallback(
-    (projectId: string) => {
-      if (onOpenProjectAutomations) {
-        onOpenProjectAutomations(projectId);
-      } else {
-        navigateTo({ kind: 'project', projectId, tab: 'automations' });
-      }
-    },
-    [navigateTo, onOpenProjectAutomations],
-  );
-
-  const switchToLegacy = useCallback(() => {
-    if (typeof document !== 'undefined') {
-      document.cookie = 'codey_workbench_shell=legacy; Path=/; Max-Age=31536000; SameSite=Lax';
-    }
-    if (onSwitchToLegacy) {
-      onSwitchToLegacy(legacyFallbackUrl);
-    } else if (typeof window !== 'undefined') {
-      window.location.assign(legacyFallbackUrl);
-    }
-  }, [legacyFallbackUrl, onSwitchToLegacy]);
-
-  const tokens = useMemo(
-    () =>
-      query
-        .trim()
-        .toLowerCase()
-        .split(/\s+/)
-        .filter(Boolean),
-    [query],
-  );
-
-  const allItems = useMemo<PaletteItem[]>(() => {
+  const shellItems = useMemo<PaletteItem[]>(() => {
     const items: PaletteItem[] = [];
 
     // 1. Actions
-    items.push({
-      id: 'action:new-session',
-      group: 'actions',
-      groupLabel: '快捷操作',
-      label: '新建会话',
-      subtitle: preferredOnlineNodeId
-        ? `在 ${nodesById[preferredOnlineNodeId]?.name ?? preferredOnlineNodeId} 启动对话`
-        : '选择机器启动新会话',
-      keywords: ['new session', 'new chat', 'create session', '新建会话', '开始对话'],
-      icon: <MessageSquarePlus className="h-4 w-4" aria-hidden />,
-      onSelect: () =>
-        launchNewSession(preferredOnlineNodeId ? { nodeId: preferredOnlineNodeId } : {}),
-    });
-
-    if (automationsEnabled && activeProjectId) {
-      const targetProject = projectsById[activeProjectId];
+    const openSessionRow = activeRoute.kind === 'session'
+      ? sessionsByKey[sessionKey(activeRoute.nodeId, activeRoute.sessionId)]
+      : undefined;
+    const pageProjectId = activeRoute.kind === 'project' ? activeRoute.projectId
+      : activeRoute.kind === 'new-session' ? activeRoute.workbenchProjectId
+        : openSessionRow?.projectId;
+    const pageProject = pageProjectId ? projectsById[pageProjectId] : undefined;
+    const newSession = (id: string, label: string, subtitle: string, target: NewSessionTarget, keywords: string[]) => {
       items.push({
-        id: `action:automations:${activeProjectId}`,
+        id,
         group: 'actions',
         groupLabel: '快捷操作',
-        label: '打开项目自动化',
-        subtitle: targetProject ? `${targetProject.name} · 自动化任务` : '项目自动化任务',
-        keywords: [
-          'open project automations',
-          'automations',
-          'schedule',
-          'cron',
-          'webhook',
-          '打开项目自动化',
-          '自动化',
-          targetProject?.name ?? '',
-          activeProjectId,
-        ],
-        icon: <Bot className="h-4 w-4" aria-hidden />,
-        onSelect: () => openAutomationsForProject(activeProjectId),
+        label,
+        subtitle,
+        keywords: ['new session', 'new chat', 'create session', '新建会话', '开始对话', ...keywords],
+        icon: <MessageSquarePlus className="h-4 w-4" aria-hidden />,
+        onSelect: () => void actions.startNewSession(target),
       });
+    };
+    // Where the session on screen runs, else the project on screen, else the first one.
+    const directory = openSessionRow?.directory ?? openSessionRow?.path;
+    const defaultProject = pageProject ?? (openSessionRow ? undefined : orderedProjects[0]);
+    if (defaultProject) {
+      newSession('action:new-session', '新建会话', `在项目「${defaultProject.name}」中`, { projectId: defaultProject.id }, [defaultProject.name]);
+    } else if (openSessionRow && directory) {
+      newSession('action:new-session', '新建会话', directory, { nodeId: openSessionRow.nodeId, path: directory }, []);
+    }
+    if (isSearching) {
+      for (const project of orderedProjects) {
+        if (project.id === defaultProject?.id) continue;
+        newSession(`action:new-session:${project.id}`, `在「${project.name}」新建会话`, '项目', { projectId: project.id }, [project.id]);
+      }
+      for (const repository of repositories) {
+        if (repository.covered) continue;
+        newSession(
+          `action:new-session:${repository.key}`,
+          `在「${repository.name}」新建会话`,
+          [nodesById[repository.nodeId]?.name ?? repository.nodeId, repository.path].join(' · '),
+          { repositoryKey: repository.key },
+          [],
+        );
+      }
+    }
 
-      // When filtering, also surface automations shortcuts for other projects.
-      if (tokens.length > 0 && orderedProjects.length > 1) {
+    if (automationsEnabled) {
+      const automations = (project: (typeof orderedProjects)[number], label: string) => {
+        items.push({
+          id: `action:automations:${project.id}`,
+          group: 'actions',
+          groupLabel: '快捷操作',
+          label,
+          subtitle: `${project.name} · 自动化任务`,
+          keywords: ['open project automations', 'automations', 'schedule', 'cron', 'webhook', '自动化', '定时任务', project.id],
+          icon: <Bot className="h-4 w-4" aria-hidden />,
+          onSelect: () => actions.openProject(project.id, 'automations'),
+        });
+      };
+      const pageAutomations = pageProject ?? orderedProjects[0];
+      if (pageAutomations) automations(pageAutomations, '打开项目自动化');
+      if (isSearching) {
         for (const project of orderedProjects) {
-          if (project.id === activeProjectId) continue;
-          items.push({
-            id: `action:automations:${project.id}`,
-            group: 'actions',
-            groupLabel: '快捷操作',
-            label: `打开「${project.name}」自动化`,
-            subtitle: '项目自动化任务',
-            keywords: [
-              'open project automations',
-              'automations',
-              '自动化',
-              '定时任务',
-              project.name,
-              project.id,
-            ],
-            icon: <Bot className="h-4 w-4" aria-hidden />,
-            onSelect: () => openAutomationsForProject(project.id),
-          });
+          if (project.id !== pageAutomations?.id) automations(project, `打开「${project.name}」自动化`);
         }
       }
     }
@@ -330,20 +201,14 @@ function UnifiedCommandPaletteDialog({
       group: 'actions',
       groupLabel: '快捷操作',
       label: '切换经典工作台',
-      subtitle: legacyFallbackUrl,
-      keywords: [
-        'switch to legacy workbench',
-        'legacy',
-        'classic',
-        'fallback',
-        'workbench',
-        '切换经典工作台',
-        '经典页面',
-        '旧版',
-        legacyFallbackUrl,
-      ],
+      subtitle: '用旧版界面打开当前页面',
+      keywords: ['switch to legacy workbench', 'legacy', 'classic', 'fallback', 'workbench', '经典页面', '旧版'],
       icon: <History className="h-4 w-4" aria-hidden />,
-      onSelect: switchToLegacy,
+      onSelect: () => {
+        // The Portal keeps to the page picked last.
+        document.cookie = 'codey_workbench_shell=legacy; Path=/; Max-Age=31536000; SameSite=Lax';
+        window.location.assign(legacyUrl());
+      },
     });
 
     if (onToggleTheme) {
@@ -372,21 +237,7 @@ function UnifiedCommandPaletteDialog({
       });
     }
 
-    for (const extra of extraActions) {
-      items.push({
-        id: `extra:${extra.id}`,
-        group: 'actions',
-        groupLabel: extra.group || '快捷操作',
-        label: extra.label,
-        subtitle: extra.subtitle,
-        badge: extra.badge,
-        keywords: extra.keywords ?? [],
-        icon: <CornerDownLeft className="h-4 w-4" aria-hidden />,
-        onSelect: extra.onSelect,
-      });
-    }
-
-    // 2. Top-level Views (intentionally calm: Overview, Usage, Settings, optional Admin — NO shell/git tabs)
+    // 2. The shell's own pages
     items.push(
       {
         id: 'view:overview',
@@ -396,7 +247,7 @@ function UnifiedCommandPaletteDialog({
         subtitle: '待处理、运行中会话与机器概览',
         keywords: ['overview', 'focus', 'activity', 'home', '总览', '待处理', '首页'],
         icon: <Inbox className="h-4 w-4" aria-hidden />,
-        onSelect: () => navigateTo({ kind: 'overview', tab: 'activity' }),
+        onSelect: () => actions.openOverview(),
       },
       {
         id: 'view:usage',
@@ -406,7 +257,7 @@ function UnifiedCommandPaletteDialog({
         subtitle: 'Token、费用与配额统计',
         keywords: ['usage', 'tokens', 'cost', 'quota', '用量', '费用', '统计'],
         icon: <BarChart3 className="h-4 w-4" aria-hidden />,
-        onSelect: () => navigateTo({ kind: 'overview', tab: 'usage' }),
+        onSelect: () => actions.openOverview('usage'),
       },
       {
         id: 'view:settings',
@@ -416,7 +267,7 @@ function UnifiedCommandPaletteDialog({
         subtitle: '机器管理、主节点与账号安全',
         keywords: ['settings', 'preferences', 'security', 'machines', '设置', '安全', '机器管理'],
         icon: <Settings className="h-4 w-4" aria-hidden />,
-        onSelect: () => navigateTo({ kind: 'overview', tab: 'settings' }),
+        onSelect: () => actions.openOverview('settings'),
       },
     );
 
@@ -429,13 +280,12 @@ function UnifiedCommandPaletteDialog({
         subtitle: '管理员节点与账号面板',
         keywords: ['admin', 'users', 'nodes', '管理', '管理员'],
         icon: <Shield className="h-4 w-4" aria-hidden />,
-        onSelect: () => navigateTo({ kind: 'overview', tab: 'admin' }),
+        onSelect: () => actions.openOverview('admin'),
       });
     }
 
     // 3. Projects
     for (const project of orderedProjects) {
-      const dirPaths = project.directories.map((dir) => dir.path);
       items.push({
         id: `project:${project.id}`,
         group: 'projects',
@@ -445,44 +295,28 @@ function UnifiedCommandPaletteDialog({
           project.description
           || project.home
           || (project.directories.length > 0 ? `${project.directories.length} 个目录` : '项目页'),
-        keywords: ['project', '项目', project.id, project.name, project.description ?? '', ...dirPaths],
+        keywords: ['project', '项目', project.id, ...project.directories.map((dir) => dir.path)],
         icon: <FolderKanban className="h-4 w-4" aria-hidden />,
-        onSelect: () => navigateTo({ kind: 'project', projectId: project.id, tab: 'sessions' }),
+        onSelect: () => actions.openProject(project.id),
       });
     }
 
-    // 4. Sessions (non-archived, sorted newest-first)
-    const activeSessionKey =
-      activeRoute.kind === 'session' ? `${activeRoute.nodeId}/${activeRoute.sessionId}` : '';
+    // 4. Sessions, newest first
     const sortedSessions = Object.values(sessionsByKey)
-      .filter((session) => !session.archived)
-      .sort(
-        (left, right) =>
-          getSessionTimeMs(right, activityByKey[right.key])
-          - getSessionTimeMs(left, activityByKey[left.key]),
-      );
-
+      .sort((left, right) => getSessionTimeMs(right, activityByKey[right.key]) - getSessionTimeMs(left, activityByKey[left.key]));
     for (const session of sortedSessions) {
-      const title = getSessionDisplayTitle(session);
       const nodeName = nodesById[session.nodeId]?.name ?? session.nodeId;
-      const projectName = session.projectId ? (projectsById[session.projectId]?.name ?? '') : '';
-      const status = deriveSessionSidebarStatus(activityByKey[session.key], session.key === activeSessionKey);
-      const statusText = statusAriaLabel(status);
-      const badgeTone =
-        status === 'waiting' || status === 'failed'
-          ? 'waiting'
-          : status === 'running' || status === 'background'
-            ? 'running'
-            : 'default';
-
+      const projectName = session.projectId ? projectsById[session.projectId]?.name ?? '' : '';
+      const status = deriveSessionSidebarStatus(activityByKey[session.key], session.key === viewingKey);
       items.push({
         id: `session:${session.key}`,
         group: 'sessions',
         groupLabel: '会话',
-        label: title,
+        label: getSessionDisplayTitle(session),
         subtitle: [projectName, nodeName].filter(Boolean).join(' · '),
-        badge: statusText || undefined,
-        badgeTone,
+        badge: statusAriaLabel(status) || undefined,
+        badgeTone: status === 'waiting' || status === 'failed' ? 'waiting'
+          : status === 'running' || status === 'background' ? 'running' : 'default',
         keywords: [
           'session',
           '会话',
@@ -491,123 +325,94 @@ function UnifiedCommandPaletteDialog({
           session.path ?? '',
           session.directory ?? '',
           session.provider ?? '',
-          nodeName,
-          projectName,
         ],
         icon: <LLMProviderLogo provider={session.provider ?? 'claude'} className="h-4 w-4" />,
-        onSelect: () =>
-          navigateTo({
-            kind: 'session',
-            nodeId: session.nodeId,
-            sessionId: session.sessionId,
-            projectId: session.projectId ?? null,
-          }),
+        onSelect: () => actions.openSession(session.nodeId, session.sessionId),
       });
     }
 
     // 5. Machines
     for (const machine of orderedMachines) {
       const isMain = machine.id === mainNodeId;
+      const isOffline = machine.reachable === false;
+      const keywords = [
+        'machine',
+        'node',
+        'server',
+        '机器',
+        '节点',
+        machine.id,
+        isMain ? 'main 主节点' : '',
+      ];
       items.push({
         id: `machine:${machine.id}`,
         group: 'machines',
         groupLabel: '机器',
         label: machine.name,
-        subtitle: machine.online
-          ? `${isMain ? '主节点 · ' : ''}在此机器新建会话`
-          : '机器离线 · 打开设置检查状态',
-        badge: machine.online ? '在线' : '离线',
+        subtitle: isOffline ? '机器离线 · 打开设置检查状态' : `${isMain ? '主节点 · ' : ''}打开它的完整 Workspace`,
+        badge: machine.online ? '在线' : isOffline ? '离线' : undefined,
         badgeTone: machine.online ? 'online' : 'offline',
-        keywords: [
-          'machine',
-          'node',
-          'server',
-          '机器',
-          '节点',
-          machine.id,
-          machine.name,
-          machine.online ? 'online 在线' : 'offline 离线',
-          isMain ? 'main 主节点' : '',
-        ],
+        keywords: [...keywords, machine.online ? 'online' : isOffline ? 'offline' : ''],
         icon: <Server className="h-4 w-4" aria-hidden />,
         onSelect: () => {
-          if (machine.online) {
-            launchNewSession({ nodeId: machine.id });
-          } else {
-            navigateTo({ kind: 'overview', tab: 'settings' });
-          }
+          if (isOffline) actions.openOverview('settings');
+          else actions.navigate({ kind: 'machine', nodeId: machine.id });
         },
       });
+      if (isSearching && !isOffline) {
+        items.push({
+          id: `machine-dialog:${machine.id}`,
+          group: 'machines',
+          groupLabel: '机器',
+          label: `${machine.name} 的设置`,
+          subtitle: '智能体、权限、插件与通知',
+          keywords: [...keywords, 'settings'],
+          icon: <Settings className="h-4 w-4" aria-hidden />,
+          onSelect: () => openNodeSettings(machine.id),
+        });
+      }
     }
 
-    // 6. Shared sessions
-    for (const grant of Object.values(sharedGrantsById)) {
+    // 6. Sessions other users share
+    for (const grant of sharedWithMe) {
       items.push({
         id: `shared:${grant.id}`,
         group: 'shared',
-        groupLabel: '共享会话',
-        label: grant.title || grant.id,
-        subtitle: grant.ownerName ? `来自 ${grant.ownerName}` : '共享给我的会话',
-        keywords: ['shared', '共享', grant.id, grant.title ?? '', grant.ownerName ?? ''],
+        groupLabel: '他人共享',
+        label: sharedTitle(grant),
+        subtitle: sharedMeta(grant),
+        keywords: ['shared', '共享', grant.id, grant.owner ?? ''],
         icon: <Share2 className="h-4 w-4" aria-hidden />,
-        onSelect: () =>
-          navigateTo({
-            kind: 'shared-session',
-            grantId: grant.id,
-            ...(grant.apiRoot ? { apiRoot: grant.apiRoot } : {}),
-          }),
+        onSelect: () => actions.openShared(grant),
       });
     }
 
     return items;
   }, [
-    activeProjectId,
+    actions,
     activeRoute,
     activityByKey,
     automationsEnabled,
-    extraActions,
     isAdmin,
-    launchNewSession,
-    legacyFallbackUrl,
+    isSearching,
+    legacyUrl,
     mainNodeId,
-    navigateTo,
     nodesById,
     onToggleSidebar,
     onToggleTheme,
-    openAutomationsForProject,
     orderedMachines,
     orderedProjects,
-    preferredOnlineNodeId,
     projectsById,
+    repositories,
     sessionsByKey,
-    sharedGrantsById,
-    switchToLegacy,
-    tokens.length,
+    sharedWithMe,
+    viewingKey,
   ]);
 
-  const { groupedSections, flatItems } = useMemo(() => {
-    const matched = allItems.filter((item) => matchesTokens(item, tokens));
-    const sessionLimit = tokens.length > 0 ? SEARCH_SESSION_LIMIT : DEFAULT_SESSION_BROWSE_LIMIT;
-
-    const byGroup = new Map<PaletteGroupId, PaletteItem[]>();
-    for (const item of matched) {
-      const bucket = byGroup.get(item.group) ?? [];
-      if (item.group === 'sessions' && bucket.length >= sessionLimit) continue;
-      bucket.push(item);
-      byGroup.set(item.group, bucket);
-    }
-
-    const sections: Array<{ group: PaletteGroupId; label: string; items: PaletteItem[] }> = [];
-    const flat: PaletteItem[] = [];
-    for (const group of GROUP_ORDER) {
-      const list = byGroup.get(group);
-      if (!list || list.length === 0) continue;
-      sections.push({ group, label: list[0].groupLabel, items: list });
-      flat.push(...list);
-    }
-
-    return { groupedSections: sections, flatItems: flat };
-  }, [allItems, tokens]);
+  const { sections, flatItems } = useMemo(() => {
+    const found = paletteSections([...workspaceItems, ...shellItems], tokens);
+    return { sections: found, flatItems: found.flatMap((section) => section.items) };
+  }, [shellItems, tokens, workspaceItems]);
 
   const clampedActiveIndex =
     flatItems.length === 0 ? -1 : Math.min(Math.max(activeIndex, 0), flatItems.length - 1);
@@ -699,10 +504,10 @@ function UnifiedCommandPaletteDialog({
             role="combobox"
             aria-expanded="true"
             aria-controls={listboxId}
-            aria-activedescendant={activeItem ? `${listboxId}-${activeItem.id}` : undefined}
+            aria-activedescendant={activeItem ? `${listboxId}-${clampedActiveIndex}` : undefined}
             aria-autocomplete="list"
             aria-label="搜索机器、项目、会话或操作"
-            placeholder="搜索机器、项目、会话、视图或操作..."
+            placeholder="搜索机器、项目、会话、文件或操作…"
             className="wb-palette-input"
             value={query}
             onChange={(event) => {
@@ -734,12 +539,12 @@ function UnifiedCommandPaletteDialog({
           aria-label="命令面板结果"
           className="wb-palette-list"
         >
-          {groupedSections.length === 0 ? (
+          {sections.length === 0 ? (
             <div className="wb-palette-empty" data-testid="palette-empty">
-              没有匹配「{query}」的机器、项目、会话或操作
+              没有匹配「{query}」的机器、项目、会话、文件或操作
             </div>
           ) : (
-            groupedSections.map((section) => (
+            sections.map((section) => (
               <div key={section.group} className="wb-palette-group" data-group={section.group}>
                 <div className="wb-palette-group-heading">{section.label}</div>
                 {section.items.map((item) => {
@@ -748,7 +553,7 @@ function UnifiedCommandPaletteDialog({
                   return (
                     <button
                       key={item.id}
-                      id={`${listboxId}-${item.id}`}
+                      id={`${listboxId}-${itemIndex}`}
                       ref={(node) => {
                         if (node) itemRefs.current.set(item.id, node);
                         else itemRefs.current.delete(item.id);
@@ -804,15 +609,28 @@ function UnifiedCommandPaletteDialog({
   );
 }
 
+/** The machine whose workspace the page shows. */
+function useWorkspaceOnScreen(): WorkspacePalette | null {
+  const route = useWorkbenchKey('activeRoute');
+  const isWorkspace = route.kind === 'session' || route.kind === 'new-session' || route.kind === 'machine';
+  return useWorkspacePalette(isWorkspace ? route.nodeId : null);
+}
+
+function UnifiedCommandPaletteLayer(props: Omit<PaletteDialogBodyProps, 'workspace'>) {
+  const workspace = useWorkspaceOnScreen();
+  const dialog = <UnifiedCommandPaletteDialog {...props} workspace={workspace} />;
+  // What it searches in the workspace is asked of the workspace's machine.
+  return workspace ? <NodeTransportProvider transport={workspace.transport}>{dialog}</NodeTransportProvider> : dialog;
+}
+
 /**
- * Unified React Shell Command Palette (`Cmd/Ctrl+K`):
- * searches across machines, projects, sessions, top-level views (Overview, Usage, Settings),
- * and quick actions (New Session, Open Project Automations, Switch to Legacy Workbench).
+ * The shell's command palette (`Cmd/Ctrl+K`): machines, projects, sessions, the
+ * shell's pages and actions, and what CloudCLI's own palette finds in the
+ * workspace on screen.
  */
 export function UnifiedCommandPalette({
   open: controlledOpen,
   onOpenChange,
-  enableGlobalShortcut = true,
   ...dialogProps
 }: UnifiedCommandPaletteProps) {
   const [internalOpen, setInternalOpen] = useState(false);
@@ -830,8 +648,6 @@ export function UnifiedCommandPalette({
   );
 
   useEffect(() => {
-    if (!enableGlobalShortcut || typeof document === 'undefined') return undefined;
-
     const handleKeyDown = (event: KeyboardEvent) => {
       const isCmdOrCtrlK =
         (event.metaKey || event.ctrlKey)
@@ -845,18 +661,12 @@ export function UnifiedCommandPalette({
 
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [enableGlobalShortcut, isOpen, setOpen]);
+  }, [isOpen, setOpen]);
 
   const handleClose = useCallback(() => {
     setOpen(false);
   }, [setOpen]);
 
-  if (!isOpen || typeof document === 'undefined') {
-    return null;
-  }
-
-  return createPortal(
-    <UnifiedCommandPaletteDialog {...dialogProps} onClose={handleClose} />,
-    document.body,
-  );
+  if (!isOpen) return null;
+  return createPortal(<UnifiedCommandPaletteLayer {...dialogProps} onClose={handleClose} />, document.body);
 }

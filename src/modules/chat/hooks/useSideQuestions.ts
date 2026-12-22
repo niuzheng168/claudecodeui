@@ -9,7 +9,7 @@
 
 import { useCallback, useSyncExternalStore } from 'react';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import type { SideQuestion, SideQuestionEvent } from '@/shared/types';
 
 type Listener = () => void;
@@ -216,9 +216,10 @@ export function useAskSideQuestion(
  * locally would only have it reappear on the next history load.
  */
 export function useDismissSideQuestion(): (sessionId: string, id: string) => Promise<void> {
+  const api = useNodeApi();
   return useCallback(async (sessionId: string, id: string): Promise<void> => {
     const response = await api.providers.dismissSideQuestion(sessionId, id);
     if (!response.ok && response.status !== 404) return;
     sideQuestionStore.remove(sessionId, id);
-  }, []);
+  }, [api]);
 }

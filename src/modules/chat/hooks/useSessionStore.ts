@@ -10,9 +10,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { api } from '@/shared/api';
+import type { NodeApiClient } from '@/shared/api';
+import { useNodeTransport } from '@/shared/transport';
 import type { LLMProvider, NormalizedMessage, SessionHistoryView } from '@/shared/types';
-import { compareNativeTranscriptPositions, createSessionHistoryCache } from '@/shared/utils';
+import { compareNativeTranscriptPositions } from '@/shared/utils';
 import { sideQuestionStore } from '@/modules/chat/hooks/useSideQuestions';
 import { removeOptimisticUserEchoes } from '@/modules/chat/utils/sessionMessageReconciliation';
 import { orderNativeTranscriptMessages } from '@/modules/chat/utils/nativeTranscriptOrder';
@@ -119,6 +120,7 @@ function enqueueHistoryMutation<T>(
 }
 
 async function requestSessionHistoryPage(
+  api: NodeApiClient,
   sessionId: string,
   options: SessionMessagesRequestOptions,
 ): Promise<SessionHistoryPage> {
@@ -526,6 +528,7 @@ function olderPagePrecedesCachedHistory(
  * Older nodes that do not acknowledge `after` use overlap-checked tail bridging.
  */
 async function refreshLatestSlotFromServer(
+  api: NodeApiClient,
   sessionId: string,
   slot: SessionSlot,
   limit: number,
@@ -554,7 +557,7 @@ async function refreshLatestSlotFromServer(
       const requestedMessages = slot.serverMessages;
       let page: SessionHistoryPage;
       try {
-        page = await requestSessionHistoryPage(sessionId, {
+        page = await requestSessionHistoryPage(api, sessionId, {
           limit: Math.max(2, Math.min(100, limit)), offset: 0,
           snapshotId: slot.snapshotId, after: anchor,
           ...(slot.syncCursor ? { syncCursor: slot.syncCursor } : {}),
@@ -616,7 +619,7 @@ async function refreshLatestSlotFromServer(
   const previousTailTotal = previousTotal - Math.max(0, slot.offset - previousServerMessages.length);
   const previousHasMore = resetAfterRewrite ? false : slot.hasMore;
   const requestedMessages = slot.serverMessages;
-  const latestPage = await requestSessionHistoryPage(sessionId, {
+  const latestPage = await requestSessionHistoryPage(api, sessionId, {
     limit,
     offset: 0,
   });
@@ -679,7 +682,7 @@ async function refreshLatestSlotFromServer(
         return { applied: false, changed: false, deferred: true };
       }
 
-      const bridgePage = await requestSessionHistoryPage(sessionId, {
+      const bridgePage = await requestSessionHistoryPage(api, sessionId, {
         ...bridgeRequest,
         ...(latestPage.snapshotId ? { snapshotId: latestPage.snapshotId } : {}),
       });
@@ -795,9 +798,10 @@ export function useSessionStore(
   options: { disableCache?: boolean } = {},
 ) {
   const { disableCache = false } = options;
+  const { api, createHistoryCache } = useNodeTransport();
   const persistence = useMemo(
-    () => (disableCache ? null : createSessionHistoryCache(cacheOwner)),
-    [cacheOwner, disableCache],
+    () => (disableCache ? null : createHistoryCache(cacheOwner)),
+    [cacheOwner, createHistoryCache, disableCache],
   );
   // Old async callbacks retain the old account's map, never the newly signed-in account's.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- The account identity intentionally invalidates this external store.
@@ -946,12 +950,12 @@ export function useSessionStore(
         const realtimeBeforeFetch = clearRealtime ? new Set(slot.realtimeMessages) : null;
         let data: SessionHistoryPage;
         try {
-          data = await requestSessionHistoryPage(sessionId, requestOptions);
+          data = await requestSessionHistoryPage(api, sessionId, requestOptions);
         } catch (error) {
           if (!requestOptions.snapshotId || (error as { code?: string }).code !== 'HISTORY_SNAPSHOT_EXPIRED') throw error;
           // "Load all" is explicit; after a node restart it can safely obtain a
           // fresh whole snapshot instead of retrying an expired handle forever.
-          data = await requestSessionHistoryPage(sessionId, { ...requestOptions, snapshotId: undefined });
+          data = await requestSessionHistoryPage(api, sessionId, { ...requestOptions, snapshotId: undefined });
         }
         slot.serverMessages = data.messages;
         slot.total = data.total;
@@ -993,7 +997,7 @@ export function useSessionStore(
         return slot;
       }
     });
-  }, [getSlot, notify, persist]);
+  }, [api, getSlot, notify, persist]);
 
   /**
    * Load older (paginated) messages and prepend to serverMessages.
@@ -1017,7 +1021,7 @@ export function useSessionStore(
         if (slot.beforeCursor && slot.serverMessages.length > 0) {
           const requestedMessages = slot.serverMessages;
           const before = slot.serverMessages[0].id;
-          const data = await requestSessionHistoryPage(sessionId, {
+          const data = await requestSessionHistoryPage(api, sessionId, {
             limit: opts.limit ?? SESSION_MESSAGES_PAGE_SIZE, offset: 0, before, beforeCursor: slot.beforeCursor,
           });
           if (slot.serverMessages !== requestedMessages) return { slot, prependedCount: 0 };
@@ -1037,7 +1041,7 @@ export function useSessionStore(
         }
         if (slot.snapshotId && slot.serverMessages.length > 0) {
           const before = slot.serverMessages[0].id;
-          const data = await requestSessionHistoryPage(sessionId, {
+          const data = await requestSessionHistoryPage(api, sessionId, {
             limit: opts.limit ?? SESSION_MESSAGES_PAGE_SIZE,
             offset: slot.offset, snapshotId: slot.snapshotId, before,
           });
@@ -1073,7 +1077,7 @@ export function useSessionStore(
           if (!canRequest()) break;
 
           const cachedMessages = slot.serverMessages;
-          const data = await requestSessionHistoryPage(sessionId, {
+          const data = await requestSessionHistoryPage(api, sessionId, {
             limit: requestedLimit,
             offset: requestedOffset,
           });
@@ -1101,6 +1105,7 @@ export function useSessionStore(
             }
             // A shrink/rewrite still needs authoritative tail reconciliation.
             const latestResult = await refreshLatestSlotFromServer(
+              api,
               sessionId,
               slot,
               SESSION_MESSAGES_PAGE_SIZE,
@@ -1150,6 +1155,7 @@ export function useSessionStore(
           // retain confirmed rows until it succeeds, never load all implicitly.
           try {
             await refreshLatestSlotFromServer(
+              api,
               sessionId, slot, SESSION_MESSAGES_PAGE_SIZE, canRequest, undefined, { resetCheckpoint: true },
             );
             recomputeMergedIfNeeded(slot);
@@ -1166,7 +1172,7 @@ export function useSessionStore(
         return { slot, prependedCount };
       }
     });
-  }, [getSlot, notify, persist]);
+  }, [api, getSlot, notify, persist]);
 
   /**
    * Drops the message carrying `anchorId` and everything after it.
@@ -1278,6 +1284,7 @@ export function useSessionStore(
     return enqueueHistoryMutation(slot, async () => {
       try {
         const result = await refreshLatestSlotFromServer(
+          api,
           sessionId,
           slot,
           opts.limit ?? SESSION_MESSAGES_PAGE_SIZE,
@@ -1303,7 +1310,7 @@ export function useSessionStore(
         return { slot, applied: false, changed: false, deferred: true };
       }
     });
-  }, [getSlot, notify, persist]);
+  }, [api, getSlot, notify, persist]);
 
   /**
    * Check if a session's data is stale (>30s old).

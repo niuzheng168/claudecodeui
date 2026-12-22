@@ -151,7 +151,7 @@ describe('recordTransitions (O(1) changed-ID scoping)', () => {
         key,
         nodeId: 'node-1',
         sessionId: `sess-${i}`,
-        status: 'idle',
+        state: 'idle',
       };
     }
     store.setState({ activityByKey: initialActivity });
@@ -167,7 +167,7 @@ describe('recordTransitions (O(1) changed-ID scoping)', () => {
         key: 'node-1/sess-42',
         nodeId: 'node-1',
         sessionId: 'sess-42',
-        status: 'running',
+        state: 'running',
       },
     });
 
@@ -189,7 +189,7 @@ describe('recordTransitions (O(1) changed-ID scoping)', () => {
         key: 'node-1/sess-1',
         nodeId: 'node-1',
         sessionId: 'sess-1',
-        status: 'waiting',
+        state: 'waiting',
       },
     });
     expect(spies[1]).toHaveBeenCalledTimes(0);

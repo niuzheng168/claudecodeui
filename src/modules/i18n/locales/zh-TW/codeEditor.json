@@ -36,5 +36,17 @@
   "unsavedChanges": {
     "confirmClose": "您有未儲存的變更。關閉此檔案並放棄這些變更？",
     "indicator": "未儲存的變更"
+  },
+  "tabs": {
+    "backToChat": "返回聊天",
+    "backToChatHint": "返回聊天（檔案保持開啟）",
+    "showEditor": "已開啟的檔案（{{count}}）",
+    "changedOnDiskNotice": "開啟後，這個檔案在磁碟上被改過。您的修改尚未儲存。",
+    "loadFromDisk": "載入磁碟上的版本",
+    "overwriteDisk": "用我的修改覆蓋"
+  },
+  "unsavedDialog": {
+    "reloadTitle": "放棄對「{{fileName}}」的變更並從磁碟載入？",
+    "reloadBody": "此檔案中未儲存的變更將會遺失。"
   }
 }

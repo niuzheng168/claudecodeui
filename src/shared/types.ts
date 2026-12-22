@@ -1889,6 +1889,8 @@ export type ProjectWorkspaceShellProps = RealtimeProps & {
   navigate: NavigateFunction;
   /** True when mounted inside Unified React Shell without its own fixed full-viewport frame or sidebar. */
   embedded?: boolean;
+  /** Shows CloudCLI's own sidebar in an embedded workspace: the machine's whole workspace. */
+  showSidebar?: boolean;
   /** Explicit persistence scope key passed through to Track 2 multi-tab code editor. */
   editorPersistenceScopeKey?: string | null;
   /** Reports dirty editor tab transitions so RetainedWorkspaceHost can protect unsaved buffers from LRU eviction. */

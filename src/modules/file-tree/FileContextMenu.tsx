@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type Mouse
 import { useTranslation } from 'react-i18next';
 import { Copy, Download, FileText, FolderPlus, Pencil, RefreshCw, Trash2, Upload, type LucideIcon } from 'lucide-react';
 
+import { useWorkspaceVisible } from '@/shared/context/WorkspaceHostContext';
 import { cn } from '@/shared/utils';
 
 type FileContextItem = {
@@ -73,6 +74,7 @@ export default function FileContextMenu({
   className?: string;
 }) {
   const { t } = useTranslation();
+  const isWorkspaceVisible = useWorkspaceVisible();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [menuPosition, setMenuPosition] = useState({ x: 0, y: 0 });
   const menuRef = useRef<HTMLDivElement>(null);
@@ -206,7 +208,7 @@ export default function FileContextMenu({
   }, [item, onCopyPath, onDelete, onDownload, onNewFile, onNewFolder, onRefresh, onRename, onUpload, t]);
 
   useEffect(() => {
-    if (!isMenuOpen) {
+    if (!isMenuOpen || !isWorkspaceVisible) {
       return;
     }
 
@@ -230,10 +232,10 @@ export default function FileContextMenu({
       document.removeEventListener('mousedown', handleOutsideMouseDown);
       document.removeEventListener('keydown', handleEscapeKeyDown);
     };
-  }, [closeContextMenu, isMenuOpen]);
+  }, [closeContextMenu, isMenuOpen, isWorkspaceVisible]);
 
   useEffect(() => {
-    if (!isMenuOpen) {
+    if (!isMenuOpen || !isWorkspaceVisible) {
       return;
     }
 
@@ -268,7 +270,7 @@ export default function FileContextMenu({
     return () => {
       document.removeEventListener('keydown', handleKeyboardMenuNavigation);
     };
-  }, [isMenuOpen]);
+  }, [isMenuOpen, isWorkspaceVisible]);
 
   return (
     <>

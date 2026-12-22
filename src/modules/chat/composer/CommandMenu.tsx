@@ -13,6 +13,8 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 
+import { useLayerContainer } from '@/shared/context/WorkspaceHostContext';
+
 type CommandMenuCommand = {
   name: string;
   description?: string;
@@ -138,6 +140,7 @@ export default function CommandMenu({
   frequentCommands = [],
 }: CommandMenuProps) {
   const { t } = useTranslation();
+  const layerContainer = useLayerContainer();
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   // Built-in command descriptions arrive from the backend in English.
@@ -250,7 +253,7 @@ export default function CommandMenu({
   const extraNamespaces = Object.keys(groupedCommands).filter((namespace) => !preferredOrder.includes(namespace));
   const orderedNamespaces = [...preferredOrder, ...extraNamespaces].filter((namespace) => groupedCommands[namespace]);
   const renderInPortal = (node: ReactElement) =>
-    typeof document === 'undefined' ? node : createPortal(node, document.body);
+    typeof document === 'undefined' ? node : createPortal(node, layerContainer);
 
   if (commands.length === 0) {
     return renderInPortal(

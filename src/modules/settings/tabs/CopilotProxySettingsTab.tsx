@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import { CODEY_MODEL_API_SETTINGS_CHANGED_EVENT } from '@/shared/constants';
 import type { CodeyProxySetting, CodeyProxySettingsSnapshot } from '@/shared/types';
 import { Button, Input } from '@/shared/ui';
@@ -10,6 +10,7 @@ type DraftProxy = CodeyProxySetting & { key: string; modelText: string };
 
 /** Settings renders this node-local, file-backed model API configuration editor. */
 export default function CopilotProxySettingsTab() {
+  const api = useNodeApi();
   const { t } = useTranslation('settings');
   // Keep the server file revision separate from edits so bulk changes are not overwritten.
   const [snapshot, setSnapshot] = useState<CodeyProxySettingsSnapshot | null>(null);
@@ -51,7 +52,7 @@ export default function CopilotProxySettingsTab() {
     }
     catch (failure) { setError(failure instanceof Error ? failure.message : 'Unable to read settings.'); }
     finally { setBusy(false); }
-  }, [accept]);
+  }, [api, accept]);
 
   useEffect(() => { void load(); }, [load]);
 

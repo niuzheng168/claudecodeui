@@ -202,6 +202,29 @@ export function buildDeliveryLanes(
   });
 }
 
+/** A rollout that got stuck leaves the project page this long after its last report: nothing moves it by then. */
+const STUCK_ROLLOUT_MS = 14 * 86_400_000;
+
+/** Whether a PR is still on its way: open, driven, or merged with a rollout that is followed or stuck. */
+export function isInProgress({ prState, drive, advance }: DeliveryLane, now = Date.now()): boolean {
+  if (prState === 'open' || prState === 'draft') return true;
+  if (prState === 'unknown') return Boolean(drive && ACTIVE_DRIVE_STATUSES.has(drive.status)) || advance?.state === 'pending';
+  const deploy = drive?.deploy ?? null;
+  if (prState === 'closed' || !deploy) return false;
+  if (deploy.status === 'tracking') return true;
+  return ROLLOUT_NEEDS_USER.has(deploy.status) && now - (Date.parse(deploy.report?.reportedAt || deploy.endsAt || '') || 0) < STUCK_ROLLOUT_MS;
+}
+
+/** Whether there is something to stop: a drive or rollout at work, or one that got stuck and waits for the user. */
+export function canStopDrive({ status, deploy }: PrAutoDriveState): boolean {
+  return ACTIVE_DRIVE_STATUSES.has(status) || status === 'error' || deploy?.status === 'tracking' || Boolean(deploy && ROLLOUT_NEEDS_USER.has(deploy.status));
+}
+
+/** Whether the user can say its rollout is done, although not every ring is. */
+export function canMarkDriveDone({ deploy }: PrAutoDriveState): boolean {
+  return Boolean(deploy) && deploy!.status !== 'succeeded';
+}
+
 /** How many lanes are in each phase, for the map's headline and its tab. */
 export function countPhases(lanes: DeliveryLane[]): Record<DeliveryPhase, number> {
   const counts: Record<DeliveryPhase, number> = { needsYou: 0, active: 0, waiting: 0, done: 0, closed: 0 };

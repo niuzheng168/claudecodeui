@@ -6,6 +6,7 @@ import { test, vi } from 'vitest';
 import type { Project } from '@/shared/types';
 import type { EditorFileClient, EditorFileScope } from '@/modules/code-editor/types/editorTabs';
 import { useEditorTabs } from '@/modules/code-editor/hooks/useEditorTabs';
+import { loadPersistedWorkspaceTabs } from '@/modules/code-editor/utils/tabPersistence';
 
 const project: Project = { projectId: 'p1', displayName: 'repo', fullPath: '/repo', path: '/repo' };
 
@@ -354,4 +355,192 @@ test('notifyFileRenamed migrates tab IDs/paths without losing dirty edits; notif
   assert.equal(result.current.tabs[0].file.path, '/repo/lib/dirty.ts');
   assert.equal(result.current.tabs[0].doc.deletedOnDisk, true);
   assert.equal(result.current.tabs[0].doc.draftContent, 'dirty draft');
+});
+
+test('opening or activating a clean tab again shows what is on disk now, at the requested line', async () => {
+  const files: Record<string, string> = { '/repo/x.md': 'v1', '/repo/y.md': 'y' };
+  const { client } = createMockFileClient(files);
+  const { result } = renderHook(() => useEditorTabs({
+    persistenceScopeKey: null, defaultProject: project, fileClient: client, storage: null,
+  }));
+
+  let idX = '';
+  act(() => { idX = result.current.openFile('/repo/x.md', { line: 1 }); });
+  await waitFor(() => assert.equal(result.current.activeTab?.doc.draftContent, 'v1'));
+  act(() => { result.current.openFile('/repo/y.md'); });
+  await waitFor(() => assert.equal(result.current.activeTab?.doc.draftContent, 'y'));
+
+  files['/repo/x.md'] = 'v2';
+  act(() => { result.current.openFile('/repo/x.md', { line: 7 }); });
+  const shownAt = result.current.activeTab?.gotoTarget;
+  // The old text stays in place while the new one is read.
+  assert.equal(result.current.activeTab?.doc.loadStatus, 'loaded');
+  await waitFor(() => assert.equal(result.current.activeTab?.doc.draftContent, 'v2'));
+  assert.equal(result.current.activeTab?.doc.isDirty, false);
+  assert.equal(result.current.activeTab?.gotoTarget?.line, 7);
+  assert.notEqual(result.current.activeTab?.gotoTarget, shownAt);
+
+  files['/repo/x.md'] = 'v3';
+  act(() => { result.current.activateTab(idX); });
+  await waitFor(() => assert.equal(result.current.activeTab?.doc.draftContent, 'v3'));
+});
+
+test('a file that cannot be read again keeps its text, and a deleted one says so', async () => {
+  const { client } = createMockFileClient({ '/repo/x.md': 'v1' });
+  const { result } = renderHook(() => useEditorTabs({
+    persistenceScopeKey: null, defaultProject: project, fileClient: client, storage: null,
+  }));
+  let idX = '';
+  act(() => { idX = result.current.openFile('/repo/x.md'); });
+  await waitFor(() => assert.equal(result.current.activeTab?.doc.draftContent, 'v1'));
+
+  const answer = (status: number) => vi.mocked(client.readFile).mockResolvedValueOnce(
+    new Response('{}', { status, headers: { 'content-type': 'application/json' } }),
+  );
+  answer(503);
+  await act(async () => { result.current.activateTab(idX); });
+  assert.equal(result.current.activeTab?.doc.draftContent, 'v1');
+  assert.equal(Boolean(result.current.activeTab?.doc.deletedOnDisk), false);
+
+  answer(404);
+  await act(async () => { result.current.activateTab(idX); });
+  assert.equal(result.current.activeTab?.doc.draftContent, 'v1');
+  assert.equal(result.current.activeTab?.doc.deletedOnDisk, true);
+});
+
+test('unsaved edits are never replaced or written over a newer file without a choice', async () => {
+  const files: Record<string, string> = { '/repo/x.md': 'v1' };
+  const { client, saveCalls } = createMockFileClient(files);
+  const { result } = renderHook(() => useEditorTabs({
+    persistenceScopeKey: null, defaultProject: project, fileClient: client, storage: null,
+  }));
+  let idX = '';
+  act(() => { idX = result.current.openFile('/repo/x.md'); });
+  await waitFor(() => assert.equal(result.current.activeTab?.doc.loadStatus, 'loaded'));
+  act(() => { result.current.updateTabContent(idX, 'mine'); });
+
+  // The agent writes the file; saving notices before writing.
+  files['/repo/x.md'] = 'v2';
+  let saved: boolean | null = null;
+  await act(async () => { saved = await result.current.saveTab(idX); });
+  assert.equal(saved, false);
+  assert.deepEqual(saveCalls, []);
+  assert.equal(result.current.activeTab?.doc.saving, false);
+  assert.equal(result.current.activeTab?.doc.changedOnDisk, true);
+  assert.equal(result.current.activeTab?.doc.draftContent, 'mine');
+
+  // Save & Close must not close it either.
+  act(() => { result.current.requestCloseTab(idX); });
+  await act(async () => { await result.current.confirmSaveAndClose(); });
+  assert.equal(result.current.activeTab?.doc.draftContent, 'mine');
+  assert.deepEqual(saveCalls, []);
+
+  // Loading the version on disk asks before the edits go.
+  act(() => { result.current.requestReloadTab(idX); });
+  assert.equal(result.current.pendingClosePrompt?.kind, 'reload');
+  act(() => { result.current.cancelPendingClose(); });
+  assert.equal(result.current.activeTab?.doc.draftContent, 'mine');
+
+  await act(async () => { saved = await result.current.saveTab(idX, { overwrite: true }); });
+  assert.equal(saved, true);
+  assert.equal(files['/repo/x.md'], 'mine');
+  assert.equal(result.current.activeTab?.doc.changedOnDisk, false);
+  assert.equal(result.current.activeTab?.doc.isDirty, false);
+
+  act(() => { result.current.updateTabContent(idX, 'mine again'); });
+  files['/repo/x.md'] = 'v3';
+  act(() => { result.current.requestReloadTab(idX); });
+  await act(async () => { result.current.confirmDiscardAndClose(); });
+  assert.equal(result.current.activeTab?.doc.draftContent, 'v3');
+  assert.equal(result.current.activeTab?.doc.isDirty, false);
+});
+
+test('edits typed while the file is being read again are kept and marked', async () => {
+  const files: Record<string, string> = { '/repo/x.md': 'v1' };
+  const { client, deferredReads } = createMockFileClient(files);
+  const { result } = renderHook(() => useEditorTabs({
+    persistenceScopeKey: null, defaultProject: project, fileClient: client, storage: null,
+  }));
+  let idX = '';
+  act(() => { idX = result.current.openFile('/repo/x.md'); });
+  await waitFor(() => assert.equal(result.current.activeTab?.doc.loadStatus, 'loaded'));
+
+  files['/repo/x.md'] = 'v2';
+  deferredReads.set('/repo/x.md', () => undefined);
+  act(() => { result.current.activateTab(idX); });
+  act(() => { result.current.updateTabContent(idX, 'typed'); });
+  await act(async () => { deferredReads.get('/repo/x.md')?.(); });
+
+  await waitFor(() => assert.equal(result.current.activeTab?.doc.changedOnDisk, true));
+  assert.equal(result.current.activeTab?.doc.draftContent, 'typed');
+});
+
+test('saving an unedited tab whose file is newer shows the new text instead of writing the old one back', async () => {
+  const files: Record<string, string> = { '/repo/x.md': 'v1' };
+  const { client, saveCalls } = createMockFileClient(files);
+  const { result } = renderHook(() => useEditorTabs({
+    persistenceScopeKey: null, defaultProject: project, fileClient: client, storage: null,
+  }));
+  act(() => { result.current.openFile('/repo/x.md'); });
+  await waitFor(() => assert.equal(result.current.activeTab?.doc.loadStatus, 'loaded'));
+  files['/repo/x.md'] = 'v2';
+  await act(async () => { await result.current.saveActiveTab(); });
+  assert.deepEqual(saveCalls, []);
+  assert.equal(result.current.activeTab?.doc.draftContent, 'v2');
+});
+
+test('renaming over a tab with unsaved edits keeps the edits', async () => {
+  const { client } = createMockFileClient({});
+  const { result } = renderHook(() => useEditorTabs({
+    persistenceScopeKey: null, defaultProject: project, fileClient: client, storage: null,
+  }));
+  let idB = '';
+  act(() => {
+    result.current.openFile('/repo/a.ts');
+    idB = result.current.openFile('/repo/b.ts');
+  });
+  await waitFor(() => assert.equal(result.current.tabs.every((t) => t.doc.loadStatus === 'loaded'), true));
+  act(() => { result.current.updateTabContent(idB, 'b draft'); });
+  act(() => { result.current.notifyFileRenamed('/repo/a.ts', '/repo/b.ts', { projectId: 'p1' }); });
+  assert.deepEqual(result.current.tabs.map((t) => t.doc.draftContent), ['b draft']);
+});
+
+test('tabs are stored once a change pauses, and typing alone stores nothing', async () => {
+  vi.useFakeTimers();
+  try {
+    const storage = createMemoryStorage();
+    const setItem = vi.spyOn(storage, 'setItem');
+    const { client } = createMockFileClient({});
+    const { result, unmount } = renderHook(() => useEditorTabs({
+      persistenceScopeKey: 'node:a', defaultProject: project, fileClient: client, storage,
+    }));
+    let id = '';
+    await act(async () => { id = result.current.openFile('/repo/a.ts'); });
+    assert.equal(setItem.mock.calls.length, 0);
+    act(() => { vi.advanceTimersByTime(300); });
+    // The tabs, and the index of stored machines.
+    assert.equal(setItem.mock.calls.length, 2);
+
+    act(() => {
+      result.current.updateTabContent(id, 'x');
+      result.current.updateTabContent(id, 'xy');
+    });
+    act(() => { vi.advanceTimersByTime(1000); });
+    assert.equal(setItem.mock.calls.length, 2);
+
+    act(() => {
+      for (let col = 1; col < 20; col += 1) {
+        result.current.recordTabCursorPos(id, { line: 2, col, anchor: col, head: col });
+      }
+    });
+    assert.equal(setItem.mock.calls.length, 2);
+    // Leaving the page does not wait for the pause.
+    act(() => { window.dispatchEvent(new Event('pagehide')); });
+    assert.equal(setItem.mock.calls.length, 4);
+    assert.equal(loadPersistedWorkspaceTabs('node:a', storage)?.tabs[0].cursorPos?.col, 19);
+    unmount();
+    assert.equal(setItem.mock.calls.length, 4);
+  } finally {
+    vi.useRealTimers();
+  }
 });

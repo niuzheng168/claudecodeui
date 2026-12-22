@@ -1,14 +1,5 @@
 import { useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import {
-  Activity,
-  AlertTriangle,
-  BarChart3,
-  Clock,
-  Cpu,
-  Loader2,
-  RefreshCw,
-  ShieldCheck,
-} from 'lucide-react';
+import { Activity, AlertTriangle, Clock, Cpu, Loader2, RefreshCw, ShieldCheck } from 'lucide-react';
 
 import type { PortalApiClient } from '@/modules/workbench-shell/api/portalApi';
 import {
@@ -27,100 +18,57 @@ import {
   mergeEvents,
   mergeUsage,
   quotaAccounts,
-  readEvents,
-  readMachineUsage,
-  readQuota,
   sessionKey,
   toggleSelectedNode,
   usageRows,
 } from '@/modules/workbench-shell/model';
-import type {
-  UsageGroup,
-  UsageMachineRecord,
-  UsagePeriod,
-} from '@/modules/workbench-shell/model';
-import type { NotifyFn } from '@/modules/workbench-shell/panels/project/projectPanelUtils';
+import type { UsageEvent, UsageGroup, UsagePeriod } from '@/modules/workbench-shell/model';
+import { readUsageFilters, writeUsageFilters } from '@/modules/workbench-shell/panels/usage/usageFilters';
+import type { UsageFilters } from '@/modules/workbench-shell/panels/usage/usageFilters';
+import { useUsageData } from '@/modules/workbench-shell/panels/usage/useUsageData';
+import type { UsageMachineEntry } from '@/modules/workbench-shell/panels/usage/useUsageData';
 import { WorkbenchStoreContext } from '@/modules/workbench-shell/store';
 import type {
   WorkbenchMachineSummary,
   WorkbenchProject,
   WorkbenchSessionSummary,
-  WorkbenchStoreState,
 } from '@/modules/workbench-shell/store';
 import { Badge, Button } from '@/shared/ui';
 import { cn } from '@/shared/utils';
 
-type UsageMachineEntry = UsageMachineRecord & {
-  accent?: string;
-  latencyMs?: number | null;
-};
-
-type UsageFetchState = {
-  loadedKey: string;
-  machines: UsageMachineEntry[];
-  lastUpdatedAt: number | null;
-};
-
 export type UsagePanelProps = {
-  /** Unified Portal API client used to query `/api/node-data/:nodeId/*`. */
   portalApi: PortalApiClient;
-  /** Account machines; falls back to `WorkbenchStoreContext` when omitted. */
   machines?: readonly WorkbenchMachineSummary[];
-  /** Account projects for project-level breakdown; falls back to `WorkbenchStoreContext` when omitted. */
+  /** Names for the ranking by project. */
   projects?: readonly WorkbenchProject[];
-  /** Known sessions for session/project attribution; falls back to `WorkbenchStoreContext` when omitted. */
+  /** The sessions the machines' gateways name by ID. */
   sessions?: readonly WorkbenchSessionSummary[];
-  /** Initial time window (`'day' | 'week' | 'month'`). Defaults to `'week'`. */
-  initialPeriod?: UsagePeriod;
-  /** Initial grouping dimension (`'machine' | 'project' | 'session' | 'model'`). Defaults to `'machine'`. */
-  initialGroup?: UsageGroup;
-  /** Initial selected node IDs (`null` or empty means all machines). */
-  initialSelectedNodes?: readonly string[] | null;
-  /** Invoked when period or selected nodes change so the shell router can sync `?period=...&nodes=...`. */
-  onFilterChange?: (filters: { period: UsagePeriod; selectedNodes: string[] | null }) => void;
-  /** Optional handler to jump into a session from the session breakdown view. */
+  /** Opens a session of the ranking by session. */
   onOpenSession?: (nodeId: string, sessionId: string) => void;
-  /** Optional global toast notifier. */
-  onNotify?: NotifyFn;
-  /** When true, omits outer page padding and duplicate H1 header (used inside SettingsPanel). */
-  embedded?: boolean;
-  className?: string;
 };
+
+const NO_MACHINES: readonly WorkbenchMachineSummary[] = [];
+const NO_PROJECTS: readonly WorkbenchProject[] = [];
+const NO_SESSIONS: readonly WorkbenchSessionSummary[] = [];
 
 const RANKED_LIMIT = 12;
 const DEFAULT_EVENTS_LIMIT = 20;
-const EVENTS_PER_NODE = 50;
+const REFRESH_SECONDS = 60;
+const DEFAULT_FILTERS: UsageFilters = Object.freeze({ period: 'week', group: 'machine', selectedNodes: null });
 
-const NOOP = () => {};
-const SUBSCRIBE_NONE = () => NOOP;
+/** What the user chose, kept while this page is open and the tab is left. */
+const lastFilters = new WeakMap<PortalApiClient, UsageFilters>();
 
-function useOptionalStoreField<K extends keyof WorkbenchStoreState>(
-  key: K,
-): WorkbenchStoreState[K] | undefined {
+const subscribeNothing = () => () => {};
+
+/** Whether the shell is still reading which machines there are. */
+function useMachinesPending(): boolean {
   const store = useContext(WorkbenchStoreContext);
-  const subscribe = useCallback(
-    (listener: () => void) => (store ? store.subscribeKeys([key], listener) : SUBSCRIBE_NONE()),
-    [key, store],
+  const status = useSyncExternalStore(
+    store ? (listener) => store.subscribeKeys(['syncStatus'], listener) : subscribeNothing,
+    () => store?.getState().syncStatus,
   );
-  const getSnapshot = useCallback(
-    () => (store ? store.getState()[key] : undefined),
-    [key, store],
-  );
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-}
-
-function settledError(result: PromiseSettledResult<unknown>, ignore404 = false): string {
-  if (result.status !== 'rejected') return '';
-  const reason = result.reason as { status?: unknown; statusCode?: unknown; message?: unknown } | null;
-  const status =
-    typeof reason?.status === 'number'
-      ? reason.status
-      : typeof reason?.statusCode === 'number'
-        ? reason.statusCode
-        : undefined;
-  if (ignore404 && status === 404) return '';
-  if (typeof reason?.message === 'string' && reason.message.trim()) return reason.message.trim();
-  return '读取失败';
+  return status === 'idle' || status === 'loading';
 }
 
 function formatResetAt(value: string): string {
@@ -161,189 +109,70 @@ function AccentDot({ color }: { color?: string }) {
   );
 }
 
+const scopeErrorText = (errors: ReadonlyArray<readonly [string, string]>, separator: string): string =>
+  errors.map(([scope, message]) => `${SCOPE_LABELS[scope as keyof typeof SCOPE_LABELS] ?? scope}（${message}）`).join(separator);
+
+/** A machine's state, how fast it answered, and what it could not say. */
+function machineTitle(machine: UsageMachineEntry): string {
+  const { label, scopeErrors } = machineUsageStatus(machine);
+  const latency = typeof machine.latencyMs === 'number' ? ` · ${Math.round(machine.latencyMs)}ms` : '';
+  return [`${machine.name}（${label}${latency}）`, scopeErrorText(scopeErrors, '\n') || machine.error].filter(Boolean).join('\n');
+}
+
+function effortTitle({ effortSource }: UsageEvent): string {
+  if (effortSource === 'copilot-api') return '由 copilot-api 用量事件直接记录';
+  if (effortSource === 'codex-session') return '从对应 Codex session 的 turn_context 按时间匹配';
+  return '没有可用的 reasoning effort';
+}
+
+/** Counts down to the next refresh, only while the page is visible. Mounted anew after each one. */
+function RefreshMeta({ updatedAt, loading, onRefresh }: { updatedAt: number; loading: boolean; onRefresh: () => void }) {
+  // Seconds left, which only this line shows, so the tables do not render again every second.
+  const [left, setLeft] = useState(REFRESH_SECONDS);
+  useEffect(() => {
+    if (loading) return undefined;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') setLeft((prev) => prev - 1);
+    }, 1_000);
+    return () => window.clearInterval(timer);
+  }, [loading]);
+  useEffect(() => {
+    if (left <= 0) onRefresh();
+  }, [left, onRefresh]);
+  return (
+    <span className="text-xs text-muted-foreground" data-testid="usage-refresh-meta">
+      更新于 {formatDateTime(updatedAt)}
+      {!loading && left > 0 && ` · ${left}s 后自动刷新`}
+    </span>
+  );
+}
+
 /**
- * Unified React Shell Usage Panel:
- * Aggregates multi-machine token usage, estimated costs, cache hit ratios,
- * daily timeline, Copilot account quotas, machine/project/session/model rankings,
- * and recent gateway request events using `usageModel.ts` & `portalApi.nodeData`.
+ * Used by SettingsPanel as its 用量 section: tokens, costs, quotas and recent
+ * requests of the user's machines, added up by machine, project, session or model.
  */
 export function UsagePanel({
   portalApi,
-  machines: machinesProp,
-  projects: projectsProp,
-  sessions: sessionsProp,
-  initialPeriod = 'week',
-  initialGroup = 'machine',
-  initialSelectedNodes = null,
-  onFilterChange,
+  machines = NO_MACHINES,
+  projects = NO_PROJECTS,
+  sessions = NO_SESSIONS,
   onOpenSession,
-  embedded = false,
-  className,
 }: UsagePanelProps) {
-  // Optional store fallback when props are not explicitly provided
-  const storeNodeIds = useOptionalStoreField('nodeIds');
-  const storeNodesById = useOptionalStoreField('nodesById');
-  const storeProjectIds = useOptionalStoreField('projectIds');
-  const storeProjectsById = useOptionalStoreField('projectsById');
-  const storeSessionKeys = useOptionalStoreField('sessionKeys');
-  const storeSessionsByKey = useOptionalStoreField('sessionsByKey');
-
-  const machines = useMemo<readonly WorkbenchMachineSummary[]>(() => {
-    if (machinesProp) return machinesProp;
-    if (!storeNodeIds || !storeNodesById) return [];
-    return storeNodeIds
-      .map((id) => storeNodesById[id])
-      .filter((node): node is WorkbenchMachineSummary => Boolean(node));
-  }, [machinesProp, storeNodeIds, storeNodesById]);
-
-  const projects = useMemo<readonly WorkbenchProject[]>(() => {
-    if (projectsProp) return projectsProp;
-    if (!storeProjectIds || !storeProjectsById) return [];
-    return storeProjectIds
-      .map((id) => storeProjectsById[id])
-      .filter((project): project is WorkbenchProject => Boolean(project));
-  }, [projectsProp, storeProjectIds, storeProjectsById]);
-
-  const sessions = useMemo<readonly WorkbenchSessionSummary[]>(() => {
-    if (sessionsProp) return sessionsProp;
-    if (!storeSessionKeys || !storeSessionsByKey) return [];
-    return storeSessionKeys
-      .map((key) => storeSessionsByKey[key])
-      .filter((session): session is WorkbenchSessionSummary => Boolean(session));
-  }, [sessionsProp, storeSessionKeys, storeSessionsByKey]);
-
-  const [period, setPeriod] = useState<UsagePeriod>(initialPeriod);
-  const [group, setGroup] = useState<UsageGroup>(initialGroup);
-  const [selectedNodes, setSelectedNodes] = useState<string[] | null>(() =>
-    initialSelectedNodes && initialSelectedNodes.length > 0 ? [...initialSelectedNodes] : null,
-  );
+  const machinesPending = useMachinesPending();
+  // The period, grouping and machines shown: from the address, else as they were left.
+  const [filters, setFilters] = useState<UsageFilters>(() => ({
+    ...(lastFilters.get(portalApi) ?? DEFAULT_FILTERS),
+    ...readUsageFilters(window.location.search),
+  }));
+  // How many recent requests are listed.
   const [eventsLimit, setEventsLimit] = useState(DEFAULT_EVENTS_LIMIT);
-  const [refreshNonce, setRefreshNonce] = useState(0);
-
-  const [fetchState, setFetchState] = useState<UsageFetchState>({
-    loadedKey: '',
-    machines: [],
-    lastUpdatedAt: null,
-  });
-
-  const machineSignature = useMemo(
-    () => machines.map((m) => `${m.id}:${m.name}`).join('|'),
-    [machines],
-  );
-  const requestKey = `${period}|${machineSignature}|${refreshNonce}`;
-  const loading = machines.length > 0 && fetchState.loadedKey !== requestKey;
+  const { period, group, selectedNodes } = filters;
+  const { machines: machineEntries, loading, updatedAt, reload } = useUsageData(portalApi, machines, period);
 
   useEffect(() => {
-    if (machines.length === 0) return;
-    const controller = new AbortController();
-    let cancelled = false;
-
-    async function loadAllMachines() {
-      const results = await Promise.all(
-        machines.map(async (node): Promise<UsageMachineEntry> => {
-          const started = typeof performance !== 'undefined' ? performance.now() : 0;
-          const settled = await Promise.allSettled([
-            portalApi.nodeData.get(node.id, `/token-usage?period=${period}`, controller.signal),
-            portalApi.nodeData.get(node.id, `/token-usage/daily?period=${period}`, controller.signal),
-            portalApi.nodeData.get(node.id, `/token-usage/sessions?period=${period}`, controller.signal),
-            portalApi.nodeData.get(node.id, '/usage', controller.signal),
-            portalApi.nodeData.get(
-              node.id,
-              `/token-usage/events?period=${period}&page=1&page_size=${EVENTS_PER_NODE}`,
-              controller.signal,
-            ),
-          ]);
-          const latencyMs =
-            typeof performance !== 'undefined'
-              ? Math.max(0, Math.round(performance.now() - started))
-              : null;
-
-          const [totalsRes, dailyRes, sessionsRes, quotaRes, eventsRes] = settled;
-          const scopeErrors: Record<string, string> = {};
-          const summaryErr = settledError(totalsRes);
-          const dailyErr = settledError(dailyRes);
-          const sessionsErr = settledError(sessionsRes, true);
-          const quotaErr = settledError(quotaRes, true);
-          const eventsErr = settledError(eventsRes, true);
-
-          if (summaryErr) scopeErrors.summary = summaryErr;
-          if (dailyErr) scopeErrors.daily = dailyErr;
-          if (sessionsErr) scopeErrors.sessions = sessionsErr;
-          if (quotaErr) scopeErrors.quota = quotaErr;
-          if (eventsErr) scopeErrors.events = eventsErr;
-
-          const totals = totalsRes.status === 'fulfilled' ? totalsRes.value : null;
-          const daily = dailyRes.status === 'fulfilled' ? dailyRes.value : null;
-          const sessionsRaw = sessionsRes.status === 'fulfilled' ? sessionsRes.value : null;
-          const quotaRaw = quotaRes.status === 'fulfilled' ? quotaRes.value : null;
-          const eventsRaw = eventsRes.status === 'fulfilled' ? eventsRes.value : null;
-
-          const hasUsage = Boolean(totals || daily);
-          const usage = hasUsage
-            ? readMachineUsage({ usage: totals, daily, sessions: sessionsRaw })
-            : null;
-          const quota = quotaRaw ? readQuota(quotaRaw) : null;
-          const events = eventsRaw
-            ? readEvents(eventsRaw, {
-                nodeId: node.id,
-                name: node.name || node.id,
-                accent: node.accent || '',
-              })
-            : [];
-
-          return {
-            nodeId: node.id,
-            name: node.name || node.id,
-            accent: node.accent || '',
-            usage,
-            quota,
-            events,
-            latencyMs,
-            scopeErrors,
-            error:
-              !hasUsage && !quota && events.length === 0
-                ? summaryErr || dailyErr || '无法连接节点'
-                : '',
-            loading: false,
-          };
-        }),
-      );
-
-      if (cancelled || controller.signal.aborted) return;
-      setFetchState({
-        loadedKey: requestKey,
-        machines: results,
-        lastUpdatedAt: Date.now(),
-      });
-    }
-
-    void loadAllMachines();
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [machines, period, portalApi.nodeData, requestKey]);
-
-  const machineEntries = useMemo<UsageMachineEntry[]>(() => {
-    if (machines.length === 0) return [];
-    const byId = new Map(fetchState.machines.map((entry) => [entry.nodeId, entry]));
-    return machines.map((node) => {
-      const existing = byId.get(node.id);
-      if (existing) return existing;
-      return {
-        nodeId: node.id,
-        name: node.name || node.id,
-        accent: node.accent || '',
-        usage: null,
-        quota: null,
-        events: [],
-        error: '',
-        scopeErrors: {},
-        latencyMs: null,
-        loading: true,
-      };
-    });
-  }, [fetchState.machines, machines]);
+    lastFilters.set(portalApi, filters);
+    writeUsageFilters(filters);
+  }, [filters, portalApi]);
 
   const allNodeIds = useMemo(() => machineEntries.map((entry) => entry.nodeId), [machineEntries]);
 
@@ -368,7 +197,7 @@ export function UsagePanel({
       const key = sessionKey(item.nodeId, item.sessionId);
       map.set(key, {
         key,
-        title: item.title || `会话 ${item.sessionId.slice(0, 8)}`,
+        title: item.summary || item.title || `会话 ${item.sessionId.slice(0, 8)}`,
         projectId: item.projectId ?? null,
       });
     }
@@ -382,7 +211,7 @@ export function UsagePanel({
   );
 
   const resolveProjectName = useCallback(
-    (projectId: string) => projectNames.get(projectId) ?? projectId,
+    (projectId: string) => projectNames.get(projectId) ?? '已删除的项目',
     [projectNames],
   );
 
@@ -413,22 +242,14 @@ export function UsagePanel({
     ({ machine, diag }) => Boolean(machine.error) || diag.scopeErrors.length > 0,
   );
 
-  const handleSelectPeriod = (nextPeriod: UsagePeriod) => {
-    setPeriod(nextPeriod);
+  const waiting = activeMachines.filter((machine) => machine.loading);
+
+  const selectPeriod = (next: UsagePeriod) => {
+    setFilters((prev) => ({ ...prev, period: next }));
     setEventsLimit(DEFAULT_EVENTS_LIMIT);
-    onFilterChange?.({ period: nextPeriod, selectedNodes });
   };
-
-  const handleToggleNode = (nodeId: string) => {
-    const next = toggleSelectedNode(allNodeIds, selectedNodes, nodeId);
-    setSelectedNodes(next);
-    onFilterChange?.({ period, selectedNodes: next });
-  };
-
-  const handleSelectAllNodes = () => {
-    setSelectedNodes(null);
-    onFilterChange?.({ period, selectedNodes: null });
-  };
+  const selectGroup = (next: UsageGroup) => setFilters((prev) => ({ ...prev, group: next }));
+  const selectNodes = (next: string[] | null) => setFilters((prev) => ({ ...prev, selectedNodes: next }));
 
   const { totals } = merged;
   const cacheHitRatio = totals.total_tokens
@@ -439,59 +260,22 @@ export function UsagePanel({
   const visibleEvents = events.slice(0, eventsLimit);
 
   return (
-    <div
-      className={cn(
-        embedded
-          ? 'flex w-full flex-col gap-5'
-          : 'mx-auto flex w-full max-w-6xl flex-col gap-5 px-4 py-4 sm:px-6',
-        className,
-      )}
-      data-testid="usage-panel"
-    >
-      {/* Header */}
-      {!embedded && (
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
-          <div className="space-y-0.5">
-            <div className="flex items-center gap-2">
-              <BarChart3 className="size-5 text-muted-foreground" />
-              <h1 className="text-lg font-semibold tracking-tight text-foreground">用量</h1>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              汇总各机器 Codey 模型网关记录的 Token、费用、缓存命中率与账号配额
-              {fetchState.lastUpdatedAt ? ` · 更新于 ${formatDateTime(fetchState.lastUpdatedAt)}` : ''}
-            </p>
-          </div>
-
+    <div className="flex w-full flex-col gap-5" data-testid="usage-panel">
+      {/* Period & Group-By Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
             variant="outline"
             size="sm"
             className="h-8 gap-1.5 text-xs"
-            disabled={loading}
-            onClick={() => setRefreshNonce((prev) => prev + 1)}
+            disabled={machines.length === 0}
+            onClick={reload}
+            data-testid="usage-refresh"
           >
             <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
-            {loading ? '读取中…' : '刷新'}
+            {loading ? '重新刷新' : '刷新'}
           </Button>
-        </header>
-      )}
-
-      {/* Period & Group-By Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          {embedded && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-8 gap-1.5 text-xs"
-              disabled={loading}
-              onClick={() => setRefreshNonce((prev) => prev + 1)}
-            >
-              <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
-              {loading ? '读取中…' : '刷新'}
-            </Button>
-          )}
           <div
             role="group"
             aria-label="时间范围"
@@ -506,7 +290,7 @@ export function UsagePanel({
                   type="button"
                   aria-pressed={active}
                   data-testid={`usage-period-${value}`}
-                  onClick={() => handleSelectPeriod(value)}
+                  onClick={() => selectPeriod(value)}
                   className={cn(
                     'rounded px-2.5 py-1 text-xs font-medium transition-colors',
                     active
@@ -534,7 +318,7 @@ export function UsagePanel({
                   type="button"
                   aria-pressed={active}
                   data-testid={`usage-group-${value}`}
-                  onClick={() => setGroup(value)}
+                  onClick={() => selectGroup(value)}
                   className={cn(
                     'rounded px-2.5 py-1 text-xs font-medium transition-colors',
                     active
@@ -547,6 +331,7 @@ export function UsagePanel({
               );
             })}
           </div>
+          {updatedAt !== null && <RefreshMeta key={updatedAt} updatedAt={updatedAt} loading={loading} onRefresh={reload} />}
         </div>
 
         {/* Multi-node filter chips */}
@@ -568,7 +353,8 @@ export function UsagePanel({
                   type="button"
                   aria-pressed={active}
                   data-testid={`usage-node-chip-${machine.nodeId}`}
-                  onClick={() => handleToggleNode(machine.nodeId)}
+                  onClick={() => selectNodes(toggleSelectedNode(allNodeIds, selectedNodes, machine.nodeId))}
+                  title={machineTitle(machine)}
                   className={cn(
                     'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors',
                     active
@@ -593,7 +379,7 @@ export function UsagePanel({
                 variant="ghost"
                 size="sm"
                 className="h-7 px-2 text-xs"
-                onClick={handleSelectAllNodes}
+                onClick={() => selectNodes(null)}
               >
                 全部节点
               </Button>
@@ -612,34 +398,22 @@ export function UsagePanel({
           <span>
             部分节点数据不完整：
             {affected
-              .map(({ machine, diag }) => {
-                const details = diag.scopeErrors.length
-                  ? diag.scopeErrors
-                      .map(([scope, msg]) => `${SCOPE_LABELS[scope as keyof typeof SCOPE_LABELS] ?? scope}（${msg}）`)
-                      .join('、')
-                  : machine.error;
-                return `${machine.name}：${details}`;
-              })
+              .map(({ machine, diag }) => `${machine.name}：${scopeErrorText(diag.scopeErrors, '、') || machine.error}`)
               .join('；')}
           </span>
         </div>
       )}
 
-      {/* Empty / initial loading */}
+      {waiting.length > 0 && (
+        <p className="flex items-center gap-2 text-xs text-muted-foreground" role="status" data-testid="usage-waiting">
+          <Loader2 className="size-3.5 shrink-0 animate-spin" />
+          正在读取：{waiting.map((machine) => machine.name).join('、')}
+        </p>
+      )}
+
       {machines.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-border bg-card/50 px-4 py-10 text-center text-xs text-muted-foreground">
-          还没有接入机器。请在设置中添加机器后查看用量。
-        </div>
-      ) : loading && answeredCount === 0 ? (
-        <div className="flex items-center gap-2 rounded-lg border border-border bg-card px-4 py-10 text-xs text-muted-foreground">
-          <Loader2 className="size-4 animate-spin" />
-          正在从 {machines.length} 台机器读取用量数据…
-        </div>
-      ) : answeredCount === 0 ? (
-        <div className="rounded-lg border border-dashed border-border bg-card/50 px-4 py-10 text-center text-xs text-muted-foreground">
-          所选节点暂时没有返回用量数据，请稍后刷新重试。
-        </div>
-      ) : (
+        <p className="text-sm text-muted-foreground">{machinesPending ? '正在读取…' : '还没有机器'}</p>
+      ) : answeredCount > 0 && (
         <div className="space-y-5">
           {/* KPI Summary Cards */}
           <div
@@ -856,7 +630,7 @@ export function UsagePanel({
             </div>
 
             {rows.length === 0 ? (
-              <p className="text-xs text-muted-foreground">这段时间没有用量记录。</p>
+              <p className="text-xs text-muted-foreground">这段时间没有用量记录</p>
             ) : (
               <>
                 {/* Top-12 horizontal bars */}
@@ -941,7 +715,7 @@ export function UsagePanel({
                         const machine = group === 'machine' ? activeMachineMap.get(row.key) : null;
                         const diag = machine ? machineUsageStatus(machine) : null;
                         return (
-                          <tr key={row.key} className="hover:bg-muted/20">
+                          <tr key={row.key} className="hover:bg-muted/20" title={machine ? machineTitle(machine) : undefined}>
                             <td className="py-2 pr-3">
                               <div className="flex items-center gap-1.5">
                                 {machine && <AccentDot color={machine.accent} />}
@@ -1016,7 +790,7 @@ export function UsagePanel({
             </div>
 
             {events.length === 0 ? (
-              <p className="text-xs text-muted-foreground">所选范围内还没有请求事件。</p>
+              <p className="text-xs text-muted-foreground">{waiting.length > 0 ? '正在读取请求事件…' : '所选范围内还没有请求事件。'}</p>
             ) : (
               <>
                 <div className="overflow-x-auto">
@@ -1052,6 +826,7 @@ export function UsagePanel({
                           <td className="px-2 py-2">
                             <Badge
                               variant="outline"
+                              title={effortTitle(event)}
                               className={cn(
                                 'px-1.5 py-0 text-[10px]',
                                 effortBadgeClass(event.reasoningEffort),
@@ -1100,7 +875,7 @@ export function UsagePanel({
           </section>
 
           <p className="text-[11px] text-muted-foreground">
-            只统计经过各机器 Codey 模型网关的调用；按项目和会话汇总需要机器升级到支持会话统计的 Codey 版本。
+            只算经过各机器 Codey 模型网关的调用；按项目和会话汇总要机器升级到新版本。
           </p>
         </div>
       )}

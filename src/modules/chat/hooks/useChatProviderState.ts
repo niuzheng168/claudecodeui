@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { api } from '@/shared/api';
+import { useNodeTransport } from '@/shared/transport';
 import type { PendingPermissionRequest, PermissionMode,
   ProjectSession,
   LLMProvider,
@@ -205,13 +205,14 @@ export function useChatProviderState({
   newSessionTrigger,
   currentSessionId = null,
 }: UseChatProviderStateArgs) {
+  const { api, preferences } = useNodeTransport();
   const [permissionMode, setPermissionMode] = useState<PermissionMode>(initialPermissionMode ?? 'default');
   const [pendingPermissionRequests, setPendingPermissionRequests] = useState<PendingPermissionRequest[]>([]);
   // The provider the composer sends under. Held here rather than read from
   // storage per render because switching it has to reset the model menu, the
   // permission mode and the session in one commit.
   const [storedProvider, setProvider] = useState<LLMProvider>(
-    () => selectedSession?.__provider ?? selectedSession?.provider ?? readSelectedProvider(),
+    () => selectedSession?.__provider ?? selectedSession?.provider ?? readSelectedProvider(preferences),
   );
   // An open session runs under its own provider. Derived rather than synced
   // by an effect, so nothing ever sees the composer's previous provider for a
@@ -347,7 +348,7 @@ export function useChatProviderState({
         setProviderModelsLoading(false);
       }
     }
-  }, []);
+  }, [api]);
 
   useEffect(() => {
     void loadProviderModels();
@@ -390,7 +391,7 @@ export function useChatProviderState({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [api]);
 
   const getPermissionModesForProvider = useCallback((targetProvider: LLMProvider): PermissionMode[] => {
     const capabilityModes = providerCapabilities?.[targetProvider]?.permissionModes;
@@ -553,9 +554,9 @@ export function useChatProviderState({
 
     setProvider(sessionProvider);
     if (!ephemeral) {
-      writeSelectedProvider(sessionProvider);
+      writeSelectedProvider(sessionProvider, preferences);
     }
-  }, [ephemeral, storedProvider, selectedSession]);
+  }, [preferences, ephemeral, storedProvider, selectedSession]);
 
   // Keep ephemeral side-chat panel permission mode bounded to valid modes.
   useEffect(() => {
@@ -797,7 +798,7 @@ export function useChatProviderState({
     return () => {
       cancelled = true;
     };
-  }, [newSessionTrigger, provider, selectedProjectPath, selectedSessionId]);
+  }, [api, newSessionTrigger, provider, selectedProjectPath, selectedSessionId]);
 
   useEffect(() => {
     const validModes = getPermissionModesForProvider(provider);
@@ -904,7 +905,7 @@ export function useChatProviderState({
           if (permissionPickRef.current.get(target.sessionId) === pick) permissionPickRef.current.delete(target.sessionId);
         }),
     );
-  }, [clearProjectSelectionField, ephemeral, isComposerTarget, provider, trackSessionSave]);
+  }, [api, clearProjectSelectionField, ephemeral, isComposerTarget, provider, trackSessionSave]);
 
   const cyclePermissionMode = useCallback(() => {
     const modes = getPermissionModesForProvider(provider);
@@ -1005,7 +1006,7 @@ export function useChatProviderState({
     return () => {
       abort.abort();
     };
-  }, [selectedSessionId, provider, waitForSessionSaves]);
+  }, [api, selectedSessionId, provider, waitForSessionSaves]);
 
   /**
    * Applies a model choice.
@@ -1053,7 +1054,7 @@ export function useChatProviderState({
         }));
     }
     return { scope: 'session' as const, model: storedModel };
-  }, [clearProjectSelectionField, isComposerTarget, resolvePickTarget, setStoredProviderModel, trackSessionSave]);
+  }, [api, clearProjectSelectionField, isComposerTarget, resolvePickTarget, setStoredProviderModel, trackSessionSave]);
 
   /**
    * Applies an effort choice optimistically and persists it for the open
@@ -1125,7 +1126,7 @@ export function useChatProviderState({
       }
       throw error;
     }
-  }, [clearProjectSelectionField, isComposerTarget, projectModel, provider, resolvePickTarget, setStoredProviderEffort, trackSessionSave]);
+  }, [api, clearProjectSelectionField, isComposerTarget, projectModel, provider, resolvePickTarget, setStoredProviderEffort, trackSessionSave]);
 
   /**
    * Whether a model pick for a provider is saved on a session, for the /model
@@ -1257,7 +1258,7 @@ export function useChatProviderState({
     const response = await api.providers.createModel(targetProvider, input);
     const result = await readModelMutationResponse(response);
     applyProviderCatalog(targetProvider, result.models);
-  }, [applyProviderCatalog, readModelMutationResponse]);
+  }, [api, applyProviderCatalog, readModelMutationResponse]);
 
   const updateCustomModel = useCallback(async (
     targetProvider: LLMProvider,
@@ -1287,6 +1288,7 @@ export function useChatProviderState({
       } : current);
     }
   }, [
+    api,
     applyProviderCatalog,
     provider,
     providerModels,
@@ -1321,6 +1323,7 @@ export function useChatProviderState({
       } : current);
     }
   }, [
+    api,
     applyProviderCatalog,
     provider,
     providerModels,
@@ -1345,7 +1348,7 @@ export function useChatProviderState({
     }
 
     applyProviderCatalog(targetProvider, body.data.models);
-  }, [applyProviderCatalog]);
+  }, [api, applyProviderCatalog]);
 
   const providerModelActions = useMemo<ProviderModelActions>(() => ({
     create: createCustomModel,

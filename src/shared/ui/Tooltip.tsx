@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { useLayerContainer } from '@/shared/context/WorkspaceHostContext';
 import { cn } from '@/shared/utils';
 
 type TooltipPosition = 'top' | 'bottom' | 'left' | 'right';
@@ -36,6 +37,7 @@ export function Tooltip({
   className = '',
   delay = 350,
 }: TooltipProps) {
+  const layerContainer = useLayerContainer();
   const [isVisible, setIsVisible] = useState(false);
   // Store the timer id without forcing re-renders while hovering.
   const timeoutRef = useRef<number | null>(null);
@@ -192,7 +194,7 @@ export function Tooltip({
           {/* Arrow */}
           <div className={cn('absolute w-0 h-0 border-4 border-transparent', getArrowClasses(position))} />
         </div>,
-        document.body
+        layerContainer
       )}
     </div>
   );

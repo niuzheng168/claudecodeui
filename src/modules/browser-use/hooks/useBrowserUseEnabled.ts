@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 
 /** Tracks whether the Browser Use workspace is enabled in server settings. */
 export function useBrowserUseEnabled() {
+  const api = useNodeApi();
   const [browserUseEnabled, setBrowserUseEnabled] = useState(false);
 
   const loadBrowserUseSettings = useCallback(async () => {
@@ -18,7 +19,7 @@ export function useBrowserUseEnabled() {
     } catch {
       setBrowserUseEnabled(false);
     }
-  }, []);
+  }, [api]);
 
   useEffect(() => {
     void loadBrowserUseSettings();

@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 
 import { cn,copyTextToClipboard } from '@/shared/utils';
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import { useTaskMaster } from '@/modules/task-master/context/TaskMasterContext';
 import type { TaskId, TaskMasterTask, TaskReference } from '@/shared/types';
 
@@ -64,6 +64,7 @@ export default function TaskDetailModal({
   onStatusChange = null,
   onTaskClick = null,
 }: TaskDetailModalProps) {
+  const api = useNodeApi();
   const { currentProject, refreshTasks } = useTaskMaster();
 
   const [isEditMode, setIsEditMode] = useState(false);

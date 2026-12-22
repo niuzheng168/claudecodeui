@@ -1,4 +1,5 @@
 import type { ChatMessage, ClaudePermissionSuggestion, PermissionGrantResult } from '@/shared/types';
+import type { NodePreferencesStore } from '@/shared/userSettings';
 import { getClaudeSettings, saveClaudePermissions } from '@/modules/chat/utils/chatStorage';
 
 export function buildClaudeToolPermissionEntry(toolName?: string, toolInput?: unknown) {
@@ -39,6 +40,7 @@ export function formatToolInputForDisplay(input: unknown) {
 }
 
 export function getClaudePermissionSuggestion(
+  preferences: NodePreferencesStore,
   message: ChatMessage | null | undefined,
   provider: string,
 ): ClaudePermissionSuggestion | null {
@@ -49,15 +51,18 @@ export function getClaudePermissionSuggestion(
   const entry = buildClaudeToolPermissionEntry(toolName, message.toolInput);
   if (!entry) return null;
 
-  const settings = getClaudeSettings();
+  const settings = getClaudeSettings(preferences);
   const isAllowed = settings.allowedTools.includes(entry);
   return { toolName: toolName || 'UnknownTool', entry, isAllowed };
 }
 
-export function grantClaudeToolPermission(entry: string | null): PermissionGrantResult {
+export function grantClaudeToolPermission(
+  preferences: NodePreferencesStore,
+  entry: string | null,
+): PermissionGrantResult {
   if (!entry) return { success: false };
 
-  const settings = getClaudeSettings();
+  const settings = getClaudeSettings(preferences);
   const alreadyAllowed = settings.allowedTools.includes(entry);
   const nextAllowed = alreadyAllowed ? settings.allowedTools : [...settings.allowedTools, entry];
   const nextDisallowed = settings.disallowedTools.filter((tool) => tool !== entry);
@@ -67,7 +72,7 @@ export function grantClaudeToolPermission(entry: string | null): PermissionGrant
     disallowedTools: nextDisallowed,
   };
 
-  saveClaudePermissions({
+  saveClaudePermissions(preferences, {
     allowedTools: nextAllowed,
     disallowedTools: nextDisallowed,
     skipPermissions: settings.skipPermissions,

@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
 import type { RefObject } from 'react';
 
-import { ESCAPE_LAYER_SELECTOR } from '@/shared/constants';
+import { useWorkspaceVisible } from '@/shared/context/WorkspaceHostContext';
+import { hasOpenEscapeLayer } from '@/shared/utils';
 
 type UseEditorKeyboardShortcutsParams = {
   onSave: () => void;
@@ -48,8 +49,11 @@ export const useEditorKeyboardShortcuts = ({
   dependency,
   enabled = true,
 }: UseEditorKeyboardShortcutsParams) => {
+  // The unified shell keeps other machines' editors mounted; Ctrl+S is for the one on screen.
+  const isWorkspaceVisible = useWorkspaceVisible();
+
   useEffect(() => {
-    if (!enabled) {
+    if (!enabled || !isWorkspaceVisible) {
       return undefined;
     }
 
@@ -59,8 +63,8 @@ export const useEditorKeyboardShortcuts = ({
         // or CodeMirror's own built-in search panel.
         if (
           event.defaultPrevented
-          || document.querySelector(ESCAPE_LAYER_SELECTOR)
-          || document.querySelector('.cm-search')
+          || hasOpenEscapeLayer()
+          || hasOpenEscapeLayer('.cm-search')
         ) {
           return;
         }
@@ -73,7 +77,7 @@ export const useEditorKeyboardShortcuts = ({
       // Ctrl/Cmd + S: save active tab (when no modal overlay blocks the editor).
       if ((event.ctrlKey || event.metaKey) && !event.altKey) {
         if (event.key.toLowerCase() === 's') {
-          if (document.querySelector(ESCAPE_LAYER_SELECTOR)) {
+          if (hasOpenEscapeLayer()) {
             return;
           }
           event.preventDefault();
@@ -84,7 +88,7 @@ export const useEditorKeyboardShortcuts = ({
 
       // Browser-safe Alt+* tab shortcuts (never touch Ctrl/Cmd+W/Tab/T/N).
       if (event.altKey && !event.ctrlKey && !event.metaKey) {
-        if (document.querySelector(ESCAPE_LAYER_SELECTOR)) {
+        if (hasOpenEscapeLayer()) {
           return;
         }
         const inScope = isFocusedOverlay || isFocusInsideEditor(containerRef, event.target);
@@ -128,6 +132,7 @@ export const useEditorKeyboardShortcuts = ({
     dependency,
     enabled,
     isFocusedOverlay,
+    isWorkspaceVisible,
     onClose,
     onNextTab,
     onPreviousTab,

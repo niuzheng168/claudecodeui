@@ -19,6 +19,7 @@ import CopilotProxySettingsTab from '@/modules/settings/tabs/CopilotProxySetting
 import { useSettingsController } from '@/modules/settings/hooks/useSettingsController';
 import { useWebPush } from '@/modules/settings/hooks/useWebPush';
 import type { AgentSettingsProject } from '@/shared/types';
+import { hasOpenEscapeLayer } from '@/shared/utils';
 
 type SettingsProps = {
   isOpen: boolean;
@@ -146,7 +147,7 @@ function Settings({ isOpen, onClose, projects = [], initialTab = 'agents' }: Set
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || document.querySelector('[data-escape-layer]')) {
+      if (event.key !== 'Escape' || hasOpenEscapeLayer('[data-escape-layer]')) {
         return;
       }
       onClose();

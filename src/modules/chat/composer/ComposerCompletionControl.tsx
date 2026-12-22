@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { ComposerMenuSurface } from '@/modules/chat/composer/ComposerMenuPrimitives';
 import { PromptInputButton } from '@/modules/chat/composer/PromptInput';
 import { useComposerMenuAnchor } from '@/modules/chat/hooks/useComposerMenuAnchor';
+import { useLayerContainer } from '@/shared/context/WorkspaceHostContext';
 import type { ComposerPreferences } from '@/shared/types';
 
 type Props = {
@@ -18,6 +19,7 @@ type Props = {
 /** ChatComposer keeps completion consent in the toolbar without reserving a separate input row. */
 export function ComposerCompletionControl({ configured, ready, preferences, onPreferenceChange }: Props) {
   const { t } = useTranslation('chat');
+  const layerContainer = useLayerContainer();
   // Settings open independently of suggestions and never expand the composer.
   const [isOpen, setIsOpen] = useState(false);
   const close = useCallback(() => setIsOpen(false), []);
@@ -57,7 +59,7 @@ export function ComposerCompletionControl({ configured, ready, preferences, onPr
             </label>
             {!configured && <p>{t('completion.notConfigured')}</p>}
           </div>
-        </ComposerMenuSurface>, document.body,
+        </ComposerMenuSurface>, layerContainer,
       )}
     </>
   );

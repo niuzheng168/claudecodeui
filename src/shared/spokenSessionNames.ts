@@ -2,6 +2,8 @@ import i18next from 'i18next';
 
 import type { Project } from '@/shared/types';
 import { readStoredUiPreferences } from '@/shared/uiPreferences';
+import { standalonePreferencesStore } from '@/shared/userSettings';
+import type { NodePreferencesStore } from '@/shared/userSettings';
 import {
   getSessionOwnName,
   isNotificationSoundEnabled,
@@ -57,21 +59,28 @@ type SessionNotification = {
   event: 'finished' | 'attention';
   /** The event's own session id; without one, no name is spoken. */
   sessionId?: string;
+  /** The preferences of the session's machine, which say whether names are spoken; this page's own by default. */
+  preferences?: NodePreferencesStore;
 };
 
 /**
  * The sidebar's latest project list. Chat holds only the viewed session, so the
  * projects state shares its list here, and the run end of any loaded session can be
- * named. Written by `setProjectsForSpokenNames`, read when a name is spoken.
+ * named. Kept per machine, by its preferences: several workspaces share this page in
+ * the Unified React Shell. Written by `setProjectsForSpokenNames`, read when a name is
+ * spoken.
  */
-let projectsForSpokenNames: Project[] = [];
+const projectsForSpokenNames = new Map<NodePreferencesStore, Project[]>();
 
 /** When this tab last announced each session event; a repeat inside the window stays silent. */
 const lastAnnouncedAt = new Map<string, number>();
 
 /** Shares the sidebar's project list; the projects state calls it when its list changes, and with [] when it goes away. */
-export const setProjectsForSpokenNames = (projects: Project[]): void => {
-  projectsForSpokenNames = projects;
+export const setProjectsForSpokenNames = (
+  projects: Project[],
+  preferences: NodePreferencesStore = standalonePreferencesStore,
+): void => {
+  projectsForSpokenNames.set(preferences, projects);
 };
 
 /** The part of `Intl.Segmenter` used here; the project's ES2020 type library does not declare it. */
@@ -113,8 +122,8 @@ const toSpeakableName = (name: string): string => {
  * "<project>, <session>" for a loaded session; the project alone when the session has
  * no name of its own or shares the project's; '' when the session is not loaded.
  */
-const getSpokenSessionName = (sessionId: string): string => {
-  for (const project of projectsForSpokenNames) {
+const getSpokenSessionName = (sessionId: string, preferences: NodePreferencesStore): string => {
+  for (const project of projectsForSpokenNames.get(preferences) ?? []) {
     const session = project.sessions?.find((candidate) => candidate.id === sessionId);
     if (!session) {
       continue;
@@ -148,7 +157,9 @@ const getVoiceLanguage = (text: string): string => {
 };
 
 /** Reports whether a spoken name is wanted now: the chime is on, and so is the spoken name. */
-const isSpokenNameWanted = (): boolean => isNotificationSoundEnabled() && readStoredUiPreferences().speakSessionNames;
+const isSpokenNameWanted = (preferences: NodePreferencesStore): boolean => (
+  isNotificationSoundEnabled() && readStoredUiPreferences(preferences).speakSessionNames
+);
 
 /**
  * Hands `text` to the browser's speech synthesis once the chime has played.
@@ -235,7 +246,11 @@ const announceOnce = (key: string, announce: () => void): void => {
  * Plays the notification chime for a session event, then says the session's name when
  * the user turned that on. Chat calls it wherever it plays the sound.
  */
-export const playSessionNotification = async ({ event, sessionId }: SessionNotification): Promise<void> => {
+export const playSessionNotification = async ({
+  event,
+  sessionId,
+  preferences = standalonePreferencesStore,
+}: SessionNotification): Promise<void> => {
   const requestedAt = Date.now();
   await (event === 'finished' ? playChatCompletionSound() : playNotificationSound());
   if (!sessionId) {
@@ -245,9 +260,9 @@ export const playSessionNotification = async ({ event, sessionId }: SessionNotif
   // Checked now and again when the name is handed to the browser, since the wait for
   // the chime adds to the delay; the session must still be in the shared list, which
   // is emptied when the projects state goes away.
-  const isDue = () => isSpokenNameWanted()
+  const isDue = () => isSpokenNameWanted(preferences)
     && Date.now() - requestedAt <= SPOKEN_NAME_LATE_LIMIT_MS
-    && getSpokenSessionName(sessionId) !== '';
+    && getSpokenSessionName(sessionId, preferences) !== '';
   if (!isDue()) {
     return;
   }
@@ -259,6 +274,6 @@ export const playSessionNotification = async ({ event, sessionId }: SessionNotif
     return;
   }
 
-  const text = getSpokenSessionName(sessionId);
-  announceOnce(`${event}:${sessionId}`, () => queueSpeech(text, isDue, isSpokenNameWanted));
+  const text = getSpokenSessionName(sessionId, preferences);
+  announceOnce(`${event}:${sessionId}`, () => queueSpeech(text, isDue, () => isSpokenNameWanted(preferences)));
 };

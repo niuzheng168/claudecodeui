@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { ChevronUpIcon } from 'lucide-react';
 
 import { useComposerMenuAnchor } from '@/modules/chat/hooks/useComposerMenuAnchor';
+import { useLayerContainer } from '@/shared/context/WorkspaceHostContext';
 import { Button } from '@/shared/ui/Button';
 import {
   ComposerMenuItem,
@@ -60,6 +61,7 @@ function ShortcutHint({ children }: { children: string }) {
  */
 export default function ComposerSendMenu({ state, hasInput, hasText = hasInput, supportsSideQuestions = false, supportsSteering = false, canAbortSession = true, sendByCtrlEnter = false, onSelect }: ComposerSendMenuProps) {
   const { t } = useTranslation('chat');
+  const layerContainer = useLayerContainer();
   const [isOpen, setIsOpen] = useState(false);
   const close = useCallback(() => setIsOpen(false), []);
   const { triggerRef, menuRef, anchor, updateAnchor } = useComposerMenuAnchor(isOpen, close);
@@ -162,7 +164,7 @@ export default function ComposerSendMenu({ state, hasInput, hasText = hasInput, 
             destructive
           />
         </ComposerMenuSurface>,
-        document.body,
+        layerContainer,
       )}
     </>
   );

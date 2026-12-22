@@ -1,4 +1,5 @@
 import { synthesizeVoice, voiceConfigSignature } from '@/shared/api';
+import type { NodeApiClient } from '@/shared/api';
 import type { VoicePlayState, VoiceSnapshot } from '@/shared/types';
 
 // A single app-level audio player for read-aloud. It owns one <audio> element, lives
@@ -78,13 +79,13 @@ class VoicePlayer {
     this.unlocked = true;
   }
 
-  toggle(content: string) {
+  toggle(api: NodeApiClient, content: string) {
     const id = voiceId(content);
     if (this.currentId === id && (this.state === 'playing' || this.state === 'loading')) {
       this.stop();
       return;
     }
-    void this.play(id, content);
+    void this.play(api, id, content);
   }
 
   stop() {
@@ -127,7 +128,7 @@ class VoicePlayer {
     }, 6000);
   }
 
-  private async play(id: string, content: string) {
+  private async play(api: NodeApiClient, id: string, content: string) {
     const audio = this.ensureAudio();
     audio.pause();
     this.currentId = id;
@@ -145,7 +146,7 @@ class VoicePlayer {
         const controller = new AbortController();
         this.activeController = controller;
         const timer = setTimeout(() => controller.abort(), CLIENT_TIMEOUT_MS);
-        const res = await synthesizeVoice(content, controller.signal).finally(() => {
+        const res = await synthesizeVoice(api, content, controller.signal).finally(() => {
           clearTimeout(timer);
           if (this.activeController === controller) this.activeController = null;
         });

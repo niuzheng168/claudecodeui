@@ -169,6 +169,7 @@ import {
   subscribeToUserPreferences,
   writeUserPreference,
 } from '@/shared/userSettings';
+import { isUnifiedShell } from '@/shared/utils';
 
 // The chosen language lives in auth.db so it follows the user between devices.
 // It is read synchronously from the preference mirror because i18n has to be
@@ -179,7 +180,8 @@ const getSavedLanguage = (): string => {
   if (saved && languages.some(lang => lang.value === saved)) {
     return saved;
   }
-  return 'en';
+  // The Workbench itself speaks Chinese, until a language is chosen on a machine.
+  return isUnifiedShell() ? 'zh-CN' : 'en';
 };
 
 // Initialize i18next

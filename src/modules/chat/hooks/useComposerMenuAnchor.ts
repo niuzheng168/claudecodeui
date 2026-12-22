@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useWorkspaceVisible } from '@/shared/context/WorkspaceHostContext';
 import type { ComposerMenuAnchor } from '@/shared/types';
-
 
 const VIEWPORT_MARGIN = 8;
 const MENU_GAP = 8;
@@ -13,6 +13,7 @@ export function useComposerMenuAnchor(
   preferredWidth = 320,
   align: 'start' | 'end' = 'end',
 ) {
+  const isWorkspaceVisible = useWorkspaceVisible();
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   // Popup placement follows the actual iframe viewport rather than the outer portal's width.
@@ -45,7 +46,7 @@ export function useComposerMenuAnchor(
   }, [align, preferredWidth]);
 
   useEffect(() => {
-    if (!isOpen) {
+    if (!isOpen || !isWorkspaceVisible) {
       return;
     }
 
@@ -108,7 +109,7 @@ export function useComposerMenuAnchor(
       window.removeEventListener('scroll', updateAnchor, true);
       window.removeEventListener('keydown', handleKeyDown, { capture: true });
     };
-  }, [isOpen, onClose, updateAnchor]);
+  }, [isOpen, isWorkspaceVisible, onClose, updateAnchor]);
 
   return { triggerRef, menuRef, anchor, updateAnchor };
 }

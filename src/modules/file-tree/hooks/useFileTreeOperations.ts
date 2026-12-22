@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import JSZip from 'jszip';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import type { FileTreeNode,Project } from '@/shared/types';
 import { copyTextToClipboard, downloadBlob } from '@/shared/utils';
 
@@ -69,6 +69,7 @@ export function useFileTreeOperations({
   showToast,
   readFolderEntries,
 }: UseFileTreeOperationsOptions): UseFileTreeOperationsResult {
+  const api = useNodeApi();
   const { t } = useTranslation();
 
   // State
@@ -147,7 +148,7 @@ export function useFileTreeOperations({
     } finally {
       setOperationLoading(false);
     }
-  }, [renamingItem, renameValue, selectedProject, validateFilename, showToast, t, onRefresh, handleCancelRename]);
+  }, [api, renamingItem, renameValue, selectedProject, validateFilename, showToast, t, onRefresh, handleCancelRename]);
 
   // Delete operations
   const handleStartDelete = useCallback((item: FileTreeNode) => {
@@ -187,7 +188,7 @@ export function useFileTreeOperations({
     } finally {
       setOperationLoading(false);
     }
-  }, [deleteConfirmation, selectedProject, showToast, t, onRefresh, handleCancelDelete]);
+  }, [api, deleteConfirmation, selectedProject, showToast, t, onRefresh, handleCancelDelete]);
 
   // Create operations
   const handleStartCreate = useCallback((parentPath: string, type: 'file' | 'directory') => {
@@ -239,7 +240,7 @@ export function useFileTreeOperations({
     } finally {
       setOperationLoading(false);
     }
-  }, [selectedProject, newItemParent, newItemType, newItemName, validateFilename, showToast, t, onRefresh, handleCancelCreate]);
+  }, [api, selectedProject, newItemParent, newItemType, newItemName, validateFilename, showToast, t, onRefresh, handleCancelCreate]);
 
   // Copy path to clipboard. The shared helper falls back to `execCommand('copy')` when the
   // Clipboard API is missing (plain-HTTP access) or rejects the write (some mobile browsers);
@@ -267,7 +268,7 @@ export function useFileTreeOperations({
 
     const blob = await response.blob();
     downloadBlob(blob, item.name);
-  }, [selectedProject]);
+  }, [api, selectedProject]);
 
   // Download folder as ZIP
   const downloadFolderAsZip = useCallback(async (folder: FileTreeNode) => {
@@ -305,7 +306,7 @@ export function useFileTreeOperations({
     downloadBlob(zipBlob, `${folder.name}.zip`);
 
     showToast(t('fileTree.toast.folderDownloaded', 'Folder downloaded as ZIP'), 'success');
-  }, [selectedProject, showToast, t, readFolderEntries]);
+  }, [api, selectedProject, showToast, t, readFolderEntries]);
 
   // Download file or folder. Declared after the two helpers it dispatches to so
   // it does not read them before initialization; both are memoized on

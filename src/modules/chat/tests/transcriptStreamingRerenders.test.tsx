@@ -11,7 +11,7 @@ import type { ChatMessage } from '@/shared/types';
 /**
  * A provider run flushes roughly ten times a second, and every flush re-renders
  * the transcript with a fresh array. Only the row that grew should cost a
- * render; the collapsed tool-call groups above it must bail out of their memo.
+ * render; the turn's folded work above it must bail out of its memo.
  *
  * Counted through the render-context hook every transcript row calls at the top
  * of its body, which is the cheapest place to observe "this component's body
@@ -47,7 +47,7 @@ const assistantRow = (index: number): ChatMessage => ({
   timestamp: new Date(Date.UTC(2026, 0, 1, 0, index, 59)).toISOString(),
 });
 
-/** Runs of same-tool calls, each long enough to collapse into one group row. */
+/** One turn's work: runs of tool calls with a remark after each, folded into one trace. */
 function buildHistory(): ChatMessage[] {
   const rows: ChatMessage[] = [];
   for (let index = 0; index < TOOL_GROUP_COUNT; index += 1) {
@@ -115,7 +115,7 @@ const pane = (chatMessages: ChatMessage[]) => (
 );
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
-test('a stream tick re-renders the growing row, not the collapsed tool groups above it', { timeout: 30_000 }, () => {
+test('a stream tick re-renders the growing row, not the folded work above it', { timeout: 30_000 }, () => {
   const history = buildHistory();
   let streaming: ChatMessage = {
     type: 'assistant',
@@ -125,9 +125,9 @@ test('a stream tick re-renders the growing row, not the collapsed tool groups ab
 
   const view = render(pane([...history, streaming]));
   assert.equal(
-    view.container.querySelectorAll('.chat-message.tool > button[aria-expanded]').length,
-    TOOL_GROUP_COUNT,
-    'the fixture must actually collapse its tool runs into groups',
+    view.container.querySelectorAll('[data-slot="turn-work-trace"][data-open="false"]').length,
+    1,
+    'the fixture must actually fold its tool runs into one trace',
   );
 
   const perFlush: number[] = [];

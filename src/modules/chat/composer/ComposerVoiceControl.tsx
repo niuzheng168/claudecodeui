@@ -7,6 +7,7 @@ import { useComposerMenuAnchor } from '@/modules/chat/hooks/useComposerMenuAncho
 import { ComposerMenuSurface } from '@/modules/chat/composer/ComposerMenuPrimitives';
 import { PromptInputButton } from '@/modules/chat/composer/PromptInput';
 import VoiceInputButton from '@/modules/chat/composer/VoiceInputButton';
+import { useLayerContainer } from '@/shared/context/WorkspaceHostContext';
 import { CodeyVoiceSelectors } from '@/shared/ui/CodeyVoiceSelectors';
 import type { CodeyVoiceConfig, CodeyVoicePreferences, VoiceInputState } from '@/shared/types';
 
@@ -28,6 +29,7 @@ type Props = {
 /** ChatComposer supplies recording state; this split control exposes options without opening the microphone. */
 export function ComposerVoiceControl({ state, disabled, optionsLocked = false, onToggle, onCancel, managed }: Props) {
   const { t } = useTranslation(['chat', 'settings']);
+  const layerContainer = useLayerContainer();
   // Opening voice options is independent of the microphone's capture lifecycle.
   const [isOpen, setIsOpen] = useState(false);
   const close = useCallback(() => setIsOpen(false), []);
@@ -78,7 +80,7 @@ export function ComposerVoiceControl({ state, disabled, optionsLocked = false, o
               </button>
             </div>
           </div>
-        </ComposerMenuSurface>, document.body,
+        </ComposerMenuSurface>, layerContainer,
       )}
     </div>
   );

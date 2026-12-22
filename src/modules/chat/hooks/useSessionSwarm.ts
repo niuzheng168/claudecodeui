@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import { useWebSocket } from '@/shared/context/WebSocketContext';
 import type {
   AntigravitySwarmMemberMessage,
@@ -47,6 +47,7 @@ export function useSessionSwarm(
   isActive: boolean,
   isProcessing = false,
 ) {
+  const api = useNodeApi();
   const { subscribe } = useWebSocket();
   const [state, setState] = useState<SwarmState | null>(null);
   const refreshRef = useRef<() => void>(() => {});
@@ -172,7 +173,7 @@ export function useSessionSwarm(
         document.removeEventListener('visibilitychange', onVisibility);
       }
     };
-  }, [enabled, sessionId, subscribe]);
+  }, [api, enabled, sessionId, subscribe]);
 
   // Trigger a refresh whenever a turn starts/finishes in an active Antigravity session.
   useEffect(() => {
@@ -191,7 +192,7 @@ export function useSessionSwarm(
     if (!response.ok) return [];
     const result = await response.json().catch(() => null);
     return Array.isArray(result?.memberMessages) ? result.memberMessages : [];
-  }, [provider, sessionId]);
+  }, [api, provider, sessionId]);
 
   const matchesSession = enabled && state?.sessionId === sessionId;
   return {

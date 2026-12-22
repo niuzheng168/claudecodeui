@@ -1,51 +1,8 @@
-import { useContext, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 
-import {
-  isPathWithin,
-  isTaskPath,
-  projectDirectoryScopes,
-} from '@/modules/workbench-shell/model';
-import type { OverviewActivityEntry } from '@/modules/workbench-shell/model';
-import { WorkbenchStoreContext } from '@/modules/workbench-shell/store';
-import type {
-  WorkbenchMachineSummary,
-  WorkbenchProject,
-  WorkbenchSessionActivity,
-  WorkbenchSessionSummary,
-  WorkbenchStore,
-} from '@/modules/workbench-shell/store';
+import type { WorkbenchMachineSummary } from '@/modules/workbench-shell/store';
 
-export type NotifyFn = (message: string, tone?: 'info' | 'success' | 'error') => void;
-
-export type TaskFolderKind = 'task' | 'ado' | 'auto';
-
-export type ProjectTaskFolderBadge = {
-  name: string;
-  kind: TaskFolderKind;
-  label: string;
-  fullPath: string;
-};
-
-const TASK_FOLDER_RE = /[\\/]tasks[\\/](codey-(task|ado|auto)-[0-9]+)[\\/]?$/;
-
-const TASK_KIND_LABELS: Readonly<Record<TaskFolderKind, string>> = Object.freeze({
-  task: '任务目录',
-  ado: 'ADO 目录',
-  auto: '自动化目录',
-});
-
-export function extractTaskFolderBadge(path: string | null | undefined): ProjectTaskFolderBadge | null {
-  if (!path || !isTaskPath(path)) return null;
-  const match = TASK_FOLDER_RE.exec(path);
-  if (!match) return null;
-  const kind = match[2] as TaskFolderKind;
-  return {
-    name: match[1],
-    kind,
-    label: TASK_KIND_LABELS[kind],
-    fullPath: path,
-  };
-}
+export type { NotifyFn } from '@/modules/workbench-shell/store';
 
 export function toEpochMs(value: unknown): number {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
@@ -99,58 +56,6 @@ export function machineOnlineOf(machine: WorkbenchMachineSummary | null | undefi
   if (!machine) return false;
   if (typeof machine.online === 'boolean') return machine.online;
   return machine.status === 'online' || machine.connectionStatus === 'connected';
-}
-
-export type EnrichedSessionActivity = OverviewActivityEntry & {
-  title: string;
-  path: string;
-  provider: string;
-  summaryText: string;
-  taskBadge: ProjectTaskFolderBadge | null;
-  session: WorkbenchSessionSummary | null;
-};
-
-export function toOverviewActivityEntry(activity: WorkbenchSessionActivity): OverviewActivityEntry {
-  const rawState =
-    typeof activity.state === 'string' && activity.state
-      ? activity.state
-      : activity.waitingForUser
-        ? 'waiting'
-        : activity.status;
-  const lastActivity = toEpochMs(activity.lastActivity ?? activity.lastActivityAt);
-  const turnEndedAt = toEpochMs(activity.turnEndedAt);
-  const readAt = toEpochMs(activity.readAt);
-  const since = toEpochMs(activity.since) || lastActivity || turnEndedAt;
-  return {
-    nodeId: activity.nodeId,
-    sessionId: activity.sessionId,
-    state: rawState || 'idle',
-    waitingKind: activity.waitingKind,
-    outcome: activity.outcome,
-    since: since || undefined,
-    lastActivity: lastActivity || undefined,
-    turnEndedAt: turnEndedAt || undefined,
-    readAt: readAt || undefined,
-  };
-}
-
-export function sessionBelongsToProject(
-  session: WorkbenchSessionSummary,
-  project: WorkbenchProject,
-): boolean {
-  if (session.projectId !== undefined && session.projectId !== null) {
-    return session.projectId === project.id;
-  }
-  const sessionPath = session.path || session.directory || '';
-  if (!sessionPath) return false;
-  const scopes = projectDirectoryScopes(project.directories);
-  return scopes.some(
-    (scope) => scope.nodeId === session.nodeId && isPathWithin(sessionPath, scope.path),
-  );
-}
-
-export function useOptionalWorkbenchStore(): WorkbenchStore | null {
-  return useContext(WorkbenchStoreContext);
 }
 
 /**

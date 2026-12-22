@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { ChevronDown, LocateFixed, Square, X } from 'lucide-react';
 
 import type { BackgroundTaskSummary, ChatMessage } from '@/shared/types';
+import { useWorkspaceVisible } from '@/shared/context/WorkspaceHostContext';
 import { useDeviceSettings } from '@/shared/hooks/useDeviceSettings';
 import { listRunningWork, type BackgroundWorkItem } from '@/modules/chat/utils/backgroundWork';
 import {
@@ -156,11 +157,12 @@ type CompactTaskListProps = {
  */
 function CompactTaskList({ tasks, stopping, onStop, onHide }: CompactTaskListProps) {
   const { t } = useTranslation();
+  const isWorkspaceVisible = useWorkspaceVisible();
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!open) {
+    if (!open || !isWorkspaceVisible) {
       return undefined;
     }
     const closeOutside = (event: PointerEvent) => {
@@ -179,7 +181,7 @@ function CompactTaskList({ tasks, stopping, onStop, onHide }: CompactTaskListPro
       document.removeEventListener('pointerdown', closeOutside);
       document.removeEventListener('keydown', closeOnEscape);
     };
-  }, [open]);
+  }, [isWorkspaceVisible, open]);
 
   const summary = tasks.length === 1
     ? [tasks[0].kind, tasks[0].name].filter(Boolean).join(' · ')

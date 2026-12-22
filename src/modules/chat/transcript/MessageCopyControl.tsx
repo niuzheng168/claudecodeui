@@ -3,6 +3,7 @@ import type { CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
+import { useLayerContainer } from '@/shared/context/WorkspaceHostContext';
 import { copyTextToClipboard } from '@/shared/utils';
 
 const COPY_SUCCESS_TIMEOUT_MS = 2000;
@@ -51,6 +52,7 @@ const MessageCopyControl = ({
   messageType: 'user' | 'assistant';
 }) => {
   const { t } = useTranslation('chat');
+  const layerContainer = useLayerContainer();
   const canSelectCopyFormat = messageType === 'assistant';
   const defaultFormat: CopyFormat = canSelectCopyFormat ? 'markdown' : 'text';
   const [selectedFormat, setSelectedFormat] = useState<CopyFormat>(defaultFormat);
@@ -250,7 +252,7 @@ const MessageCopyControl = ({
                 );
               })}
             </div>,
-            document.body,
+            layerContainer,
           )}
         </>
       )}

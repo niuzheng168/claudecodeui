@@ -39,6 +39,10 @@ export type CodeEditorViewProps = {
   fileProjectId?: string;
   hasUnsavedChanges: boolean;
   deletedOnDisk?: boolean;
+  /** The file on disk is newer than the unsaved edits' base; shown with a way to overwrite it or to load it. */
+  changedOnDisk?: boolean;
+  onOverwrite?: () => void;
+  onLoadFromDisk?: () => void;
   showDiff: boolean;
   onToggleDiff: () => void;
   markdownPreview: boolean;
@@ -87,6 +91,9 @@ export default function CodeEditorView({
   fileProjectId,
   hasUnsavedChanges,
   deletedOnDisk = false,
+  changedOnDisk = false,
+  onOverwrite,
+  onLoadFromDisk,
   showDiff,
   onToggleDiff,
   markdownPreview,
@@ -331,6 +338,27 @@ export default function CodeEditorView({
       {deletedOnDisk && (
         <div className="border-b border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-800 dark:border-amber-900/40 dark:bg-amber-900/20 dark:text-amber-300">
           {t('tabs.deletedOnDiskNotice', 'This file was deleted on disk. Save to recreate it or close the tab.')}
+        </div>
+      )}
+
+      {changedOnDisk && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-800 dark:border-amber-900/40 dark:bg-amber-900/20 dark:text-amber-300"
+        >
+          <span className="min-w-0 flex-1">
+            {t('tabs.changedOnDiskNotice', 'This file changed on disk after you opened it. Your edits are not saved.')}
+          </span>
+          {onLoadFromDisk && (
+            <button type="button" onClick={onLoadFromDisk} className="shrink-0 font-medium underline underline-offset-2">
+              {t('tabs.loadFromDisk', 'Load the version on disk')}
+            </button>
+          )}
+          {onOverwrite && (
+            <button type="button" onClick={onOverwrite} className="shrink-0 font-medium underline underline-offset-2">
+              {t('tabs.overwriteDisk', 'Overwrite with my edits')}
+            </button>
+          )}
         </div>
       )}
 

@@ -17,7 +17,7 @@ import {
   PillBar,
 } from "@/shared/ui";
 import {
-  chooseWorkbenchDirectory,
+  useChooseWorkbenchDirectory,
   useWorkbenchDirectories,
   type WorkbenchDirectory,
 } from "@/shared/codeyWorkbench";
@@ -80,6 +80,7 @@ function SelectedSummary({ directory, canPick }: { directory: WorkbenchDirectory
 export default function WorkbenchDirectoryPicker() {
   const { t } = useTranslation("chat");
   const offer = useWorkbenchDirectories();
+  const chooseDirectory = useChooseWorkbenchDirectory();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogMode, setDialogMode] = useState<Mode>("task");
   const [search, setSearch] = useState("");
@@ -128,7 +129,7 @@ export default function WorkbenchDirectoryPicker() {
   const choose = (index: number) => {
     setPickerOpen(false);
     if (index !== offer.selected) {
-      chooseWorkbenchDirectory(index);
+      chooseDirectory(index);
     }
   };
 

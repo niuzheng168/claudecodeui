@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import type { GitOperationResponse } from '@/shared/types';
 
 type UseRevertLocalCommitOptions = {
@@ -15,6 +15,7 @@ async function readJson<T>(response: Response): Promise<T> {
 }
 
 export function useRevertLocalCommit({ projectId, onSuccess }: UseRevertLocalCommitOptions) {
+  const api = useNodeApi();
   const [isRevertingLocalCommit, setIsRevertingLocalCommit] = useState(false);
 
   const revertLatestLocalCommit = useCallback(async () => {
@@ -38,7 +39,7 @@ export function useRevertLocalCommit({ projectId, onSuccess }: UseRevertLocalCom
     } finally {
       setIsRevertingLocalCommit(false);
     }
-  }, [onSuccess, projectId]);
+  }, [api, onSuccess, projectId]);
 
   return {
     isRevertingLocalCommit,

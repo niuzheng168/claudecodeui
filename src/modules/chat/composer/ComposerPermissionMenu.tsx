@@ -11,6 +11,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 
+import { useLayerContainer } from '@/shared/context/WorkspaceHostContext';
 import type { PermissionMode } from '@/shared/types';
 import { useComposerMenuAnchor } from '@/modules/chat/hooks/useComposerMenuAnchor';
 import { usePermissionNameFit } from '@/modules/chat/hooks/usePermissionNameFit';
@@ -97,6 +98,7 @@ function ComposerPermissionMenu({
   providerLabel,
 }: ComposerPermissionMenuProps) {
   const { t } = useTranslation('chat');
+  const layerContainer = useLayerContainer();
   // Approval choices remain a dedicated, visible safety control rather than an overflow action.
   const [isOpen, setIsOpen] = useState(false);
   const close = useCallback(() => setIsOpen(false), []);
@@ -180,7 +182,7 @@ function ComposerPermissionMenu({
             {t('composer.permissionCycleHint', { defaultValue: 'Press Ctrl+Alt+M in the message box to switch modes' })}
           </ComposerMenuHeading>
         </ComposerMenuSurface>,
-        document.body,
+        layerContainer,
       )}
     </>
   );

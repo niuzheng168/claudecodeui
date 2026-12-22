@@ -3,12 +3,10 @@ import { useTranslation } from 'react-i18next';
 import type { ReactNode } from 'react';
 
 import { IS_PLATFORM, clearSessionHistoryCache, isCodeyPortalSso, returnToCodeyLogin } from '@/shared/utils';
-import { api, readApiErrorMessage } from '@/shared/api';
+import { readApiErrorMessage } from '@/shared/api';
 import { AUTH_SESSION_EXPIRED_EVENT, AUTH_TOKEN_REFRESHED_EVENT, AUTH_TOKEN_STORAGE_KEY, getAuthTokenRefreshDelay, isValidRefreshedToken, storeAuthToken } from '@/shared/authToken';
-import { hydrateChatDrafts, resetChatDrafts } from '@/shared/chatDrafts';
 import { useNodeTransport } from '@/shared/transport';
 import type { WorkbenchRuntimePrincipal } from '@/shared/transport';
-import { hydrateUserPreferences, resetUserPreferences } from '@/shared/userSettings';
 /** The signed-in account held by AuthContext - a required `username` plus an optional id and any additional fields the auth API returns - and should be read through `useAuth()` rather than re-derived from raw auth responses. */
 type AuthUser = {
   id?: number | string;
@@ -96,7 +94,7 @@ export function useAuth(): AuthContextValue {
 /** Used by App to expose the session, and its login/logout actions, to every module through useAuth. */
 export function AuthProvider({ children, portalPrincipal }: AuthProviderProps) {
   const { t } = useTranslation('auth');
-  const transport = useNodeTransport();
+  const { api, basePath, drafts, preferences } = useNodeTransport();
   const hasPortalPrincipal = Boolean(portalPrincipal);
   const [user, setUser] = useState<AuthUser | null>(() => (
     portalPrincipal ? { id: portalPrincipal.id, username: portalPrincipal.username, role: portalPrincipal.role } : null
@@ -113,16 +111,10 @@ export function AuthProvider({ children, portalPrincipal }: AuthProviderProps) {
     clearStoredToken();
     // Otherwise the next person to sign in on this device would start out
     // looking at the previous user's theme, language, permissions and drafts.
-    if (hasPortalPrincipal && transport.nodeId !== 'standalone') {
-      transport.preferences.reset();
-      transport.drafts.reset();
-      clearSessionHistoryCache(transport.basePath);
-    } else {
-      resetUserPreferences();
-      resetChatDrafts();
-      clearSessionHistoryCache();
-    }
-  }, [hasPortalPrincipal, transport]);
+    preferences.reset();
+    drafts.reset();
+    clearSessionHistoryCache(basePath);
+  }, [basePath, drafts, preferences]);
 
   // Preferences live in auth.db, so they can only be fetched once there is a
   // user to fetch them for. Until this resolves, every reader falls back to the
@@ -132,14 +124,9 @@ export function AuthProvider({ children, portalPrincipal }: AuthProviderProps) {
     if (!userKey) {
       return;
     }
-    if (hasPortalPrincipal && transport.nodeId !== 'standalone') {
-      void transport.preferences.hydrate();
-      void transport.drafts.hydrate();
-      return;
-    }
-    void hydrateUserPreferences();
-    void hydrateChatDrafts();
-  }, [hasPortalPrincipal, transport, userKey]);
+    void preferences.hydrate();
+    void drafts.hydrate();
+  }, [drafts, preferences, userKey]);
 
   const checkOnboardingStatus = useCallback(async () => {
     try {
@@ -155,7 +142,7 @@ export function AuthProvider({ children, portalPrincipal }: AuthProviderProps) {
       // Fail open to avoid blocking access on transient onboarding status errors.
       setHasCompletedOnboarding(true);
     }
-  }, []);
+  }, [api]);
 
   const refreshOnboardingStatus = useCallback(async () => {
     await checkOnboardingStatus();
@@ -182,7 +169,7 @@ export function AuthProvider({ children, portalPrincipal }: AuthProviderProps) {
       // and the next scheduled refresh will retry while the token remains valid.
       console.warn('[Auth] Session refresh failed:', caughtError);
     }
-  }, [token, user]);
+  }, [api, token, user]);
 
   useEffect(() => {
     const handleTokenRefreshed = (event: Event) => {
@@ -272,7 +259,7 @@ export function AuthProvider({ children, portalPrincipal }: AuthProviderProps) {
     } finally {
       setIsLoading(false);
     }
-  }, [checkOnboardingStatus, clearSession]);
+  }, [api, checkOnboardingStatus, clearSession]);
 
   useEffect(() => {
     if (portalPrincipal) {
@@ -374,7 +361,7 @@ export function AuthProvider({ children, portalPrincipal }: AuthProviderProps) {
         return { success: false, error: t(AUTH_ERROR_MESSAGES.networkError) };
       }
     },
-    [publishSession, t],
+    [api, publishSession, t],
   );
 
   const register = useCallback<AuthContextValue['register']>(
@@ -401,7 +388,7 @@ export function AuthProvider({ children, portalPrincipal }: AuthProviderProps) {
         return { success: false, error: t(AUTH_ERROR_MESSAGES.networkError) };
       }
     },
-    [publishSession, t],
+    [api, publishSession, t],
   );
 
   const logout = useCallback(() => {
@@ -417,7 +404,7 @@ export function AuthProvider({ children, portalPrincipal }: AuthProviderProps) {
     // JWT logout is client-side: the server endpoint does not maintain a
     // revocation list, so clearing the session is the complete operation.
     clearSession();
-  }, [clearSession]);
+  }, [api, clearSession]);
 
   useEffect(() => {
     if (hasPortalPrincipal || !isCodeyPortalSso() || !user) return undefined;
@@ -436,7 +423,7 @@ export function AuthProvider({ children, portalPrincipal }: AuthProviderProps) {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', check);
     };
-  }, [clearSession, hasPortalPrincipal, user]);
+  }, [api, clearSession, hasPortalPrincipal, user]);
 
   const contextValue = useMemo<AuthContextValue>(
     () => ({

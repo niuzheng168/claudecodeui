@@ -1,10 +1,10 @@
 import { ChevronRight, ExternalLink, Link2 } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import DeliveryActions from '@/modules/delivery-map/DeliveryActions';
+import DeliveryActions, { type LaneControls } from '@/modules/delivery-map/DeliveryActions';
 import { DeployChip, DriveChip, RingIcon, STEP_ICONS, TONE_TEXT, ToneChip, ToneIcon } from '@/modules/delivery-map/DeliveryStatus';
 import { useStepText } from '@/modules/delivery-map/hooks/useStepText';
-import type { SessionPullRequestsState } from '@/modules/delivery-map/hooks/useSessionPullRequests';
 import type { DeliveryLane, DeliveryStep, DeliveryStepId, DeliveryTone } from '@/modules/delivery-map/utils/deliveryLanes';
 import type { PrDeployStage } from '@/shared/types';
 import { cn } from '@/shared/utils';
@@ -111,10 +111,12 @@ function Rings({ stages }: { stages: PrDeployStage[] }) {
 
 type DeliveryLaneProps = {
   lane: DeliveryLane;
-  state: SessionPullRequestsState;
+  state: LaneControls;
   selectedStep: DeliveryStepId | null;
   onSelect: (step: DeliveryStepId) => void;
   onOpenSession?: (sessionId: string) => void;
+  /** On the project page: the session the PR belongs to, and what became of the last button. */
+  children?: ReactNode;
 };
 
 /**
@@ -123,7 +125,7 @@ type DeliveryLaneProps = {
  * discussion and review side by side until it is merged, the merge, and the
  * rollout ring by ring.
  */
-export default function DeliveryLaneCard({ lane, state, selectedStep, onSelect, onOpenSession }: DeliveryLaneProps) {
+export default function DeliveryLaneCard({ lane, state, selectedStep, onSelect, onOpenSession, children }: DeliveryLaneProps) {
   const { t } = useTranslation();
   const { pr, drive, steps, need, advance } = lane;
   const deploy = drive?.deploy ?? null;
@@ -164,6 +166,7 @@ export default function DeliveryLaneCard({ lane, state, selectedStep, onSelect, 
               </span>
             )}
           </div>
+          {children}
         </div>
         <DeliveryActions lane={lane} state={state} onOpenSession={onOpenSession} />
       </header>

@@ -23,8 +23,11 @@ import type {
   ProjectAutomation,
   ProjectAutomationRun,
 } from '@/modules/workbench-shell/api/portalApi';
+import { homeDirectories, isRepoHome, workDirectories } from '@/modules/workbench-shell/model';
 import type { WorkbenchMachineSummary, WorkbenchProject } from '@/modules/workbench-shell/store';
 import type { NodeTransportRegistry } from '@/shared/transport';
+
+const PRECHECK_TIMEOUT_MS = 130_000;
 
 function toUiTriggerType(triggerType: string): AutomationTriggerType {
   if (triggerType === 'schedule' || triggerType === 'cron') return 'cron';
@@ -185,6 +188,14 @@ function adaptPrecheckResult(
  */
 export function adaptPortalAutomationsHost(portalApi: PortalApiClient): PortalAutomationsHost {
   const raw = portalApi.automations;
+  // The command itself may take two minutes.
+  const testPrecheck = async (projectId: string, automationId: string, payload: PrecheckTestInput) =>
+    adaptPrecheckResult(
+      await portalApi.request<AutomationPrecheckTestResult | { result: AutomationPrecheckTestResult }>(
+        `/api/workbench/projects/${encodeURIComponent(projectId)}/automations/${encodeURIComponent(automationId)}/precheck-test`,
+        { method: 'POST', body: payload, timeoutMs: PRECHECK_TIMEOUT_MS },
+      ),
+    );
   return {
     automations: {
       list: async (projectId: string) => {
@@ -206,7 +217,7 @@ export function adaptPortalAutomationsHost(portalApi: PortalApiClient): PortalAu
       },
       update: async (projectId: string, automationId: string, payload: AutomationUpdateInput) => {
         const res = await raw.update(projectId, automationId, adaptUpdatePayload(payload));
-        return { automation: adaptPortalAutomation(res.automation) };
+        return { automation: adaptPortalAutomation(res.automation), webhookSecret: res.webhookSecret ?? null };
       },
       delete: async (projectId: string, automationId: string) => raw.delete(projectId, automationId),
       remove: async (projectId: string, automationId: string) =>
@@ -219,24 +230,8 @@ export function adaptPortalAutomationsHost(portalApi: PortalApiClient): PortalAu
         const res = await raw.runNow(projectId, automationId, options ?? {});
         return { run: adaptPortalAutomationRun(res.run) };
       },
-      precheckTest: async (
-        projectId: string,
-        automationId: string,
-        payload: PrecheckTestInput,
-      ) => {
-        const fn = raw.precheckTest ?? raw.testPrecheck;
-        const res = await fn(projectId, automationId, payload);
-        return adaptPrecheckResult(res);
-      },
-      testPrecheck: async (
-        projectId: string,
-        automationId: string,
-        payload: PrecheckTestInput,
-      ) => {
-        const fn = raw.testPrecheck ?? raw.precheckTest;
-        const res = await fn(projectId, automationId, payload);
-        return adaptPrecheckResult(res);
-      },
+      precheckTest: testPrecheck,
+      testPrecheck,
       listRuns: async (
         projectId: string,
         automationId: string,
@@ -315,10 +310,11 @@ export function toAutomationProjectSummary(project: WorkbenchProject): Automatio
     id: project.id,
     name: project.name,
     description: project.description ?? null,
-    directories: project.directories.map((directory) => ({
-      nodeId: directory.nodeId,
-      path: directory.path,
-    })),
+    // A main folder holding repositories is no Git checkout itself: worktrees are made from its repositories.
+    directories: workDirectories(project)
+      .filter((directory) => !isRepoHome(project, directory.path))
+      .map(({ nodeId, path }) => ({ nodeId, path })),
+    homeNodeId: [...homeDirectories(project).keys()][0] ?? null,
     home: project.home ?? null,
     repos: project.repos ?? null,
     branchPrefix: project.branchPrefix ?? null,

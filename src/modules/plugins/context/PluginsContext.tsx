@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 
-import { api, readApiErrorMessage } from '@/shared/api';
+import { readApiErrorMessage } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import type { Plugin } from '@/shared/types';
 import { invalidateToolRendererModules } from '@/modules/plugins/tool-renderers/loadToolRendererModule';
 
@@ -35,6 +36,7 @@ const NO_PLUGINS: Plugin[] = [];
 
 /** Mounted by the app root so the plugins and project-workspace modules can read and mutate installed plugins through usePlugins. */
 export function PluginsProvider({ children }: { children: ReactNode }) {
+  const api = useNodeApi();
   const [plugins, setPlugins] = useState<Plugin[]>([]);
   const [loading, setLoading] = useState(true);
   const [pluginsError, setPluginsError] = useState<string | null>(null);
@@ -63,7 +65,7 @@ export function PluginsProvider({ children }: { children: ReactNode }) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [api]);
 
   useEffect(() => {
     void refreshPlugins();
@@ -81,14 +83,14 @@ export function PluginsProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       return { success: false, error: err instanceof Error ? err.message : 'Install failed' };
     }
-  }, [refreshPlugins]);
+  }, [api, refreshPlugins]);
 
   const uninstallPlugin = useCallback(async (name: string) => {
     try {
       const res = await api.plugins.uninstall(name);
       const data = await res.json();
       if (res.ok) {
-        invalidateToolRendererModules(name);
+        invalidateToolRendererModules(api, name);
         await refreshPlugins();
         return { success: true };
       }
@@ -96,14 +98,14 @@ export function PluginsProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       return { success: false, error: err instanceof Error ? err.message : 'Uninstall failed' };
     }
-  }, [refreshPlugins]);
+  }, [api, refreshPlugins]);
 
   const updatePlugin = useCallback(async (name: string) => {
     try {
       const res = await api.plugins.update(name);
       const data = await res.json();
       if (res.ok) {
-        invalidateToolRendererModules(name);
+        invalidateToolRendererModules(api, name);
         await refreshPlugins();
         return { success: true };
       }
@@ -111,7 +113,7 @@ export function PluginsProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       return { success: false, error: err instanceof Error ? err.message : 'Update failed' };
     }
-  }, [refreshPlugins]);
+  }, [api, refreshPlugins]);
 
   const togglePlugin = useCallback(async (name: string, enabled: boolean): Promise<{ success: boolean; error: string | null }> => {
     try {
@@ -132,7 +134,7 @@ export function PluginsProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       return { success: false, error: err instanceof Error ? err.message : 'Toggle failed' };
     }
-  }, [refreshPlugins]);
+  }, [api, refreshPlugins]);
 
   // Built once per change: an inline object would re-render every consumer on
   // any render of this provider.

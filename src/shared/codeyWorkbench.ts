@@ -225,6 +225,8 @@ export type WorkbenchHostBridge = {
   onChooseDirectory?: (index: number) => void;
   onOpenSession?: (listener: (sessionId: string, delivery?: boolean) => void) => () => void;
   onNewSession?: (listener: (request: WorkbenchNewSession) => void) => () => void;
+  /** Asks for the machine's settings dialog at one of its pages. */
+  onOpenSettings?: (listener: (tab?: string) => void) => () => void;
   onReadyChange?: (ready: boolean) => void;
 };
 
@@ -297,6 +299,12 @@ export function useWorkbenchNewSession(listener: (request: WorkbenchNewSession) 
   }, [bridge, listener]);
 }
 
+/** Subscribes to the unified shell's requests for this machine's settings; a frame's Workbench has no such request. */
+export function useWorkbenchOpenSettings(listener: (tab?: string) => void): void {
+  const bridge = useContext(WorkbenchHostBridgeContext);
+  useEffect(() => bridge?.onOpenSettings?.(listener), [bridge, listener]);
+}
+
 /** Returns a directory chooser bound to the Unified Shell bridge when present, else postMessage. */
 export function useChooseWorkbenchDirectory(): (index: number) => void {
   const bridge = useContext(WorkbenchHostBridgeContext);
@@ -312,6 +320,16 @@ const getDeliverySnapshot = () => currentDeliveryRequest;
 /** The step of a PR the Workbench's project page asked to see in a session's delivery map; project-workspace opens the map there. */
 export function useWorkbenchDeliveryRequest(): WorkbenchDeliveryRequest | null {
   return useSyncExternalStore(subscribeDelivery, getDeliverySnapshot);
+}
+
+/** The unified shell's way to ask for a step of a session's delivery map, before it navigates to that session. */
+export function requestWorkbenchDelivery(request: WorkbenchDeliveryRequest): void {
+  setDeliveryRequest(request);
+}
+
+/** Whether the step asked for is of this session, so opening it must not go to its chat. */
+export function hasWorkbenchDeliveryRequest(sessionId: string): boolean {
+  return currentDeliveryRequest?.sessionId === sessionId;
 }
 
 /** Drops the request once the map shows it, so coming back to the map later starts it afresh. */

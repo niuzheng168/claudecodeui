@@ -446,7 +446,8 @@ export function createNodeDraftStore(config: NodeDraftStoreConfig): NodeDraftSto
 }
 
 // Each node owns its mirror, even when all iframes load the same shared JS bundle.
-const standaloneDraftStore = createNodeDraftStore({
+// Machines sharing the Unified React Shell's page have theirs in `useNodeTransport().drafts`.
+export const standaloneDraftStore = createNodeDraftStore({
   storageKey: deploymentStorageKey('chat-drafts'),
   api,
   dispatchWindowEvent: true,

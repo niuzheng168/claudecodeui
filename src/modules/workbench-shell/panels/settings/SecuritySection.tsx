@@ -1,35 +1,36 @@
-import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Check,
   ChevronDown,
   ChevronRight,
   Copy,
-  Download,
-  ExternalLink,
   KeyRound,
   Loader2,
   Lock,
   Pencil,
+  Plus,
   RefreshCw,
   Shield,
   ShieldAlert,
-  Smartphone,
   Trash2,
 } from 'lucide-react';
 
 import type { PortalApiClient } from '@/modules/workbench-shell/api/portalApi';
 import { errorMessage } from '@/modules/workbench-shell/panels/project/projectPanelUtils';
-import type { NotifyFn } from '@/modules/workbench-shell/panels/project/projectPanelUtils';
+import { addPasskey, passkeysSupported } from '@/modules/workbench-shell/panels/settings/passkeys';
 import {
-  checkAndroidAppUpdate,
-  getAndroidBridge,
+  SettingsField,
+  SettingsFormDialog,
+} from '@/modules/workbench-shell/panels/settings/SettingsDialog';
+import { formatFullTime } from '@/modules/workbench-shell/panels/settings/settingsUtils';
+import {
+  androidBiometricLogin,
+  broadcastPortalLogout,
   markAndroidExplicitLogout,
-  readAndroidBiometricState,
-  toggleAndroidBiometricLock,
 } from '@/modules/workbench-shell/platform';
-import { WorkbenchStoreContext, pushWorkbenchToast } from '@/modules/workbench-shell/store';
-import { Badge, Button, Dialog, DialogContent, DialogTitle, Input } from '@/shared/ui';
-import { cn } from '@/shared/utils';
+import type { NotifyFn } from '@/modules/workbench-shell/store';
+import { Badge, Button, Input } from '@/shared/ui';
+import { cn, returnToCodeyLogin } from '@/shared/utils';
 
 export type SecurityPasskey = {
   id: string;
@@ -69,11 +70,7 @@ export type SecuritySectionProps = {
   portalApi: PortalApiClient;
   /** Optional logged-in account principal summary from Portal auth session. */
   principal?: SecurityPrincipalSummary | null;
-  /** Explicit URL for the Legacy Workbench fallback (default `'/workbench?legacy=1'`). */
-  legacyFallbackUrl?: string;
-  /** Optional global toast notifier. */
-  onNotify?: NotifyFn;
-  className?: string;
+  onNotify: NotifyFn;
 };
 
 type TotpSetupPayload = {
@@ -93,18 +90,18 @@ type ConfirmAction =
   | { kind: 'disable-totp' }
   | { kind: 'revoke-token'; id: string; name: string };
 
+const CONFIRM_TITLES: Readonly<Record<ConfirmAction['kind'], string>> = Object.freeze({
+  'delete-passkey': '删除通行密钥',
+  'disable-totp': '删除验证器',
+  'revoke-token': '撤销访问令牌',
+});
+
 const FACTOR_LABELS: Readonly<Record<string, string>> = Object.freeze({
   passkey: '通行密钥',
   totp: '验证器 App',
   password: '仅密码',
+  recovery: '一次性设置链接',
 });
-
-function formatSecurityTime(value: string | number | null | undefined): string {
-  if (!value) return '—';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '—';
-  return date.toLocaleString('zh-CN', { hour12: false });
-}
 
 function parseSecurityPayload(raw: unknown): SecurityStateData {
   const record = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
@@ -193,63 +190,23 @@ function QrCodeMatrix({ matrix }: { matrix: boolean[][] }) {
   );
 }
 
-function readAndroidSnapshot() {
-  const bridge = getAndroidBridge();
-  if (!bridge || typeof bridge.checkForUpdate !== 'function') {
-    return null;
-  }
-  let versionLabel = '已安装';
-  let biometricAvailable = false;
-  let biometricEnabled = false;
-  const bioState = readAndroidBiometricState();
-  try {
-    const name = typeof bridge.getVersionName === 'function' ? bridge.getVersionName() : '';
-    const code = typeof bridge.getVersionCode === 'function' ? bridge.getVersionCode() : '';
-    if (name) versionLabel = code ? `v${name} (${code})` : `v${name}`;
-    if (bioState && typeof bioState.available === 'boolean') {
-      biometricAvailable = Boolean(bioState.available);
-      biometricEnabled = Boolean(bioState.enabled);
-    } else {
-      if (typeof bridge.isBiometricAvailable === 'function') {
-        biometricAvailable = Boolean(bridge.isBiometricAvailable());
-      }
-      if (biometricAvailable && typeof bridge.isBiometricEnabled === 'function') {
-        biometricEnabled = Boolean(bridge.isBiometricEnabled());
-      }
-    }
-  } catch {
-    // Ignore bridge read failures on older Android builds.
-  }
-  return { versionLabel, biometricAvailable, biometricEnabled };
+/** The note below 添加通行密钥 when this browser or address may not be able to. */
+function passkeyNote(rpId: string | null | undefined): string {
+  if (!passkeysSupported()) return '这个浏览器不支持通行密钥，请使用验证器 App。';
+  const host = window.location.hostname;
+  if (!rpId || host === rpId || host.endsWith(`.${rpId}`)) return '';
+  return `通行密钥属于 ${rpId}。在当前地址添加或使用需要较新的 Chrome、Edge 或 Safari；如果失败，请改在 https://${rpId} 操作。`;
 }
 
-export function SecuritySection({
-  portalApi,
-  principal,
-  legacyFallbackUrl = '/workbench?legacy=1',
-  onNotify,
-  className,
-}: SecuritySectionProps) {
-  const store = useContext(WorkbenchStoreContext);
-  const notify = useCallback<NotifyFn>(
-    (message, tone = 'info') => {
-      if (onNotify) {
-        onNotify(message, tone);
-        return;
-      }
-      if (store) {
-        pushWorkbenchToast(store, message, tone);
-      }
-    },
-    [onNotify, store],
-  );
-
-  // ── Android client state ──
-  const [androidInfo, setAndroidInfo] = useState(() => readAndroidSnapshot());
+/** Used by SettingsPanel: how the account signs in — passkeys, the authenticator app, access tokens and the password. */
+export function SecuritySection({ portalApi, principal, onNotify }: SecuritySectionProps) {
+  const login = androidBiometricLogin(portalApi);
+  const { registered } = useSyncExternalStore(login.subscribe, login.getSnapshot, login.getSnapshot);
 
   // ── Security data fetch ──
   const [refreshNonce, setRefreshNonce] = useState(0);
-  const requestKey = String(refreshNonce);
+  // The app may register this phone's passkey on its own, which the list then shows.
+  const requestKey = `${refreshNonce}:${registered}`;
   const [fetchState, setFetchState] = useState<SecurityFetchState>({
     loadedKey: '',
     data: null,
@@ -265,11 +222,9 @@ export function SecuritySection({
       try {
         const res = await portalApi.settings.security.get(controller.signal);
         if (!active || controller.signal.aborted) return;
-        setFetchState({
-          loadedKey: requestKey,
-          data: parseSecurityPayload(res),
-          error: '',
-        });
+        const data = parseSecurityPayload(res);
+        setFetchState({ loadedKey: requestKey, data, error: '' });
+        void login.passkeysChanged(data.passkeys.map((passkey) => passkey.id), registered);
       } catch (err) {
         if (!active || controller.signal.aborted) return;
         setFetchState((prev) => ({
@@ -285,12 +240,14 @@ export function SecuritySection({
       active = false;
       controller.abort();
     };
-  }, [portalApi, requestKey]);
+  }, [login, portalApi, registered, requestKey]);
 
   const [busy, setBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState<{ text: string; isError: boolean } | null>(null);
 
-  // Passkey rename dialog state
+  // What the next passkey on this device will be called.
+  const [passkeyName, setPasskeyName] = useState('');
+  // The passkey being renamed, and what is typed for it.
   const [renamingPasskey, setRenamingPasskey] = useState<{ id: string; name: string } | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
 
@@ -316,24 +273,19 @@ export function SecuritySection({
   const reportStatus = useCallback(
     (text: string, isError = false) => {
       setStatusMessage({ text, isError });
-      notify(text, isError ? 'error' : 'success');
+      onNotify(text, isError ? 'error' : 'success');
     },
-    [notify],
+    [onNotify],
   );
 
   const applySecurityResponse = useCallback(
     (raw: unknown, successText: string) => {
-      const parsed = parseSecurityPayload(raw);
-      setFetchState({
-        loadedKey: requestKey,
-        data: parsed,
-        error: '',
-      });
-      if (successText) {
-        reportStatus(successText, false);
-      }
+      const data = parseSecurityPayload(raw);
+      setFetchState({ loadedKey: requestKey, data, error: '' });
+      reportStatus(successText);
+      void login.passkeysChanged(data.passkeys.map((passkey) => passkey.id), registered);
     },
-    [reportStatus, requestKey],
+    [login, registered, reportStatus, requestKey],
   );
 
   const runBusy = useCallback(
@@ -351,19 +303,20 @@ export function SecuritySection({
     [busy, reportStatus],
   );
 
-  const handleRenamePasskey = useCallback(async () => {
-    if (!renamingPasskey) return;
-    const trimmed = renameDraft.trim();
-    if (!trimmed || trimmed === renamingPasskey.name) {
-      setRenamingPasskey(null);
-      return;
-    }
-    await runBusy(async () => {
-      const res = await portalApi.settings.security.renamePasskey(renamingPasskey.id, trimmed);
-      setRenamingPasskey(null);
-      applySecurityResponse(res, '通行密钥名称已更新。');
+  const handleAddPasskey = () => {
+    const name = passkeyName.trim();
+    return runBusy(async () => {
+      const res = await addPasskey(portalApi, name);
+      setPasskeyName('');
+      applySecurityResponse(res, '通行密钥已添加。下次可以直接用它登录。');
     });
-  }, [applySecurityResponse, portalApi, renameDraft, renamingPasskey, runBusy]);
+  };
+
+  const handleRenamePasskey = async (passkey: { id: string; name: string }) => {
+    const name = renameDraft.trim();
+    if (!name || name === passkey.name) return;
+    applySecurityResponse(await portalApi.settings.security.renamePasskey(passkey.id, name), '通行密钥名称已更新。');
+  };
 
   const handleStartTotp = useCallback(async () => {
     await runBusy(async () => {
@@ -388,7 +341,7 @@ export function SecuritySection({
       });
       setTotpSetup(null);
       setTotpCode('');
-      applySecurityResponse(res, '验证器已启用。下次登录输入密码后，再输入验证器验证码。');
+      applySecurityResponse(res, '验证器已启用。下次登录时输入密码后，再输入 App 里的验证码。');
     });
   }, [applySecurityResponse, portalApi, runBusy, totpCode, totpSetup]);
 
@@ -412,57 +365,42 @@ export function SecuritySection({
     try {
       await navigator.clipboard.writeText(createdToken);
       setCopiedToken(true);
-      notify('访问令牌已复制', 'success');
     } catch {
       reportStatus('复制失败，请手动复制令牌。', true);
     }
-  }, [createdToken, notify, reportStatus]);
+  }, [createdToken, reportStatus]);
 
-  const handleConfirmDestructive = useCallback(async () => {
-    if (!confirmAction) return;
-    const action = confirmAction;
-    setConfirmAction(null);
-    await runBusy(async () => {
-      if (action.kind === 'delete-passkey') {
-        const res = await portalApi.settings.security.deletePasskey(action.id);
-        applySecurityResponse(res, '通行密钥已删除。');
-      } else if (action.kind === 'disable-totp') {
-        const res = await portalApi.settings.security.disableTotp();
-        applySecurityResponse(res, '验证器已删除。');
-      } else if (action.kind === 'revoke-token') {
-        const res = await portalApi.settings.security.deleteToken(action.id);
-        applySecurityResponse(res, '访问令牌已撤销。');
-      }
-    });
-  }, [applySecurityResponse, confirmAction, portalApi, runBusy]);
+  const handleConfirmed = async (action: ConfirmAction) => {
+    const { security: api } = portalApi.settings;
+    if (action.kind === 'delete-passkey') {
+      applySecurityResponse(await api.deletePasskey(action.id), '通行密钥已删除。');
+    } else if (action.kind === 'disable-totp') {
+      applySecurityResponse(await api.disableTotp(), '验证器已删除。');
+    } else {
+      applySecurityResponse(await api.deleteToken(action.id), '访问令牌已撤销。');
+    }
+  };
 
   const handleChangePassword = useCallback(async () => {
     if (newPassword !== confirmPassword) {
       reportStatus('两次输入的新密码不一致。', true);
       return;
     }
-    if (newPassword.length < 12) {
-      reportStatus('新密码长度至少需要 12 位。', true);
-      return;
-    }
     await runBusy(async () => {
       await portalApi.settings.security.changePassword(currentPassword, newPassword);
-      setCurrentPassword('');
-      setNewPassword('');
-      setConfirmPassword('');
+      // Every session of the account ended with it, this one too.
       markAndroidExplicitLogout();
-      if (typeof BroadcastChannel === 'function') {
-        try {
-          const channel = new BroadcastChannel('codey-auth');
-          channel.postMessage('logout');
-          channel.close();
-        } catch {
-          // Ignore environments without BroadcastChannel support.
-        }
-      }
-      reportStatus('密码已更新，所有登录会话已失效，请重新登录。', false);
+      broadcastPortalLogout();
+      returnToCodeyLogin();
     });
   }, [confirmPassword, currentPassword, newPassword, portalApi, reportStatus, runBusy]);
+
+  // The login page sends an account without a second factor here to set one up.
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const loaded = fetchState.data !== null;
+  useEffect(() => {
+    if (loaded && window.location.hash === '#account') sectionRef.current?.scrollIntoView?.({ block: 'start' });
+  }, [loaded]);
 
   const security = fetchState.data;
   const removable = Boolean(
@@ -476,80 +414,13 @@ export function SecuritySection({
   );
   const bannerText = security?.restricted
     ? '你正在通过一次性设置链接登录。添加通行密钥或验证器后，即可正常使用 Codey。'
-    : `你的账号还没有设置通行密钥或验证器。${security?.requiredFrom ? `${formatSecurityTime(security.requiredFrom)} 起只凭密码将不能登录，` : ''}请现在设置。`;
+    : `你的账号还没有设置通行密钥或验证器。${security?.requiredFrom ? `${formatFullTime(security.requiredFrom)} 起只凭密码将不能登录，` : ''}请现在设置。`;
+
+  const rpNote = security ? passkeyNote(security.rpId) : '';
 
   return (
-    <div className={cn('space-y-6', className)} data-testid="settings-security-section">
-      {/* ── Android Client Card ── */}
-      <section className="rounded-xl border border-border bg-card p-5 shadow-sm" aria-labelledby="settings-android-heading">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Smartphone className="size-4 text-muted-foreground" aria-hidden="true" />
-            <h2 id="settings-android-heading" className="text-base font-semibold text-foreground">
-              Android 客户端
-            </h2>
-            {androidInfo && (
-              <Badge variant="secondary" className="font-mono text-xs">
-                {androidInfo.versionLabel}
-              </Badge>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {androidInfo ? (
-              <>
-                {androidInfo.biometricAvailable && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      const toggled = toggleAndroidBiometricLock();
-                      setAndroidInfo(readAndroidSnapshot());
-                      notify(toggled ? '指纹锁已开启' : '指纹锁已关闭', 'info');
-                    }}
-                  >
-                    {androidInfo.biometricEnabled ? '指纹锁：已开启' : '指纹锁：已关闭'}
-                  </Button>
-                )}
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    void checkAndroidAppUpdate();
-                    notify('已触发 Android 客户端更新检查', 'info');
-                  }}
-                >
-                  检查更新
-                </Button>
-              </>
-            ) : (
-              <a
-                href="/downloads/codey-android.apk"
-                download="codey-android.apk"
-                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
-              >
-                <Download className="size-3.5" aria-hidden="true" />
-                下载 APK
-              </a>
-            )}
-          </div>
-        </div>
-
-        <p className="mt-2.5 text-xs text-muted-foreground">
-          {androidInfo
-            ? androidInfo.biometricAvailable
-              ? androidInfo.biometricEnabled
-                ? '已开启设备指纹/锁屏验证保护，支持应用内一键更新。'
-                : '未开启指纹锁，开启后可保护应用访问并支持免密指纹登录。'
-              : '设备未设置指纹或锁屏密码，支持应用内一键更新。'
-            : '下载并安装 Codey Android 客户端（APK）。安装后支持指纹解锁、指纹免密登录与应用内一键更新。'}
-        </p>
-      </section>
-
-      {/* ── Account & Login Security Card ── */}
-      <section className="rounded-xl border border-border bg-card p-5 shadow-sm" aria-labelledby="settings-security-heading">
+    <div data-testid="settings-security-section">
+      <section ref={sectionRef} id="account" className="scroll-mt-4 rounded-xl border border-border bg-card p-5 shadow-sm" aria-labelledby="settings-security-heading">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <Shield className="size-4 text-muted-foreground" aria-hidden="true" />
@@ -643,16 +514,9 @@ export function SecuritySection({
                     {security.passkeys.length > 0 ? `${security.passkeys.length} 个` : '未设置'}
                   </Badge>
                 </div>
-                <a
-                  href={legacyFallbackUrl}
-                  className="inline-flex items-center gap-1 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-                >
-                  在旧版安全页添加通行密钥
-                  <ExternalLink className="size-3" aria-hidden="true" />
-                </a>
               </div>
               <p className="mt-1.5 text-xs text-muted-foreground">
-                用指纹、面容或设备 PIN 直接登录，无需输入密码。建议手机和电脑各添加一个。
+                用指纹、面容或设备 PIN 直接登录，不用输入密码，钓鱼网站也骗不走。建议手机和电脑各添加一个。
               </p>
 
               {security.passkeys.length > 0 && (
@@ -666,8 +530,8 @@ export function SecuritySection({
                       <div className="min-w-0">
                         <p className="truncate text-sm font-medium text-foreground">{passkey.name}</p>
                         <p className="text-xs text-muted-foreground">
-                          添加于 {formatSecurityTime(passkey.addedAt)} · 上次使用{' '}
-                          {formatSecurityTime(passkey.lastUsedAt)}
+                          添加于 {formatFullTime(passkey.addedAt)} · 上次使用{' '}
+                          {formatFullTime(passkey.lastUsedAt)}
                           {passkey.backedUp ? ' · 已同步' : ''}
                         </p>
                       </div>
@@ -711,6 +575,36 @@ export function SecuritySection({
                   ))}
                 </div>
               )}
+
+              <form
+                className="mt-3 flex flex-wrap items-end gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void handleAddPasskey();
+                }}
+              >
+                <label className="flex min-w-[180px] flex-1 flex-col gap-1 text-xs">
+                  <span className="text-muted-foreground">名称</span>
+                  <Input
+                    value={passkeyName}
+                    onChange={(event) => setPasskeyName(event.target.value)}
+                    maxLength={60}
+                    placeholder="例如：我的手机"
+                    className="h-8 text-sm"
+                    data-testid="security-passkey-name-input"
+                  />
+                </label>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={busy || !passkeysSupported()}
+                  data-testid="security-passkey-add-button"
+                >
+                  <Plus className="mr-1 size-3.5" aria-hidden="true" />
+                  添加通行密钥
+                </Button>
+              </form>
+              {rpNote && <p className="mt-2 text-xs text-muted-foreground">{rpNote}</p>}
             </div>
 
             {/* ── TOTP Authenticator App ── */}
@@ -721,7 +615,7 @@ export function SecuritySection({
                   <h3 className="text-sm font-semibold text-foreground">验证器 App</h3>
                   <Badge variant={security.totp ? 'default' : 'secondary'} className="text-[11px]">
                     {security.totp
-                      ? `已设置 · ${formatSecurityTime(security.totp.addedAt)}`
+                      ? `已设置 · ${formatFullTime(security.totp.addedAt)}`
                       : '未设置'}
                   </Badge>
                 </div>
@@ -835,7 +729,7 @@ export function SecuritySection({
                   <code className="mx-1 rounded bg-muted px-1 py-0.5 font-mono">
                     Authorization: Bearer cdy_…
                   </code>
-                  ，最长 30 天，只显示一次；不能修改登录安全或密码。
+                  ，请求不能带 Origin。最长 30 天，只显示一次；不能修改登录安全或密码。
                 </p>
 
                 {createdToken && (
@@ -898,7 +792,7 @@ export function SecuritySection({
                           <p className="truncate text-sm font-medium text-foreground">{token.name}</p>
                           <p className="text-xs text-muted-foreground">
                             <code className="font-mono">cdy_{token.id}_…</code> · 创建于{' '}
-                            {formatSecurityTime(token.createdAt)} · {formatSecurityTime(token.expiresAt)}{' '}
+                            {formatFullTime(token.createdAt)} · {formatFullTime(token.expiresAt)}{' '}
                             过期
                           </p>
                         </div>
@@ -1053,94 +947,35 @@ export function SecuritySection({
         )}
       </section>
 
-      {/* Rename Passkey Dialog */}
-      <Dialog
-        open={Boolean(renamingPasskey)}
-        onOpenChange={(open) => {
-          if (!open) setRenamingPasskey(null);
-        }}
-      >
-        <DialogContent className="max-w-sm">
-          <DialogTitle>重命名通行密钥</DialogTitle>
-          <form
-            className="mt-3 space-y-3"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void handleRenamePasskey();
-            }}
-          >
-            <Input
-              value={renameDraft}
-              onChange={(event) => setRenameDraft(event.target.value)}
-              maxLength={60}
-              placeholder="通行密钥名称"
-              required
-            />
-            <div className="flex justify-end gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setRenamingPasskey(null)}
-              >
-                取消
-              </Button>
-              <Button type="submit" size="sm" disabled={busy || !renameDraft.trim()}>
-                保存
-              </Button>
-            </div>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      {/* Destructive Security Action Confirmation Dialog */}
-      <Dialog
-        open={Boolean(confirmAction)}
-        onOpenChange={(open) => {
-          if (!open) setConfirmAction(null);
-        }}
-      >
-        <DialogContent className="max-w-md">
-          <DialogTitle>
-            {confirmAction?.kind === 'delete-passkey'
-              ? '删除通行密钥'
-              : confirmAction?.kind === 'disable-totp'
-                ? '删除验证器'
-                : '撤销访问令牌'}
-          </DialogTitle>
-          <p className="mt-2 text-sm text-muted-foreground">
-            {confirmAction?.kind === 'delete-passkey'
-              ? `确定删除通行密钥“${confirmAction.name}”吗？本账号其他登录会话将会失效。`
-              : confirmAction?.kind === 'disable-totp'
-                ? '确定删除验证器吗？之后只能用通行密钥登录，本账号其他登录会话将会失效。'
-                : confirmAction?.kind === 'revoke-token'
-                  ? `确定撤销访问令牌“${confirmAction.name}”吗？使用它的脚本会立即失去访问权限。`
-                  : ''}
+      {renamingPasskey && (
+        <SettingsFormDialog
+          title="重命名通行密钥"
+          submitLabel="保存"
+          onClose={() => setRenamingPasskey(null)}
+          onSubmit={() => handleRenamePasskey(renamingPasskey)}
+        >
+          <SettingsField label="通行密钥名称">
+            <Input value={renameDraft} onChange={(event) => setRenameDraft(event.target.value)} maxLength={60} required />
+          </SettingsField>
+        </SettingsFormDialog>
+      )}
+      {confirmAction && (
+        <SettingsFormDialog
+          title={CONFIRM_TITLES[confirmAction.kind]}
+          submitLabel={confirmAction.kind === 'revoke-token' ? '撤销' : '删除'}
+          isDanger
+          onClose={() => setConfirmAction(null)}
+          onSubmit={() => handleConfirmed(confirmAction)}
+        >
+          <p className="text-sm text-muted-foreground">
+            {confirmAction.kind === 'delete-passkey'
+              ? `删除通行密钥“${confirmAction.name}”？本账号其他登录会话会失效。`
+              : confirmAction.kind === 'disable-totp'
+                ? '删除验证器？之后只能用通行密钥登录，本账号其他登录会话会失效。'
+                : `撤销访问令牌“${confirmAction.name}”？使用它的脚本会立即失去访问。`}
           </p>
-          <div className="mt-4 flex justify-end gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setConfirmAction(null)}
-            >
-              取消
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              size="sm"
-              disabled={busy}
-              onClick={() => {
-                void handleConfirmDestructive();
-              }}
-              data-testid="security-confirm-destructive"
-            >
-              确认
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+        </SettingsFormDialog>
+      )}
     </div>
   );
 }

@@ -44,13 +44,11 @@ function readSharedSessionRuntime(value: unknown): SharedSessionRuntime | null {
   };
 }
 
-function InvalidSharedSession({ embedded = false }: { embedded?: boolean }) {
+function InvalidSharedSession() {
   const { t } = useTranslation('chat');
   return (
     <div
-      className={embedded
-        ? 'relative flex h-full w-full items-center justify-center p-6 text-center text-sm text-muted-foreground'
-        : 'fixed inset-0 flex items-center justify-center p-6 text-center text-sm text-muted-foreground'}
+      className="fixed inset-0 flex items-center justify-center p-6 text-center text-sm text-muted-foreground"
       role="alert"
     >
       {t('sharedSession.invalid', { defaultValue: 'This page is missing its parameters. Open it again from the Workbench.' })}
@@ -62,29 +60,16 @@ function InvalidSharedSession({ embedded = false }: { embedded?: boolean }) {
  * The whole page the Portal serves at `/shared-sessions/<grantId>/`, with only
  * the providers the transcript needs (translations, theme, UI preferences) —
  * no router, auth, websocket or workspace state. Mounted by
- * mountSharedSessionPage or inline inside Unified React Shell (`embedded`).
+ * mountSharedSessionPage; the module's tests render it directly.
  */
-export default function SharedSessionApp({
-  runtime,
-  embedded = false,
-}: {
-  runtime: unknown;
-  embedded?: boolean;
-}) {
+export default function SharedSessionApp({ runtime }: { runtime: unknown }) {
   const sharedSession = readSharedSessionRuntime(runtime);
-  const content = sharedSession
-    ? <SharedSessionPage runtime={sharedSession} embedded={embedded} />
-    : <InvalidSharedSession embedded={embedded} />;
-
-  if (embedded) {
-    return content;
-  }
 
   return (
     <I18nextProvider i18n={i18n}>
       <ThemeProvider>
         <UiPreferencesProvider>
-          {content}
+          {sharedSession ? <SharedSessionPage runtime={sharedSession} /> : <InvalidSharedSession />}
         </UiPreferencesProvider>
       </ThemeProvider>
     </I18nextProvider>

@@ -1,6 +1,7 @@
 import { useCallback, useRef } from 'react';
 
-import { api, readApiErrorMessage } from '@/shared/api';
+import { readApiErrorMessage } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import { useOptionalProjectActions } from '@/modules/project-workspace';
 
 export type PluginProjectActionResult = { ok: true } | { ok: false; error: string };
@@ -19,6 +20,7 @@ const normalize = (value: string) => value.replace(/[\\/]+$/, '');
 export function usePluginProjectActions():
   | ((projectPath: string, action: 'archive' | 'delete') => Promise<PluginProjectActionResult>)
   | null {
+  const api = useNodeApi();
   const workspace = useOptionalProjectActions();
   const workspaceRef = useRef(workspace);
   workspaceRef.current = workspace;
@@ -48,7 +50,7 @@ export function usePluginProjectActions():
     latest.removeProject?.(project.projectId);
     await latest.refresh();
     return { ok: true };
-  }, []);
+  }, [api]);
 
   return workspace ? run : null;
 }
@@ -62,6 +64,7 @@ export function usePluginProjectActions():
 export function usePluginSessionActions():
   | ((sessionId: string, action: 'archive' | 'delete') => Promise<PluginProjectActionResult>)
   | null {
+  const api = useNodeApi();
   const workspace = useOptionalProjectActions();
   const workspaceRef = useRef(workspace);
   workspaceRef.current = workspace;
@@ -86,7 +89,7 @@ export function usePluginSessionActions():
     latest.removeSession?.(sessionId);
     await latest.refresh();
     return { ok: true };
-  }, []);
+  }, [api]);
 
   return workspace ? run : null;
 }

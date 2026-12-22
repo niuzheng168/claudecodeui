@@ -41,15 +41,24 @@ export {
   setWorkbenchRoute,
 } from '@/modules/workbench-shell/store/workbenchStore';
 export type {
+  NotifyFn,
   RetainedSlotEntry,
   WorkbenchBanner,
+  WorkbenchDialog,
+  WorkbenchDraft,
+  WorkbenchDraftChoice,
   WorkbenchInboxMessage,
   WorkbenchMachineSummary,
+  WorkbenchMessageParty,
+  WorkbenchOverviewData,
   WorkbenchOverviewTab,
+  WorkbenchPinState,
   WorkbenchProject,
   WorkbenchProjectDirectory,
   WorkbenchProjectRepo,
   WorkbenchProjectTab,
+  WorkbenchRepository,
+  WorkbenchRepositoryEntry,
   WorkbenchRoute,
   WorkbenchSessionActivity,
   WorkbenchSessionSummary,
@@ -58,6 +67,7 @@ export type {
   WorkbenchStoreState,
   WorkbenchSyncStatus,
   WorkbenchToast,
+  WorkbenchToastAction,
 } from '@/modules/workbench-shell/store/workbenchStore';
 export {
   useWorkbenchEntry,

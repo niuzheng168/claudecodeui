@@ -1,10 +1,5 @@
 export { ProjectHubPanel } from '@/modules/workbench-shell/panels/project/ProjectHubPanel';
 export type { ProjectHubPanelProps } from '@/modules/workbench-shell/panels/project/ProjectHubPanel';
-export { ProjectSessionsTab } from '@/modules/workbench-shell/panels/project/ProjectSessionsTab';
-export type {
-  NewSessionLaunchParams,
-  ProjectSessionsTabProps,
-} from '@/modules/workbench-shell/panels/project/ProjectSessionsTab';
 export { ProjectPrsTab } from '@/modules/workbench-shell/panels/project/ProjectPrsTab';
 export type { ProjectPrsTabProps } from '@/modules/workbench-shell/panels/project/ProjectPrsTab';
 export { ProjectAdoTab } from '@/modules/workbench-shell/panels/project/ProjectAdoTab';

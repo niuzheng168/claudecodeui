@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import type { PrdEditorFile } from '@/shared/types';
 import { createDefaultPrdName, sanitizeFileName, stripPrdExtension } from '@/modules/prd-editor/utils/fileName';
 
@@ -88,6 +88,7 @@ export function usePrdDocument({
   initialContent,
   projectPath,
 }: UsePrdDocumentArgs): UsePrdDocumentResult {
+  const api = useNodeApi();
   const [content, setContent] = useState<string>(initialContent || '');
   const [fileName, setFileNameState] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(!isNewFile);
@@ -182,7 +183,7 @@ export function usePrdDocument({
     return () => {
       isMounted = false;
     };
-  }, [file, initialContent, isNewFile, projectPath]);
+  }, [api, file, initialContent, isNewFile, projectPath]);
 
   return {
     content,

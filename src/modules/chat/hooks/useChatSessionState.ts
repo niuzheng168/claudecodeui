@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { MutableRefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { api } from '@/shared/api';
+import { useNodeTransport } from '@/shared/transport';
 import type { MarkSessionIdle, SessionActivityMap, SessionHistoryView,Project,ProjectSession,LLMProvider,NormalizedMessage,ChatMessage,DiffCalculator } from '@/shared/types';
 import type { SessionStore } from '@/modules/chat/hooks/useSessionStore';
 import { SESSION_MESSAGES_PAGE_SIZE } from '@/modules/chat/utils/sessionMessagePagination';
@@ -236,6 +236,7 @@ export function useChatSessionState({
   sessionStore,
   provider: providedProvider,
 }: UseChatSessionStateArgs) {
+  const { api, preferences } = useNodeTransport();
   // ChatInterface shares one set between this hook and its sibling; a caller
   // that passes none (a test mounting the hook alone) gets a private one.
   const ownWatchedRunSessionsRef = useRef(new Set<string>());
@@ -506,7 +507,7 @@ export function useChatSessionState({
       return;
     }
 
-    const prov = providedProvider ?? selectedSession?.__provider ?? selectedSession?.provider ?? readSelectedProvider();
+    const prov = providedProvider ?? selectedSession?.__provider ?? selectedSession?.provider ?? readSelectedProvider(preferences);
     const normalized = chatMessageToNormalized(pendingUserMessage, activeSessionId, prov);
     if (normalized) {
       sessionStore.appendRealtime(activeSessionId, normalized);
@@ -514,7 +515,7 @@ export function useChatSessionState({
 
     flushedPendingUserMessageRef.current = pendingUserMessage;
     setPendingUserMessage(null);
-  }, [activeSessionId, pendingUserMessage, providedProvider, selectedSession?.__provider, selectedSession?.provider, sessionStore]);
+  }, [preferences, activeSessionId, pendingUserMessage, providedProvider, selectedSession?.__provider, selectedSession?.provider, sessionStore]);
 
   const storeMessages = activeSessionId ? sessionStore.getMessages(activeSessionId) : NO_MESSAGES;
   const sideQuestions = useSideQuestions(activeSessionId);
@@ -544,12 +545,12 @@ export function useChatSessionState({
       setPendingUserMessage(msg);
       return;
     }
-    const prov = providedProvider ?? selectedSession?.__provider ?? selectedSession?.provider ?? readSelectedProvider();
+    const prov = providedProvider ?? selectedSession?.__provider ?? selectedSession?.provider ?? readSelectedProvider(preferences);
     const normalized = chatMessageToNormalized(msg, activeSessionId, prov);
     if (normalized) {
       sessionStore.appendRealtime(activeSessionId, normalized);
     }
-  }, [activeSessionId, providedProvider, selectedSession?.__provider, selectedSession?.provider, sessionStore]);
+  }, [preferences, activeSessionId, providedProvider, selectedSession?.__provider, selectedSession?.provider, sessionStore]);
 
   // Mirrors the state into a ref so the two deferred scroll-to-bottom timers
   // can re-read it at fire time. An effect rather than assignments next to each
@@ -1251,7 +1252,7 @@ export function useChatSessionState({
       }
     };
     fetchInitialTokenUsage();
-  }, [selectedSession?.id]);
+  }, [api, selectedSession?.id]);
 
   const visibleMessages = useMemo(() => {
     if (chatMessages.length <= visibleMessageCount) return chatMessages;
@@ -1602,6 +1603,7 @@ export function useChatSessionState({
       }
     }
   }, [
+    api,
     lastSeqRef,
     pendingReplayResetSessionsRef,
     resetStreamingState,

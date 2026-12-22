@@ -2,6 +2,7 @@ import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, Loader2, type LucideIcon } from 'lucide-react';
 
+import { useLayerContainer, useWorkspaceVisible } from '@/shared/context/WorkspaceHostContext';
 import { cn } from '@/shared/utils';
 import { Button } from '@/shared/ui/Button';
 
@@ -57,6 +58,8 @@ export function ActionMenu({
   header,
   onOpenChange,
 }: ActionMenuProps) {
+  const isWorkspaceVisible = useWorkspaceVisible();
+  const layerContainer = useLayerContainer();
   const [isOpen, setIsOpen] = React.useState(false);
   const [portalPosition, setPortalPosition] = React.useState<{ top: number; left: number } | null>(null);
   const rootRef = React.useRef<HTMLDivElement | null>(null);
@@ -79,7 +82,7 @@ export function ActionMenu({
   }, [onOpenChange]);
 
   React.useEffect(() => {
-    if (!isOpen) {
+    if (!isOpen || !isWorkspaceVisible) {
       return;
     }
 
@@ -107,7 +110,7 @@ export function ActionMenu({
       document.removeEventListener('mousedown', closeOnOutsideClick);
       document.removeEventListener('keydown', closeOnEscape);
     };
-  }, [isOpen, setMenuOpen]);
+  }, [isOpen, isWorkspaceVisible, setMenuOpen]);
 
   React.useEffect(() => {
     if (!isOpen || !portal) {
@@ -262,7 +265,7 @@ export function ActionMenu({
         )}
       </Button>
 
-      {portal && typeof document !== 'undefined' ? createPortal(menu, document.body) : menu}
+      {portal && typeof document !== 'undefined' ? createPortal(menu, layerContainer) : menu}
     </div>
   );
 }

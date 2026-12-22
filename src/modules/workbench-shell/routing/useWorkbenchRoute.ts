@@ -10,11 +10,7 @@ import {
   useWorkbenchKey,
   useWorkbenchStore,
 } from '@/modules/workbench-shell/store';
-import type {
-  WorkbenchOverviewTab,
-  WorkbenchProjectTab,
-  WorkbenchRoute,
-} from '@/modules/workbench-shell/store';
+import type { WorkbenchRoute } from '@/modules/workbench-shell/store';
 
 export type UseWorkbenchRouteOptions = {
   /** Whether the signed-in user has admin privileges (guards `?tab=admin`). */
@@ -28,27 +24,9 @@ export type NavigateOptions = {
   replace?: boolean;
 };
 
-export type OpenNewSessionParams = {
-  nodeId: string;
-  projectId?: string | null;
-  directory?: string;
-  workbenchProjectId?: string;
-};
-
 export type UseWorkbenchRouteResult = {
   route: WorkbenchRoute;
   navigate: (next: WorkbenchRoute, options?: NavigateOptions) => void;
-  openOverview: (tab?: WorkbenchOverviewTab, options?: NavigateOptions) => void;
-  openProject: (projectId: string, tab?: WorkbenchProjectTab, options?: NavigateOptions) => void;
-  openSession: (
-    nodeId: string,
-    sessionId: string,
-    projectId?: string | null,
-    options?: NavigateOptions,
-  ) => void;
-  openNewSession: (params: OpenNewSessionParams, options?: NavigateOptions) => void;
-  openSharedSession: (grantId: string, apiRoot?: string, options?: NavigateOptions) => void;
-  hrefForRoute: (target: WorkbenchRoute) => string;
 };
 
 /**
@@ -107,87 +85,5 @@ export function useWorkbenchRoute(options: UseWorkbenchRouteOptions = {}): UseWo
     [isAdmin, store, syncWindow],
   );
 
-  const openOverview = useCallback(
-    (tab: WorkbenchOverviewTab = 'activity', navOptions?: NavigateOptions) => {
-      navigate({ kind: 'overview', tab }, navOptions);
-    },
-    [navigate],
-  );
-
-  const openProject = useCallback(
-    (projectId: string, tab: WorkbenchProjectTab = 'sessions', navOptions?: NavigateOptions) => {
-      navigate({ kind: 'project', projectId, tab }, navOptions);
-    },
-    [navigate],
-  );
-
-  const openSession = useCallback(
-    (
-      nodeId: string,
-      sessionId: string,
-      projectId?: string | null,
-      navOptions?: NavigateOptions,
-    ) => {
-      navigate(
-        {
-          kind: 'session',
-          nodeId,
-          sessionId,
-          ...(projectId !== undefined ? { projectId } : {}),
-        },
-        navOptions,
-      );
-    },
-    [navigate],
-  );
-
-  const openNewSession = useCallback(
-    (params: OpenNewSessionParams, navOptions?: NavigateOptions) => {
-      navigate(
-        {
-          kind: 'new-session',
-          nodeId: params.nodeId,
-          projectId: params.projectId ?? null,
-          ...(params.directory ? { directory: params.directory } : {}),
-          ...(params.workbenchProjectId ? { workbenchProjectId: params.workbenchProjectId } : {}),
-        },
-        navOptions,
-      );
-    },
-    [navigate],
-  );
-
-  const openSharedSession = useCallback(
-    (grantId: string, apiRoot?: string, navOptions?: NavigateOptions) => {
-      navigate(
-        {
-          kind: 'shared-session',
-          grantId,
-          ...(apiRoot ? { apiRoot } : {}),
-        },
-        navOptions,
-      );
-    },
-    [navigate],
-  );
-
-  const hrefForRoute = useCallback(
-    (target: WorkbenchRoute) =>
-      serializeWorkbenchRoute(
-        target,
-        typeof window !== 'undefined' ? window.location.href : 'http://localhost/workbench',
-      ),
-    [],
-  );
-
-  return {
-    route,
-    navigate,
-    openOverview,
-    openProject,
-    openSession,
-    openNewSession,
-    openSharedSession,
-    hrefForRoute,
-  };
+  return { route, navigate };
 }

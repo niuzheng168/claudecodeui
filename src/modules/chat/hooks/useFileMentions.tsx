@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, KeyboardEvent, RefObject, SetStateAction } from 'react';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import { escapeRegExp } from '@/modules/chat/utils/chatFormatting';
 import type { Project } from '@/shared/types';
 
@@ -41,6 +41,7 @@ const flattenFileTree = (nodes: ProjectFileNode[], basePath = ''): MentionableFi
   });
 
 export function useFileMentions({ selectedProject, input, setInput, textareaRef }: UseFileMentionsOptions) {
+  const api = useNodeApi();
   const projectId = selectedProject?.projectId;
   // What the server found for the latest search, and in which project.
   const [found, setFound] = useState<{ projectId: string; files: MentionableFile[] } | null>(null);
@@ -109,7 +110,7 @@ export function useFileMentions({ selectedProject, input, setInput, textareaRef 
     }
     const lowerQuery = query.toLowerCase().replace(/\\/g, '/');
     return tree.files.filter((file) => file.path.toLowerCase().includes(lowerQuery)).slice(0, MENTION_SEARCH_LIMIT);
-  }, []);
+  }, [api]);
 
   useEffect(() => {
     const textBeforeCursor = input.slice(0, cursorPosition);

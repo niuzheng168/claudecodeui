@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import type { ApiKeyItem, CreatedApiKey, GithubCredentialItem } from '@/shared/types';
 import { copyTextToClipboard } from '@/shared/utils';
 
@@ -30,6 +30,7 @@ export function useCredentialsSettings({
   confirmDeleteApiKeyText,
   confirmDeleteGithubCredentialText,
 }: UseCredentialsSettingsArgs) {
+  const api = useNodeApi();
   const [apiKeys, setApiKeys] = useState<ApiKeyItem[]>([]);
   const [githubCredentials, setGithubCredentials] = useState<GithubCredentialItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -67,7 +68,7 @@ export function useCredentialsSettings({
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [api]);
 
   const createApiKey = useCallback(async () => {
     if (!newKeyName.trim()) {
@@ -92,7 +93,7 @@ export function useCredentialsSettings({
     } catch (error) {
       console.error('Error creating API key:', error);
     }
-  }, [fetchData, newKeyName]);
+  }, [api, fetchData, newKeyName]);
 
   const deleteApiKey = useCallback(async (keyId: string) => {
     if (!window.confirm(confirmDeleteApiKeyText)) {
@@ -112,7 +113,7 @@ export function useCredentialsSettings({
     } catch (error) {
       console.error('Error deleting API key:', error);
     }
-  }, [confirmDeleteApiKeyText, fetchData]);
+  }, [api, confirmDeleteApiKeyText, fetchData]);
 
   const toggleApiKey = useCallback(async (keyId: string, isActive: boolean) => {
     try {
@@ -128,7 +129,7 @@ export function useCredentialsSettings({
     } catch (error) {
       console.error('Error toggling API key:', error);
     }
-  }, [fetchData]);
+  }, [api, fetchData]);
 
   const createGithubCredential = useCallback(async () => {
     if (!newGithubName.trim() || !newGithubToken.trim()) {
@@ -158,7 +159,7 @@ export function useCredentialsSettings({
     } catch (error) {
       console.error('Error creating GitHub credential:', error);
     }
-  }, [fetchData, newGithubDescription, newGithubName, newGithubToken]);
+  }, [api, fetchData, newGithubDescription, newGithubName, newGithubToken]);
 
   const deleteGithubCredential = useCallback(async (credentialId: string) => {
     if (!window.confirm(confirmDeleteGithubCredentialText)) {
@@ -178,7 +179,7 @@ export function useCredentialsSettings({
     } catch (error) {
       console.error('Error deleting GitHub credential:', error);
     }
-  }, [confirmDeleteGithubCredentialText, fetchData]);
+  }, [api, confirmDeleteGithubCredentialText, fetchData]);
 
   const toggleGithubCredential = useCallback(async (credentialId: string, isActive: boolean) => {
     try {
@@ -194,7 +195,7 @@ export function useCredentialsSettings({
     } catch (error) {
       console.error('Error toggling GitHub credential:', error);
     }
-  }, [fetchData]);
+  }, [api, fetchData]);
 
   const copyToClipboard = useCallback(async (text: string, id: string) => {
     try {

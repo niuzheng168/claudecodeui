@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 
+import { useLayerContainer } from '@/shared/context/WorkspaceHostContext';
 import type { ProviderModelOption } from '@/shared/types';
 import { DEFAULT_EFFORT_VALUE } from '@/shared/constants';
 import { useComposerMenuAnchor } from '@/modules/chat/hooks/useComposerMenuAnchor';
@@ -44,6 +45,7 @@ function ComposerModelMenu({
   modelsLoading,
 }: ComposerModelMenuProps) {
   const { t } = useTranslation('chat');
+  const layerContainer = useLayerContainer();
   // Keep the model/effort choices out of the compact primary toolbar until opened.
   const [isOpen, setIsOpen] = useState(false);
   // The full catalog is an optional second level; the selected model remains visible below reasoning.
@@ -164,7 +166,7 @@ function ComposerModelMenu({
             </>
           )}
         </ComposerMenuSurface>,
-        document.body,
+        layerContainer,
       )}
     </>
   );

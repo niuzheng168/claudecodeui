@@ -1,10 +1,11 @@
 import { useCallback, useEffect } from 'react';
 
 import { usePaletteOpsRegister } from '@/modules/command-palette';
-import { useWorkbenchOpenSession } from '@/shared/codeyWorkbench';
+import { useWorkbenchOpenSession, useWorkbenchOpenSettings } from '@/shared/codeyWorkbench';
 import { writeSelectedProvider } from '@/shared/selectedProvider';
 import { useProjectEffectsState } from '@/modules/project-workspace/context/ProjectsStateContext';
 import type { LLMProvider, ProjectWorkspaceShellProps } from '@/shared/types';
+import { isUnifiedShell } from '@/shared/utils';
 
 /** Headless controller rendered by ProjectWorkspaceShell to register palette operations and handle service-worker and Workbench navigation messages. */
 export default function ProjectEffects({
@@ -23,7 +24,8 @@ export default function ProjectEffects({
   });
 
   useEffect(() => {
-    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+    // The unified shell opens a clicked notification itself: only it knows which machine sent it.
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator) || isUnifiedShell()) {
       return undefined;
     }
 
@@ -64,6 +66,7 @@ export default function ProjectEffects({
   }, [navigate, setActiveTab]);
 
   useWorkbenchOpenSession(handleWorkbenchOpenSession);
+  useWorkbenchOpenSettings(openSettings);
 
   return null;
 }

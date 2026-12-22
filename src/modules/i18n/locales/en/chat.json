@@ -696,7 +696,9 @@
     "pending": "Scheduled for {{when}}",
     "failed": "Not sent — {{reason}}",
     "cancel": "Cancel scheduled message",
-    "dismiss": "Dismiss failure notice"
+    "dismiss": "Dismiss failure notice",
+    "automationsHint": "Need it to repeat, check first or start from a webhook?",
+    "automationsLink": "Open Automations on the project page"
   },
   "misc": {
     "copyToClipboard": "Copy to clipboard",

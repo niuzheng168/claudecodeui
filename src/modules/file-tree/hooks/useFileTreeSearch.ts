@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import { collectExpandedDirectoryPaths, filterFileTree } from '@/modules/file-tree/utils/fileTreeUtils';
 import { buildSearchTree } from '@/modules/file-tree/utils/folderListing';
 import type { FileSearchResult } from '@/modules/file-tree/utils/folderListing';
@@ -48,6 +48,7 @@ export function useFileTreeSearch({
   searchOnServer,
   expandDirectories,
 }: UseFileTreeSearchArgs): UseFileTreeSearchResult {
+  const api = useNodeApi();
   const [searchQuery, setSearchQuery] = useState('');
   const [found, setFound] = useState<FoundFiles | null>(null);
   const [searchRefreshKey, setSearchRefreshKey] = useState(0);
@@ -102,7 +103,7 @@ export function useFileTreeSearch({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [projectId, apiBasePath, serverQuery, searchRefreshKey]);
+  }, [api, projectId, apiBasePath, serverQuery, searchRefreshKey]);
 
   // Clearing the search drops its answer, so the next one does not open on it.
   const updateSearchQuery = useCallback((nextQuery: string) => {

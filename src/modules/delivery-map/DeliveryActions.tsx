@@ -38,9 +38,14 @@ export function ActionButton({ tone = 'plain', busy = false, icon, children, ...
   );
 }
 
+/** What the lane's buttons need: a session's PRs on its own page, or one lane's drives on the project's (hooks/useProjectDelivery.ts). */
+export type LaneControls = Pick<SessionPullRequestsState,
+  'busyPrUrl' | 'canTrackDeployment' | 'canMarkRolloutDone' | 'canStopStuck' | 'canConfigureDrive'
+  | 'checkAutoDriveNow' | 'stopAutoDrive' | 'markRolloutDone' | 'startAutoDrive' | 'updateDrive'>;
+
 type DeliveryActionsProps = {
   lane: DeliveryLane;
-  state: SessionPullRequestsState;
+  state: LaneControls;
   onOpenSession?: (sessionId: string) => void;
 };
 

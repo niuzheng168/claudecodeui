@@ -1,304 +1,170 @@
-import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Inbox, MessageSquarePlus, RefreshCw } from 'lucide-react';
+import { useMemo, useState } from 'react';
 
-import { OverviewCards } from '@/modules/workbench-shell/panels/overview/OverviewCards';
-import { OverviewSessionList } from '@/modules/workbench-shell/panels/overview/OverviewSessionList';
-import { buildOverviewSnapshot } from '@/modules/workbench-shell/panels/overview/overviewPanelModel';
-import type {
-  OverviewFocusFilter,
-  OverviewNewSessionTarget,
-} from '@/modules/workbench-shell/panels/overview/overviewPanelModel';
+import { useWorkbenchActions } from '@/modules/workbench-shell/actions';
+import { groupActivity } from '@/modules/workbench-shell/model/overviewModel';
+import type { OverviewGroupId } from '@/modules/workbench-shell/model/overviewModel';
+import { OverviewByProject } from '@/modules/workbench-shell/panels/overview/OverviewByProject';
+import { OverviewInboxRow } from '@/modules/workbench-shell/panels/overview/OverviewInboxRow';
+import {
+  OverviewEmpty,
+  OverviewFold,
+  OverviewNotices,
+  OverviewSection,
+  OverviewWaiting,
+  ReadAllButton,
+} from '@/modules/workbench-shell/panels/overview/OverviewParts';
+import { OverviewSessionRow } from '@/modules/workbench-shell/panels/overview/OverviewSessionRow';
+import { overviewProjectName, readGroupBy, storeGroupBy } from '@/modules/workbench-shell/panels/overview/overviewPanelModel';
+import type { OverviewFilter, OverviewGroupBy } from '@/modules/workbench-shell/panels/overview/overviewPanelModel';
+import { useNowMs } from '@/modules/workbench-shell/panels/project/projectPanelUtils';
+import { useKeptState } from '@/modules/workbench-shell/panels/project/projectTabHelpers';
 import { useWorkbenchKey } from '@/modules/workbench-shell/store';
-import type { WorkbenchOverviewTab, WorkbenchProjectTab } from '@/modules/workbench-shell/store';
 import { cn } from '@/shared/utils';
 
-export type OverviewPanelProps = {
-  /** Opens an existing session on a target machine. */
-  onOpenSession: (nodeId: string, sessionId: string, projectId?: string | null) => void;
-  /** Opens a project hub page (defaults to `'sessions'` tab). */
-  onOpenProject: (projectId: string, tab?: WorkbenchProjectTab) => void;
-  /** Quick-launches a new session (optionally scoped to a machine or project). */
-  onNewSession?: (target?: OverviewNewSessionTarget) => void;
-  /** Switches to another top-level overview tab (e.g. `'settings'`, `'usage'`). */
-  onOpenOverviewTab?: (tab: WorkbenchOverviewTab) => void;
-  /** Marks unread sessions as read. */
-  onMarkAllRead?: (reads: Array<{ nodeId: string; sessionId: string; at: number }>) => Promise<void> | void;
-  /** Approves or rejects a pending cross-user inbox message. */
-  onDecideInboxMessage?: (messageId: string, action: 'approve' | 'reject') => Promise<void> | void;
-  /** Triggers a manual workbench data refresh. */
-  onRefresh?: () => Promise<void> | void;
-  /** Marks the refresh button as busy. */
-  refreshing?: boolean;
-  /** Initial focus filter (`'all' | 'attention' | 'running'`). Defaults to `'all'`. */
-  defaultFilter?: OverviewFocusFilter;
-  /** Deterministic clock override for tests. */
-  now?: number;
-  className?: string;
-};
+import '@/styles/workbench-overview.css';
 
-/**
- * Unified React Shell Overview / Focus Panel:
- * - Online/offline machine summary + inline machine status pills
- * - Attention & running KPI cards + project quick-link grid
- * - Pending cross-user inbox approval strip
- * - Grouped waiting, unread, active/running, and recent sessions across machines
- * - Clean loading, error, and empty states
- */
-export function OverviewPanel({
-  onOpenSession,
-  onOpenProject,
-  onNewSession,
-  onOpenOverviewTab,
-  onMarkAllRead,
-  onDecideInboxMessage,
-  onRefresh,
-  refreshing = false,
-  defaultFilter = 'all',
-  now: nowOverride,
-  className,
-}: OverviewPanelProps) {
-  const nodeIds = useWorkbenchKey('nodeIds');
-  const nodesById = useWorkbenchKey('nodesById');
-  const projectIds = useWorkbenchKey('projectIds');
+const GROUP_BY_LABELS: ReadonlyArray<readonly [OverviewGroupBy, string]> = [['state', '按状态'], ['project', '按项目']];
+
+/** 待处理: what needs the user, what runs, or every session, from what the machines report. Used by the app root for the overview's first tab. */
+export function OverviewPanel() {
+  const actions = useWorkbenchActions();
+  const overview = useWorkbenchKey('overview');
+  const inbox = useWorkbenchKey('inbox');
   const projectsById = useWorkbenchKey('projectsById');
-  const sessionsByKey = useWorkbenchKey('sessionsByKey');
-  const activityByKey = useWorkbenchKey('activityByKey');
-  const inboxMessagesById = useWorkbenchKey('inboxMessagesById');
-  const ordersByScope = useWorkbenchKey('ordersByScope');
-  const mainNodeId = useWorkbenchKey('mainNodeId');
-  const activeRoute = useWorkbenchKey('activeRoute');
-  const syncStatus = useWorkbenchKey('syncStatus');
-  const syncError = useWorkbenchKey('syncError');
+  const viewing = useWorkbenchKey('viewingKey');
+  const now = useNowMs();
+  // Which sessions are listed; the choice holds while the user goes in and out of sessions.
+  const [filter, setFilter] = useKeptState<OverviewFilter>('overview-filter', () => 'pending');
+  // The running sessions under 待处理, folded at first.
+  const [showRunning, setShowRunning] = useKeptState('overview-running', () => false);
+  // The idle sessions of 按状态 stay folded until the user asks, each time the page opens.
+  const [showIdle, setShowIdle] = useState(false);
+  // How 全部 is grouped, kept in the browser.
+  const [groupBy, setGroupBy] = useState<OverviewGroupBy>(readGroupBy);
+  const groups = useMemo(() => groupActivity(overview?.entries ?? [], { viewing }), [overview, viewing]);
 
-  const [filter, setFilter] = useState<OverviewFocusFilter>(defaultFilter);
-  const [clockNow, setClockNow] = useState<number>(() => nowOverride ?? Date.now());
-
-  useEffect(() => {
-    if (nowOverride !== undefined) return undefined;
-    const timer = window.setInterval(() => setClockNow(Date.now()), 60_000);
-    return () => window.clearInterval(timer);
-  }, [nowOverride]);
-
-  const effectiveNow = nowOverride ?? clockNow;
-  const viewingKey =
-    activeRoute.kind === 'session' ? `${activeRoute.nodeId}/${activeRoute.sessionId}` : '';
-
-  const snapshot = useMemo(
-    () =>
-      buildOverviewSnapshot({
-        nodeIds,
-        nodesById,
-        projectIds,
-        projectsById,
-        sessionsByKey,
-        activityByKey,
-        inboxMessagesById,
-        ordersByScope,
-        mainNodeId,
-        viewingKey,
-      }),
-    [
-      activityByKey,
-      inboxMessagesById,
-      mainNodeId,
-      nodeIds,
-      nodesById,
-      ordersByScope,
-      projectIds,
-      projectsById,
-      sessionsByKey,
-      viewingKey,
-    ],
-  );
-
-  const isInitialLoading =
-    syncStatus === 'loading'
-    && snapshot.machinesStats.machines.length === 0
-    && snapshot.entries.length === 0
-    && snapshot.projectLinks.length === 0;
-
-  const attentionCount =
-    snapshot.attention.waiting + snapshot.attention.unread + snapshot.pendingInbox.length;
-
-  const filterOptions: ReadonlyArray<{ id: OverviewFocusFilter; label: string; count: number }> = [
-    { id: 'all', label: '全部', count: snapshot.entries.length },
-    { id: 'attention', label: '待处理', count: attentionCount },
-    { id: 'running', label: '运行中', count: snapshot.runningCount },
+  const rows = (...listed: OverviewGroupId[]) => listed.flatMap((group) => groups[group].map((entry) => (
+    <OverviewSessionRow
+      key={entry.key}
+      entry={entry}
+      group={group}
+      now={now}
+      projectName={overviewProjectName(projectsById, entry.projectId)}
+    />
+  )));
+  const pending = [
+    ...rows('waiting'),
+    ...inbox.map((message) => <OverviewInboxRow key={message.id} message={message} />),
+    ...rows('unread'),
+  ];
+  const running = rows('running', 'background');
+  const total = overview?.entries.length ?? 0;
+  const filters: ReadonlyArray<readonly [OverviewFilter, string, number]> = [
+    ['pending', '待处理', pending.length],
+    ['running', '运行中', running.length],
+    ['all', '全部', total],
   ];
 
+  const renderAll = () => {
+    if (groupBy === 'project') {
+      return (
+        <OverviewByProject
+          entries={overview?.entries ?? []}
+          now={now}
+          onOpenProject={(projectId) => actions.openProject(projectId)}
+        />
+      );
+    }
+    const idle = rows('idle');
+    return (
+      <>
+        {!total && !inbox.length && <OverviewEmpty>最近没有会话活动</OverviewEmpty>}
+        {pending.length > 0 && (
+          <OverviewSection title="待处理" count={pending.length}>
+            <div className="wb-hairline-list">{pending}</div>
+          </OverviewSection>
+        )}
+        {running.length > 0 && (
+          <OverviewSection title="进行中" count={running.length}>
+            <div className="wb-hairline-list">{running}</div>
+          </OverviewSection>
+        )}
+        {idle.length > 0 && (
+          <OverviewFold label="空闲" count={idle.length} expanded={showIdle} onToggle={() => setShowIdle((open) => !open)}>
+            {idle}
+          </OverviewFold>
+        )}
+      </>
+    );
+  };
+
   return (
-    <div className={cn('wb-panel wb-overview-panel', className)} data-testid="workbench-overview-panel">
-      {/* Header */}
+    <div className="wb-panel" data-testid="workbench-overview-panel">
       <header className="wb-panel-header">
-        <div className="wb-panel-heading">
-          <h1 className="wb-panel-title">待处理</h1>
-          <p className="wb-panel-subtitle">
-            {snapshot.machinesStats.onlineCount} / {snapshot.machinesStats.machines.length} 台机器在线
-            {' · '}
-            {snapshot.runningCount} 运行中
-            {attentionCount > 0 ? ` · ${attentionCount} 待处理` : ''}
-          </p>
-        </div>
-
-        <div className="wb-panel-actions">
-          {onNewSession && (
-            <button
-              type="button"
-              className="wb-primary-button"
-              data-testid="overview-new-session-btn"
-              onClick={() =>
-                onNewSession(
-                  snapshot.machinesStats.preferredOnlineNodeId
-                    ? { nodeId: snapshot.machinesStats.preferredOnlineNodeId }
-                    : {},
-                )
-              }
-            >
-              <MessageSquarePlus className="h-4 w-4" aria-hidden />
-              <span>新建会话</span>
-            </button>
-          )}
-          {onRefresh && (
-            <button
-              type="button"
-              className="wb-icon-button"
-              aria-label="刷新总览"
-              aria-busy={refreshing}
-              title="刷新机器与会话状态"
-              onClick={() => void onRefresh()}
-            >
-              <RefreshCw className={cn('h-4 w-4', refreshing && 'animate-spin')} aria-hidden />
-            </button>
-          )}
-        </div>
+        <h1 className="wb-panel-title">待处理</h1>
       </header>
-
-      {/* Sync error banner (non-blocking, preserves cached view underneath) */}
-      {syncStatus === 'error' && syncError && (
-        <div className="wb-banner is-error wb-overview-error" role="alert" data-testid="overview-error-banner">
-          <span className="wb-banner-text">
-            <AlertTriangle className="mr-1.5 inline h-4 w-4 align-text-bottom" aria-hidden />
-            同步失败：{syncError}
-          </span>
-          {onRefresh && (
-            <button
-              type="button"
-              className="wb-ghost-button"
-              onClick={() => void onRefresh()}
-            >
-              重试
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* Initial loading state */}
-      {isInitialLoading ? (
-        <div className="wb-loading-state" role="status" data-testid="overview-loading-state">
-          <div className="wb-stat-grid">
-            <div className="wb-card wb-skeleton-card" />
-            <div className="wb-card wb-skeleton-card" />
-            <div className="wb-card wb-skeleton-card" />
-          </div>
-          <p className="wb-loading-text">正在同步机器与会话状态...</p>
-        </div>
-      ) : (
-        <div className="wb-panel-body">
-          {/* Summary cards & project quick links */}
-          <OverviewCards
-            machinesStats={snapshot.machinesStats}
-            mainNodeId={mainNodeId}
-            attention={snapshot.attention}
-            pendingInboxCount={snapshot.pendingInbox.length}
-            runningCount={snapshot.runningCount}
-            totalSessions={snapshot.entries.length}
-            activeFilter={filter}
-            projectLinks={snapshot.projectLinks}
-            onSelectFilter={setFilter}
-            onOpenProject={onOpenProject}
-            onNewSession={onNewSession}
-            onOpenOverviewTab={onOpenOverviewTab}
-          />
-
-          {/* Cross-user inbox approval strip */}
-          {snapshot.pendingInbox.length > 0 && (filter === 'all' || filter === 'attention') && (
-            <section
-              className="wb-panel-section wb-inbox-banner"
-              data-testid="overview-inbox-section"
-              aria-label="跨用户消息待确认"
-            >
-              <div className="wb-section-header">
-                <div className="wb-section-header-left">
-                  <Inbox className="h-4 w-4 shrink-0 opacity-75" aria-hidden />
-                  <h2 className="wb-section-title">收件箱待审批</h2>
-                  <span className="wb-section-count is-urgent">{snapshot.pendingInbox.length}</span>
-                </div>
-              </div>
-              <div className="wb-hairline-list">
-                {snapshot.pendingInbox.map((message) => (
-                  <div key={message.id} className="wb-inbox-row" data-inbox-id={message.id}>
-                    <div className="wb-inbox-row-main">
-                      <span className="wb-inbox-row-from">
-                        {message.from || '外部用户'}
-                        {message.to ? ` → ${message.to}` : ''}
-                      </span>
-                      {message.text && <p className="wb-inbox-row-text">{message.text}</p>}
-                    </div>
-                    {onDecideInboxMessage && (
-                      <div className="wb-inbox-row-actions">
-                        <button
-                          type="button"
-                          className="wb-inline-pill-btn"
-                          onClick={() => void onDecideInboxMessage(message.id, 'approve')}
-                        >
-                          交给 agent
-                        </button>
-                        <button
-                          type="button"
-                          className="wb-inline-ghost-btn"
-                          onClick={() => void onDecideInboxMessage(message.id, 'reject')}
-                        >
-                          拒绝
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {/* Filter pills */}
-          <div className="wb-filter-bar" role="group" aria-label="会话筛选">
-            {filterOptions.map((option) => (
+      <div className="wb-panel-body">
+        <div className="wb-ov-toolbar">
+          <div className="wb-filter-bar" role="group" aria-label="待处理筛选">
+            {filters.map(([value, label, count]) => (
               <button
-                key={option.id}
+                key={value}
                 type="button"
-                className={cn('wb-pill-btn', filter === option.id && 'is-active')}
-                aria-pressed={filter === option.id}
-                data-filter={option.id}
-                onClick={() => setFilter(option.id)}
+                className={cn('wb-pill-btn', filter === value && 'is-active')}
+                aria-pressed={filter === value}
+                data-filter={value}
+                onClick={() => setFilter(value)}
               >
-                <span>{option.label}</span>
-                <span className="wb-pill-count">{option.count}</span>
+                <span>{label}</span>
+                <span className="wb-pill-count">{count}</span>
               </button>
             ))}
           </div>
-
-          {/* Grouped sessions list */}
-          <OverviewSessionList
-            groups={snapshot.groups}
-            filter={filter}
-            now={effectiveNow}
-            projectsById={projectsById}
-            preferredOnlineNodeId={snapshot.machinesStats.preferredOnlineNodeId}
-            onOpenSession={onOpenSession}
-            onOpenProject={onOpenProject}
-            onMarkAllRead={onMarkAllRead}
-            onNewSession={onNewSession}
-          />
+          <div className="wb-ov-toolbar-right">
+            {filter === 'all' && (
+              <div className="wb-filter-bar" role="group" aria-label="会话怎么分组">
+                {GROUP_BY_LABELS.map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className={cn('wb-pill-btn', groupBy === value && 'is-active')}
+                    aria-pressed={groupBy === value}
+                    onClick={() => {
+                      setGroupBy(value);
+                      storeGroupBy(value);
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+            {filter !== 'running' && <ReadAllButton unread={groups.unread} />}
+          </div>
         </div>
-      )}
+        <OverviewNotices />
+        {!overview && <OverviewWaiting />}
+        {filter === 'pending' && (
+          <>
+            {pending.length > 0 && <div className="wb-hairline-list">{pending}</div>}
+            {overview && !pending.length && <OverviewEmpty>一切清净，当前没有待处理项</OverviewEmpty>}
+            {running.length > 0 && (
+              <OverviewFold
+                label="运行中"
+                count={running.length}
+                expanded={showRunning}
+                onToggle={() => setShowRunning((open) => !open)}
+              >
+                {running}
+              </OverviewFold>
+            )}
+          </>
+        )}
+        {filter === 'running' && (running.length > 0
+          ? <div className="wb-hairline-list">{running}</div>
+          : overview && <OverviewEmpty>当前没有运行中的会话</OverviewEmpty>)}
+        {filter === 'all' && (overview || inbox.length > 0) && renderAll()}
+      </div>
     </div>
   );
 }

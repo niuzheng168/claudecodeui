@@ -1,13 +1,15 @@
 import { useState } from 'react';
-import { ArrowUpRight, BarChart3, RotateCcw, Server, Settings as SettingsIcon, Shield } from 'lucide-react';
+import { ArrowUpRight, BarChart3, RotateCcw, Server, Settings as SettingsIcon, Shield, Users } from 'lucide-react';
 
 import type { PortalApiClient } from '@/modules/workbench-shell/api/portalApi';
-import type { NotifyFn } from '@/modules/workbench-shell/panels/project/projectPanelUtils';
+import { AdminPanel } from '@/modules/workbench-shell/panels/admin';
+import { AndroidSection } from '@/modules/workbench-shell/panels/settings/AndroidSection';
 import { MachinesSection } from '@/modules/workbench-shell/panels/settings/MachinesSection';
 import { SecuritySection } from '@/modules/workbench-shell/panels/settings/SecuritySection';
 import type { SecurityPrincipalSummary } from '@/modules/workbench-shell/panels/settings/SecuritySection';
 import { UsagePanel } from '@/modules/workbench-shell/panels/usage/UsagePanel';
 import type {
+  NotifyFn,
   WorkbenchMachineSummary,
   WorkbenchProject,
   WorkbenchSessionSummary,
@@ -15,7 +17,7 @@ import type {
 import { Badge } from '@/shared/ui';
 import { cn } from '@/shared/utils';
 
-export type SettingsSectionFilter = 'all' | 'machines' | 'security' | 'usage';
+export type SettingsSectionFilter = 'all' | 'machines' | 'security' | 'usage' | 'admin';
 
 export type SettingsPanelProps = {
   /** Unified Portal API client. */
@@ -26,15 +28,13 @@ export type SettingsPanelProps = {
   projects?: readonly WorkbenchProject[];
   /** Optional known sessions forwarded to the embedded Usage tab. */
   sessions?: readonly WorkbenchSessionSummary[];
-  /** Optional primary node ID; falls back to store / `/api/workbench/main-node`. */
-  mainNodeId?: string | null;
-  /** Optional logged-in account principal metadata. */
+  /** The signed-in account; `role: 'admin'` brings the 管理 section. */
   principal?: SecurityPrincipalSummary | null;
   /** Explicit URL for the Legacy Workbench escape hatch. Defaults to `'/workbench?legacy=1'`. */
   legacyFallbackUrl?: string;
   /** Optional UI release identifier shown in the header. */
   uiRelease?: string;
-  /** Initial visible section when uncontrolled (`'all' | 'machines' | 'security' | 'usage'`). Defaults to `'all'`. */
+  /** Initial visible section when uncontrolled (`'all' | 'machines' | 'security' | 'usage' | 'admin'`). Defaults to `'all'`. */
   initialSection?: SettingsSectionFilter;
   /** Optional controlled active section filter. */
   section?: SettingsSectionFilter;
@@ -59,7 +59,10 @@ const SECTION_PILLS: ReadonlyArray<{
   { id: 'machines', label: '机器与主节点' },
   { id: 'security', label: '账号与安全' },
   { id: 'usage', label: '用量' },
+  { id: 'admin', label: '管理' },
 ];
+
+const NOOP_NOTIFY: NotifyFn = () => {};
 
 function persistLegacyShellPreference(): void {
   if (typeof document !== 'undefined') {
@@ -68,17 +71,15 @@ function persistLegacyShellPreference(): void {
 }
 
 /**
- * Unified React Shell Settings Panel.
- * Combines account primary node & machines inventory (`MachinesSection`),
- * account/login security (`SecuritySection`), multi-machine usage (`UsagePanel`),
- * and an explicit escape hatch to switch back to the Legacy Workbench (`/workbench?legacy=1`).
+ * Used by WorkbenchShellApp for 设置: the main node and machines, login
+ * security, usage and, for administrators, 管理 — with a way back to the
+ * classic Workbench (`/workbench?legacy=1`).
  */
 export function SettingsPanel({
   portalApi,
   machines,
   projects,
   sessions,
-  mainNodeId,
   principal,
   legacyFallbackUrl = '/workbench?legacy=1',
   uiRelease,
@@ -88,12 +89,14 @@ export function SettingsPanel({
   onMainNodeChange,
   onRefreshMachines,
   onOpenSession,
-  onNotify,
+  onNotify = NOOP_NOTIFY,
   className,
 }: SettingsPanelProps) {
   const [uncontrolledSection, setUncontrolledSection] =
     useState<SettingsSectionFilter>(initialSection);
-  const activeSection = controlledSection ?? uncontrolledSection;
+  const isAdmin = principal?.role === 'admin';
+  const requestedSection = controlledSection ?? uncontrolledSection;
+  const activeSection = requestedSection === 'admin' && !isAdmin ? 'all' : requestedSection;
 
   const handleSectionSelect = (next: SettingsSectionFilter) => {
     if (controlledSection === undefined) {
@@ -103,6 +106,7 @@ export function SettingsPanel({
   };
 
   const showUsage = activeSection === 'usage';
+  const showAdmin = activeSection === 'admin';
   const showMachines = activeSection === 'all' || activeSection === 'machines';
   const showSecurity = activeSection === 'all' || activeSection === 'security';
 
@@ -110,7 +114,7 @@ export function SettingsPanel({
     <div
       className={cn(
         'mx-auto flex w-full flex-col gap-6 px-4 py-6 sm:px-6',
-        showUsage ? 'max-w-6xl' : 'max-w-5xl',
+        showUsage || showAdmin ? 'max-w-6xl' : 'max-w-5xl',
         className,
       )}
       data-testid="settings-panel"
@@ -128,7 +132,7 @@ export function SettingsPanel({
             )}
           </div>
           <p className="text-xs text-muted-foreground">
-            管理主节点、机器健康状态与远程更新，查看多机 Token 用量与配额，以及账号登录安全与 API 访问令牌。
+            管理主节点、机器与远程更新，查看多机 Token 用量与配额，以及账号登录安全与 API 访问令牌。
           </p>
         </div>
 
@@ -150,7 +154,7 @@ export function SettingsPanel({
         role="tablist"
         aria-label="设置分区"
       >
-        {SECTION_PILLS.map((pill) => {
+        {SECTION_PILLS.filter((pill) => pill.id !== 'admin' || isAdmin).map((pill) => {
           const selected = activeSection === pill.id;
           return (
             <button
@@ -170,6 +174,7 @@ export function SettingsPanel({
               {pill.id === 'machines' && <Server className="size-3.5" aria-hidden="true" />}
               {pill.id === 'security' && <Shield className="size-3.5" aria-hidden="true" />}
               {pill.id === 'usage' && <BarChart3 className="size-3.5" aria-hidden="true" />}
+              {pill.id === 'admin' && <Users className="size-3.5" aria-hidden="true" />}
               {pill.label}
             </button>
           );
@@ -179,22 +184,24 @@ export function SettingsPanel({
       {/* ── Embedded Multi-Machine Usage Tab ── */}
       {showUsage && (
         <UsagePanel
-          embedded
           portalApi={portalApi}
           machines={machines}
           projects={projects}
           sessions={sessions}
           onOpenSession={onOpenSession}
-          onNotify={onNotify}
         />
       )}
+
+      {/* ── Administration ── */}
+      {showAdmin && <AdminPanel portalApi={portalApi} principal={principal} onNotify={onNotify} />}
+
+      {showSecurity && <AndroidSection portalApi={portalApi} onNotify={onNotify} />}
 
       {/* ── Machines & Primary Node Section ── */}
       {showMachines && (
         <MachinesSection
           portalApi={portalApi}
           machines={machines}
-          mainNodeId={mainNodeId}
           onMainNodeChange={onMainNodeChange}
           onRefreshMachines={onRefreshMachines}
           onNotify={onNotify}
@@ -206,7 +213,6 @@ export function SettingsPanel({
         <SecuritySection
           portalApi={portalApi}
           principal={principal}
-          legacyFallbackUrl={legacyFallbackUrl}
           onNotify={onNotify}
         />
       )}
@@ -226,7 +232,7 @@ export function SettingsPanel({
               旧版工作台回退入口
             </h2>
             <p className="text-xs text-muted-foreground">
-              如果遇到新版界面兼容问题，或需要使用尚未迁移的旧版向导，可以随时切回旧版工作台（不会丢失任何会话或项目数据）。
+              如果遇到新版界面的问题，可以随时切回旧版工作台，不会丢失任何会话或项目数据。
             </p>
           </div>
           <a

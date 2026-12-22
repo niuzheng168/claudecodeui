@@ -290,7 +290,13 @@ function parseDrives(value: unknown): PrAutoDriveState[] {
   return list;
 }
 
-async function readError(response: Response): Promise<string> {
+/** The drives a machine answers a change with. */
+export function readChangedDrives(value: unknown): PrAutoDriveState[] {
+  const data = (value as { data?: { drive?: unknown; drives?: unknown } } | null)?.data;
+  return parseDrives(data?.drive ? [data.drive] : data?.drives);
+}
+
+export async function readError(response: Response): Promise<string> {
   const payload = await response.json().catch(() => null);
   const message = payload?.error?.message || payload?.error || `HTTP ${response.status}`;
   return String(message);

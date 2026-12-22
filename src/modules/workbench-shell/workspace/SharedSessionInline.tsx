@@ -1,61 +1,33 @@
-import { memo, useMemo } from 'react';
-
-import { SharedSessionApp } from '@/modules/shared-session';
-import type { WorkbenchSharedGrant } from '@/modules/workbench-shell/store/workbenchStore';
+import { memo, useState } from 'react';
 
 export type SharedSessionInlineProps = {
-  grantId: string;
-  grant: WorkbenchSharedGrant | null;
-  apiRoot?: string;
-  viewerUsername?: string | null;
+  /** The grant on screen; `null` keeps the page of the last one loaded but out of sight. */
+  grantId: string | null;
   sharedSessionPrefix?: string;
 };
 
-function readString(value: unknown): string | null {
-  return typeof value === 'string' && value.trim() ? value : null;
-}
-
 /**
- * Renders another user's shared session inline inside the Unified React Shell
- * main region without an iframe by mounting `SharedSessionApp` in `embedded`
- * mode directly against the Portal's `/shared-sessions/<grantId>/api` prefix.
+ * A session another user shared to read and chat in: the Portal's own page for
+ * it (docs/codey-shared-sessions.md §6) in a frame, the one frame of the shell.
+ * It is another user's session, so it has none of the workspace's providers.
+ * Kept while the shell shows another page, so a half-written message stays.
  */
-function SharedSessionInlineBase({
-  grantId,
-  grant,
-  apiRoot,
-  viewerUsername = null,
-  sharedSessionPrefix = '/shared-sessions',
-}: SharedSessionInlineProps) {
-  const runtime = useMemo(() => {
-    const cleanPrefix = `/${sharedSessionPrefix.replace(/^\/+|\/+$/g, '')}`;
-    const resolvedApi =
-      readString(apiRoot)
-      ?? readString(grant?.apiRoot)
-      ?? `${cleanPrefix}/${encodeURIComponent(grantId)}/api`;
-
-    return {
-      grantId,
-      api: resolvedApi,
-      address: readString(grant?.address),
-      sessionId: readString(grant?.sessionId) ?? grantId,
-      provider: readString(grant?.provider) ?? 'claude',
-      title: readString(grant?.title),
-      owner: readString(grant?.ownerName) ?? readString(grant?.owner) ?? 'Owner',
-      viewer: viewerUsername,
-      mode: grant?.mode === 'auto' ? 'auto' : 'confirm',
-      approvals: grant?.approvals === 'user' ? 'user' : 'owner',
-      expiresAt: readString(grant?.expiresAt),
-    };
-  }, [apiRoot, grant, grantId, sharedSessionPrefix, viewerUsername]);
+function SharedSessionInlineBase({ grantId, sharedSessionPrefix = '/shared-sessions' }: SharedSessionInlineProps) {
+  const [shownId, setShownId] = useState(grantId);
+  if (grantId && grantId !== shownId) setShownId(grantId);
+  if (!shownId) return null;
 
   return (
-    <div
-      className="wb-shared-session-inline relative h-full w-full overflow-hidden"
-      data-testid="shared-session-inline"
-    >
-      <SharedSessionApp key={grantId} runtime={runtime} embedded />
-    </div>
+    <iframe
+      key={shownId}
+      className="h-full w-full border-0 bg-background"
+      title="共享会话"
+      src={`/${sharedSessionPrefix.replace(/^\/+|\/+$/g, '')}/${encodeURIComponent(shownId)}/`}
+      allow="clipboard-read; clipboard-write"
+      referrerPolicy="no-referrer"
+      hidden={!grantId}
+      data-testid="shared-session-frame"
+    />
   );
 }
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import { api, ApiRequestError, readApiJson } from '@/shared/api';
+import { ApiRequestError, readApiJson } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import type { NotificationWebhookDelivery, NotificationWebhookState } from '@/shared/types';
 
 type WebhookDraft = {
@@ -39,6 +40,7 @@ const readErrorMessageKey = (error: unknown): string => (
 
 /** Used by NotificationWebhookCard to load and edit the webhook destination, its signing secret and its test event. */
 export function useNotificationWebhook() {
+  const api = useNodeApi();
   // Server copy of the destination; null until the first load finishes.
   const [webhook, setWebhook] = useState<NotificationWebhookState | null>(null);
   // Unsaved form values, so typing never sends a request and Save is explicit.
@@ -76,7 +78,7 @@ export function useNotificationWebhook() {
     return () => {
       cancelled = true;
     };
-  }, [applyWebhook]);
+  }, [api, applyWebhook]);
 
   const run = useCallback(async (action: WebhookAction, request: () => Promise<void>) => {
     setPendingAction(action);
@@ -103,30 +105,30 @@ export function useNotificationWebhook() {
     );
     applyWebhook(response.data.webhook);
     setSaved(true);
-  }), [applyWebhook, draft, run]);
+  }), [api, applyWebhook, draft, run]);
 
   const remove = useCallback(() => run('remove', async () => {
     await readApiJson(await api.settings.notificationWebhook.remove());
     setRevealedSecret(null);
     applyWebhook({ configured: false, enabled: false, url: '', allowHttp: false, hasSecret: false, lastDelivery: null });
-  }), [applyWebhook, run]);
+  }), [api, applyWebhook, run]);
 
   const createSecret = useCallback(() => run('secret', async () => {
     const response = await readApiJson<WebhookSecretResponse>(await api.settings.notificationWebhook.createSecret());
     setRevealedSecret(response.data.secret);
     setWebhook(response.data.webhook);
-  }), [run]);
+  }), [api, run]);
 
   const removeSecret = useCallback(() => run('secret', async () => {
     const response = await readApiJson<WebhookResponse>(await api.settings.notificationWebhook.removeSecret());
     setRevealedSecret(null);
     setWebhook(response.data.webhook);
-  }), [run]);
+  }), [api, run]);
 
   const sendTest = useCallback(() => run('test', async () => {
     const response = await readApiJson<WebhookTestResponse>(await api.settings.notificationWebhook.sendTest());
     setWebhook(response.data.webhook);
-  }), [run]);
+  }), [api, run]);
 
   const isDirty = webhook !== null && (
     draft.url.trim() !== (webhook.configured ? webhook.url : '')

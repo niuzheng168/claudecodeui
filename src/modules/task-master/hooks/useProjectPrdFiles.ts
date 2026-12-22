@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import type { PrdFile } from '@/shared/types';
 
 type UseProjectPrdFilesOptions = {
@@ -26,6 +26,7 @@ function normalizePrdResponse(responseData: PrdResponse): PrdFile[] {
 }
 
 export function useProjectPrdFiles({ projectId }: UseProjectPrdFilesOptions) {
+  const api = useNodeApi();
   const [prdFiles, setPrdFiles] = useState<PrdFile[]>([]);
   const [isLoadingPrdFiles, setIsLoadingPrdFiles] = useState(false);
 
@@ -52,7 +53,7 @@ export function useProjectPrdFiles({ projectId }: UseProjectPrdFilesOptions) {
     } finally {
       setIsLoadingPrdFiles(false);
     }
-  }, [projectId]);
+  }, [api, projectId]);
 
   useEffect(() => {
     void refreshPrdFiles();

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Languages } from 'lucide-react';
 
 import { languages } from '@/modules/i18n/languages';
+import { useNodeTransport } from '@/shared/transport';
 
 type LanguageSelectorProps = {
   compact?: boolean;
@@ -22,11 +23,14 @@ type LanguageSelectorProps = {
  * @param {boolean} compact - If true, uses compact style (default: false)
  */
 export default function LanguageSelector({ compact = false }: LanguageSelectorProps) {
+  const { preferences } = useNodeTransport();
   const { i18n, t } = useTranslation('settings');
 
   const handleLanguageChange = (event: React.ChangeEvent<HTMLSelectElement>) => {
     const newLanguage = event.target.value;
-    i18n.changeLanguage(newLanguage);
+    // The language is saved on the machine whose settings these are.
+    preferences.write('userLanguage', newLanguage);
+    void i18n.changeLanguage(newLanguage);
   };
 
   // Compact style for QuickSettingsPanel

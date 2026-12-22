@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import type { FileTreeDirectoryStatus, FileTreeNode, Project } from '@/shared/types';
 import {
   attachFolderListings,
@@ -56,6 +56,7 @@ export function useFileTreeData(
   selectedProject: Project | null,
   expandedDirs: ReadonlySet<string>,
 ): UseFileTreeDataResult {
+  const api = useNodeApi();
   const [tree, setTree] = useState<LoadedTree | null>(null);
   // Loaded folders' entries, by folder path.
   const [listings, setListings] = useState(NO_LISTINGS);
@@ -99,7 +100,7 @@ export function useFileTreeData(
       setLoading(true);
       setError(null);
       try {
-        const rootResult = await fetchFolderListing(projectId, null, signal, apiBasePath);
+        const rootResult = await fetchFolderListing(api, projectId, null, signal, apiBasePath);
         if (signal.aborted) return;
 
         if (rootResult.kind === 'listed') {
@@ -108,7 +109,7 @@ export function useFileTreeData(
             ? [...previous.listings.keys()].filter((folder) => previous.expandedDirs.has(folder))
             : [];
           const relisted = await Promise.all(reopened.map(async (folder) =>
-            [folder, await fetchFolderListing(projectId, folder, signal, apiBasePath)] as const));
+            [folder, await fetchFolderListing(api, projectId, folder, signal, apiBasePath)] as const));
           if (signal.aborted) return;
           const nextListings = new Map<string, FolderListing>();
           // A folder that is gone or unreadable now is left unloaded; if it
@@ -170,7 +171,7 @@ export function useFileTreeData(
     return () => {
       controller.abort();
     };
-  }, [selectedProject?.projectId, selectedProject?.fileApiBasePath, refreshKey]);
+  }, [api, selectedProject?.projectId, selectedProject?.fileApiBasePath, refreshKey]);
 
   const files = useMemo(
     () => (tree ? attachFolderListings(tree.root.entries, listings) : []),
@@ -197,7 +198,7 @@ export function useFileTreeData(
           if (signal.aborted) return;
           setFolderFailures((previous) => new Map(previous).set(folder, message));
         };
-        fetchFolderListing(tree.projectId, folder, signal, tree.apiBasePath).then((result) => {
+        fetchFolderListing(api, tree.projectId, folder, signal, tree.apiBasePath).then((result) => {
           tree.listing.delete(folder);
           if (signal.aborted) return;
           if (result.kind === 'listed') {
@@ -213,7 +214,7 @@ export function useFileTreeData(
           fail(DEFAULT_LOAD_ERROR);
         });
       });
-  }, [tree, unloadedOpenFolders, folderFailures]);
+  }, [api, tree, unloadedOpenFolders, folderFailures]);
 
   const directoryStatuses = useMemo(() => {
     const statuses = new Map<string, FileTreeDirectoryStatus>();
@@ -239,12 +240,12 @@ export function useFileTreeData(
     if (loaded) {
       return attachFolderListings(loaded.entries, listings);
     }
-    const result = await fetchFolderListing(tree.projectId, folderPath, undefined, tree.apiBasePath);
+    const result = await fetchFolderListing(api, tree.projectId, folderPath, undefined, tree.apiBasePath);
     if (result.kind !== 'listed') {
       throw new Error(result.kind === 'failed' ? result.error : DEFAULT_LOAD_ERROR);
     }
     return result.listing.entries;
-  }, [tree, listings]);
+  }, [api, tree, listings]);
 
   return {
     files,

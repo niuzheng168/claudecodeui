@@ -1,0 +1,851 @@
+/* ==========================================================================
+   The Workbench's sidebar and its menus (`modules/workbench-shell/sidebar`,
+   `modules/workbench-shell/menus`). Colors and shared controls come from
+   `workbench-shell.css`; rules here are scoped so they win over its own.
+   ========================================================================== */
+
+/* ---------- Header ---------- */
+
+.wb-sidebar .wb-sb-status {
+  flex: none;
+  margin: -4px 12px 6px;
+  overflow: hidden;
+  color: var(--wb-text-faint);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-sidebar .wb-sb-status:empty {
+  display: none;
+}
+
+.wb-sidebar .wb-search-input {
+  min-width: 0;
+  padding-right: 54px;
+}
+
+.wb-sidebar .wb-sb-inbox {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 10px 8px;
+  padding: 6px 6px 6px 10px;
+  border-radius: 8px;
+  background: var(--wb-amber-soft);
+  color: var(--wb-text);
+  font-size: 12px;
+}
+
+.wb-sidebar .wb-sb-inbox button {
+  flex: none;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--wb-amber);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.wb-sidebar .wb-sb-inbox button:hover {
+  background: var(--wb-surface-hover);
+}
+
+.wb-sidebar :is(button, a, input):focus-visible {
+  outline: 2px solid var(--wb-ring);
+  outline-offset: -2px;
+}
+
+/* ---------- Titled lists ---------- */
+
+.wb-sidebar .wb-sb-tree {
+  padding: 0 8px 14px;
+  overscroll-behavior: contain;
+}
+
+.wb-sidebar .wb-sb-section {
+  margin-top: 10px;
+}
+
+.wb-sidebar .wb-sb-section:first-child {
+  margin-top: 2px;
+}
+
+.wb-sidebar .wb-sb-section-line {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 26px;
+  border-radius: 6px;
+}
+
+.wb-sidebar .wb-sb-section-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 26px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--wb-text-faint);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-sidebar .wb-sb-section-toggle:hover {
+  color: var(--wb-text);
+}
+
+.wb-sidebar .wb-sb-caret {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  transition: transform 120ms ease;
+}
+
+.wb-sidebar [aria-expanded="true"] > .wb-sb-caret {
+  transform: rotate(90deg);
+}
+
+.wb-sidebar .wb-sb-body {
+  margin: 2px 0 0 11px;
+  padding-left: 8px;
+  border-left: 1px solid var(--wb-border);
+}
+
+/* The untitled rows of 置顶, 最近会话 and what is shared stand at the left edge, with room for their names. */
+.wb-sidebar .wb-sb-section > .wb-sb-body {
+  margin-left: 0;
+  padding-left: 0;
+  border-left: 0;
+}
+
+.wb-sidebar .wb-sb-hint {
+  margin: 4px 8px;
+  color: var(--wb-text-faint);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.wb-sidebar .wb-sb-hint.is-error {
+  color: var(--wb-danger);
+}
+
+.wb-sidebar .wb-sb-hint.is-search-empty {
+  padding: 12px 4px;
+  line-height: 1.7;
+}
+
+.wb-sidebar .wb-sb-banner-actions {
+  display: inline-flex;
+  gap: 4px;
+}
+
+/* ---------- Projects, machines and repositories ---------- */
+
+.wb-sidebar .wb-sb-group {
+  margin-top: 2px;
+  border-radius: 8px;
+}
+
+.wb-sidebar .wb-sb-line {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 30px;
+  padding-right: 2px;
+  border-radius: 8px;
+}
+
+.wb-sidebar .wb-sb-line:hover {
+  background: var(--wb-surface-hover);
+}
+
+.wb-sidebar .wb-sb-line.is-active {
+  background: var(--wb-surface-active);
+}
+
+.wb-sidebar .wb-sb-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 30px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--wb-text-faint);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-sidebar .wb-sb-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.wb-sidebar .wb-sb-line:hover .wb-sb-icon {
+  color: var(--wb-text);
+}
+
+.wb-sidebar .wb-sb-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--wb-text);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-sidebar .is-repository .wb-sb-name {
+  font-weight: 500;
+}
+
+.wb-sidebar .wb-sb-side {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-sidebar .wb-sb-total {
+  flex: none;
+  margin-left: auto;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-sidebar .wb-sb-toggle .wb-sb-count {
+  flex: none;
+  margin-left: auto;
+}
+
+.wb-sidebar .wb-sb-unread {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border-radius: 999px;
+  background: var(--wb-green);
+}
+
+.wb-sidebar .wb-sb-unread + .wb-sb-total {
+  margin-left: 0;
+}
+
+.wb-sidebar .wb-sb-toggle .wb-chip {
+  gap: 2px;
+}
+
+.wb-sidebar .wb-machine-dot.is-error {
+  background: var(--wb-danger);
+}
+
+.wb-sidebar .wb-machine-dot.is-loading {
+  background: var(--wb-amber);
+}
+
+.wb-sidebar .wb-sb-action,
+.wb-sidebar .wb-sb-select {
+  width: 24px;
+  height: 24px;
+}
+
+.wb-sidebar .wb-sb-action[aria-pressed="true"],
+.wb-sidebar .wb-sb-action[aria-expanded="true"],
+.wb-sidebar .wb-sb-select[aria-pressed="true"] {
+  background: var(--wb-surface-active);
+  color: var(--wb-text);
+}
+
+.wb-sidebar .wb-sb-action:disabled {
+  opacity: 0.5;
+}
+
+/* The start of a list: a new session, and ticking the ones there are. */
+.wb-sidebar .wb-sb-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 2px 0;
+}
+
+.wb-sidebar .wb-sb-new-session {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--wb-text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.wb-sidebar .wb-sb-new-session:hover {
+  background: var(--wb-surface-hover);
+  color: var(--wb-text);
+}
+
+.wb-sidebar .wb-sb-select {
+  width: 28px;
+  height: 28px;
+}
+
+.wb-sidebar .wb-sb-more {
+  margin: 1px 0 4px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--wb-text-faint);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.wb-sidebar .wb-sb-more:hover:not(:disabled) {
+  background: var(--wb-surface-hover);
+  color: var(--wb-text);
+}
+
+/* ---------- Session rows ---------- */
+
+.wb-sidebar .wb-session-row {
+  gap: 2px;
+  min-height: 34px;
+  margin-top: 1px;
+  padding: 0 2px 0 0;
+  border-radius: 8px;
+}
+
+.wb-sidebar .wb-session {
+  align-self: stretch;
+  gap: 9px;
+  min-height: 34px;
+  padding: 5px 4px 6px 8px;
+  border-radius: 8px;
+  font: inherit;
+}
+
+.wb-sidebar span.wb-session {
+  cursor: default;
+}
+
+.wb-sidebar .wb-session-icon {
+  width: 16px;
+  height: 16px;
+}
+
+/*
+ * What a session is doing is a short bar under its icon. It stands outside
+ * the row's flow, so a state coming or going moves nothing.
+ */
+.wb-sidebar .wb-state-bar {
+  top: calc(100% + 2px);
+  right: auto;
+  bottom: auto;
+  left: 50%;
+  width: 14px;
+  height: 2.5px;
+  border: 0;
+  border-radius: 999px;
+  transform: translateX(-50%);
+}
+
+.wb-sidebar .wb-state-bar:is(.is-running, .is-waiting) {
+  animation: wb-sb-state 1.6s ease-in-out infinite;
+}
+
+@keyframes wb-sb-state {
+  50% {
+    opacity: 0.4;
+  }
+}
+
+.wb-sidebar .wb-session-head .wb-session-title {
+  flex: 0 1 auto;
+  margin-right: auto;
+}
+
+.wb-sidebar .wb-session-title {
+  color: var(--wb-text-muted);
+  font-weight: 400;
+  line-height: 1.35;
+}
+
+.wb-sidebar .wb-session-row:is(:hover, .is-active) .wb-session-title,
+.wb-sidebar .wb-session-icon:is([data-state="done"], [data-state="waiting"], [data-state="failed"]) + .wb-session-text .wb-session-title {
+  color: var(--wb-text);
+  font-weight: 500;
+}
+
+.wb-sidebar .wb-session-icon[data-state="running"] + .wb-session-text .wb-session-time:not(.is-project) {
+  color: var(--wb-sky);
+}
+
+.wb-sidebar .wb-session-icon[data-state="background"] + .wb-session-text .wb-session-time:not(.is-project) {
+  color: var(--wb-violet);
+}
+
+.wb-sidebar .wb-session-time.is-project {
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-sidebar .wb-session-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11px;
+}
+
+.wb-sidebar .wb-sb-meta-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wb-sidebar .wb-session-meta .wb-chip {
+  display: inline-block;
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 16px;
+  overflow: hidden;
+  line-height: 15px;
+  text-overflow: ellipsis;
+}
+
+.wb-sidebar .wb-sb-inbox-dot {
+  flex: none;
+  align-self: center;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--wb-amber-soft);
+  color: var(--wb-amber);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+}
+
+.wb-sidebar .wb-session-row.is-missing .wb-session-title {
+  color: var(--wb-text-faint);
+}
+
+.wb-sidebar .wb-sb-children {
+  margin-left: 15px;
+  padding-left: 6px;
+  border-left: 1px solid var(--wb-border);
+}
+
+/* Deeper ones stop moving to the right, so their names keep some room. */
+.wb-sidebar .wb-sb-children.is-max-depth {
+  margin-left: 0;
+  padding-left: 0;
+  border-left: 0;
+}
+
+.wb-sidebar .wb-sb-children-toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--wb-text-faint);
+  font-size: 10px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.wb-sidebar .wb-sb-children-toggle:hover {
+  background: var(--wb-surface-hover);
+  color: var(--wb-text);
+}
+
+/* With a mouse, a row's buttons take the place of its time or count while it is pointed at. */
+@media (hover: hover) and (pointer: fine) and (min-width: 768px) {
+  .wb-sidebar :is(.wb-session-row, .is-project > .wb-sb-line, .is-repository > .wb-sb-line) > .wb-sb-action:not([aria-expanded="true"], [aria-pressed="true"]) {
+    width: 0;
+    overflow: hidden;
+    border-width: 0;
+    opacity: 0;
+  }
+
+  .wb-sidebar :is(.wb-session-row, .is-project > .wb-sb-line, .is-repository > .wb-sb-line):is(:hover, :has(:focus-visible)) > .wb-sb-action {
+    width: 24px;
+    opacity: 1;
+  }
+
+  .wb-sidebar .wb-session-row:is(:hover, :has(:focus-visible)):has(> .wb-sb-action) .wb-session-time,
+  .wb-sidebar .is-project > .wb-sb-line:is(:hover, :has(:focus-visible)) :is(.wb-sb-total, .wb-sb-count, .wb-sb-unread) {
+    display: none;
+  }
+}
+
+/* ---------- Ticking sessions ---------- */
+
+.wb-sidebar .wb-sb-check {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--wb-text-faint);
+}
+
+.wb-sidebar .wb-sb-check.is-ticked {
+  color: var(--wb-primary);
+}
+
+.wb-sidebar .wb-sb-selection {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 2px 0 6px;
+  padding: 6px;
+  border: 1px solid var(--wb-border);
+  border-radius: 9px;
+  background: var(--wb-surface-subtle);
+}
+
+.wb-sidebar .wb-sb-selection-line,
+.wb-sidebar .wb-sb-selection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.wb-sidebar .wb-sb-selection-count {
+  flex: 1;
+  color: var(--wb-text-faint);
+  font-size: 12px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.wb-sidebar .wb-sb-selection-actions .wb-batch-btn {
+  flex: 1 1 auto;
+  padding: 0 8px;
+  white-space: nowrap;
+}
+
+/* ---------- Dragging ---------- */
+
+.wb-sidebar .is-dragging {
+  opacity: 0.4;
+}
+
+.wb-sidebar .is-drop-before {
+  box-shadow: inset 0 2px 0 var(--wb-primary);
+}
+
+.wb-sidebar .is-drop-after {
+  box-shadow: inset 0 -2px 0 var(--wb-primary);
+}
+
+.wb-sidebar .is-drop-into {
+  background: var(--wb-primary-soft);
+  box-shadow: inset 0 0 0 1px var(--wb-primary);
+}
+
+/* ---------- Footer ---------- */
+
+.wb-sidebar .wb-account {
+  flex: 0 1 auto;
+}
+
+.wb-sidebar .wb-sb-account-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wb-sidebar .wb-sb-footer-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.wb-sidebar .wb-sb-footer-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--wb-text-muted);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.wb-sidebar .wb-sb-footer-button:hover:not(:disabled) {
+  background: var(--wb-surface-hover);
+  color: var(--wb-text);
+}
+
+.wb-sidebar .wb-sb-footer-button:disabled {
+  opacity: 0.5;
+}
+
+.wb-sidebar .wb-sb-footer-button.is-error {
+  color: var(--wb-danger);
+}
+
+.wb-sidebar .wb-sb-reload-label {
+  display: none;
+}
+
+/* ---------- Menus ---------- */
+
+.wb-menu {
+  position: fixed;
+  /* Over the phone's drawer; under the notices. */
+  z-index: 55;
+  min-width: min(220px, calc(100vw - 16px));
+  max-width: min(300px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  border: 1px solid var(--wb-border-strong, hsl(var(--border)));
+  border-radius: 10px;
+  background: hsl(var(--popover));
+  box-shadow: var(--wb-shadow-md, 0 10px 28px rgba(15, 23, 42, 0.16));
+  color: hsl(var(--popover-foreground));
+  font-size: 13px;
+  line-height: 1.45;
+  /* No scale: the menu is measured to place it as soon as it shows. */
+  animation: wb-menu-in 110ms ease-out;
+}
+
+@keyframes wb-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+.wb-menu-header {
+  margin-bottom: 4px;
+  padding: 4px 8px 8px;
+  border-bottom: 1px solid var(--wb-border, hsl(var(--border)));
+}
+
+.wb-menu-title,
+.wb-menu-detail {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-menu-title {
+  font-weight: 600;
+}
+
+.wb-menu-detail {
+  margin-top: 2px;
+  color: hsl(var(--muted-foreground));
+  font-size: 12px;
+}
+
+.wb-menu-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 1px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-menu-item:hover:not(:disabled),
+.wb-menu-item:focus-visible {
+  background: hsl(var(--accent));
+}
+
+.wb-menu-item:disabled {
+  color: hsl(var(--muted-foreground));
+  cursor: default;
+}
+
+.wb-menu-item.is-danger {
+  color: hsl(var(--destructive));
+}
+
+.wb-menu-item.is-danger:hover:not(:disabled),
+.wb-menu-item.is-danger:focus-visible {
+  background: hsl(var(--destructive) / 0.12);
+}
+
+.wb-menu-label {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.wb-menu-hint {
+  max-width: 100%;
+  overflow: hidden;
+  color: hsl(var(--muted-foreground));
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-menu-separator {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--wb-border, hsl(var(--border)));
+}
+
+/* ---------- Fingers ---------- */
+
+@media (pointer: coarse), (max-width: 767px) {
+  .wb-sidebar .wb-brand .wb-icon-button,
+  .wb-sidebar .wb-sb-action,
+  .wb-sidebar .wb-sb-select {
+    width: 40px;
+    height: 40px;
+  }
+
+  .wb-sidebar .wb-logo {
+    min-height: 40px;
+  }
+
+  /* The drawer has a button of its own that closes it. */
+  .wb-mobile-drawer .wb-collapse-btn,
+  .wb-sidebar .wb-search-kbd {
+    display: none;
+  }
+
+  /* 16px, or a phone zooms in on the field. */
+  .wb-sidebar .wb-search-input {
+    height: 40px;
+    font-size: 16px;
+  }
+
+  .wb-sidebar .wb-search-clear {
+    right: 0;
+    width: 40px;
+    height: 40px;
+  }
+
+  .wb-sidebar .wb-sb-inbox button,
+  .wb-sidebar .wb-machines-banner-btn,
+  .wb-sidebar .wb-overview-row,
+  .wb-sidebar .wb-util-item,
+  .wb-sidebar .wb-new-ui-toggle,
+  .wb-sidebar .wb-sb-new-session,
+  .wb-sidebar .wb-sb-more,
+  .wb-sidebar .wb-link-button,
+  .wb-sidebar .wb-batch-btn {
+    min-width: 40px;
+    height: auto;
+    min-height: 40px;
+    font-size: 13px;
+  }
+
+  .wb-sidebar .wb-sb-section-toggle,
+  .wb-sidebar .wb-sb-section-line,
+  .wb-sidebar .wb-sb-toggle,
+  .wb-sidebar .wb-sb-line {
+    min-height: 40px;
+  }
+
+  .wb-sidebar .wb-sb-toggle,
+  .wb-sidebar .wb-session-title {
+    font-size: 14px;
+  }
+
+  .wb-sidebar .wb-session {
+    min-height: 44px;
+  }
+
+  .wb-sidebar .wb-sb-children-toggle {
+    min-width: 40px;
+    height: 40px;
+  }
+
+  /* Leaves room for the name: the project page is in the ⋯ menu too. */
+  .wb-sidebar .wb-sb-line > .wb-sb-action.is-page {
+    display: none;
+  }
+
+  /* Side by side, for a phone is short once its list has a header and a footer. */
+  .wb-sidebar .wb-sidebar-utils {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  }
+
+  .wb-sidebar .wb-footer {
+    padding: 4px 6px 6px 12px;
+  }
+
+  .wb-sidebar .wb-sb-footer-button {
+    min-width: 40px;
+    height: 40px;
+    font-size: 13px;
+  }
+
+  .wb-sidebar .wb-sb-reload-label {
+    display: inline;
+  }
+
+  .wb-menu-item {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wb-sidebar .wb-state-bar,
+  .wb-menu {
+    animation: none;
+  }
+}

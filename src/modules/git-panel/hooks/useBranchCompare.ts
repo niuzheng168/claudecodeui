@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import type { GitBranchDiffFile, GitBranchDiffResponse, GitDiffMap, GitFileDiffResponse, GitStatusResponse } from '@/shared/types';
 import { pickDefaultCompareBase } from '@/modules/git-panel/utils/gitPanelUtils';
 
@@ -92,6 +92,7 @@ export function useBranchCompare({
   remoteRefs,
   gitStatus,
 }: UseBranchCompareOptions): BranchCompare {
+  const api = useNodeApi();
   // The base the user explicitly chose; null means "use the computed default"
   // so the default can still settle once the branch lists finish loading.
   const [baseOverride, setBaseOverride] = useState<string | null>(null);
@@ -196,7 +197,7 @@ export function useBranchCompare({
         recordOutcome({ error: String(fetchError) });
       }
     },
-    [base, projectId, requestKey],
+    [api, base, projectId, requestKey],
   );
 
   const loadFileDiff = useCallback(
@@ -268,7 +269,7 @@ export function useBranchCompare({
     return () => {
       controller.abort();
     };
-  }, [base, fetchFileDiff, gitStatus, hasRequest, projectId, refreshToken, requestKey]);
+  }, [api, base, fetchFileDiff, gitStatus, hasRequest, projectId, refreshToken, requestKey]);
 
   const refresh = useCallback(() => {
     setRefreshToken((token) => token + 1);

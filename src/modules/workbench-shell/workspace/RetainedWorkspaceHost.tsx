@@ -2,33 +2,22 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import type { ReactNode } from 'react';
 
 import { EmbeddedWorkspace } from '@/modules/project-workspace';
-import type { EmbeddedWorkspaceProps } from '@/modules/project-workspace';
+import type { EmbeddedWorkspaceProps, WorkspaceNavigation } from '@/modules/project-workspace';
 import {
   WorkbenchStateViewContext,
-  createChunkedStore,
-  createLiveStateView,
-  createPausedStateView,
   useWorkbenchStore,
 } from '@/modules/workbench-shell/store';
-import type {
-  WorkbenchRoute,
-  WorkbenchStore,
-} from '@/modules/workbench-shell/store';
+import type { WorkbenchRoute } from '@/modules/workbench-shell/store';
+import { onOpenNodeSettings } from '@/modules/workbench-shell/workspace/nodeSettings';
 import {
-  evictRetainedSlots,
   extractWorkspaceTarget,
   getDefaultSlotLimits,
 } from '@/modules/workbench-shell/workspace/retainedSlots';
-import type {
-  ActiveWorkspaceTarget,
-  RetainedSlotLimits,
-  RetainedSlotRecord,
-} from '@/modules/workbench-shell/workspace/retainedSlots';
-import type {
-  WorkbenchDirectories,
-  WorkbenchHostBridge,
-  WorkbenchNewSession,
-} from '@/shared/codeyWorkbench';
+import type { RetainedSlotLimits, RetainedSlotRecord } from '@/modules/workbench-shell/workspace/retainedSlots';
+import { createRetainedSlotManager } from '@/modules/workbench-shell/workspace/slotManager';
+import { createSlotRequests } from '@/modules/workbench-shell/workspace/slotRequests';
+import { useNotificationNavigation } from '@/modules/workbench-shell/workspace/useNotificationNavigation';
+import type { WorkbenchDirectories, WorkbenchHostBridge } from '@/shared/codeyWorkbench';
 import { useNodeTransportRegistry } from '@/shared/transport';
 import type {
   NodeId,
@@ -38,264 +27,13 @@ import type {
 } from '@/shared/transport';
 import type { WorkbenchFileContext } from '@/shared/types';
 
-function collectActiveRunNodeIds(
-  store: WorkbenchStore,
-  registry: NodeTransportRegistry,
-  slots: readonly RetainedSlotRecord[],
-): Set<NodeId> {
-  const result = new Set<NodeId>();
-  const { activityByKey } = store.getState();
-  for (const activity of Object.values(activityByKey)) {
-    if (activity.status === 'running' || activity.status === 'waiting') {
-      result.add(activity.nodeId);
-    }
-  }
-  for (const slot of slots) {
-    if (registry.hasTransport(slot.entry.nodeId)) {
-      const transport = registry.getTransport(slot.entry.nodeId);
-      if (transport.runBuffer.hasRunningOrWaiting()) {
-        result.add(slot.entry.nodeId);
-      }
-    }
-  }
-  return result;
-}
-
-type SlotEventBus = {
-  onOpenSession: (listener: (sessionId: string) => void) => () => void;
-  onNewSession: (listener: (request: WorkbenchNewSession) => void) => () => void;
-  emitOpenSession: (sessionId: string) => void;
-  emitNewSession: (request: WorkbenchNewSession) => void;
-};
-
-function createSlotEventBus(): SlotEventBus {
-  const openSessionListeners = new Set<(sessionId: string) => void>();
-  const newSessionListeners = new Set<(request: WorkbenchNewSession) => void>();
-  return {
-    onOpenSession(listener) {
-      openSessionListeners.add(listener);
-      return () => {
-        openSessionListeners.delete(listener);
-      };
-    },
-    onNewSession(listener) {
-      newSessionListeners.add(listener);
-      return () => {
-        newSessionListeners.delete(listener);
-      };
-    },
-    emitOpenSession(sessionId) {
-      for (const listener of openSessionListeners) {
-        listener(sessionId);
-      }
-    },
-    emitNewSession(request) {
-      for (const listener of newSessionListeners) {
-        listener(request);
-      }
-    },
-  };
-}
-
-type SlotManagerState = {
-  slots: readonly RetainedSlotRecord[];
-};
-
-type SyncManagerArgs = {
-  target: ActiveWorkspaceTarget | null;
-  limits: RetainedSlotLimits;
-  directories: WorkbenchDirectories | null;
-  files: WorkbenchFileContext | null;
-  now?: number;
-};
-
-function createRetainedSlotManager(
-  store: WorkbenchStore,
-  registry: NodeTransportRegistry,
-) {
-  const liveView = createLiveStateView(store);
-  const dirtyNodeIds = new Set<NodeId>();
-  const internalStore = createChunkedStore<SlotManagerState>({ slots: [] });
-  let lastTargetSignature = '';
-  let lastLimits: RetainedSlotLimits = getDefaultSlotLimits(false);
-  let lastTarget: ActiveWorkspaceTarget | null = null;
-  let lastDirectories: WorkbenchDirectories | null = null;
-  let lastFiles: WorkbenchFileContext | null = null;
-
-  const publishStoreSlots = (slots: readonly RetainedSlotRecord[]) => {
-    const nextEntries = slots.map((slot) => slot.entry);
-    store.setState((prev) => {
-      if (
-        prev.retainedSlots.length === nextEntries.length
-        && prev.retainedSlots.every((item, idx) => item === nextEntries[idx])
-      ) {
-        return null;
-      }
-      return { retainedSlots: nextEntries };
-    });
-  };
-
-  const reconcile = (args: SyncManagerArgs) => {
-    const { target, limits, directories, files } = args;
-    const now = args.now ?? Date.now();
-    lastLimits = limits;
-    lastTarget = target;
-    lastDirectories = directories;
-    lastFiles = files;
-
-    const targetSig = target
-      ? `${target.kind}|${target.nodeId}|${target.sessionId ?? ''}|${target.projectId ?? ''}|${target.directory ?? ''}|${target.workbenchProjectId ?? ''}`
-      : 'none';
-    const targetChanged = targetSig !== lastTargetSignature;
-    lastTargetSignature = targetSig;
-
-    const activeNodeId = target?.nodeId ?? null;
-    const currentSlots = internalStore.getState().slots;
-
-    let changed = false;
-    let foundActive = false;
-
-    const updated: RetainedSlotRecord[] = currentSlots.map((slot) => {
-      const isTarget = activeNodeId !== null && slot.entry.nodeId === activeNodeId;
-      if (isTarget && target) {
-        foundActive = true;
-        const isNewSessionBump = targetChanged && target.kind === 'new-session';
-        const nextSessionId = target.kind === 'session' ? target.sessionId : null;
-        const nextProjectId = target.projectId ?? slot.entry.projectId;
-        const nextDirectory = target.directory ?? slot.entry.directory;
-        const nextWorkbenchProjectId =
-          target.kind === 'new-session'
-            ? target.workbenchProjectId
-            : slot.workbenchProjectId;
-
-        const entryChanged =
-          !slot.isActive
-          || slot.entry.sessionId !== nextSessionId
-          || slot.entry.projectId !== nextProjectId
-          || slot.entry.directory !== nextDirectory
-          || isNewSessionBump;
-
-        const contextChanged =
-          slot.directories !== directories
-          || slot.files !== files
-          || slot.workbenchProjectId !== nextWorkbenchProjectId
-          || slot.view !== liveView;
-
-        if (!entryChanged && !contextChanged) {
-          return slot;
-        }
-
-        changed = true;
-        return {
-          entry: entryChanged
-            ? {
-                slotKey: slot.entry.slotKey,
-                nodeId: slot.entry.nodeId,
-                sessionId: nextSessionId,
-                projectId: nextProjectId,
-                ...(nextDirectory ? { directory: nextDirectory } : {}),
-                lastActivatedAt: now,
-              }
-            : slot.entry,
-          isActive: true,
-          view: liveView,
-          workbenchProjectId: nextWorkbenchProjectId,
-          newSessionNonce: isNewSessionBump ? slot.newSessionNonce + 1 : slot.newSessionNonce,
-          directories,
-          files,
-        };
-      }
-
-      // Already paused background slot -> keep EXACT reference so React.memo skips it with 0 renders!
-      if (!slot.isActive && slot.view.isPaused) {
-        return slot;
-      }
-
-      // Transitioning active -> background: freeze a stable paused StateView snapshot.
-      changed = true;
-      return {
-        ...slot,
-        isActive: false,
-        view: createPausedStateView(store),
-      };
-    });
-
-    if (target && !foundActive) {
-      changed = true;
-      updated.push({
-        entry: {
-          slotKey: target.nodeId,
-          nodeId: target.nodeId,
-          sessionId: target.kind === 'session' ? target.sessionId : null,
-          projectId: target.projectId,
-          ...(target.directory ? { directory: target.directory } : {}),
-          lastActivatedAt: now,
-        },
-        isActive: true,
-        view: liveView,
-        workbenchProjectId: target.workbenchProjectId,
-        newSessionNonce: target.kind === 'new-session' ? 1 : 0,
-        directories,
-        files,
-      });
-    }
-
-    const activeRunNodeIds = collectActiveRunNodeIds(store, registry, updated);
-    const evicted = evictRetainedSlots({
-      slots: updated,
-      activeNodeId,
-      dirtyNodeIds,
-      activeRunNodeIds,
-      limits,
-    });
-
-    if (evicted.length !== updated.length) {
-      changed = true;
-    }
-
-    if (!changed) {
-      return;
-    }
-
-    internalStore.setState({ slots: evicted });
-    publishStoreSlots(evicted);
-  };
-
-  const setNodeDirty = (nodeId: NodeId, hasDirtyTabs: boolean) => {
-    const wasDirty = dirtyNodeIds.has(nodeId);
-    if (wasDirty === hasDirtyTabs) return;
-    if (hasDirtyTabs) {
-      dirtyNodeIds.add(nodeId);
-    } else {
-      dirtyNodeIds.delete(nodeId);
-      // Re-run eviction check when a previously-protected background slot becomes clean.
-      reconcile({
-        target: lastTarget,
-        limits: lastLimits,
-        directories: lastDirectories,
-        files: lastFiles,
-      });
-    }
-  };
-
-  return {
-    store: internalStore,
-    reconcile,
-    setNodeDirty,
-  };
-}
-
 type RetainedSlotFrameProps = {
   slot: RetainedSlotRecord;
   transport: NodeTransport;
   portalPrincipal: WorkbenchRuntimePrincipal | null;
   isMobile: boolean;
   onChooseDirectory?: (index: number) => void;
-  onSessionNavigate?: (
-    nodeId: string,
-    sessionId: string | null,
-    options?: { replace?: boolean },
-  ) => void;
+  onSessionNavigate: NonNullable<EmbeddedWorkspaceProps['onSessionNavigate']>;
   onEditorDirtyStateChange: (nodeId: NodeId, hasDirtyTabs: boolean) => void;
   onEmbeddedMenuClick?: () => void;
   onSlotReadyChange?: (nodeId: NodeId, ready: boolean) => void;
@@ -314,13 +52,12 @@ function RetainedSlotFrame({
   onSlotReadyChange,
   renderWorkspace,
 }: RetainedSlotFrameProps) {
-  const { nodeId, sessionId, projectId, directory } = slot.entry;
+  const { request, settings, isActive } = slot;
+  const { nodeId, sessionId } = slot.entry;
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const savedScrollTopRef = useRef<number | null>(null);
-  const wasActiveRef = useRef<boolean>(slot.isActive);
-  const prevSessionIdRef = useRef<string | null>(sessionId);
-  const prevNewSessionNonceRef = useRef<number>(slot.newSessionNonce);
-  const [eventBus] = useState<SlotEventBus>(() => createSlotEventBus());
+  const savedScrollRef = useRef<{ sessionId: string | null; top: number } | null>(null);
+  const wasActiveRef = useRef(isActive);
+  const [requests] = useState(createSlotRequests);
 
   const handleDirtyChange = useCallback(
     (hasDirtyTabs: boolean) => {
@@ -341,89 +78,61 @@ function RetainedSlotFrame({
       directories: slot.directories,
       files: slot.files,
       onChooseDirectory,
-      onOpenSession: eventBus.onOpenSession,
-      onNewSession: eventBus.onNewSession,
+      onOpenSession: requests.onOpenSession,
+      onNewSession: requests.onNewSession,
+      onOpenSettings: requests.onOpenSettings,
       onReadyChange: handleReadyChange,
     }),
-    [
-      slot.directories,
-      slot.files,
-      onChooseDirectory,
-      eventBus,
-      handleReadyChange,
-    ],
+    [slot.directories, slot.files, onChooseDirectory, requests, handleReadyChange],
   );
 
-  // Preserve and restore `.chat-messages-pane` scroll position across visibility flips.
+  // The workspace opens on the session of its first request by itself
+  // (`activeSessionId`). In the layout phase, so a mounted one switches before
+  // the session it showed last is painted.
+  const shownRequestRef = useRef(request?.kind === 'session' ? request : null);
   useLayoutEffect(() => {
-    const container = containerRef.current;
-    const wasActive = wasActiveRef.current;
-    wasActiveRef.current = slot.isActive;
-    if (!container) return undefined;
+    if (!request || shownRequestRef.current === request) return;
+    shownRequestRef.current = null;
+    savedScrollRef.current = null;
+    requests.show(request);
+  }, [request, requests]);
 
-    if (wasActive && !slot.isActive) {
-      const pane = container.querySelector<HTMLElement>('.chat-messages-pane');
-      if (pane) {
-        savedScrollTopRef.current = pane.scrollTop;
-      }
+  useEffect(() => {
+    if (settings) requests.openSettings(settings.tab);
+  }, [requests, settings]);
+
+  // A hidden pane may lose its scroll position; the conversation comes back where the user left it.
+  useLayoutEffect(() => {
+    const wasActive = wasActiveRef.current;
+    wasActiveRef.current = isActive;
+    const pane = () => containerRef.current?.querySelector<HTMLElement>('.chat-messages-pane');
+
+    if (wasActive && !isActive) {
+      const top = pane()?.scrollTop;
+      savedScrollRef.current = top === undefined ? null : { sessionId, top };
       return undefined;
     }
-
-    if (!wasActive && slot.isActive && savedScrollTopRef.current !== null) {
-      const targetScroll = savedScrollTopRef.current;
-      const restore = () => {
-        const pane = container.querySelector<HTMLElement>('.chat-messages-pane');
-        if (pane) {
-          pane.scrollTop = targetScroll;
-        }
-      };
-      restore();
-      const rafId =
-        typeof requestAnimationFrame === 'function' ? requestAnimationFrame(restore) : null;
-      return () => {
-        if (rafId !== null && typeof cancelAnimationFrame === 'function') {
-          cancelAnimationFrame(rafId);
-        }
-      };
+    const saved = savedScrollRef.current;
+    if (wasActive || !isActive || !saved || saved.sessionId !== sessionId) {
+      return undefined;
     }
-
-    return undefined;
-  }, [slot.isActive]);
-
-  // Notify an already-mounted slot when switching to another session on the same machine.
-  useEffect(() => {
-    const prev = prevSessionIdRef.current;
-    prevSessionIdRef.current = sessionId;
-    if (!slot.isActive || !sessionId || sessionId === prev) {
-      return;
-    }
-    eventBus.emitOpenSession(sessionId);
-  }, [eventBus, sessionId, slot.isActive]);
-
-  // Notify an already-mounted slot when asked to start a new session in a project directory.
-  useEffect(() => {
-    const prevNonce = prevNewSessionNonceRef.current;
-    prevNewSessionNonceRef.current = slot.newSessionNonce;
-    if (!slot.isActive || slot.newSessionNonce === prevNonce || !projectId) {
-      return;
-    }
-    const request: WorkbenchNewSession = {
-      projectId,
-      path: directory ?? '',
-      name: directory ? directory.split(/[\\/]/).filter(Boolean).pop() ?? directory : projectId,
-      ...(slot.workbenchProjectId ? { workbenchProjectId: slot.workbenchProjectId } : {}),
+    const restore = () => {
+      const element = pane();
+      if (element) element.scrollTop = saved.top;
     };
-    eventBus.emitNewSession(request);
-  }, [directory, eventBus, projectId, slot.isActive, slot.newSessionNonce, slot.workbenchProjectId]);
+    restore();
+    const frame = requestAnimationFrame(restore);
+    return () => cancelAnimationFrame(frame);
+  }, [isActive, sessionId]);
 
   const workspaceProps: EmbeddedWorkspaceProps = {
     nodeId,
     transport,
     portalPrincipal,
     activeSessionId: sessionId,
-    initialProjectId: projectId,
-    initialWorkbenchProjectId: slot.workbenchProjectId ?? null,
     isMobile,
+    isVisible: isActive,
+    showSidebar: slot.showSidebar,
     hostBridge,
     editorPersistenceScopeKey: `node:${nodeId}`,
     onEditorDirtyStateChange: handleDirtyChange,
@@ -435,11 +144,12 @@ function RetainedSlotFrame({
     <div
       ref={containerRef}
       className="wb-retained-slot relative h-full w-full flex-col overflow-hidden"
-      style={{ display: slot.isActive ? 'flex' : 'none' }}
-      aria-hidden={!slot.isActive}
+      style={{ display: isActive ? 'flex' : 'none' }}
+      hidden={!isActive}
+      aria-hidden={!isActive}
       data-testid={`retained-slot-${nodeId}`}
       data-retained-slot-node={nodeId}
-      data-retained-slot-active={slot.isActive ? 'true' : 'false'}
+      data-retained-slot-active={isActive ? 'true' : 'false'}
       data-retained-slot-paused={slot.view.isPaused ? 'true' : 'false'}
     >
       <WorkbenchStateViewContext.Provider value={slot.view}>
@@ -459,16 +169,28 @@ export type RetainedWorkspaceHostProps = {
   files?: WorkbenchFileContext | null;
   limits?: RetainedSlotLimits;
   onChooseDirectory?: (index: number) => void;
-  onSessionNavigate?: (
-    nodeId: string,
-    sessionId: string | null,
-    options?: { replace?: boolean },
-  ) => void;
+  /**
+   * The workspace on screen went somewhere the route does not say yet: a draft
+   * became a session, a link opened another one, or (`null`) it shows the new
+   * session page of `navigation.draft`. A machine's whole workspace moves
+   * without it; `retainedSlots` in the store has the session it shows.
+   */
+  onSessionNavigate?: (nodeId: string, sessionId: string | null, navigation: WorkspaceNavigation) => void;
+  /** A draft became a session after the user left its page, which stays as it is; `workbenchProjectId` is the project it was for. */
+  onBackgroundSession?: (nodeId: string, sessionId: string, workbenchProjectId: string | null) => void;
   onEmbeddedMenuClick?: () => void;
   onSlotReadyChange?: (nodeId: NodeId, ready: boolean) => void;
   /** Optional custom workspace renderer for isolated unit tests. */
   renderWorkspace?: (props: EmbeddedWorkspaceProps) => ReactNode;
 };
+
+function useRequiredNodeTransportRegistry(): NodeTransportRegistry {
+  const registry = useNodeTransportRegistry();
+  if (!registry) {
+    throw new Error('RetainedWorkspaceHost must be rendered inside NodeTransportRegistryProvider');
+  }
+  return registry;
+}
 
 /**
  * Zero-iframe retained workspace host for Unified React Shell.
@@ -478,14 +200,6 @@ export type RetainedWorkspaceHostProps = {
  * (0 background re-renders), preserves chat scroll position across switches, and
  * applies LRU eviction with strict protection for active runs and unsaved editor tabs.
  */
-function useRequiredNodeTransportRegistry(): NodeTransportRegistry {
-  const registry = useNodeTransportRegistry();
-  if (!registry) {
-    throw new Error('RetainedWorkspaceHost must be rendered inside NodeTransportRegistryProvider');
-  }
-  return registry;
-}
-
 export function RetainedWorkspaceHost({
   route,
   portalPrincipal,
@@ -495,6 +209,7 @@ export function RetainedWorkspaceHost({
   limits,
   onChooseDirectory,
   onSessionNavigate,
+  onBackgroundSession,
   onEmbeddedMenuClick,
   onSlotReadyChange,
   renderWorkspace,
@@ -516,7 +231,7 @@ export function RetainedWorkspaceHost({
   const getSlotsSnapshot = useCallback(() => manager.store.getState().slots, [manager]);
   const slots = useSyncExternalStore(subscribeSlots, getSlotsSnapshot, getSlotsSnapshot);
 
-  // Sync active node in the shared NodeTransportRegistry (drives WS pool priority & fallback basePath).
+  // The machine on screen keeps its socket when the pool has too many.
   useEffect(() => {
     registry.setActiveNode(target?.nodeId ?? null);
   }, [registry, target?.nodeId]);
@@ -531,9 +246,32 @@ export function RetainedWorkspaceHost({
     });
   }, [directories, effectiveLimits, files, manager, target]);
 
-  const handleEditorDirtyStateChange = useCallback(
-    (nodeId: NodeId, hasDirtyTabs: boolean) => {
-      manager.setNodeDirty(nodeId, hasDirtyTabs);
+  useEffect(() => onOpenNodeSettings(manager.openSettings), [manager]);
+  useNotificationNavigation();
+
+  const targetRef = useRef(target);
+  const navigateRef = useRef({ onSessionNavigate, onBackgroundSession });
+  useLayoutEffect(() => {
+    targetRef.current = target;
+    navigateRef.current = { onSessionNavigate, onBackgroundSession };
+  }, [onBackgroundSession, onSessionNavigate, target]);
+
+  const handleSessionNavigate = useCallback(
+    (nodeId: NodeId, sessionId: string | null, navigation: WorkspaceNavigation) => {
+      const slot = manager.slotOf(nodeId);
+      const page = targetRef.current;
+      manager.noteSession(nodeId, sessionId);
+      if (!slot || page?.nodeId !== nodeId) {
+        // Not on screen, so the page stays; a draft sent before the user left starts its session now.
+        if (sessionId && slot?.request?.kind === 'new-session' && !slot.entry.sessionId) {
+          navigateRef.current.onBackgroundSession?.(nodeId, sessionId, slot.request.newSession.workbenchProjectId ?? null);
+        }
+        return;
+      }
+      const isThere = page.kind === 'machine'
+        || (page.kind === 'session' && page.sessionId === sessionId)
+        || (page.kind === 'new-session' && !sessionId && page.newSession.projectId === navigation.draft?.projectId);
+      if (!isThere) navigateRef.current.onSessionNavigate?.(nodeId, sessionId, navigation);
     },
     [manager],
   );
@@ -561,8 +299,8 @@ export function RetainedWorkspaceHost({
             portalPrincipal={portalPrincipal}
             isMobile={isMobile}
             onChooseDirectory={onChooseDirectory}
-            onSessionNavigate={onSessionNavigate}
-            onEditorDirtyStateChange={handleEditorDirtyStateChange}
+            onSessionNavigate={handleSessionNavigate}
+            onEditorDirtyStateChange={manager.setNodeDirty}
             onEmbeddedMenuClick={onEmbeddedMenuClick}
             onSlotReadyChange={onSlotReadyChange}
             renderWorkspace={renderWorkspace}

@@ -3,6 +3,7 @@ import { fireEvent, renderHook } from '@testing-library/react';
 import type { RefObject } from 'react';
 
 import { useEscapeToAbortSession } from '@/modules/chat/hooks/useEscapeToAbortSession';
+import { WorkspaceHostProvider } from '@/shared/context/WorkspaceHostContext';
 
 /**
  * Regression guard: pressing Escape to cancel a sidebar session rename also
@@ -130,5 +131,24 @@ describe('Escape to stop the running turn', () => {
     fireEvent.keyDown(document.body, { key: 'Escape' });
 
     expect(onAbortSession).not.toHaveBeenCalled();
+  });
+
+  it('does not stop a turn of a workspace the unified shell keeps hidden, whose menus own no Escape either', () => {
+    const composerRef: RefObject<HTMLTextAreaElement> = { current: appendElement('textarea') };
+    const stopHidden = vi.fn();
+    const stopVisible = vi.fn();
+    const mount = (isVisible: boolean, onAbortSession: () => void) => renderHook(
+      () => useEscapeToAbortSession({ canAbortSession: true, onAbortSession, composerRef }),
+      { wrapper: ({ children }) => <WorkspaceHostProvider isVisible={isVisible}>{children}</WorkspaceHostProvider> },
+    );
+    mount(false, stopHidden);
+    mount(true, stopVisible);
+    const hiddenSlot = appendElement('div', { hidden: '' });
+    hiddenSlot.innerHTML = '<div role="menu"></div>';
+
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+
+    expect(stopHidden).not.toHaveBeenCalled();
+    expect(stopVisible).toHaveBeenCalledTimes(1);
   });
 });

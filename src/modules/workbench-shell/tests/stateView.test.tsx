@@ -72,7 +72,7 @@ const SlotProbe = memo(function SlotProbe({
   const entrySelector = useCallback(
     (item: WorkbenchSessionActivity | undefined) => {
       tracker.inc(`entrySelector:${slotId}`);
-      return item?.status ?? 'missing';
+      return item?.state ?? 'missing';
     },
     [slotId, tracker],
   );
@@ -92,7 +92,7 @@ const SlotProbe = memo(function SlotProbe({
     <div data-testid={`slot-${slotId}`}>
       <span data-testid={`route-${slotId}`}>{route.kind}</span>
       <span data-testid={`fields-${slotId}`}>{searchAndSync}</span>
-      <span data-testid={`entry-${slotId}`}>{entry?.status ?? 'none'}</span>
+      <span data-testid={`entry-${slotId}`}>{entry?.state ?? 'none'}</span>
       <span data-testid={`entrySel-${slotId}`}>{entryStatus}</span>
       <span data-testid={`runRev-${slotId}`}>{runSnap.revision}</span>
       <span data-testid={`runEvents-${slotId}`}>{runSnap.events.length}</span>
@@ -128,8 +128,8 @@ describe('WorkbenchStateView pause/resume contract', () => {
       sidebarSearch: 'initial',
       syncStatus: 'ready',
       activityByKey: {
-        'node-a/s-a': { key: 'node-a/s-a', nodeId: 'node-a', sessionId: 's-a', status: 'idle' },
-        'node-b/s-b': { key: 'node-b/s-b', nodeId: 'node-b', sessionId: 's-b', status: 'idle' },
+        'node-a/s-a': { key: 'node-a/s-a', nodeId: 'node-a', sessionId: 's-a', state: 'idle' },
+        'node-b/s-b': { key: 'node-b/s-b', nodeId: 'node-b', sessionId: 's-b', state: 'idle' },
       },
     });
     const bufferA = createNodeSessionRunBuffer({ nodeId: 'node-a' });
@@ -166,7 +166,7 @@ describe('WorkbenchStateView pause/resume contract', () => {
             key: 'node-b/s-b',
             nodeId: 'node-b',
             sessionId: 's-b',
-            status: i === 100 ? 'waiting' : 'running',
+            state: i === 100 ? 'waiting' : 'running',
           },
         });
         bufferB.pushEvent({ kind: 'text_delta', sessionId: 's-b', seq: i } as unknown as ServerEvent);
@@ -189,7 +189,7 @@ describe('WorkbenchStateView pause/resume contract', () => {
     expect(screen.getByTestId('entry-B').textContent).toBe('idle');
     expect(screen.getByTestId('runRev-B').textContent).toBe('0');
 
-    // Resume slot B -> exactly 1 catch-up render displaying all 100 buffered events & latest state
+    // Resume slot B -> exactly 1 catch-up render of the latest state; frames nobody read were not kept
     tracker.reset();
     const resumedViewB = createLiveStateView(store);
     rerender(
@@ -209,7 +209,7 @@ describe('WorkbenchStateView pause/resume contract', () => {
     expect(screen.getByTestId('entry-B').textContent).toBe('waiting');
     expect(screen.getByTestId('entrySel-B').textContent).toBe('waiting');
     expect(screen.getByTestId('runRev-B').textContent).toBe('100');
-    expect(screen.getByTestId('runEvents-B').textContent).toBe('100');
+    expect(screen.getByTestId('runEvents-B').textContent).toBe('0');
 
     // Subsequent live updates render slot B normally
     tracker.reset();
@@ -259,7 +259,7 @@ describe('100-row O(1) sidebar entry subscription performance contract', () => {
     const selectStatus = useCallback(
       (entry: WorkbenchSessionActivity | undefined) => {
         tracker.inc(`rowSelector:${rowKey}`);
-        return entry?.status ?? 'idle';
+        return entry?.state ?? 'idle';
       },
       [rowKey, tracker],
     );
@@ -281,7 +281,7 @@ describe('100-row O(1) sidebar entry subscription performance contract', () => {
         key,
         nodeId: 'node-1',
         sessionId: `sess-${i}`,
-        status: 'idle',
+        state: 'idle',
       };
     }
 
@@ -308,7 +308,7 @@ describe('100-row O(1) sidebar entry subscription performance contract', () => {
           key: 'node-1/sess-57',
           nodeId: 'node-1',
           sessionId: 'sess-57',
-          status: 'waiting',
+          state: 'waiting',
         },
       });
     });

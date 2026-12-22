@@ -1,8 +1,8 @@
 import type { ProjectSortOrder } from '@/shared/types';
-import { readUserPreference } from '@/shared/userSettings';
+import type { NodePreferencesStore } from '@/shared/userSettings';
 
-export const readProjectSortOrder = (): ProjectSortOrder => (
-  readUserPreference<ProjectSortOrder>('projectSortOrder', 'name') === 'date' ? 'date' : 'name'
+export const readProjectSortOrder = (preferences: NodePreferencesStore): ProjectSortOrder => (
+  preferences.read<ProjectSortOrder>('projectSortOrder', 'name') === 'date' ? 'date' : 'name'
 );
 
 const LEGACY_STARRED_PROJECTS_STORAGE_KEY = 'starredProjects';

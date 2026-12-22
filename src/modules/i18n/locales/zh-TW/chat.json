@@ -426,7 +426,9 @@
     "pending": "將於 {{when}} 傳送",
     "failed": "未傳送 — {{reason}}",
     "cancel": "取消排程訊息",
-    "dismiss": "關閉失敗提示"
+    "dismiss": "關閉失敗提示",
+    "automationsHint": "需要週期執行、預檢或 Webhook？",
+    "automationsLink": "前往專案頁「自動化」"
   },
   "misc": {
     "copyToClipboard": "複製到剪貼簿",

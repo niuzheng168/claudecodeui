@@ -67,7 +67,13 @@
     "popOut": "Open in modal",
     "dockBack": "Dock to sidebar",
     "deletedOnDisk": "File was deleted on disk",
-    "deletedOnDiskNotice": "This file was deleted on disk. Save to recreate it or close the tab."
+    "deletedOnDiskNotice": "This file was deleted on disk. Save to recreate it or close the tab.",
+    "backToChat": "Back to chat",
+    "backToChatHint": "Back to chat (files stay open)",
+    "showEditor": "Open files ({{count}})",
+    "changedOnDiskNotice": "This file changed on disk after you opened it. Your edits are not saved.",
+    "loadFromDisk": "Load the version on disk",
+    "overwriteDisk": "Overwrite with my edits"
   },
   "unsavedDialog": {
     "singleTitle": "Save changes to \"{{fileName}}\"?",
@@ -75,6 +81,8 @@
     "replaceDiffTitle": "Save changes to \"{{fileName}}\" before loading new diff?",
     "batchTitle": "Save changes to {{count}} unsaved files?",
     "batchBody": "Your changes in the files below will be lost if you close without saving.",
+    "reloadTitle": "Discard changes to \"{{fileName}}\" and load it from disk?",
+    "reloadBody": "Your unsaved changes in this file will be lost.",
     "saveAndClose": "Save & Close",
     "saveAndReload": "Save & Continue",
     "saveAllAndClose": "Save All & Close",

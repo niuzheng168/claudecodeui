@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { ChevronDown, Pin, X } from 'lucide-react';
 
 import { getFileIconData } from '@/modules/file-tree';
+import { useLayerContainer } from '@/shared/context/WorkspaceHostContext';
 import { cn } from '@/shared/utils';
 import type { EditorTab, EditorTabId, TabDisplayMeta } from '@/modules/code-editor/types/editorTabs';
 
@@ -39,6 +40,7 @@ export default function EditorTabOverflowMenu({
   const [menuPos, setMenuPos] = useState<{ top: number; right: number }>({ top: 0, right: 8 });
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const layerContainer = useLayerContainer();
 
   const close = useCallback(() => setOpen(false), []);
 
@@ -223,7 +225,7 @@ export default function EditorTabOverflowMenu({
             </button>
           </div>
         </div>,
-        document.body,
+        layerContainer,
       )}
     </>
   );

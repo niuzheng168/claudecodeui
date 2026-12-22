@@ -38,8 +38,16 @@ export type DeliveryPlan = {
   };
 };
 
-/** A PR of the project as the Portal lists it: the session it belongs to, and the ids of all that work on it, background sessions included. */
-export type ListedLane = { lane: DeliveryLane; session: { nodeId: string; sessionId: string } | null; sessionIds: string[] };
+/** A session's drive of a PR, as the Portal lists it or as its machine answered a change. */
+export type ListedDrive = { nodeId: string; sessionId: string; drive: PrAutoDriveState };
+
+/** A PR of the project as the Portal lists it: the session it belongs to, the ids of all that work on it, background sessions included, and every drive on it. */
+export type ListedLane = {
+  lane: DeliveryLane;
+  session: { nodeId: string; sessionId: string } | null;
+  sessionIds: string[];
+  drives: ListedDrive[];
+};
 
 export type DeliveryPlans = { plans: DeliveryPlan[]; listed: Map<string, ListedLane> };
 
@@ -91,41 +99,69 @@ function readPlan(value: Json): DeliveryPlan | null {
   };
 }
 
-/** A PR as the Portal lists it, with its drive, put in the shape a session's own PRs have, so both follow the same rules. */
+/** A listed drive put in the shape a machine answers one in, so both follow the same rules. */
+function readListedDrive(value: Json, pr: SessionPullRequest): ListedDrive {
+  const progress = isRecord(value.progress) ? value.progress : {};
+  const deploy = isRecord(progress.deploy) ? progress.deploy : null;
+  return {
+    nodeId: text(value.nodeId), sessionId: text(value.sessionId),
+    drive: {
+      id: `${text(value.nodeId)}/${text(value.sessionId)}`, sessionId: text(value.sessionId), prUrl: pr.url, platform: pr.platform, prNumber: pr.number,
+      status: value.status as PrAutoDriveState['status'],
+      config: { fixCi: true, addressComments: true, resolveConflicts: true, autoMerge: true, trackDeployment: Boolean(deploy), requestReview: true },
+      wakeups: Number(progress.wakeups) || 0, maxWakeups: Number(progress.maxWakeups) || 0,
+      lastCheckedAt: null, lastWakeupAt: null, lastSummary: null, lastError: text(progress.detail) || null,
+      workerSessionId: text(value.workerSessionId) || null, workerBusy: false, reviewRequest: null, createdAt: '', updatedAt: '',
+      deploy: deploy ? {
+        status: deploy.status as PrDeployState['status'], mergeCommitSha: null, startedAt: null, endsAt: text(deploy.endsAt) || null,
+        nextCheckAt: text(deploy.nextCheckAt) || null, checks: Number(deploy.checks) || 0,
+        report: {
+          state: 'tracking', stages: (Array.isArray(deploy.stages) ? deploy.stages : []) as NonNullable<PrDeployState['report']>['stages'],
+          reportedAt: text(deploy.reportedAt), ...(text(deploy.summary) ? { summary: text(deploy.summary) } : {}),
+        },
+        ...(text(deploy.markedDoneAt) ? { markedDoneAt: text(deploy.markedDoneAt) } : {}),
+      } : null,
+    },
+  };
+}
+
 function readListed(value: Json): ListedLane | null {
   const url = text(value.url);
   if (!url.startsWith('https://') || !Number.isSafeInteger(value.number)) return null;
-  const platform = value.platform === 'github' ? 'github' : 'ado';
   const pr = {
-    url, platform, number: value.number as number,
+    url, platform: value.platform === 'github' ? 'github' : 'ado', number: value.number as number,
     ...(text(value.title) ? { title: text(value.title) } : {}), ...(text(value.repository) ? { repository: text(value.repository) } : {}),
     ...(typeof value.isDraft === 'boolean' ? { isDraft: value.isDraft } : {}), ...(text(value.createdAt) ? { createdAt: text(value.createdAt) } : {}),
     ...(isRecord(value.status) ? { status: value.status as unknown as SessionPullRequest['status'] } : {}),
   } satisfies SessionPullRequest;
-  const [listed] = records(value.drives);
-  const progress = isRecord(listed?.progress) ? listed.progress : {};
-  const deploy = isRecord(progress.deploy) ? progress.deploy : null;
-  const drive = listed ? {
-    id: `${text(listed.nodeId)}/${text(listed.sessionId)}`, sessionId: text(listed.sessionId), prUrl: url, platform, prNumber: pr.number,
-    status: listed.status as PrAutoDriveState['status'],
-    config: { fixCi: true, addressComments: true, resolveConflicts: true, autoMerge: true, trackDeployment: Boolean(deploy), requestReview: true },
-    wakeups: Number(progress.wakeups) || 0, maxWakeups: Number(progress.maxWakeups) || 0,
-    lastCheckedAt: null, lastWakeupAt: null, lastSummary: null, lastError: text(progress.detail) || null,
-    workerSessionId: text(listed.workerSessionId) || null, workerBusy: false, reviewRequest: null, createdAt: '', updatedAt: '',
-    deploy: deploy ? {
-      status: deploy.status as PrDeployState['status'], mergeCommitSha: null, startedAt: null, endsAt: text(deploy.endsAt) || null,
-      nextCheckAt: text(deploy.nextCheckAt) || null, checks: Number(deploy.checks) || 0,
-      report: {
-        state: 'tracking', stages: (Array.isArray(deploy.stages) ? deploy.stages : []) as NonNullable<PrDeployState['report']>['stages'],
-        reportedAt: text(deploy.reportedAt), ...(text(deploy.summary) ? { summary: text(deploy.summary) } : {}),
-      },
-      ...(text(deploy.markedDoneAt) ? { markedDoneAt: text(deploy.markedDoneAt) } : {}),
-    } : null,
-  } satisfies PrAutoDriveState : null;
+  const drives = records(value.drives).map((drive) => readListedDrive(drive, pr));
   const sessions = records(value.sessions);
-  const owner = listed ?? sessions.find((session) => session.role !== 'worker');
+  const owner = drives[0] ?? sessions.find((session) => session.role !== 'worker');
   const session = owner && text(owner.nodeId) && text(owner.sessionId) ? { nodeId: text(owner.nodeId), sessionId: text(owner.sessionId) } : null;
-  return { lane: buildDeliveryLanes([pr], drive ? [drive] : [])[0]!, session, sessionIds: sessions.map((entry) => text(entry.sessionId)).filter(Boolean) };
+  // 自动推进 waits for the session to stop, or could not start; once a drive exists it speaks for itself.
+  const waiting = isRecord(value.autoDrive) && (value.autoDrive.state === 'pending' || value.autoDrive.state === 'failed')
+    ? { state: value.autoDrive.state, ...(text(value.autoDrive.detail) ? { detail: text(value.autoDrive.detail) } : {}) } as const : null;
+  const advance = waiting && { goal: 'off' as const, since: null, projectSince: null, pending: new Map([[normalizePrUrlKey(url), waiting]]) };
+  return {
+    // The list puts drives at work first, then those following a rollout.
+    lane: buildDeliveryLanes([pr], drives[0] ? [drives[0].drive] : [], advance)[0]!, session, drives,
+    sessionIds: sessions.map((entry) => text(entry.sessionId)).filter(Boolean),
+  };
+}
+
+/** The PRs of a Portal answer by their key. */
+export function readListedLanes(value: unknown): Map<string, ListedLane> {
+  return new Map(records(isRecord(value) ? value.pullRequests : null).flatMap((entry) => {
+    const listed = readListed(entry);
+    return listed ? [[listed.lane.key, listed] as const] : [];
+  }));
+}
+
+/** A PR with the drives changed here, as their machines answered. */
+export function withChangedDrives(entry: ListedLane, changed: ListedDrive[]): ListedLane {
+  const others = entry.drives.filter((old) => !changed.some((drive) => drive.nodeId === old.nodeId && drive.sessionId === old.sessionId));
+  const drives = [...changed, ...others];
+  return { ...entry, drives, lane: buildDeliveryLanes([entry.lane.pr], drives[0] ? [drives[0].drive] : [])[0]! };
 }
 
 /** The Portal's answer; null when it is not one, as from a Portal too old to have it. */
@@ -133,10 +169,7 @@ export function readDeliveryPlans(value: unknown): DeliveryPlans | null {
   if (!isRecord(value) || !Array.isArray(value.plans)) return null;
   return {
     plans: records(value.plans).flatMap((plan) => readPlan(plan) ?? []),
-    listed: new Map(records(value.pullRequests).flatMap((entry) => {
-      const listed = readListed(entry);
-      return listed ? [[listed.lane.key, listed] as const] : [];
-    })),
+    listed: readListedLanes(value),
   };
 }
 

@@ -1,3 +1,9 @@
+export { androidBiometricLogin } from '@/modules/workbench-shell/platform/androidBiometricLogin';
+export type {
+  AndroidBiometricLogin,
+  AndroidLoginAccount,
+  AndroidLoginSnapshot,
+} from '@/modules/workbench-shell/platform/androidBiometricLogin';
 export {
   callAndroidBridge,
   checkAndroidAppUpdate,
@@ -22,3 +28,10 @@ export type {
   AndroidCallbackEntry,
   CodeyAndroidInterface,
 } from '@/modules/workbench-shell/platform/androidBridge';
+export {
+  broadcastPortalLogout,
+  confirmUnauthorized,
+  logoutFromPortal,
+  startPortalSession,
+} from '@/modules/workbench-shell/platform/portalSession';
+export type { PortalSessionState } from '@/modules/workbench-shell/platform/portalSession';

@@ -102,23 +102,21 @@ export function ScheduleMessagePicker({ disabled, onSchedule }: ScheduleMessageP
             {!validCustomDate && <p className="mt-1 text-xs text-muted-foreground">{t('schedule.futureTime')}</p>}
           </div>
 
-          <ComposerMenuSeparator />
-          <p className="px-2.5 pb-1.5 text-[11px] leading-snug text-muted-foreground">
-            {t('schedule.automationsHint', {
-              defaultValue: '需要周期执行、预检或 Webhook？',
-            })}{' '}
-            {automationsHref ? (
-              <a
-                href={automationsHref}
-                target="_top"
-                className="font-medium text-primary underline-offset-2 hover:underline"
-              >
-                {t('schedule.automationsLink', { defaultValue: '前往项目页「自动化」' })}
-              </a>
-            ) : (
-              <span>{t('schedule.automationsLink', { defaultValue: '前往项目页「自动化」' })}</span>
-            )}
-          </p>
+          {automationsHref && (
+            <>
+              <ComposerMenuSeparator />
+              <p className="px-2.5 pb-1.5 text-[11px] leading-snug text-muted-foreground">
+                {t('schedule.automationsHint')}{' '}
+                <a
+                  href={automationsHref}
+                  target="_top"
+                  className="font-medium text-primary underline-offset-2 hover:underline"
+                >
+                  {t('schedule.automationsLink')}
+                </a>
+              </p>
+            </>
+          )}
     </>
   );
 }

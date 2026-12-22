@@ -1,7 +1,12 @@
-import { api, readApiErrorMessage } from '@/shared/api';
+import { readApiErrorMessage } from '@/shared/api';
+import type { NodeApiClient } from '@/shared/api';
 
 /** Used by the chat composer to upload files with a correlation ID and readable failures. */
-export async function uploadAttachmentFiles(files: File[], requestId: string): Promise<unknown[]> {
+export async function uploadAttachmentFiles(
+  api: NodeApiClient,
+  files: File[],
+  requestId: string,
+): Promise<unknown[]> {
   if (files.length === 0) return [];
 
   const formData = new FormData();

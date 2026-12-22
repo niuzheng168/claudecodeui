@@ -102,6 +102,20 @@ self.addEventListener('push', event => {
   );
 });
 
+// The unified shell (`/workbench`) shows every machine's sessions on one page,
+// outside this scope. It answers when it takes a message; the classic Workbench
+// is at the same address and does not.
+const SHELL_ANSWER_MS = 1000;
+const askShell = (client, message) => new Promise(resolve => {
+  const { port1, port2 } = new MessageChannel();
+  const timer = setTimeout(() => resolve(false), SHELL_ANSWER_MS);
+  port1.onmessage = () => {
+    clearTimeout(timer);
+    resolve(true);
+  };
+  client.postMessage(message, [port2]);
+});
+
 // Notification click event
 self.addEventListener('notificationclick', event => {
   event.notification.close();
@@ -112,15 +126,23 @@ self.addEventListener('notificationclick', event => {
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async clientList => {
+      const message = {
+        type: 'notification:navigate',
+        sessionId: sessionId || null,
+        provider,
+        urlPath
+      };
       for (const client of clientList) {
         if (client.url.startsWith(self.registration.scope)) {
           await client.focus();
-          client.postMessage({
-            type: 'notification:navigate',
-            sessionId: sessionId || null,
-            provider,
-            urlPath
-          });
+          client.postMessage(message);
+          return;
+        }
+      }
+      for (const client of clientList) {
+        if (!/^\/workbench\/?$/.test(new URL(client.url).pathname)) continue;
+        if (await askShell(client, { ...message, scope: new URL(self.registration.scope).pathname })) {
+          await client.focus();
           return;
         }
       }

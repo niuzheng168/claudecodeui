@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { BackgroundTaskOutput, SubagentActivity, SubagentTranscript } from '@/shared/types';
-import { ApiRequestError, api } from '@/shared/api';
+import { ApiRequestError } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 
 /** How often an open viewer re-reads a running agent or command. */
 export const SUBAGENT_TRANSCRIPT_POLL_MS = 3_000;
@@ -95,6 +96,7 @@ export function useSubagentTranscript({ sessionId, agentId, enabled, tail }: Tra
   state: SubagentTranscriptState;
   loadMore: () => void;
 } {
+  const api = useNodeApi();
   // What was read, for which agent: a read for another agent (or none at all)
   // is still loading as far as this one is concerned.
   const key = enabled && sessionId && agentId ? `${sessionId}\u0000${agentId}\u0000${tail ?? ''}` : null;
@@ -165,7 +167,7 @@ export function useSubagentTranscript({ sessionId, agentId, enabled, tail }: Tra
       controller.abort();
       clearTimeout(nextRead);
     };
-  }, [key, sessionId, agentId, tail]);
+  }, [api, key, sessionId, agentId, tail]);
 
   const loadMore = useCallback(() => {
     const current = stateRef.current;
@@ -195,7 +197,7 @@ export function useSubagentTranscript({ sessionId, agentId, enabled, tail }: Tra
         setState((previous) => (previous.phase === 'ready' ? { ...previous, loadingMore: false } : previous));
       }
     })();
-  }, [key, sessionId, agentId]);
+  }, [api, key, sessionId, agentId]);
 
   return { state, loadMore };
 }
@@ -216,6 +218,7 @@ export function useBackgroundTaskOutput({ sessionId, taskId, enabled }: {
   taskId: string | null;
   enabled: boolean;
 }): BackgroundTaskOutputState {
+  const api = useNodeApi();
   const key = enabled && sessionId && taskId ? `${sessionId}\u0000${taskId}` : null;
   const [stored, setStored] = useState<{ key: string | null; state: BackgroundTaskOutputState }>({ key: null, state: { phase: 'loading' } });
 
@@ -266,7 +269,7 @@ export function useBackgroundTaskOutput({ sessionId, taskId, enabled }: {
       controller.abort();
       clearTimeout(nextRead);
     };
-  }, [key, sessionId, taskId]);
+  }, [api, key, sessionId, taskId]);
 
   return stored.key === key ? stored.state : { phase: 'loading' };
 }

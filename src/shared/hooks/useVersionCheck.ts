@@ -3,7 +3,7 @@ import { useState, useEffect } from 'react';
 import { APP_VERSION } from '@/shared/constants';
 import { useNodeTransport } from '@/shared/transport';
 import type { InstallMode, ReleaseInfo } from '@/shared/types';
-import { isCodeyManagedDeployment } from '@/shared/utils';
+import { isCodeyManagedDeployment, isUnifiedShell } from '@/shared/utils';
 
 /**
  * Compare two semantic version strings
@@ -36,7 +36,7 @@ export const useVersionCheck = (owner: string, repo: string) => {
   const [restartRequired, setRestartRequired] = useState(false);
 
   useEffect(() => {
-    if (typeof window !== 'undefined' && (window as Window & { __CODEY_WORKBENCH__?: unknown }).__CODEY_WORKBENCH__) {
+    if (isUnifiedShell()) {
       return;
     }
     const fetchHealth = async () => {

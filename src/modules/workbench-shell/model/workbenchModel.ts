@@ -562,6 +562,42 @@ export function pinnedRows<T = SessionTreeRowLike>(
 }
 
 /**
+ * `keys` with every session under them, as keys: unlike `pinnedRows`, also for
+ * a session `rows` no longer has (an archived one), whose sub-sessions go on.
+ */
+export function withSubSessions<T = SessionTreeRowLike>(
+  keys: readonly string[],
+  rows: readonly T[],
+  options: {
+    keyOf?: (row: T) => string;
+    parentKeyOf?: (row: T) => string | null;
+  } = {},
+): Set<string> {
+  const keyOf = options.keyOf
+    ?? ((row: T) => {
+      const typed = row as unknown as SessionTreeRowLike;
+      return sessionKey(typed.node.id, typed.session.id);
+    });
+  const parentKeyOf = options.parentKeyOf
+    ?? ((row: T) => {
+      const typed = row as unknown as SessionTreeRowLike;
+      return typed.session?.parentSessionId ? sessionKey(typed.node.id, typed.session.parentSessionId) : null;
+    });
+  const parents = new Map(rows.map((row) => [keyOf(row), parentKeyOf(row)]));
+  const held = new Set(keys);
+  for (const start of parents.keys()) {
+    const path = new Set<string>();
+    let key: string | null | undefined = start;
+    while (key && !held.has(key) && !path.has(key)) {
+      path.add(key);
+      key = parents.get(key);
+    }
+    if (key && held.has(key)) path.forEach((item) => held.add(item));
+  }
+  return held;
+}
+
+/**
  * Which project directory takes in a session no one has placed yet, or null.
  */
 export function claimingDirectory<T extends { projectId?: string; nodeId: string; path: string; addedAt?: string }>(

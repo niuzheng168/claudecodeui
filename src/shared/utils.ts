@@ -1,6 +1,7 @@
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 
+import { ESCAPE_LAYER_SELECTOR } from '@/shared/constants';
 import type { AudioPreviewSource, CachedSessionHistory, ChatMessage, ComposerHistoryMessage, LLMProvider, NativeTranscriptPosition, NormalizedMessage, Project, ProjectSession, QuickSettingsTab, SlashCommand } from '@/shared/types';
 
 //----------------- NATIVE TRANSCRIPT ORDER ------------
@@ -134,13 +135,19 @@ export function isCodeyManagedDeployment(): boolean {
   return import.meta.env?.VITE_CODEY_MANAGED === 'true';
 }
 
-/** Auth, API and WebSocket modules use cookie-backed Codey SSO, never a local JWT. */
-export function isCodeyPortalSso(): boolean {
-  if (import.meta.env?.VITE_CODEY_PORTAL_SSO === 'true') {
-    return true;
-  }
+/**
+ * True on the Portal's own Workbench page, the Unified React Shell: several
+ * machines' workspaces share one document, and nothing here belongs to a single
+ * machine unless its transport says so.
+ */
+export function isUnifiedShell(): boolean {
   return typeof window !== 'undefined'
     && Boolean((window as Window & { __CODEY_WORKBENCH__?: unknown }).__CODEY_WORKBENCH__);
+}
+
+/** Auth, API and WebSocket modules use cookie-backed Codey SSO, never a local JWT. */
+export function isCodeyPortalSso(): boolean {
+  return import.meta.env?.VITE_CODEY_PORTAL_SSO === 'true' || isUnifiedShell();
 }
 
 /** Auth failures in either an iframe or a standalone Workspace return to Codey login. */
@@ -200,31 +207,13 @@ export function normalizeDeploymentBasePath(configuredBase: string): string {
   return normalized === '/' ? '/' : `${normalized}/`;
 }
 
-let activeNodeBasePathOverride: string | null = null;
-
 /**
- * Sets the active node gateway base path (e.g. `/cloudcli/<nodeId>/`) when the
- * Unified React Shell switches active workspace slots, so legacy callers of the
- * top-level `api` singleton inside the active workspace transparently target the
- * active node instead of `/workbench/`. Pass `null` to clear.
- */
-export function setActiveNodeBasePath(basePath: string | null): void {
-  activeNodeBasePathOverride = basePath ? normalizeDeploymentBasePath(basePath) : null;
-}
-
-/** Returns the active node base path override, or null when using window/env defaults. */
-export function getActiveNodeBasePath(): string | null {
-  return activeNodeBasePathOverride;
-}
-
-/**
- * Returns the public path prefix that hosts this CloudCLI instance. Codey sets
- * it to `/cloudcli/<node>/`; ordinary self-hosted installs keep `/`.
+ * Returns the public path prefix that hosts this page. Codey sets it to
+ * `/cloudcli/<node>/`; ordinary self-hosted installs keep `/`. The Unified React
+ * Shell is `/workbench/`, which is no machine: what belongs to a machine there
+ * takes the base path of that machine's transport.
  */
 export function getDeploymentBasePath(): string {
-  if (activeNodeBasePathOverride) {
-    return activeNodeBasePathOverride;
-  }
   const runtimeBase =
     typeof window !== 'undefined'
       ? (window as Window & { __CLOUDCLI_BASE_PATH__?: string }).__CLOUDCLI_BASE_PATH__
@@ -366,6 +355,15 @@ export function resolveAudioSource(href?: string): AudioPreviewSource | null {
  */
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
+}
+
+// ---------------------------
+
+//----------------- KEYBOARD ESCAPE LAYERS ------------
+
+/** Whether a layer that dismisses itself on Escape is open; the ones of a workspace the unified shell keeps hidden do not count. */
+export function hasOpenEscapeLayer(selector = ESCAPE_LAYER_SELECTOR): boolean {
+  return Array.from(document.querySelectorAll(selector)).some((layer) => !layer.closest('[hidden]'));
 }
 
 // ---------------------------
@@ -606,8 +604,11 @@ export const getWorkspacePageTitle = (): string | null => {
  * an agent in any of the owner's sessions passes to the Codey `send_message`
  * tool to reach this one. Null outside a Codey-enrolled machine.
  */
-export const getCodeySessionAddress = (sessionId: string): string | null => {
-  const nodeId = getDeploymentBasePath().match(/^\/cloudcli\/(n-[a-f0-9]{24})\/$/)?.[1];
+export const getCodeySessionAddress = (
+  sessionId: string,
+  basePath: string = getDeploymentBasePath(),
+): string | null => {
+  const nodeId = basePath.match(/^\/cloudcli\/(n-[a-f0-9]{24})\/$/)?.[1];
   return nodeId && sessionId ? `codey://${nodeId}/${sessionId}` : null;
 };
 
@@ -632,8 +633,11 @@ const sharedSessionNode = (): string | null => {
  * from any browser. Null for other links and outside Codey, where
  * `localhost` is already this machine.
  */
-export const getPortPreviewHref = (href: string | undefined | null): string | null => {
-  const nodeId = getDeploymentBasePath().match(/^\/cloudcli\/([a-z0-9][a-z0-9-]{0,31})\/$/)?.[1] ?? sharedSessionNode();
+export const getPortPreviewHref = (
+  href: string | undefined | null,
+  basePath: string = getDeploymentBasePath(),
+): string | null => {
+  const nodeId = basePath.match(/^\/cloudcli\/([a-z0-9][a-z0-9-]{0,31})\/$/)?.[1] ?? sharedSessionNode();
   if (!nodeId || !href) return null;
   let url: URL;
   try {
@@ -655,13 +659,16 @@ export const getPortPreviewHref = (href: string | undefined | null): string | nu
  * `:5173`, `localhost:5173/docs` or a full loopback URL — as that URL, when
  * this Workspace can preview it.
  */
-export const parsePortPreviewInput = (text: string): string | null => {
+export const parsePortPreviewInput = (
+  text: string,
+  basePath: string = getDeploymentBasePath(),
+): string | null => {
   const value = text.trim();
   const port = /^:?(\d{1,5})$/.exec(value)?.[1];
   const href = port ? `http://localhost:${port}/`
     : /^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):\d{1,5}(?:[/?#]|$)/i.test(value)
       ? (/^https?:\/\//i.test(value) ? value : `http://${value}`) : null;
-  return href && getPortPreviewHref(href) ? href : null;
+  return href && getPortPreviewHref(href, basePath) ? href : null;
 };
 
 /**

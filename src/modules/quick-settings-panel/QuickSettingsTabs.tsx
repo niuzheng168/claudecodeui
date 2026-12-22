@@ -35,9 +35,9 @@ export default function QuickSettingsTabs({ activeTab, onSelectTab }: QuickSetti
     else return;
 
     event.preventDefault();
-    const nextTab = TABS[nextIndex].id;
-    onSelectTab(nextTab);
-    document.getElementById(getQuickSettingsTabId(nextTab))?.focus();
+    onSelectTab(TABS[nextIndex].id);
+    // Not by id: the unified shell keeps several workspaces, and so several of these panels, in one page.
+    (event.currentTarget.parentElement?.children[nextIndex] as HTMLElement | undefined)?.focus();
   };
 
   return (

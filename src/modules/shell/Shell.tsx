@@ -7,6 +7,7 @@ import { useShellRuntime } from '@/modules/shell/hooks/useShellRuntime';
 import { sendSocketMessage } from '@/modules/shell/utils/socket';
 import { getSessionTitle } from '@/shared/utils';
 import { readSelectedProvider } from '@/shared/selectedProvider';
+import { useNodeTransport } from '@/shared/transport';
 import { getClaudeSettings } from '@/modules/chat';
 import ShellConnectionOverlay from '@/modules/shell/ShellConnectionOverlay';
 import ShellEmptyState from '@/modules/shell/ShellEmptyState';
@@ -47,12 +48,13 @@ export default function Shell({
   autoConnect = false,
   isActive = true,
 }: ShellProps) {
+  const { preferences } = useNodeTransport();
   const { t } = useTranslation('chat');
   const [isRestarting, setIsRestarting] = useState(false);
   // Seeded from the chat composer's persisted permission setting; the header
   // toggle only changes this shell's launches, not the chat setting.
   const [bypassPermissions, setBypassPermissions] = useState(
-    () => getClaudeSettings().skipPermissions,
+    () => getClaudeSettings(preferences).skipPermissions,
   );
   const [cliPromptOptions, setCliPromptOptions] = useState<CliPromptOption[] | null>(null);
   const promptCheckTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -218,7 +220,7 @@ export default function Shell({
 
   const shellProvider = isPlainShell
     ? 'plain-shell'
-    : selectedSession?.__provider || readSelectedProvider();
+    : selectedSession?.__provider || readSelectedProvider(preferences);
 
   const handleToggleBypassPermissions = useCallback(() => {
     setBypassPermissions((enabled) => !enabled);

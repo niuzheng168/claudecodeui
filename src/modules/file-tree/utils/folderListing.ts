@@ -1,4 +1,4 @@
-import { api } from '@/shared/api';
+import type { NodeApiClient } from '@/shared/api';
 import type { FileTreeNode } from '@/shared/types';
 
 /** One folder's entries, without their children; `truncated` when the server stopped at its entry limit. */
@@ -41,6 +41,7 @@ export function readResponseErrorMessage(body: unknown): string | null {
 
 /** Lists one folder of the project, or its root when `folderPath` is null. */
 export async function fetchFolderListing(
+  api: NodeApiClient,
   projectId: string,
   folderPath: string | null,
   signal?: AbortSignal,

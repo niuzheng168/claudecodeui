@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 
-import { api } from '@/shared/api';
+import type { NodeApiClient } from '@/shared/api';
+import { createPerNodeCache, useNodeApi } from '@/shared/transport';
 import type { LLMProvider } from '@/shared/types';
 
 /**
@@ -14,32 +15,37 @@ type ProviderCapabilityRow = {
   supportsSessionForking?: boolean;
 };
 
+type ProviderCapabilities = Partial<Record<LLMProvider, ProviderCapabilityRow>>;
+
 /**
- * Cached at module scope because the matrix is static for the life of the
- * server process and more than one part of the UI asks for it. Without this,
- * opening the sidebar would refetch it on every mount.
+ * Cached at module scope, for each machine, because the matrix is static for
+ * the life of the server process and more than one part of the UI asks for it.
+ * Without this, opening the sidebar would refetch it on every mount.
  */
-let cachedCapabilities: Partial<Record<LLMProvider, ProviderCapabilityRow>> | null = null;
-let inFlightRequest: Promise<Partial<Record<LLMProvider, ProviderCapabilityRow>>> | null = null;
+const capabilitiesOf = createPerNodeCache(() => ({
+  cached: null as ProviderCapabilities | null,
+  inFlight: null as Promise<ProviderCapabilities> | null,
+}));
 
-async function loadCapabilities(): Promise<Partial<Record<LLMProvider, ProviderCapabilityRow>>> {
-  if (cachedCapabilities) {
-    return cachedCapabilities;
+async function loadCapabilities(api: NodeApiClient): Promise<ProviderCapabilities> {
+  const capabilities = capabilitiesOf(api);
+  if (capabilities.cached) {
+    return capabilities.cached;
   }
-  if (inFlightRequest) {
-    return inFlightRequest;
+  if (capabilities.inFlight) {
+    return capabilities.inFlight;
   }
 
-  inFlightRequest = (async () => {
+  capabilities.inFlight = (async () => {
     try {
       const response = await api.providers.capabilities();
       const body = (await response.json()) as { success?: boolean; data?: { providers?: ProviderCapabilityRow[] } };
       const rows = body.success && Array.isArray(body.data?.providers) ? body.data.providers : [];
-      const byProvider: Partial<Record<LLMProvider, ProviderCapabilityRow>> = {};
+      const byProvider: ProviderCapabilities = {};
       for (const row of rows) {
         byProvider[row.provider] = row;
       }
-      cachedCapabilities = byProvider;
+      capabilities.cached = byProvider;
       return byProvider;
     } catch (error) {
       console.error('Error loading provider capabilities:', error);
@@ -47,11 +53,11 @@ async function loadCapabilities(): Promise<Partial<Record<LLMProvider, ProviderC
       // rest of the session.
       return {};
     } finally {
-      inFlightRequest = null;
+      capabilities.inFlight = null;
     }
   })();
 
-  return inFlightRequest;
+  return capabilities.inFlight;
 }
 
 /**
@@ -61,12 +67,13 @@ async function loadCapabilities(): Promise<Partial<Record<LLMProvider, ProviderC
  * withdrawn.
  */
 export function useSessionForkingProviders(): Set<LLMProvider> {
+  const api = useNodeApi();
   const [providers, setProviders] = useState<Set<LLMProvider>>(() => new Set());
 
   useEffect(() => {
     let cancelled = false;
 
-    void loadCapabilities().then((capabilities) => {
+    void loadCapabilities(api).then((capabilities) => {
       if (cancelled) return;
       const forkable = new Set<LLMProvider>();
       for (const row of Object.values(capabilities)) {
@@ -80,7 +87,7 @@ export function useSessionForkingProviders(): Set<LLMProvider> {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [api]);
 
   return providers;
 }

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import type { Plugin, Project } from '@/shared/types';
 import { useTheme } from '@/shared/context/ThemeContext';
 import { usePluginProjectActions, usePluginSessionActions } from '@/modules/plugins/usePluginProjectActions';
@@ -31,6 +31,7 @@ type PluginToolRendererProps = {
 export default function PluginToolRenderer({
   plugin, toolName, toolId, toolInput, toolResult, status, selectedProject, fallback,
 }: PluginToolRendererProps) {
+  const api = useNodeApi();
   const containerRef = useRef<HTMLDivElement>(null);
   const handleRef = useRef<PluginToolHandle | null>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
@@ -87,7 +88,7 @@ export default function PluginToolRenderer({
     container.appendChild(mountNode);
     (async () => {
       try {
-        const mod = await loadToolRendererModule(plugin.name, plugin.entry);
+        const mod = await loadToolRendererModule(api, plugin.name, plugin.entry);
         if (!active) return;
         if (typeof mod.renderTool !== 'function') throw new Error('plugin module has no renderTool export');
         const handle = await mod.renderTool(mountNode, contextRef.current, {
@@ -118,7 +119,7 @@ export default function PluginToolRenderer({
       releaseHandle();
       mountNode.remove();
     };
-  }, [plugin.name, plugin.entry, plugin.version, toolName]);
+  }, [api, plugin.name, plugin.entry, plugin.version, toolName]);
 
   // Push every prop change (streamed input, the result arriving, theme, project) to the mounted renderer. A renderer
   // whose update throws is released and the host rendering comes back.

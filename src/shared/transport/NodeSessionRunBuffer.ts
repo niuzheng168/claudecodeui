@@ -9,6 +9,7 @@ import type {
 } from '@/shared/transport/types';
 
 const MAX_BUFFERED_EVENTS_PER_SESSION = 2_000;
+const NO_EVENTS: readonly ServerEvent[] = [];
 
 export type CreateNodeSessionRunBufferOptions = {
   nodeId: NodeId;
@@ -72,14 +73,15 @@ function deriveTransition(
     status = 'waiting';
     waitingForUser = true;
     waitingKind = kind === 'ask_user_question' ? 'question' : 'permission';
-  } else if (kind === 'permission_resolved' || kind === 'chat.permission_resolved') {
+  } else if (kind === 'permission_resolved' || kind === 'permission_cancelled' || kind === 'chat.permission_resolved') {
     waitingForUser = false;
     waitingKind = undefined;
     if (status === 'waiting') status = 'running';
-  } else if (kind === 'run_completed' || kind === 'claude-complete' || kind === 'chat.complete' || kind === 'turn_completed') {
+  } else if (kind === 'complete' || kind === 'run_completed' || kind === 'claude-complete' || kind === 'chat.complete' || kind === 'turn_completed') {
     const rawOutcome = typeof record.outcome === 'string'
       ? record.outcome
-      : record.error || record.failed ? 'failed' : record.interrupted ? 'interrupted' : 'completed';
+      : record.error || record.failed || record.success === false ? 'failed'
+        : record.interrupted || record.aborted ? 'interrupted' : 'completed';
     const hasBackground = Boolean(record.background);
     status = hasBackground ? 'background' : 'idle';
     waitingForUser = false;
@@ -113,7 +115,9 @@ function deriveTransition(
       }
     }
   } else if (
-    kind === 'text_delta'
+    kind === 'stream_delta'
+    || kind === 'thinking'
+    || kind === 'text_delta'
     || kind === 'thinking_delta'
     || kind === 'tool_use'
     || kind === 'tool_result'
@@ -140,9 +144,10 @@ function deriveTransition(
 
 /**
  * Pure TypeScript operation-owned streaming buffer (zero React dependency).
- * Continuously accumulates WebSocket frames even when a retained workspace view
- * is paused in the background, triggering 0 React renders while paused and allowing
- * a single synchronous catch-up render on resume.
+ * Follows what each session's run is doing from its WebSocket frames, also while
+ * a retained workspace view is paused in the background, triggering 0 React
+ * renders while paused and a single synchronous catch-up render on resume. The
+ * frames themselves are kept only for a session something is subscribed to.
  */
 export function createNodeSessionRunBuffer(
   options: CreateNodeSessionRunBufferOptions,
@@ -199,9 +204,13 @@ export function createNodeSessionRunBuffer(
     const current = getSnapshot(sessionId);
     const transition = deriveTransition(current, event, now);
 
-    const nextEvents = current.events.length >= maxEvents
-      ? [...current.events.slice(current.events.length - maxEvents + 1), event]
-      : [...current.events, event];
+    // Frames are kept only while something reads them: a machine left open would
+    // otherwise hold every tool result its sessions ever sent.
+    const nextEvents = !listenersBySession.has(sessionId)
+      ? NO_EVENTS
+      : current.events.length >= maxEvents
+        ? [...current.events.slice(current.events.length - maxEvents + 1), event]
+        : [...current.events, event];
 
     const nextSnapshot: NodeSessionRunSnapshot = {
       sessionId,

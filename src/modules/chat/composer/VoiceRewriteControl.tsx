@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { ComposerMenuHeading, ComposerMenuItem, ComposerMenuSurface } from '@/modules/chat/composer/ComposerMenuPrimitives';
 import { PromptInputButton } from '@/modules/chat/composer/PromptInput';
 import { useComposerMenuAnchor } from '@/modules/chat/hooks/useComposerMenuAnchor';
+import { useLayerContainer } from '@/shared/context/WorkspaceHostContext';
 import type { VoiceRewriteResult } from '@/shared/types';
 
 type Props = {
@@ -34,6 +35,7 @@ export function VoiceRewriteControl({
   onRewrite, onCancel, onUndo, onRestore, onApply,
 }: Props) {
   const { t } = useTranslation('chat');
+  const layerContainer = useLayerContainer();
   const statusId = useId();
   // Details open only on demand; receiving a result or editing a draft never expands the composer.
   const [isOpen, setIsOpen] = useState(false);
@@ -136,7 +138,7 @@ export function VoiceRewriteControl({
             description={t(hasPreviousRewrite ? 'voice.rewrite.regenerateHint' : 'voice.rewrite.hint')}
             icon={<RefreshCw className="h-4 w-4" />} isSelected={false} disabled={!canRewrite}
             onSelect={() => select(onRewrite)} />
-        </ComposerMenuSurface>, document.body,
+        </ComposerMenuSurface>, layerContainer,
       )}
     </div>
   );

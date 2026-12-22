@@ -32,32 +32,35 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });
 
-const loader = () => import('@/modules/plugins/tool-renderers/loadToolRendererModule');
+const loader = async () => ({
+  ...await import('@/modules/plugins/tool-renderers/loadToolRendererModule'),
+  ...await import('@/shared/api'),
+});
 
 test('a successfully cached module is shared, and invalidation makes the next load fetch again', async () => {
-  const { loadToolRendererModule, invalidateToolRendererModules } = await loader();
-  const first = await loadToolRendererModule('p', 'dist/index.js');
+  const { api, loadToolRendererModule, invalidateToolRendererModules } = await loader();
+  const first = await loadToolRendererModule(api, 'p', 'dist/index.js');
   assert.equal(typeof first.renderTool, 'function');
-  await loadToolRendererModule('p', 'dist/index.js');
+  await loadToolRendererModule(api, 'p', 'dist/index.js');
   assert.equal(fetches, 1, 'cached module is reused');
 
-  invalidateToolRendererModules('p');
-  await loadToolRendererModule('p', 'dist/index.js');
+  invalidateToolRendererModules(api, 'p');
+  await loadToolRendererModule(api, 'p', 'dist/index.js');
   assert.equal(fetches, 2, 'invalidated module is fetched again');
 });
 
 test('an old load that fails after an invalidation does not drop the newer cache entry', async () => {
-  const { loadToolRendererModule, invalidateToolRendererModules } = await loader();
+  const { api, loadToolRendererModule, invalidateToolRendererModules } = await loader();
   let failOld!: () => void;
   assetResponses.push(() => new Promise((resolve) => { failOld = () => resolve({ ok: false, status: 500 }); }));
-  const old = loadToolRendererModule('p', 'dist/index.js');
+  const old = loadToolRendererModule(api, 'p', 'dist/index.js');
 
-  invalidateToolRendererModules('p');
-  const fresh = loadToolRendererModule('p', 'dist/index.js');
+  invalidateToolRendererModules(api, 'p');
+  const fresh = loadToolRendererModule(api, 'p', 'dist/index.js');
   failOld();
   await old.catch(() => undefined);
   await fresh;
 
-  assert.equal(loadToolRendererModule('p', 'dist/index.js'), fresh, 'the newer entry survived');
+  assert.equal(loadToolRendererModule(api, 'p', 'dist/index.js'), fresh, 'the newer entry survived');
   assert.equal(fetches, 2);
 });

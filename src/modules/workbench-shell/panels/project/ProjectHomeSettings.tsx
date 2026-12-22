@@ -33,6 +33,7 @@ import {
   machineOnlineOf,
 } from '@/modules/workbench-shell/panels/project/projectPanelUtils';
 import type { NotifyFn } from '@/modules/workbench-shell/panels/project/projectPanelUtils';
+import { fetchFromNode, useStaysOpenBeside } from '@/modules/workbench-shell/panels/project/projectTabHelpers';
 import type {
   WorkbenchMachineSummary,
   WorkbenchProject,
@@ -71,7 +72,8 @@ const POLL_MS = 3_000;
 const HOME_HINT =
   '每台机器上的主目录都是 ~/<主目录>，仓库 clone 在 ~/<主目录>/<目录名>。'
   + '新会话默认开在任务目录（~/<主目录>/tasks/codey-task-<编号>）里，要改哪个仓库就在任务目录里建 worktree，多仓库共用同一分支。'
-  + '「准备」会在机器上创建主目录、后台 clone 缺少的仓库（已有目录不动），并把主目录加入项目的目录。';
+  + '「准备」会在机器上创建主目录、后台 clone 缺少的仓库（已有目录不动），并把主目录加入项目的目录。'
+  + 'clone 用机器上已有的 git 凭据：GitHub 用 gh auth login，Azure DevOps 用 az login 或 Git Credential Manager。';
 
 function isNodeCloning(entry: NodeHomeProbeEntry | undefined): boolean {
   return Boolean(
@@ -100,6 +102,7 @@ type HomeEditorFormProps = {
   onClose: () => void;
   onSaved: (updated?: WorkbenchProject) => Promise<void> | void;
   onNotify?: NotifyFn;
+  onPointerDownOutside: () => void;
 };
 
 function HomeEditorForm({
@@ -108,6 +111,7 @@ function HomeEditorForm({
   onClose,
   onSaved,
   onNotify,
+  onPointerDownOutside,
 }: HomeEditorFormProps) {
   const [homeValue, setHomeValue] = useState(project.home ?? '');
   const [reposText, setReposText] = useState(() => repoLines(project.repos));
@@ -153,7 +157,10 @@ function HomeEditorForm({
   };
 
   return (
-    <DialogContent className="max-h-[85vh] max-w-xl overflow-y-auto p-5">
+    <DialogContent
+      className="max-h-[88dvh] w-[calc(100%-2rem)] max-w-xl overflow-y-auto p-5"
+      onPointerDownOutside={onPointerDownOutside}
+    >
       <div className="space-y-4">
         <DialogTitle className="not-sr-only flex items-center gap-2 text-base font-semibold text-foreground">
           <FolderGit2 className="size-4 text-primary" />
@@ -270,7 +277,7 @@ function AddMachinesForm({ project, candidates, onClose, onPrepare }: AddMachine
   };
 
   return (
-    <DialogContent className="max-w-md p-5">
+    <DialogContent className="w-[calc(100%-2rem)] max-w-md p-5">
       <div className="space-y-4">
         <DialogTitle className="not-sr-only text-base font-semibold text-foreground">
           添加机器
@@ -337,6 +344,7 @@ export function ProjectHomeSettings({
   const registry = transportRegistry ?? contextRegistry;
 
   const [editorOpen, setEditorOpen] = useState(false);
+  const editorDialog = useStaysOpenBeside(setEditorOpen);
   const [addMachinesOpen, setAddMachinesOpen] = useState(false);
   const [probeNonce, setProbeNonce] = useState(0);
   const [probeState, setProbeState] = useState<{
@@ -382,37 +390,11 @@ export function ProjectHomeSettings({
     ): Promise<ProbeResponse> => {
       const machine = machinesById.get(nodeId);
       if (!machine) return { error: '这台机器已不在账号里' };
-      const bodyPayload = {
-        home: project.home,
-        repos: project.repos ?? [],
-      };
       try {
-        let response: Response;
-        if (registry) {
-          const transport = registry.getTransport(nodeId);
-          response = await transport.fetch(`/api/project-home/${route}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(bodyPayload),
-            signal,
-          });
-        } else {
-          const base = (machine.basePath || `/cloudcli/${encodeURIComponent(nodeId)}/`).replace(
-            /\/?$/,
-            '/',
-          );
-          response = await fetch(`${base}api/project-home/${route}`, {
-            method: 'POST',
-            credentials: 'same-origin',
-            cache: 'no-store',
-            headers: {
-              Accept: 'application/json',
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify(bodyPayload),
-            signal,
-          });
-        }
+        const response = await fetchFromNode(registry, machine, `/api/project-home/${route}`, {
+          signal,
+          body: { home: project.home, repos: project.repos ?? [] },
+        });
 
         if (response.status === 404 || response.status === 405) {
           return { unsupported: true };
@@ -496,13 +478,14 @@ export function ProjectHomeSettings({
     [probeState.byNode],
   );
 
+  // Each answer sets the next read, `probeState` being a new one every time.
   useEffect(() => {
     if (!project.home || !hasCloning) return;
     const timer = window.setTimeout(() => {
       setProbeNonce((prev) => prev + 1);
     }, POLL_MS);
     return () => window.clearTimeout(timer);
-  }, [hasCloning, project.home]);
+  }, [hasCloning, probeState, project.home]);
 
   const handlePrepareMachines = useCallback(
     async (nodeIds: string[]) => {
@@ -589,6 +572,8 @@ export function ProjectHomeSettings({
         }
         return { ...prev, byNode: nextByNode };
       });
+      // Preparing dropped any read under way.
+      setProbeNonce((prev) => prev + 1);
     },
     [machinesById, onNotify, onProjectUpdated, portalApi.projects, project, registeredHomes, requestNodeHome],
   );
@@ -634,7 +619,7 @@ export function ProjectHomeSettings({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <FolderGit2 className="size-4 text-muted-foreground" />
-          <h3 className="text-sm font-semibold text-foreground">主目录与仓库（0.4.27 Project Home）</h3>
+          <h3 className="text-sm font-semibold text-foreground">主目录和仓库</h3>
         </div>
         <Button
           type="button"
@@ -851,7 +836,7 @@ export function ProjectHomeSettings({
       )}
 
       {/* Home & Repos Editor Dialog */}
-      <Dialog open={editorOpen} onOpenChange={setEditorOpen}>
+      <Dialog open={editorOpen} onOpenChange={editorDialog.onOpenChange}>
         {editorOpen ? (
           <HomeEditorForm
             key={`${project.id}:${project.home ?? ''}:${project.branchPrefix ?? ''}:${repos.length}`}
@@ -863,6 +848,7 @@ export function ProjectHomeSettings({
               setProbeNonce((prev) => prev + 1);
             }}
             onNotify={onNotify}
+            onPointerDownOutside={editorDialog.onPointerDownOutside}
           />
         ) : null}
       </Dialog>

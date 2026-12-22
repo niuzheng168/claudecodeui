@@ -1,12 +1,13 @@
-import { api } from '@/shared/api';
+import { createPerNodeCache } from '@/shared/transport';
 import type { EditorFileClient } from '@/modules/code-editor/types/editorTabs';
 
 /**
- * Default EditorFileClient backed by CloudCLI's `@/shared/api`.
- * Track 1's Unified React Shell injects a `NodeTransportRegistry`-backed client
- * via `UseEditorTabsOptions.fileClient`.
+ * The editor's file client of one machine: reads and saves through that
+ * machine's API client, or through the file root's own gateway for a file of
+ * another machine in the same project. `UseEditorTabsOptions.fileClient`
+ * replaces it.
  */
-export const defaultEditorFileClient: EditorFileClient = {
+export const editorFileClientOf = createPerNodeCache((api): EditorFileClient => ({
   readFile: (scope, filePath, signal) =>
     api.readFile(scope.projectId, filePath, {
       apiBasePath: scope.fileApiBasePath,
@@ -21,7 +22,7 @@ export const defaultEditorFileClient: EditorFileClient = {
       apiBasePath: scope.fileApiBasePath,
       ...(signal ? { signal } : {}),
     }),
-};
+}));
 
 export const getEditorErrorMessage = (error: unknown): string => {
   if (error instanceof Error) {

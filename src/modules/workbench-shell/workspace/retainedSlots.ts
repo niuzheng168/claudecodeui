@@ -1,5 +1,5 @@
 import type { RetainedSlotEntry, WorkbenchRoute, WorkbenchStateView, WorkbenchStoreState } from '@/modules/workbench-shell/store';
-import type { WorkbenchDirectories } from '@/shared/codeyWorkbench';
+import type { WorkbenchDirectories, WorkbenchNewSession } from '@/shared/codeyWorkbench';
 import type { NodeId } from '@/shared/transport';
 import type { WorkbenchFileContext } from '@/shared/types';
 
@@ -13,45 +13,56 @@ export type RetainedSlotLimits = {
   hardMax: number;
 };
 
-export type ActiveWorkspaceTarget = {
-  kind: 'session' | 'new-session';
-  nodeId: NodeId;
-  sessionId: string | null;
-  projectId: string | null;
-  directory?: string;
-  workbenchProjectId?: string;
-};
+/** The page of a machine the shell is at. */
+export type ActiveWorkspaceTarget =
+  | { kind: 'session'; nodeId: NodeId; sessionId: string }
+  | { kind: 'new-session'; nodeId: NodeId; newSession: WorkbenchNewSession }
+  | { kind: 'machine'; nodeId: NodeId };
+
+/** What a workspace is asked to show. Each has its own `id`, so asking for the same draft again starts a fresh one. */
+export type WorkspaceRequest =
+  | { id: number; kind: 'session'; sessionId: string }
+  | { id: number; kind: 'new-session'; newSession: WorkbenchNewSession };
 
 export type RetainedSlotRecord = {
+  /** Its `sessionId` is the session the workspace shows, wherever it went by itself. */
   entry: RetainedSlotEntry;
   isActive: boolean;
+  /** The machine's whole workspace, with its own sidebar. */
+  showSidebar: boolean;
   view: WorkbenchStateView<WorkbenchStoreState>;
-  workbenchProjectId?: string;
-  newSessionNonce: number;
+  request: WorkspaceRequest | null;
+  /** Asks for the machine's settings dialog at one of its pages. */
+  settings: { id: number; tab: string } | null;
   directories: WorkbenchDirectories | null;
   files: WorkbenchFileContext | null;
 };
 
 export function extractWorkspaceTarget(route: WorkbenchRoute): ActiveWorkspaceTarget | null {
-  if (route.kind === 'session') {
-    return {
-      kind: 'session',
-      nodeId: route.nodeId,
-      sessionId: route.sessionId,
-      projectId: route.projectId ?? null,
-    };
+  switch (route.kind) {
+    case 'session':
+      return { kind: 'session', nodeId: route.nodeId, sessionId: route.sessionId };
+    case 'new-session':
+      return {
+        kind: 'new-session',
+        nodeId: route.nodeId,
+        newSession: {
+          projectId: route.projectId,
+          path: route.directory,
+          name: route.name || route.directory.split(/[\\/]/).filter(Boolean).pop() || route.directory,
+          ...(route.workbenchProjectId ? { workbenchProjectId: route.workbenchProjectId } : {}),
+        },
+      };
+    case 'machine':
+      return { kind: 'machine', nodeId: route.nodeId };
+    default:
+      return null;
   }
-  if (route.kind === 'new-session') {
-    return {
-      kind: 'new-session',
-      nodeId: route.nodeId,
-      sessionId: null,
-      projectId: route.projectId ?? null,
-      directory: route.directory,
-      workbenchProjectId: route.workbenchProjectId,
-    };
-  }
-  return null;
+}
+
+/** Whether two routes are the same page, so a slot is not asked for it twice. */
+export function isSameWorkspaceTarget(left: ActiveWorkspaceTarget | null, right: ActiveWorkspaceTarget | null): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
 }
 
 export function getDefaultSlotLimits(isMobile: boolean): RetainedSlotLimits {

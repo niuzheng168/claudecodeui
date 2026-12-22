@@ -13,7 +13,9 @@ import { useDeliveryPlans } from '@/modules/delivery-map/hooks/useDeliveryPlans'
 import { normalizePrUrlKey, usePrReviewChat, type SessionPullRequestsState } from '@/modules/delivery-map/hooks/useSessionPullRequests';
 import { buildDeliveryLanes, countPhases, DELIVERY_STEPS, orderLanes, type DeliveryLane, type DeliveryPhase, type DeliveryStepId, type DeliveryTone } from '@/modules/delivery-map/utils/deliveryLanes';
 import { lanesOf, plansOf, workedOn, type DeliveryPlans } from '@/modules/delivery-map/utils/deliveryPlans';
-import { cn } from '@/shared/utils';
+import { useWorkspaceVisible } from '@/shared/context/WorkspaceHostContext';
+import { useNodeTransport } from '@/shared/transport';
+import { cn, getCodeySessionAddress } from '@/shared/utils';
 
 /** How often live statuses are read again while the map is on screen; the node asks the platform at most once a minute. */
 const STATUS_REFRESH_MS = 60_000;
@@ -47,6 +49,11 @@ const isStep = (value: string): value is DeliveryStepId => (DELIVERY_STEPS as re
 export default function DeliveryMap({ sessionId, state, onOpenSession, request = null, onRequestShown }: DeliveryMapProps) {
   const { t } = useTranslation();
   const { pullRequests, drives, refresh, loading, error, loaded } = state;
+  const isWorkspaceVisible = useWorkspaceVisible();
+  const transport = useNodeTransport();
+  const here = transport.nodeId !== 'standalone' && transport.isPortalSso
+    ? transport.nodeId
+    : getCodeySessionAddress(sessionId)?.slice('codey://'.length).split('/')[0];
   // The step whose panel is open, by its PR's key; gone when the PR is.
   const [selected, setSelected] = useState<{ key: string; step: DeliveryStepId } | null>(null);
   // Counts the times the review panel asked to set the Teams chat, which is edited at the foot of the page.
@@ -106,13 +113,13 @@ export default function DeliveryMap({ sessionId, state, onOpenSession, request =
     if (selectedItem) setPicked({ sessionId, item: selectedItem });
   }, [selectedItem, sessionId]);
   useEffect(() => {
-    if (!selected) return undefined;
+    if (!selected || !isWorkspaceVisible) return undefined;
     const close = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !event.defaultPrevented) setSelected(null);
     };
     document.addEventListener('keydown', close);
     return () => document.removeEventListener('keydown', close);
-  }, [selected]);
+  }, [isWorkspaceVisible, selected]);
 
   const refreshAll = () => {
     refresh({ includeStatus: true, forceRefresh: true });
@@ -196,7 +203,8 @@ export default function DeliveryMap({ sessionId, state, onOpenSession, request =
                     hasPullRequest={item.pullRequests.length > 0}
                     onSelect={select}
                     onClose={() => setPicked({ sessionId, item: null })}
-                    onOpenSession={onOpenSession}
+                    openerOf={(session) => (session.nodeId === here && onOpenSession ? () => onOpenSession(session.sessionId) : null)}
+                    unknown={item.pullRequests.filter((url) => !own.has(normalizePrUrlKey(url)) && !listed.has(normalizePrUrlKey(url)))}
                   >
                     {lanesOf(item, own, NO_LISTED).map(laneCard)}
                   </PlanItemDetail>

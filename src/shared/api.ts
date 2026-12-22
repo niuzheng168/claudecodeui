@@ -1,6 +1,6 @@
 import {
-  expireAuthSession,
   getStoredAuthToken,
+  handleRejectedSession,
   storeAuthToken,
 } from '@/shared/authToken';
 import { IS_PLATFORM, isCodeyPortalSso, withDeploymentBasePath } from '@/shared/utils';
@@ -102,13 +102,13 @@ export function createAuthenticatedFetch(config: AuthenticatedFetchConfig = {}):
         if (refreshedToken) {
           storeAuthToken(refreshedToken);
         }
-        // Belt and braces for any path that still reaches a cached response: only a
-        // real rejection ends the session. Note that a revalidated response surfaces
-        // its stored status (typically 200), not the 304 from the wire, so the
-        // header alone says nothing about the current request.
-        if (response.status === 401 && response.headers.get('X-Auth-Error')) {
-          expireAuthSession();
-        }
+      }
+      // Belt and braces for any path that still reaches a cached response: only a
+      // real rejection ends the session. Note that a revalidated response surfaces
+      // its stored status (typically 200), not the 304 from the wire, so the
+      // header alone says nothing about the current request.
+      if (response.status === 401 && response.headers.get('X-Auth-Error')) {
+        handleRejectedSession();
       }
       return response;
     });
@@ -995,9 +995,14 @@ export function voiceConfigSignature(): string {
 
 /**
  * Transcribes recorded audio, posting directly to the user's configured OpenAI-compatible
- * endpoint when one is set and otherwise going through the CloudCLI voice proxy.
+ * endpoint when one is set and otherwise going through that machine's CloudCLI voice proxy.
  */
-export function transcribeVoice(blob: Blob, filename: string, signal?: AbortSignal): Promise<Response> {
+export function transcribeVoice(
+  nodeApi: NodeApiClient,
+  blob: Blob,
+  filename: string,
+  signal?: AbortSignal,
+): Promise<Response> {
   const config = readVoiceConfig();
   const body = new FormData();
 
@@ -1013,14 +1018,14 @@ export function transcribeVoice(blob: Blob, filename: string, signal?: AbortSign
   }
 
   body.append('audio', blob, filename);
-  return api.voice.transcribe(body, voiceConfigHeaders(), signal);
+  return nodeApi.voice.transcribe(body, voiceConfigHeaders(), signal);
 }
 
 /**
  * Synthesizes speech for the given text, using the user's configured OpenAI-compatible
- * endpoint when one is set and otherwise the CloudCLI voice proxy.
+ * endpoint when one is set and otherwise that machine's CloudCLI voice proxy.
  */
-export function synthesizeVoice(text: string, signal: AbortSignal): Promise<Response> {
+export function synthesizeVoice(nodeApi: NodeApiClient, text: string, signal: AbortSignal): Promise<Response> {
   const config = readVoiceConfig();
 
   if (config.baseUrl.trim()) {
@@ -1040,5 +1045,5 @@ export function synthesizeVoice(text: string, signal: AbortSignal): Promise<Resp
     });
   }
 
-  return api.voice.tts(text, { headers: voiceConfigHeaders(), signal });
+  return nodeApi.voice.tts(text, { headers: voiceConfigHeaders(), signal });
 }

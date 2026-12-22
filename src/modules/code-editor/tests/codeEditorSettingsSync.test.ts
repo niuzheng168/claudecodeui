@@ -4,11 +4,11 @@ import { act, renderHook } from '@testing-library/react';
 import { beforeEach, test, vi } from 'vitest';
 
 import { useCodeEditorSettings } from '@/modules/code-editor/hooks/useCodeEditorSettings';
-import type * as UserSettings from '@/shared/userSettings';
 import { writeCodeEditorSettings } from '@/shared/codeEditorSettings';
 import {
   hydrateUserPreferences,
   resetUserPreferences,
+  standalonePreferencesStore,
   writeUserPreference,
 } from '@/shared/userSettings';
 
@@ -17,7 +17,7 @@ import {
  *
  * Both directions now arrive the same way. A write from the settings dialog in
  * this tab and a change made on another device (which arrives with the hydrated
- * preferences) both reach the editor through subscribeToUserPreferences,
+ * preferences) both reach the editor through the store's subscription,
  * because the store notifies its subscribers synchronously in the writing tab
  * too. That replaced both the `storage` event the four localStorage keys used
  * to fire and the same-tab `codeEditorSettingsChanged` event that covered for
@@ -55,35 +55,30 @@ vi.mock('@/shared/api', () => {
   };
 });
 
-type UserSettingsModule = typeof UserSettings;
-
-// The real store, with every subscription tagged so the unmount test can see
-// whether the hook released it. A leaked store subscription is invisible from
-// the outside for the same reason a leaked DOM listener is: React drops the
+// Every subscription to the store is tagged so the unmount test can see whether
+// the hook released it. A leaked store subscription is invisible from the
+// outside for the same reason a leaked DOM listener is: React drops the
 // setState of an unmounted component silently.
-vi.mock('@/shared/userSettings', async (importOriginal) => {
-  const actual = await importOriginal<UserSettingsModule>();
+const tagSubscriptions = () => {
+  const { subscribe } = standalonePreferencesStore;
+  vi.spyOn(standalonePreferencesStore, 'subscribe').mockImplementation((listener) => {
+    const subscription = { released: false };
+    subscriptions.push(subscription);
+    const unsubscribe = subscribe(listener);
 
-  return {
-    ...actual,
-    subscribeToUserPreferences: (listener: () => void) => {
-      const subscription = { released: false };
-      subscriptions.push(subscription);
-      const unsubscribe = actual.subscribeToUserPreferences(listener);
-
-      return () => {
-        subscription.released = true;
-        unsubscribe();
-      };
-    },
-  };
-});
+    return () => {
+      subscription.released = true;
+      unsubscribe();
+    };
+  });
+};
 
 beforeEach(() => {
   resetUserPreferences();
   localStorage.clear();
   serverPreferences.current = {};
   subscriptions.length = 0;
+  tagSubscriptions();
 });
 
 test('a settings edit in the same tab reaches the open editor', () => {

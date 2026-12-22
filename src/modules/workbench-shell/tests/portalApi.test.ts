@@ -240,19 +240,26 @@ describe('createPortalApiClient — Core Portal endpoints & error handling', () 
     const { calls, fetchFn } = createMockFetch(() => jsonResponse({ ok: true }));
     const api = createPortalApiClient({ fetchFn });
 
+    const session = { nodeId: 'node-a', sessionId: 'sess-1' };
     await api.auth.session();
     await api.nodes.list();
-    await api.projects.pullRequests('p/1', { state: 'open', refresh: true });
-    await api.projects.pullRequests('p/1', { state: '', refresh: false });
-    await api.projects.autoDrive.update('p1', { enabled: true });
+    await api.projects.pullRequests('p/1', { active: true, refresh: true });
+    await api.projects.pullRequests('p/1', { refresh: false });
+    await api.projects.plans('p1', { refresh: true });
     await api.projects.data.create('p1', 'memory', { title: 'Note' });
     await api.projects.memory.rollbackMaintenance('p1', 'mrun-1');
     await api.ado.runLink('p1', 'link-1', { force: true });
+    await api.sessions.place([{ ...session, projectId: null }]);
+    await api.pins.update({ sessions: [session], pinned: true });
+    await api.unwatched.update([session], true);
+    await api.mainNode.set('node-a');
     await api.activity.summaries('node-a', 'sess-1');
-    await api.activity.markReads([{ nodeId: 'node-a', sessionId: 'sess-1', at: 1234 }]);
+    await api.activity.markReads([{ ...session, at: 1234 }], { keepalive: true });
     await api.messages.send({ to: 'alice', text: 'hi' }, 'idem-123');
-    await api.messages.decide('msg-1', 'approve');
-    await api.sharedSessions.revoke('grant-1');
+    await api.messages.decide('msg-1', 'accept');
+    await api.grants.list({ role: 'user' });
+    await api.grants.revoke('grant-1');
+    await api.grants.session('grant-1');
     await api.settings.security.changePassword('old', 'new');
     await api.nodeData.get('node-a', 'usage/summary');
     await api.admin.request('audit-log', { method: 'GET' });
@@ -260,24 +267,37 @@ describe('createPortalApiClient — Core Portal endpoints & error handling', () 
     expect(calls.map((c) => `${c.init.method} ${c.url}`)).toEqual([
       'GET /portal-auth/session',
       'GET /api/cloudcli/nodes',
-      'GET /api/workbench/projects/p%2F1/pull-requests?state=open&refresh=true',
+      'GET /api/workbench/projects/p%2F1/pull-requests?active=1&refresh=1',
       'GET /api/workbench/projects/p%2F1/pull-requests',
-      'PUT /api/workbench/projects/p1/auto-drive',
+      'GET /api/workbench/projects/p1/plans?drawn=1&refresh=1',
       'POST /api/workbench/projects/p1/memory',
       'POST /api/workbench/projects/p1/memory/maintenance/runs/mrun-1/rollback',
       'POST /api/workbench/projects/p1/ado/links/link-1/run',
+      'PUT /api/workbench/sessions',
+      'PUT /api/workbench/pins',
+      'PUT /api/workbench/unwatched',
+      'PUT /api/workbench/main-node',
       'GET /api/workbench/activity/summaries?node=node-a&session=sess-1',
       'PUT /api/workbench/reads',
       'POST /api/v1/messages',
-      'POST /api/v1/messages/msg-1/approve',
-      'DELETE /api/v1/shared/grant-1',
+      'POST /api/v1/messages/msg-1/accept',
+      'GET /api/v1/grants?role=user',
+      'DELETE /api/v1/grants/grant-1',
+      'GET /api/v1/shared/grant-1',
       'POST /api/settings/password',
       'GET /api/node-data/node-a/usage/summary',
       'GET /api/admin/audit-log',
     ]);
+    const body = (path: string) => JSON.parse(String(calls.find((call) => call.url.endsWith(path))?.init.body)) as unknown;
+    expect(body('/api/workbench/sessions')).toEqual({ sessions: [{ ...session, projectId: null }] });
+    expect(body('/api/workbench/pins')).toEqual({ sessions: [session], pinned: true });
+    expect(body('/api/workbench/unwatched')).toEqual({ sessions: [session], unwatched: true });
+    expect(body('/api/workbench/main-node')).toEqual({ nodeId: 'node-a' });
+    // Marks go out while the page closes.
+    expect(calls.find((call) => call.url === '/api/workbench/reads')?.init.keepalive).toBe(true);
 
     // Idempotency-Key forwarded on messages.send
-    expect((calls[10].init.headers as Record<string, string>)['Idempotency-Key']).toBe('idem-123');
+    expect(calls.find((call) => call.url === '/api/v1/messages')?.init.headers).toMatchObject({ 'Idempotency-Key': 'idem-123' });
   });
 
   it('invokes onUnauthorized on 401 and parses both workbench string errors and structured Portal error envelopes', async () => {
@@ -328,7 +348,7 @@ describe('createPortalApiClient — Core Portal endpoints & error handling', () 
     expect((conflictErr as ApiRequestError).details).toMatchObject({ activeRunId: 'arun-99' });
 
     // 3. Structured Portal error envelope
-    await expect(api.sharedSessions.revoke('missing')).rejects.toMatchObject({
+    await expect(api.grants.revoke('missing')).rejects.toMatchObject({
       status: 404,
       code: 'NOT_FOUND',
       message: 'Grant missing',
@@ -342,5 +362,20 @@ describe('createPortalApiClient — Core Portal endpoints & error handling', () 
       status: 502,
       message: 'Request failed (502)',
     });
+  });
+
+  it('gives up on a request that is never answered', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchFn = vi.fn((_url: string, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+      })) as unknown as typeof fetch;
+      const answer = createPortalApiClient({ fetchFn }).nodes.list();
+      const failed = expect(answer).rejects.toMatchObject({ code: 'TIMEOUT', message: '请求超时，请稍后再试' });
+      await vi.advanceTimersByTimeAsync(60_000);
+      await failed;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

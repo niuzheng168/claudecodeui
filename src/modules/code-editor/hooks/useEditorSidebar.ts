@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
 
 import type { CodeEditorDiffInfo, Project } from '@/shared/types';
+import { getDeploymentBasePath } from '@/shared/utils';
 import type { EditorFileClient } from '@/modules/code-editor/types/editorTabs';
-import { useEditorTabs } from '@/modules/code-editor/hooks/useEditorTabs';
-import { normalizeRootKey } from '@/modules/code-editor/utils/tabIdentity';
+import { useEditorTabsController } from '@/modules/code-editor/hooks/useEditorTabs';
+import { editorTabsScopeOf } from '@/modules/code-editor/utils/tabIdentity';
 
 export type HandleFileOpenOptions = {
   pinned?: boolean;
@@ -17,7 +18,7 @@ type UseEditorSidebarOptions = {
   selectedProject: Project | null;
   isMobile: boolean;
   initialWidth?: number;
-  /** Optional explicit persistence scope key (Track 1 Unified Shell passes `${nodeId}:${projectId}` or Portal project ID). */
+  /** Optional explicit persistence scope key (Track 1 Unified Shell passes `node:${nodeId}`); defaults to this page's machine. */
   persistenceScopeKey?: string | null;
   /** Optional custom EditorFileClient (Track 1 Unified Shell passes NodeTransportRegistry client). */
   fileClient?: EditorFileClient;
@@ -30,8 +31,9 @@ type UseEditorSidebarOptions = {
 };
 
 /**
- * Backward-compatible facade combining `useEditorTabs` with docked drag-resize
- * and expanded layout state for `WorkspaceMain` and existing callers.
+ * Facade combining the editor tabs with docked drag-resize and expanded layout
+ * state for `WorkspaceMain`. It renders its caller when the open file or the
+ * layout changes, not while a file is edited; `EditorSidebar` follows the tabs itself.
  */
 export const useEditorSidebar = ({
   selectedProject,
@@ -49,21 +51,13 @@ export const useEditorSidebar = ({
   const [hasManualWidth, setHasManualWidth] = useState(false);
   const resizeHandleRef = useRef<HTMLDivElement | null>(null);
 
-  const persistenceScopeKey = useMemo(() => {
-    if (explicitScopeKey !== undefined) {
-      return explicitScopeKey;
-    }
-    if (!selectedProject) {
-      return null;
-    }
-    if (selectedProject.workbenchProjectId) {
-      return selectedProject.workbenchProjectId;
-    }
-    const rootKey = normalizeRootKey(undefined, selectedProject.fileApiBasePath);
-    return `${rootKey}:${selectedProject.projectId}`;
-  }, [explicitScopeKey, selectedProject]);
+  // One set of tabs per machine whatever the project, so that switching project
+  // or starting a new session leaves the open files and their unsaved edits alone.
+  const persistenceScopeKey = explicitScopeKey !== undefined
+    ? explicitScopeKey
+    : editorTabsScopeOf(getDeploymentBasePath());
 
-  const tabsController = useEditorTabs({
+  const tabsController = useEditorTabsController({
     persistenceScopeKey,
     defaultProject: selectedProject,
     fileClient,
@@ -72,8 +66,9 @@ export const useEditorSidebar = ({
     onNotice,
   });
 
-  const { openFile, requestCloseAllTabs, activeTab, tabs } = tabsController;
-  const effectiveEditorExpanded = tabs.length > 0 && editorExpanded;
+  const { subscribe, getState, openFile, showEditor, requestCloseAllTabs } = tabsController;
+  const editingFile = useSyncExternalStore(subscribe, () => getState().activeTab?.file ?? null);
+  const effectiveEditorExpanded = editingFile !== null && editorExpanded;
 
   const handleFileOpen = useCallback(
     (
@@ -83,7 +78,7 @@ export const useEditorSidebar = ({
       fileProject?: Project,
       options?: HandleFileOpenOptions,
     ): boolean => {
-      if (tabs.length === 0) {
+      if (getState().tabs.length === 0) {
         setEditorExpanded(false);
       }
       openFile(filePath, {
@@ -97,7 +92,7 @@ export const useEditorSidebar = ({
       });
       return true;
     },
-    [openFile, tabs.length],
+    [getState, openFile],
   );
 
   const handleCloseEditor = useCallback(() => {
@@ -109,8 +104,10 @@ export const useEditorSidebar = ({
   }, []);
 
   const handleToggleEditorExpand = useCallback(() => {
-    setEditorExpanded((previous) => !(tabs.length > 0 && previous));
-  }, [tabs.length]);
+    // Expanding hides the chat, so the editor has to be in sight.
+    showEditor();
+    setEditorExpanded((previous) => !(getState().tabs.length > 0 && previous));
+  }, [getState, showEditor]);
 
   const handleResizeStart = useCallback(
     (event: ReactMouseEvent<HTMLDivElement>) => {
@@ -194,7 +191,7 @@ export const useEditorSidebar = ({
 
   return {
     tabsController,
-    editingFile: activeTab?.file ?? null,
+    editingFile,
     editorWidth,
     editorExpanded: effectiveEditorExpanded,
     hasManualWidth,

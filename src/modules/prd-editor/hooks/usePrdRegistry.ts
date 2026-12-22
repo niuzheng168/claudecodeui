@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import type { ExistingPrdFile } from '@/shared/types';
 
 type PrdListResponse = {
@@ -23,6 +23,7 @@ function getPrdFiles(data: PrdListResponse): ExistingPrdFile[] {
 }
 
 export function usePrdRegistry({ projectId }: UsePrdRegistryArgs): UsePrdRegistryResult {
+  const api = useNodeApi();
   const [existingPrds, setExistingPrds] = useState<ExistingPrdFile[]>([]);
 
   const refreshExistingPrds = useCallback(async () => {
@@ -44,7 +45,7 @@ export function usePrdRegistry({ projectId }: UsePrdRegistryArgs): UsePrdRegistr
       console.error('Failed to fetch existing PRDs:', error);
       setExistingPrds([]);
     }
-  }, [projectId]);
+  }, [api, projectId]);
 
   useEffect(() => {
     void refreshExistingPrds();

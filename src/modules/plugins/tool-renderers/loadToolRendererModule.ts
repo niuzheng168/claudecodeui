@@ -1,4 +1,5 @@
-import { api } from '@/shared/api';
+import type { NodeApiClient } from '@/shared/api';
+import { createPerNodeCache } from '@/shared/transport';
 
 /** What a plugin module exports to render chat rows for the tools its manifest lists in `toolRenderers`. */
 export type PluginToolRendererModule = {
@@ -40,11 +41,16 @@ export type PluginToolHandle = {
   destroy?: () => void;
 };
 
-// One module instance per plugin for every tool row it renders, loaded the way the tab slot loads it:
+// One module instance per machine and plugin for every tool row it renders, loaded the way the tab slot loads it:
 // fetched with auth headers, then imported from a Blob URL.
-const modules = new Map<string, Promise<PluginToolRendererModule>>();
+const modulesOf = createPerNodeCache(() => new Map<string, Promise<PluginToolRendererModule>>());
 
-export function loadToolRendererModule(pluginName: string, entry: string): Promise<PluginToolRendererModule> {
+export function loadToolRendererModule(
+  api: NodeApiClient,
+  pluginName: string,
+  entry: string,
+): Promise<PluginToolRendererModule> {
+  const modules = modulesOf(api);
   const key = `${pluginName}:${entry}`;
   let pending = modules.get(key);
   if (!pending) {
@@ -69,7 +75,8 @@ export function loadToolRendererModule(pluginName: string, entry: string): Promi
 }
 
 /** Drops a plugin's cached renderer module, e.g. after it was updated, so the next row loads the new code. */
-export function invalidateToolRendererModules(pluginName: string): void {
+export function invalidateToolRendererModules(api: NodeApiClient, pluginName: string): void {
+  const modules = modulesOf(api);
   for (const key of [...modules.keys()]) {
     if (key.startsWith(`${pluginName}:`)) modules.delete(key);
   }

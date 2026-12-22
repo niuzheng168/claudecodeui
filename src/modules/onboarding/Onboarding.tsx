@@ -3,7 +3,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { LLMProvider } from '@/shared/types';
-import { api, readApiErrorMessage } from '@/shared/api';
+import { readApiErrorMessage } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import { ProviderLoginModal, useProviderAuthStatus } from '@/modules/provider-auth';
 import AgentConnectionsStep from '@/modules/onboarding/AgentConnectionsStep';
 import GitConfigurationStep from '@/modules/onboarding/GitConfigurationStep';
@@ -25,6 +26,7 @@ type OnboardingProps = {
 
 /** Used by the auth module's ProtectedRoute to run first-time git and agent setup before the app loads. */
 export default function Onboarding({ onComplete }: OnboardingProps) {
+  const api = useNodeApi();
   const { t } = useTranslation('auth');
   const [currentStep, setCurrentStep] = useState(0);
   const [gitName, setGitName] = useState('');
@@ -57,7 +59,7 @@ export default function Onboarding({ onComplete }: OnboardingProps) {
     } catch (caughtError) {
       console.error('Error loading git config:', caughtError);
     }
-  }, []);
+  }, [api]);
 
   useEffect(() => {
     void loadGitConfig();

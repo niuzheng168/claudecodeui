@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent, WheelEvent as ReactWheelEvent } from 'react';
-import { ExternalLink, Maximize2, Minimize2, PanelRight } from 'lucide-react';
+import { ArrowLeft, ExternalLink, Maximize2, Minimize2, PanelRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import type { EditorTab, EditorTabsController } from '@/modules/code-editor/types/editorTabs';
+import { useEditorTabsState } from '@/modules/code-editor/hooks/useEditorTabs';
 import { useTabDragReorder } from '@/modules/code-editor/hooks/useTabDragReorder';
 import { computeTabDisambiguation } from '@/modules/code-editor/utils/tabDisambiguation';
 import EditorTabContextMenu from '@/modules/code-editor/EditorTabContextMenu';
@@ -18,6 +19,8 @@ type EditorTabBarProps = {
   /** True when popped out on desktop and parent container has enough width to dock back. */
   canDockBack: boolean;
   fallbackProjectPath?: string;
+  /** Puts a floating editor away and leaves its tabs open. */
+  onBackToChat?: (() => void) | null;
   onPopOut?: (() => void) | null;
   onDockBack?: (() => void) | null;
   onToggleExpand?: (() => void) | null;
@@ -32,6 +35,7 @@ export default function EditorTabBar({
   isExpanded,
   canDockBack,
   fallbackProjectPath,
+  onBackToChat = null,
   onPopOut = null,
   onDockBack = null,
   onToggleExpand = null,
@@ -47,7 +51,7 @@ export default function EditorTabBar({
     y: number;
   } | null>(null);
 
-  const { tabs, activeTabId } = controller;
+  const { tabs, activeTabId } = useEditorTabsState(controller);
 
   const displayMeta = useMemo(() => computeTabDisambiguation(tabs), [tabs]);
 
@@ -127,6 +131,18 @@ export default function EditorTabBar({
 
   return (
     <div className="flex h-9 min-w-0 shrink-0 items-center border-b border-border bg-muted/40">
+      {onBackToChat && (
+        <button
+          type="button"
+          onClick={onBackToChat}
+          title={t('tabs.backToChatHint', 'Back to chat (files stay open)')}
+          className="flex h-full shrink-0 touch-manipulation items-center gap-1 border-r border-border/60 px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+          {t('tabs.backToChat', 'Back to chat')}
+        </button>
+      )}
+
       {/* Scrollable tab strip with left/right overflow fade indicators */}
       <div className="relative flex h-full min-w-0 flex-1 items-center overflow-hidden">
         {canScrollLeft && (
@@ -264,9 +280,7 @@ export default function EditorTabBar({
           onCloseTabsToRight={controller.requestCloseTabsToRight}
           onCloseSavedTabs={controller.closeSavedTabs}
           onCloseAllTabs={controller.requestCloseAllTabs}
-          onReloadTab={(tabId) => {
-            void controller.reloadTab(tabId);
-          }}
+          onReloadTab={controller.requestReloadTab}
           onEditSourceFile={onEditSourceFile}
           labels={{
             pinTab: t('tabs.pin', 'Pin Tab'),

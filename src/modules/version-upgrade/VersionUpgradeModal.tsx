@@ -3,7 +3,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useTranslation } from "react-i18next";
 
-import { api } from "@/shared/api";
+import { useNodeApi } from "@/shared/transport";
 import type { ReleaseInfo,InstallMode } from "@/shared/types";
 import { copyTextToClipboard,IS_PLATFORM } from "@/shared/utils";
 
@@ -27,6 +27,7 @@ export function VersionUpgradeModal({
     latestVersion,
     installMode
 }: VersionUpgradeModalProps) {
+    const api = useNodeApi();
     const { t } = useTranslation('common');
     const upgradeCommand = installMode === 'npm'
         ? t('versionUpdate.npmUpgradeCommand')
@@ -125,7 +126,7 @@ export function VersionUpgradeModal({
         } finally {
             setIsUpdating(false);
         }
-    }, [t]);
+    }, [api, t]);
 
     if (!isOpen) return null;
 

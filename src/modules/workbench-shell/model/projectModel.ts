@@ -5,11 +5,11 @@ import { sessionKey } from '@/modules/workbench-shell/model/workbenchModel';
  * task states, resource grouping, and memory sections.
  */
 
-export const PROJECT_TABS = Object.freeze(['sessions', 'prs', 'ado', 'memory', 'automations', 'settings'] as const);
+export const PROJECT_TABS = Object.freeze(['delivery', 'prs', 'ado', 'memory', 'automations', 'settings'] as const);
 export type ProjectTabId = (typeof PROJECT_TABS)[number];
 
 export const TAB_LABELS: Readonly<Record<ProjectTabId, string>> = Object.freeze({
-  sessions: '会话',
+  delivery: '全面贯彻',
   prs: 'PR',
   ado: 'Work Items',
   memory: '记忆',
@@ -21,18 +21,18 @@ export const TAB_LABELS: Readonly<Record<ProjectTabId, string>> = Object.freeze(
 export const PROJECT_DATA_KINDS = Object.freeze(['memory'] as const);
 
 export const AUTO_DRIVE_HINT =
-  '打开后，项目会话新建的 PR 自动开始统筹推进，和在会话的 PR 菜单里点「统筹推进」一样：'
+  '打开后，项目会话新建的 PR 自动开始统筹推进，和在会话的「全面贯彻」里点「统筹推进」一样：'
   + '在 PR 所在的机器上开后台会话修 CI、处理评审意见和冲突，CI 通过后在 Teams 请人评审，批准后合并。'
   + '等创建 PR 的会话停下才开始；手动关联的 PR 和打开之前的 PR 不算；每个 PR 只自动开始一次，停掉的不会再自动开始。';
 
-/** The tab named in the address, else the first. */
+/** The tab named in the address, else the first; bookmarks of the retired 会话 tab land there too. */
 export function readTab(value: unknown): ProjectTabId {
   if (value === 'resources') return 'memory';
   if (value === 'tasks') return 'ado';
   if (typeof value === 'string' && (PROJECT_TABS as readonly string[]).includes(value)) {
     return value as ProjectTabId;
   }
-  return 'sessions';
+  return 'delivery';
 }
 
 export const TASK_STATES = Object.freeze(['waiting', 'review', 'active', 'draft', 'done', 'cancelled'] as const);

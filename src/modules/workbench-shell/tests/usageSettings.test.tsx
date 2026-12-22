@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createPortalApiClient } from '@/modules/workbench-shell/api/portalApi';
 import type { PortalApiClient } from '@/modules/workbench-shell/api/portalApi';
@@ -352,9 +352,7 @@ function createSettingsMockPortalApi(): {
       mainNodeId = (body as { nodeId?: string | null })?.nodeId ?? null;
       return jsonResponse({ nodeId: mainNodeId });
     }
-    if ((url === '/api/settings' || url === '/api/settings/node-status') && method === 'GET') {
-      return jsonResponse(settingsPayload());
-    }
+    if (url === '/api/settings' && method === 'GET') return jsonResponse(settingsPayload());
     if (url === '/api/settings/nodes/node-alpha/update' && method === 'POST') {
       return jsonResponse({
         outcome: 'completed',
@@ -393,6 +391,10 @@ function createSettingsMockPortalApi(): {
   return { portalApi, requests };
 }
 
+beforeEach(() => {
+  window.history.replaceState(null, '', '/workbench?tab=usage');
+});
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
@@ -401,17 +403,8 @@ afterEach(() => {
 describe('UsagePanel', () => {
   it('aggregates multi-machine usage, switches periods & grouping, and filters by node chips', async () => {
     const { portalApi, requests } = createUsageMockPortalApi();
-    const onFilterChange = vi.fn();
 
-    render(
-      <UsagePanel
-        portalApi={portalApi}
-        machines={MACHINES}
-        projects={PROJECTS}
-        sessions={SESSIONS}
-        onFilterChange={onFilterChange}
-      />,
-    );
+    render(<UsagePanel portalApi={portalApi} machines={MACHINES} projects={PROJECTS} sessions={SESSIONS} />);
 
     // Wait for initial multi-machine aggregation: 3,000 + 500 = 3,500 tokens, 12 requests
     await waitFor(() => {
@@ -432,19 +425,15 @@ describe('UsagePanel', () => {
 
     // Uncheck node-beta filter chip -> only node-alpha (3,000 tokens, 10 requests) remains selected
     fireEvent.click(screen.getByTestId('usage-node-chip-node-beta'));
-    expect(onFilterChange).toHaveBeenCalledWith({
-      period: 'week',
-      selectedNodes: ['node-alpha'],
-    });
+    expect(window.location.search).toBe('?tab=usage&nodes=node-alpha');
     expect(screen.getByTestId('usage-total-tokens').textContent).toBe(formatCompact(3_000));
     expect(screen.getByTestId('usage-total-requests').textContent).toBe('10');
 
     // Switch period to "近 30 天" (month) -> triggers re-fetch with period=month and scales totals 3x
     fireEvent.click(screen.getByTestId('usage-period-month'));
-    expect(onFilterChange).toHaveBeenCalledWith({
-      period: 'month',
-      selectedNodes: ['node-alpha'],
-    });
+    expect(window.location.search).toBe('?tab=usage&nodes=node-alpha&period=month');
+    // Last week's numbers are not this month's.
+    expect(screen.queryByTestId('usage-total-tokens')).toBeNull();
 
     await waitFor(() => {
       expect(screen.getByTestId('usage-total-tokens').textContent).toBe(formatCompact(9_000));
@@ -453,10 +442,52 @@ describe('UsagePanel', () => {
 
     expect(requests.some((req) => req.url.includes('period=month'))).toBe(true);
   });
+
+  it('takes the period and machines from the address, and keeps them while the tab is left', async () => {
+    window.history.replaceState(null, '', '/workbench?tab=usage&period=day&nodes=node-beta');
+    const { portalApi, requests } = createUsageMockPortalApi();
+    const view = render(<UsagePanel portalApi={portalApi} machines={MACHINES} />);
+    await waitFor(() => expect(screen.getByTestId('usage-total-tokens').textContent).toBe('500'));
+    expect(requests.every((req) => !req.url.includes('period=') || req.url.includes('period=day'))).toBe(true);
+
+    view.unmount();
+    window.history.replaceState(null, '', '/workbench?tab=usage');
+    render(<UsagePanel portalApi={portalApi} machines={MACHINES} />);
+    expect(screen.getByTestId('usage-period-day').getAttribute('aria-pressed')).toBe('true');
+    expect(window.location.search).toBe('?tab=usage&period=day&nodes=node-beta');
+  });
+
+  it('shows each machine as it answers, keeps what was read when a refresh fails, and asks four at a time', async () => {
+    const machines = ['a', 'b', 'c', 'd', 'e'].map((id) => ({ ...MACHINES[0], id, name: `Machine ${id}` }));
+    const waiting = new Map<string, () => void>();
+    const failing = new Set<string>();
+    const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
+      const [, nodeId, path] = /\/api\/node-data\/([^/]+)(\/[^?]+)/.exec(String(input))!;
+      if (failing.has(nodeId)) return jsonResponse({ error: 'ACA 连接节点超时' }, 504);
+      if (path === '/token-usage' && !failing.size) await new Promise<void>((resolve) => waiting.set(nodeId, resolve));
+      return path === '/token-usage' ? jsonResponse({ totals: { total_tokens: 100, request_count: 1 } }) : jsonResponse({ error: '没有' }, 404);
+    });
+    const portalApi = createPortalApiClient({ fetchFn: fetchFn as typeof fetch, onUnauthorized: vi.fn() });
+    render(<UsagePanel portalApi={portalApi} machines={machines} />);
+
+    await waitFor(() => expect([...waiting.keys()]).toEqual(['a', 'b', 'c', 'd']));
+    waiting.get('b')!();
+    await waitFor(() => expect(screen.getByTestId('usage-total-tokens').textContent).toBe('100'));
+    expect(screen.getByTestId('usage-waiting').textContent).toBe('正在读取：Machine a、Machine c、Machine d、Machine e');
+    await waitFor(() => expect(waiting.has('e')).toBe(true));
+    for (const nodeId of ['a', 'c', 'd', 'e']) waiting.get(nodeId)!();
+    await waitFor(() => expect(screen.getByTestId('usage-refresh-meta').textContent).toContain('60s 后自动刷新'));
+    expect(screen.getByTestId('usage-total-tokens').textContent).toBe('500');
+
+    failing.add('a');
+    fireEvent.click(screen.getByTestId('usage-refresh'));
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Machine a：用量汇总（ACA 连接节点超时）'));
+    expect(screen.getByTestId('usage-total-tokens').textContent).toBe('500');
+  });
 });
 
 describe('SettingsPanel', () => {
-  it('manages primary node designation, machines health/update actions, security tokens, and Legacy Workbench escape hatch', async () => {
+  it('manages the main node, machine updates, access tokens and the way back to the classic Workbench', async () => {
     const { portalApi, requests } = createSettingsMockPortalApi();
     const onMainNodeChange = vi.fn();
 
@@ -484,7 +515,8 @@ describe('SettingsPanel', () => {
     });
 
     // Quick-designate node-beta as primary node
-    fireEvent.click(screen.getByTestId('machine-set-main-node-beta'));
+    fireEvent.click(screen.getByRole('button', { name: 'Beta Workstation：更多操作' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /设为主节点/ }));
     await waitFor(() => {
       expect(
         requests.some(
@@ -536,7 +568,7 @@ describe('SettingsPanel', () => {
 
     // Revoke existing token tok-1 via confirmation dialog
     fireEvent.click(screen.getByTestId('security-token-revoke-tok-1'));
-    const confirmBtn = await screen.findByTestId('security-confirm-destructive');
+    const confirmBtn = await screen.findByTestId('settings-dialog-submit');
     fireEvent.click(confirmBtn);
 
     await waitFor(() => {

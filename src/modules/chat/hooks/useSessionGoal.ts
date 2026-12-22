@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import { useWebSocket } from '@/shared/context/WebSocketContext';
 import type { CodexGoalReadError, CodexSessionGoal } from '@/shared/types';
 
@@ -38,6 +38,7 @@ function readGoal(value: unknown): CodexSessionGoal | null {
  * resumes, pauses or takes over work, nor depends on paginated chat messages.
  */
 export function useSessionGoal(sessionId: string | null, isActive: boolean) {
+  const api = useNodeApi();
   const { subscribe } = useWebSocket();
   // Keep the last confirmed snapshot on transient failure, keyed by session
   // so navigation can never display a different conversation's goal.
@@ -143,7 +144,7 @@ export function useSessionGoal(sessionId: string | null, isActive: boolean) {
       window.removeEventListener('online', refresh);
       refreshRef.current = () => {};
     };
-  }, [isActive, sessionId, subscribe]);
+  }, [api, isActive, sessionId, subscribe]);
 
   const refresh = useCallback(() => refreshRef.current(), []);
   const current = sessionId && snapshot?.sessionId === sessionId ? snapshot : null;

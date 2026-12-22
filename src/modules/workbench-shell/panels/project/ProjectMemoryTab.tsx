@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { ComponentProps } from 'react';
 import {
   AlertTriangle,
   Archive,
@@ -10,11 +11,11 @@ import {
   Edit3,
   FilePlus2,
   Loader2,
+  MoreHorizontal,
   RefreshCw,
   RotateCcw,
   Search,
   Sparkles,
-  Trash2,
   Wrench,
   X,
 } from 'lucide-react';
@@ -33,6 +34,7 @@ import {
   sessionKey,
 } from '@/modules/workbench-shell/model';
 import type { MemoryKind } from '@/modules/workbench-shell/model';
+import { MemoryHistoryDialog } from '@/modules/workbench-shell/panels/project/MemoryHistoryDialog';
 import { MemoryNoteDialog } from '@/modules/workbench-shell/panels/project/MemoryNoteDialog';
 import type {
   MemoryNoteDialogMode,
@@ -46,13 +48,16 @@ import {
   useNowMs,
 } from '@/modules/workbench-shell/panels/project/projectPanelUtils';
 import type { NotifyFn } from '@/modules/workbench-shell/panels/project/projectPanelUtils';
+import { httpStatusOf } from '@/modules/workbench-shell/panels/project/projectTabHelpers';
 import type {
   WorkbenchMachineSummary,
   WorkbenchProject,
   WorkbenchSessionSummary,
 } from '@/modules/workbench-shell/store';
-import { Badge, Button, Input } from '@/shared/ui';
-import { cn } from '@/shared/utils';
+import { ActionMenu, Badge, Button, Input } from '@/shared/ui';
+import { cn, copyTextToClipboard } from '@/shared/utils';
+
+type ActionMenuItem = ComponentProps<typeof ActionMenu>['items'][number];
 
 type MemoryStateFilter = 'all' | 'candidate' | 'adopted' | 'archived' | 'invalidated';
 type MemoryKindFilter = 'all' | MemoryKind;
@@ -163,13 +168,14 @@ function matchesMemoryFilters(
 
 function reportCounts(
   entries: readonly ProjectMemoryEntry[],
+  total: number,
   proposals: readonly ProjectMemoryProposal[],
   onCountChange?: (summary: ProjectMemorySummary) => void,
 ): void {
   if (!onCountChange) return;
   const candidateCount = entries.filter((item) => item.state === 'candidate').length;
   onCountChange({
-    totalCount: entries.length,
+    totalCount: total,
     proposalCount: proposals.length,
     candidateCount,
   });
@@ -182,8 +188,9 @@ type MemoryFetchState = {
   storage: MemoryStorageInfo | null;
   maintenance: MemoryMaintenanceInfo | null;
   updates: MemoryUpdatesInfo | null;
-  nextCursor: string | null;
-  revision: string | null;
+  /** Where the next 100 start; null when all are read. */
+  nextCursor: number | null;
+  revision: number | null;
   total: number;
   error: string;
 };
@@ -208,6 +215,7 @@ export function ProjectMemoryTab({
   const [loadingMore, setLoadingMore] = useState(false);
   const [maintenanceBusy, setMaintenanceBusy] = useState(false);
   const [busyId, setBusyId] = useState('');
+  const [historyEntry, setHistoryEntry] = useState<ProjectMemoryEntry | null>(null);
 
   // MemoryNoteDialog state
   const [dialogState, setDialogState] = useState<{
@@ -262,8 +270,8 @@ export function ProjectMemoryTab({
           res.updates && typeof res.updates === 'object'
             ? (res.updates as MemoryUpdatesInfo)
             : null;
-        const nextCursor = typeof res.nextCursor === 'string' && res.nextCursor ? res.nextCursor : null;
-        const revision = typeof res.revision === 'string' && res.revision ? res.revision : null;
+        const nextCursor = typeof res.nextCursor === 'number' ? res.nextCursor : null;
+        const revision = typeof res.revision === 'number' ? res.revision : null;
         const total = typeof res.total === 'number' && Number.isFinite(res.total) ? res.total : entries.length;
 
         setData({
@@ -298,8 +306,8 @@ export function ProjectMemoryTab({
 
   useEffect(() => {
     if (!data.loadedKey) return;
-    reportCounts(data.entries, data.proposals, onCountChange);
-  }, [data.entries, data.loadedKey, data.proposals, onCountChange]);
+    reportCounts(data.entries, data.total, data.proposals, onCountChange);
+  }, [data.entries, data.loadedKey, data.proposals, data.total, onCountChange]);
 
   const sessionMap = useMemo(() => {
     const map = new Map<string, WorkbenchSessionSummary>();
@@ -331,15 +339,15 @@ export function ProjectMemoryTab({
   }, []);
 
   const handleLoadMore = useCallback(async () => {
-    if (!data.nextCursor || loadingMore) return;
+    if (data.nextCursor === null || loadingMore) return;
     setLoadingMore(true);
     try {
       const res = await portalApi.projects.data.list(project.id, 'memory', {
         cursor: data.nextCursor,
-        ...(data.revision ? { revision: data.revision } : {}),
+        revision: data.revision,
       });
       const batch = Array.isArray(res.memory) ? (res.memory as ProjectMemoryEntry[]) : [];
-      const nextCursor = typeof res.nextCursor === 'string' && res.nextCursor ? res.nextCursor : null;
+      const nextCursor = typeof res.nextCursor === 'number' ? res.nextCursor : null;
       setData((prev) => {
         const mergedMap = new Map<string, ProjectMemoryEntry>();
         for (const item of prev.entries) mergedMap.set(item.id, item);
@@ -352,11 +360,8 @@ export function ProjectMemoryTab({
         };
       });
     } catch (err) {
-      const status =
-        err && typeof err === 'object' && 'status' in err
-          ? Number((err as { status?: unknown }).status)
-          : undefined;
-      if (status === 409) {
+      // Something changed meanwhile: the pages no longer fit together.
+      if (httpStatusOf(err) === 409) {
         reload();
       } else {
         onNotify?.(errorMessage(err, '加载更多记忆失败'), 'error');
@@ -389,12 +394,8 @@ export function ProjectMemoryTab({
         });
         onNotify?.(successText, 'success');
       } catch (err) {
-        onNotify?.(`记忆更新失败：${errorMessage(err)}`, 'error');
-        const status =
-          err && typeof err === 'object' && 'status' in err
-            ? Number((err as { status?: unknown }).status)
-            : undefined;
-        if (status === 409) reload();
+        onNotify?.(`记忆没有改成：${errorMessage(err)}`, 'error');
+        if (httpStatusOf(err) === 409) reload();
       } finally {
         setBusyId('');
       }
@@ -405,10 +406,7 @@ export function ProjectMemoryTab({
   const handleDeleteEntry = useCallback(
     async (entry: ProjectMemoryEntry) => {
       if (busyId) return;
-      const title = entryDisplayTitle(entry);
-      if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
-        if (!window.confirm(`确定永久删除记忆「${title}」吗？`)) return;
-      }
+      if (!window.confirm(`删除记忆「${entryDisplayTitle(entry)}」和它的改动历史？`)) return;
       setBusyId(entry.id);
       try {
         await portalApi.projects.data.delete(project.id, 'memory', entry.id);
@@ -428,7 +426,7 @@ export function ProjectMemoryTab({
 
   const handleDismissProposal = useCallback(
     async (proposal: ProjectMemoryProposal) => {
-      if (busyId) return;
+      if (busyId || !window.confirm('丢弃这条会话提交的记录？它不会保存到项目记忆。')) return;
       setBusyId(`proposal:${proposal.id}`);
       try {
         await portalApi.projects.memory.deleteProposal(project.id, proposal.id);
@@ -463,6 +461,7 @@ export function ProjectMemoryTab({
   const handleRollbackMaintenance = useCallback(
     async (runId: string) => {
       if (maintenanceBusy) return;
+      if (!window.confirm('确认回滚这次自动整理？被修改或归档的记忆将恢复到整理前的状态。')) return;
       setMaintenanceBusy(true);
       try {
         const res = await portalApi.projects.memory.rollbackMaintenance(project.id, runId);
@@ -514,6 +513,52 @@ export function ProjectMemoryTab({
     if (!normalizedQuery) return data.proposals;
     return data.proposals.filter((proposal) => proposal.text.toLowerCase().includes(normalizedQuery));
   }, [data.proposals, normalizedQuery]);
+
+  const entryMenu = (entry: ProjectMemoryEntry): ActionMenuItem[] => [
+    memoryMode(entry) === 'auto'
+      ? {
+          key: 'manual',
+          label: '设为手动保护',
+          description: '自动总结不再改动此文件',
+          onSelect: () => void handleUpdateEntry(entry, { mode: 'manual' }, '已设为手动保护'),
+        }
+      : {
+          key: 'auto',
+          label: '允许自动整理',
+          description: '模型可根据会话修改或删除此文件',
+          onSelect: () => {
+            if (window.confirm('允许模型在会话归档后修改或删除这个文件？改动会保留历史。')) {
+              void handleUpdateEntry(entry, { mode: 'auto' }, '已允许自动整理');
+            }
+          },
+        },
+    {
+      key: 'copy',
+      label: '复制内容',
+      onSelect: () =>
+        void copyTextToClipboard(entry.body).then((copied) =>
+          onNotify?.(copied ? '已复制' : '没有复制成', copied ? 'success' : 'error'),
+        ),
+    },
+    ...(entry.state === 'adopted'
+      ? [
+          {
+            key: 'invalidate',
+            label: '设为失效',
+            description: '不再算数，记录还在',
+            onSelect: () => void handleUpdateEntry(entry, { state: 'invalidated' }, '已设为失效'),
+          },
+        ]
+      : []),
+    { key: 'history', label: '改动历史…', onSelect: () => setHistoryEntry(entry) },
+    {
+      key: 'delete',
+      label: '删除',
+      isDanger: true,
+      showDividerBefore: true,
+      onSelect: () => void handleDeleteEntry(entry),
+    },
+  ];
 
   const renderEntryCard = (entry: ProjectMemoryEntry) => {
     const title = entryDisplayTitle(entry);
@@ -676,17 +721,17 @@ export function ProjectMemoryTab({
               编辑
             </Button>
 
-            <Button
-              type="button"
+            <ActionMenu
+              label="更多操作"
+              ariaLabel={`${title}：更多操作`}
+              icon={MoreHorizontal}
+              iconOnly
+              portal
               variant="ghost"
-              size="sm"
-              className="h-7 px-2 text-xs text-muted-foreground hover:text-destructive"
+              triggerClassName="h-7 w-7 p-0"
               disabled={isBusy}
-              aria-label={`删除 ${title}`}
-              onClick={() => void handleDeleteEntry(entry)}
-            >
-              <Trash2 className="size-3.5" />
-            </Button>
+              items={entryMenu(entry)}
+            />
           </div>
         </div>
 
@@ -762,13 +807,13 @@ export function ProjectMemoryTab({
             <BookOpen className="size-4 text-muted-foreground" />
             <h2 className="text-sm font-semibold text-foreground">项目记忆</h2>
             <Badge variant="secondary" className="text-[11px]">
-              {data.entries.length} 条
+              {data.total} 条
             </Badge>
           </div>
           <p className="text-xs text-muted-foreground">
             {data.storage
-              ? `存储在主节点：${machineNameOf(machines, data.storage.nodeId)}。资料与会话记忆统一管理，手动保护文件不会被自动整理修改。`
-              : '每个项目独立存放在主节点，支持多个 Markdown 文件。可在设置中指定主节点。'}
+              ? `存储在主节点：${machineNameOf(machines, data.storage.nodeId)}。资料与会话记忆统一管理；仅在归档后和每周自动整理允许自动整理的主题文件，手动保护文件永不自动修改。`
+              : '每个项目独立存放在主节点，支持多个 Markdown 文件。请先在总览设置中指定主节点。'}
           </p>
         </div>
 
@@ -868,7 +913,7 @@ export function ProjectMemoryTab({
         </div>
       )}
 
-      {data.updates && (data.updates.pending || data.updates.failed) ? (
+      {data.updates && (data.updates.pending || data.updates.failed || data.updates.recent?.length) ? (
         <div className="space-y-1.5 rounded-md border border-border bg-muted/20 px-3.5 py-2 text-xs">
           {Boolean(data.updates.pending) && (
             <p role="status" className="text-muted-foreground">
@@ -1111,8 +1156,11 @@ export function ProjectMemoryTab({
       )}
 
       {/* Pagination */}
-      {data.nextCursor && (
-        <div className="flex justify-center pt-1">
+      {data.nextCursor !== null && (
+        <div className="flex flex-col items-center gap-1 pt-1">
+          {(normalizedQuery || stateFilter !== 'all' || kindFilter !== 'all') && (
+            <p className="text-xs text-muted-foreground">筛选只看已读取的 {data.entries.length} 条，继续加载会找到更多。</p>
+          )}
           <Button
             type="button"
             variant="outline"
@@ -1124,6 +1172,15 @@ export function ProjectMemoryTab({
             {loadingMore ? '加载中…' : `加载更多（已显示 ${data.entries.length} / ${data.total}）`}
           </Button>
         </div>
+      )}
+
+      {historyEntry && (
+        <MemoryHistoryDialog
+          projectId={project.id}
+          entry={historyEntry}
+          portalApi={portalApi}
+          onClose={() => setHistoryEntry(null)}
+        />
       )}
 
       {/* Memory note / file dialog */}

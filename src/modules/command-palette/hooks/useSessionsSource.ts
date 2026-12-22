@@ -1,4 +1,4 @@
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import type { LLMProvider, ProjectSession } from '@/shared/types';
 import { useApiSource } from '@/modules/command-palette/hooks/useApiSource';
 
@@ -15,6 +15,7 @@ type SessionsResponse = {
 };
 
 export function useSessionsSource(projectId: string | undefined, enabled: boolean) {
+  const api = useNodeApi();
   return useApiSource<SessionResult, SessionsResponse>({
     enabled: enabled && !!projectId,
     deps: [projectId],

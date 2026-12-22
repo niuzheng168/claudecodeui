@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
+import { useLayerContainer } from '@/shared/context/WorkspaceHostContext';
 import { cn, copyTextToClipboard } from '@/shared/utils';
 import type { EditorTab, EditorTabId } from '@/modules/code-editor/types/editorTabs';
 import { normalizeTabPath } from '@/modules/code-editor/utils/tabIdentity';
@@ -110,6 +111,7 @@ export default function EditorTabContextMenu({
   labels,
 }: EditorTabContextMenuProps) {
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const layerContainer = useLayerContainer();
 
   useEffect(() => {
     const handlePointerDown = (event: MouseEvent) => {
@@ -291,6 +293,6 @@ export default function EditorTabContextMenu({
         );
       })}
     </div>,
-    document.body,
+    layerContainer,
   );
 }

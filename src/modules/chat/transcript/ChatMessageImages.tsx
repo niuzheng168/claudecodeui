@@ -3,7 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
-import { api } from '@/shared/api';
+import { useLayerContainer, useWorkspaceVisible } from '@/shared/context/WorkspaceHostContext';
+import { useNodeApi } from '@/shared/transport';
 import type { ChatImage } from '@/shared/types';
 
 type ChatMessageImagesProps = {
@@ -19,6 +20,7 @@ type ChatMessageImagesProps = {
  * sessions recorded before attachments moved to the global store.
  */
 function useChatImageSrc(image: ChatImage, projectId?: string | null): { src: string | null; failed: boolean } {
+  const api = useNodeApi();
   const [src, setSrc] = useState<string | null>(image.data || null);
   const [failed, setFailed] = useState(false);
 
@@ -77,7 +79,7 @@ function useChatImageSrc(image: ChatImage, projectId?: string | null): { src: st
         URL.revokeObjectURL(objectUrl);
       }
     };
-  }, [image.data, image.path, projectId]);
+  }, [api, image.data, image.path, projectId]);
 
   return { src, failed };
 }
@@ -91,7 +93,10 @@ function useChatImageSrc(image: ChatImage, projectId?: string | null): { src: st
  */
 export function ImageLightbox({ src, alt, onClose }: { src: string; alt: string; onClose: () => void }) {
   const { t } = useTranslation();
+  const layerContainer = useLayerContainer();
+  const isWorkspaceVisible = useWorkspaceVisible();
   useEffect(() => {
+    if (!isWorkspaceVisible) return undefined;
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.stopPropagation();
@@ -100,7 +105,7 @@ export function ImageLightbox({ src, alt, onClose }: { src: string; alt: string;
     };
     document.addEventListener('keydown', handleKeyDown, true);
     return () => document.removeEventListener('keydown', handleKeyDown, true);
-  }, [onClose]);
+  }, [isWorkspaceVisible, onClose]);
 
   return createPortal(
     <div
@@ -125,7 +130,7 @@ export function ImageLightbox({ src, alt, onClose }: { src: string; alt: string;
         className="max-h-[90vh] max-w-[92vw] rounded-lg object-contain shadow-2xl"
       />
     </div>,
-    document.body,
+    layerContainer,
   );
 }
 

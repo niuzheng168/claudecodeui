@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { AlertTriangle, Check, Download, RotateCcw, Trash2, Upload } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
+import { useWorkspaceVisible } from '@/shared/context/WorkspaceHostContext';
 import type { ConfirmActionType, ConfirmationRequest } from '@/shared/types';
 
 const CONFIRMATION_TITLES: Record<ConfirmActionType, string> = {
@@ -77,6 +78,7 @@ function renderConfirmActionIcon(actionType: ConfirmationRequest['type']) {
 /** Rendered by GitPanel to confirm destructive or remote git actions before they run. */
 export default function ConfirmActionModal({ action, onCancel, onConfirm }: ConfirmActionModalProps) {
   const { t } = useTranslation();
+  const isWorkspaceVisible = useWorkspaceVisible();
   const [useAlternateConfirmation, setUseAlternateConfirmation] = useState(false);
   const titleId = action ? `confirmation-title-${action.type}` : undefined;
 
@@ -92,7 +94,7 @@ export default function ConfirmActionModal({ action, onCancel, onConfirm }: Conf
   };
 
   useEffect(() => {
-    if (!action) {
+    if (!action || !isWorkspaceVisible) {
       return;
     }
 
@@ -107,7 +109,7 @@ export default function ConfirmActionModal({ action, onCancel, onConfirm }: Conf
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [action, onCancel]);
+  }, [action, isWorkspaceVisible, onCancel]);
 
   if (!action) {
     return null;

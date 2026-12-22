@@ -67,7 +67,13 @@
     "popOut": "在弹窗中打开",
     "dockBack": "停靠回侧边栏",
     "deletedOnDisk": "文件已在磁盘上被删除",
-    "deletedOnDiskNotice": "此文件已在磁盘上被删除。保存将重新创建该文件，或关闭此标签。"
+    "deletedOnDiskNotice": "此文件已在磁盘上被删除。保存将重新创建该文件，或关闭此标签。",
+    "backToChat": "返回聊天",
+    "backToChatHint": "返回聊天（文件保持打开）",
+    "showEditor": "已打开的文件（{{count}}）",
+    "changedOnDiskNotice": "打开后，这个文件在磁盘上被改过。您的修改还没有保存。",
+    "loadFromDisk": "载入磁盘上的版本",
+    "overwriteDisk": "用我的修改覆盖"
   },
   "unsavedDialog": {
     "singleTitle": "是否保存对 \"{{fileName}}\" 的更改？",
@@ -75,6 +81,8 @@
     "replaceDiffTitle": "加载新差异前是否保存对 \"{{fileName}}\" 的更改？",
     "batchTitle": "是否保存 {{count}} 个未保存文件的更改？",
     "batchBody": "如果不保存而直接关闭，以下文件中的更改将会丢失。",
+    "reloadTitle": "放弃对 \"{{fileName}}\" 的更改并从磁盘载入？",
+    "reloadBody": "此文件中未保存的更改将会丢失。",
     "saveAndClose": "保存并关闭",
     "saveAndReload": "保存并继续",
     "saveAllAndClose": "全部保存并关闭",

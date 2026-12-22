@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import type { LLMProvider, Project, SlashCommand } from '@/shared/types';
 
 type ProviderSkill = {
@@ -78,6 +78,7 @@ export function useProjectSlashCommands(
   provider: LLMProvider,
   { enabled = true }: UseProjectSlashCommandsOptions = {},
 ): UseProjectSlashCommandsResult {
+  const api = useNodeApi();
   // The fetched list, kept in state because it arrives asynchronously after
   // the project or provider changes and every consumer derives its view from it.
   const [commands, setCommands] = useState<SlashCommand[]>([]);
@@ -153,7 +154,7 @@ export function useProjectSlashCommands(
     return () => {
       cancelled = true;
     };
-  }, [enabled, selectedProject, provider]);
+  }, [api, enabled, selectedProject, provider]);
 
   return { commands, isLoading, error };
 }

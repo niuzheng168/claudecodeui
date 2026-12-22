@@ -29,6 +29,7 @@ import NewSessionWorktreeOption from "@/modules/chat/transcript/NewSessionWorktr
 import type { NewSessionWorktree } from "@/modules/chat/hooks/useNewSessionWorktree";
 import { tokenSearchFilter } from "@/modules/chat/utils/commandSearch";
 import { writeSelectedProvider } from '@/shared/selectedProvider';
+import { useNodeTransport } from '@/shared/transport';
 import { getEnabledProviders, isCodeyManagedDeployment } from '@/shared/utils';
 
 const PROVIDER_META: { id: LLMProvider; name: string }[] = [
@@ -102,6 +103,7 @@ export default function ProviderSelectionEmptyState({
   setInput,
   newSessionWorktree = null,
 }: ProviderSelectionEmptyStateProps) {
+  const { preferences } = useNodeTransport();
   const { t } = useTranslation("chat");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [modelLibraryOpen, setModelLibraryOpen] = useState(false);
@@ -173,12 +175,12 @@ export default function ProviderSelectionEmptyState({
   const handleModelSelect = useCallback(
     (providerId: LLMProvider, modelValue: string) => {
       setProvider(providerId);
-      writeSelectedProvider(providerId);
+      writeSelectedProvider(providerId, preferences);
       setProviderModel(providerId, modelValue);
       setPickerOpen(false);
       setTimeout(() => textareaRef.current?.focus(), 100);
     },
-    [setProvider, setProviderModel, setPickerOpen, textareaRef],
+    [preferences, setProvider, setProviderModel, setPickerOpen, textareaRef],
   );
 
   const openModelLibrary = () => {

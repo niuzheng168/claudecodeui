@@ -238,6 +238,32 @@ function removeFromWorkspaceIndex(storage: Storage, storageKey: string): void {
 }
 
 /**
+ * Whether two versions of the open tabs would be stored differently. Text edits and
+ * loads are not stored, so they are no reason to write.
+ */
+export function persistedTabsDiffer(
+  previous: { tabs: readonly EditorTab[]; activeTabId: EditorTabId | null },
+  next: { tabs: readonly EditorTab[]; activeTabId: EditorTabId | null },
+): boolean {
+  if (previous.activeTabId !== next.activeTabId || previous.tabs.length !== next.tabs.length) {
+    return true;
+  }
+  return next.tabs.some((tab, index) => {
+    const before = previous.tabs[index];
+    return tab !== before && (
+      tab.id !== before.id
+      || tab.file !== before.file
+      || tab.isPinned !== before.isPinned
+      || tab.isPreview !== before.isPreview
+      || tab.markdownPreview !== before.markdownPreview
+      || tab.scrollTop !== before.scrollTop
+      || tab.cursorPos?.line !== before.cursorPos?.line
+      || tab.cursorPos?.col !== before.cursorPos?.col
+    );
+  });
+}
+
+/**
  * Serializes metadata-only workspace tabs (`mode === 'file'` only; never stores
  * document content, diff snapshots, or CodeMirror state JSON) and maintains the
  * 32-workspace LRU index.

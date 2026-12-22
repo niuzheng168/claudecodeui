@@ -180,6 +180,16 @@ export function groupActivity<T extends OverviewActivityEntry>(
   return groups;
 }
 
+/** `[entry, group]` for the sessions the user does not watch, the latest activity first whatever they need. */
+export function unwatchedActivity<T extends OverviewActivityEntry>(
+  entries: readonly T[],
+  { viewing = '' }: { viewing?: string } = {},
+): Array<[T, OverviewGroupId]> {
+  const groups = groupActivity(entries, { viewing });
+  return OVERVIEW_GROUPS.flatMap((group) => groups[group].map((entry): [T, OverviewGroupId] => [entry, group]))
+    .sort(([left], [right]) => activityTime(right) - activityTime(left));
+}
+
 /** How many sessions need the user: waiting (including failed) and unread. */
 export function attentionCounts<T extends OverviewActivityEntry>(
   groups: GroupedOverviewActivity<T>,

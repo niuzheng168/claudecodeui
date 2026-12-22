@@ -29,7 +29,6 @@ describe('workbench-shell routing URL parsing & normalization', () => {
 
   it('parses all overview tabs and enforces isAdmin guard for admin tab and legacy hash', () => {
     expect(parseWorkbenchRoute('?tab=usage')).toEqual({ kind: 'overview', tab: 'usage' });
-    expect(parseWorkbenchRoute('?tab=messages')).toEqual({ kind: 'overview', tab: 'messages' });
     expect(parseWorkbenchRoute('?tab=settings')).toEqual({ kind: 'overview', tab: 'settings' });
     expect(parseWorkbenchRoute('?tab=security')).toEqual({ kind: 'overview', tab: 'security' });
     expect(parseWorkbenchRoute('?tab=admin', { isAdmin: true })).toEqual({
@@ -50,11 +49,11 @@ describe('workbench-shell routing URL parsing & normalization', () => {
     });
   });
 
-  it('parses project routes including Track 4 automations and legacy tab aliases', () => {
+  it('parses project routes, with 全面贯彻 first and earlier tab names', () => {
     expect(parseWorkbenchRoute('?overview=proj-alpha')).toEqual({
       kind: 'project',
       projectId: 'proj-alpha',
-      tab: 'sessions',
+      tab: 'delivery',
     });
     expect(parseWorkbenchRoute('?overview=proj-alpha&tab=automations')).toEqual({
       kind: 'project',
@@ -74,16 +73,15 @@ describe('workbench-shell routing URL parsing & normalization', () => {
     expect(parseWorkbenchRoute('?overview=proj-alpha&tab=bogus')).toEqual({
       kind: 'project',
       projectId: 'proj-alpha',
-      tab: 'sessions',
+      tab: 'delivery',
     });
   });
 
-  it('parses session, new-session, bare node fallback, and shared-session routes', () => {
+  it('parses session, new-session, machine, ungrouped and shared-session routes', () => {
     expect(parseWorkbenchRoute('?node=gpu-1&session=s-42&project=proj-1')).toEqual({
       kind: 'session',
       nodeId: 'gpu-1',
       sessionId: 's-42',
-      projectId: 'proj-1',
     });
 
     expect(
@@ -96,21 +94,12 @@ describe('workbench-shell routing URL parsing & normalization', () => {
       directory: '/repo/app',
     });
 
-    expect(parseWorkbenchRoute('?node=gpu-1&newSession=1')).toEqual({
-      kind: 'new-session',
-      nodeId: 'gpu-1',
-      projectId: null,
-    });
-    expect(parseWorkbenchRoute('?node=gpu-1&newSession=true')).toEqual({
-      kind: 'new-session',
-      nodeId: 'gpu-1',
-      projectId: null,
-    });
-    expect(parseWorkbenchRoute('?node=gpu-1')).toEqual({
-      kind: 'new-session',
-      nodeId: 'gpu-1',
-      projectId: null,
-    });
+    // A machine's own workspace, also for addresses that do not say where the session would run.
+    for (const search of ['?node=gpu-1', '?node=gpu-1&newSession=1', '?node=gpu-1&newSession=p-node']) {
+      expect(parseWorkbenchRoute(search)).toEqual({ kind: 'machine', nodeId: 'gpu-1' });
+    }
+    expect(parseWorkbenchRoute('?node=..%2Fevil&session=s-1')).toEqual({ kind: 'overview', tab: 'activity' });
+    expect(parseWorkbenchRoute('?overview=none')).toEqual({ kind: 'ungrouped' });
 
     expect(parseWorkbenchRoute('?shared=grant-xyz&node=gpu-1&session=s-1')).toEqual({
       kind: 'shared-session',
@@ -133,7 +122,7 @@ describe('workbench-shell route serialization & structural equality', () => {
       '/workbench?shell=react&tab=settings',
     );
     expect(
-      serializeWorkbenchRoute({ kind: 'project', projectId: 'proj-1', tab: 'sessions' }, base),
+      serializeWorkbenchRoute({ kind: 'project', projectId: 'proj-1', tab: 'delivery' }, base),
     ).toBe('/workbench?shell=react&overview=proj-1');
     expect(
       serializeWorkbenchRoute({ kind: 'project', projectId: 'proj-1', tab: 'automations' }, base),
@@ -146,16 +135,18 @@ describe('workbench-shell route serialization & structural equality', () => {
         {
           kind: 'new-session',
           nodeId: 'n1',
-          projectId: null,
+          projectId: 'p-node',
           workbenchProjectId: 'wp-2',
           directory: '/work/demo',
         },
         base,
       ),
-    ).toBe('/workbench?shell=react&node=n1&newSession=1&workbenchProject=wp-2&directory=%2Fwork%2Fdemo');
+    ).toBe('/workbench?shell=react&node=n1&newSession=p-node&workbenchProject=wp-2&directory=%2Fwork%2Fdemo');
     expect(
       serializeWorkbenchRoute({ kind: 'shared-session', grantId: 'g-1' }, base),
     ).toBe('/workbench?shell=react&shared=g-1');
+    expect(serializeWorkbenchRoute({ kind: 'machine', nodeId: 'n1' }, base)).toBe('/workbench?shell=react&node=n1');
+    expect(serializeWorkbenchRoute({ kind: 'ungrouped' }, base)).toBe('/workbench?shell=react&overview=none');
   });
 
   it('compares routes structurally with routesEqual', () => {
@@ -174,19 +165,21 @@ describe('workbench-shell route serialization & structural equality', () => {
       ],
       [
         { kind: 'session', nodeId: 'n1', sessionId: 's1' },
-        { kind: 'session', nodeId: 'n1', sessionId: 's1', projectId: null },
+        { kind: 'session', nodeId: 'n1', sessionId: 's1' },
         true,
       ],
       [
-        { kind: 'session', nodeId: 'n1', sessionId: 's1', projectId: 'p1' },
-        { kind: 'session', nodeId: 'n1', sessionId: 's1', projectId: 'p2' },
+        { kind: 'session', nodeId: 'n1', sessionId: 's1' },
+        { kind: 'session', nodeId: 'n2', sessionId: 's1' },
         false,
       ],
       [
-        { kind: 'shared-session', grantId: 'g1' },
-        { kind: 'shared-session', grantId: 'g1', apiRoot: '/custom' },
+        { kind: 'new-session', nodeId: 'n1', projectId: 'p1', directory: '/a' },
+        { kind: 'new-session', nodeId: 'n1', projectId: 'p1', directory: '/b' },
         false,
       ],
+      [{ kind: 'machine', nodeId: 'n1' }, { kind: 'machine', nodeId: 'n1' }, true],
+      [{ kind: 'shared-session', grantId: 'g1' }, { kind: 'shared-session', grantId: 'g2' }, false],
     ];
     for (const [left, right, expected] of cases) {
       expect(routesEqual(left, right)).toBe(expected);
@@ -221,20 +214,19 @@ describe('useWorkbenchRoute history synchronization', () => {
     });
 
     act(() => {
-      result.current.openSession('gpu-1', 'sess-99', 'proj-init');
+      result.current.navigate({ kind: 'session', nodeId: 'gpu-1', sessionId: 'sess-99' });
     });
     expect(result.current.route).toEqual({
       kind: 'session',
       nodeId: 'gpu-1',
       sessionId: 'sess-99',
-      projectId: 'proj-init',
     });
     expect(window.location.search).toBe('?shell=react&node=gpu-1&session=sess-99');
     expect(pushSpy).toHaveBeenCalledTimes(1);
 
     // Replace navigation uses history.replaceState.
     act(() => {
-      result.current.openOverview('usage', { replace: true });
+      result.current.navigate({ kind: 'overview', tab: 'usage' }, { replace: true });
     });
     expect(result.current.route).toEqual({ kind: 'overview', tab: 'usage' });
     expect(window.location.search).toBe('?shell=react&tab=usage');
@@ -242,7 +234,7 @@ describe('useWorkbenchRoute history synchronization', () => {
 
     // Non-admin navigating to admin is safely downgraded to activity.
     act(() => {
-      result.current.openOverview('admin');
+      result.current.navigate({ kind: 'overview', tab: 'admin' });
     });
     expect(result.current.route).toEqual({ kind: 'overview', tab: 'activity' });
 

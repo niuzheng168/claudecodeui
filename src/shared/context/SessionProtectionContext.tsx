@@ -11,7 +11,7 @@ import {
   useSessionProtection,
 } from '@/shared/hooks/useSessionProtection';
 import type { BackgroundTaskSummary, GetSessionActivity, IsSessionProcessing, MarkSessionBackground, MarkSessionIdle, MarkSessionProcessing, ScheduledTaskSummary, SessionActivity, SessionActivityMap, SessionActivityState, SyncProcessingSessions } from '@/shared/types';
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 
 type RunningSessionApiItem = {
   sessionId?: unknown;
@@ -149,6 +149,7 @@ const parseScheduledTasks = (value: unknown): ScheduledTaskSummary[] | undefined
 
 /** Mounted by the project-workspace route; tracks which sessions are busy — producing a response or running background tasks — so chat, sidebar and project-workspace agree on session activity. */
 export function SessionProtectionProvider({ children }: { children: ReactNode }) {
+  const api = useNodeApi();
   const {
     processingSessions,
     markSessionProcessing,
@@ -192,7 +193,7 @@ export function SessionProtectionProvider({ children }: { children: ReactNode })
     } catch (error) {
       console.error('[SessionProtection] Failed to sync running sessions:', error);
     }
-  }, [syncProcessingSessions]);
+  }, [api, syncProcessingSessions]);
 
   useEffect(() => {
     void refreshRunningSessions();

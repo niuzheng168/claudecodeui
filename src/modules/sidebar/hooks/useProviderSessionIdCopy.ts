@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 
-import { api } from '@/shared/api';
+import { useNodeApi } from '@/shared/transport';
 import { copyTextToClipboard } from '@/shared/utils';
 
 type CopyState = 'loading' | 'idle' | 'copying' | 'copied' | 'error';
@@ -19,6 +19,7 @@ type CopyState = 'loading' | 'idle' | 'copying' | 'copied' | 'error';
  * effects, which would otherwise be torn down and rebuilt on every keystroke.
  */
 export function useProviderSessionIdCopy(sessionId: string, providerLabel: string) {
+  const api = useNodeApi();
   const [copyState, setCopyState] = useState<CopyState>('idle');
   const [providerSessionId, setProviderSessionId] = useState<string | null>(null);
   const requestRef = useRef(0);
@@ -42,7 +43,7 @@ export function useProviderSessionIdCopy(sessionId: string, providerLabel: strin
       setProviderSessionId(null);
       setCopyState('error');
     }
-  }, [sessionId]);
+  }, [api, sessionId]);
 
   const reset = useCallback(() => {
     requestRef.current += 1;
