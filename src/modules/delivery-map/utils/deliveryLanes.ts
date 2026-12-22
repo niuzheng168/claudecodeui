@@ -138,7 +138,9 @@ function phaseOf(lane: Omit<DeliveryLane, 'phase'>): DeliveryPhase {
 /**
  * What the delivery map draws for each PR: the state of every step, whether
  * the background session is on it, and what waits for the user. Pure, from the
- * PRs, their drives and what the Portal says about 自动推进.
+ * PRs, their drives and what the Portal says about 自动推进. The Portal's
+ * project page follows the same rules in plain JavaScript (codey's
+ * public/workbench-delivery-model.js): change both together.
  */
 export function buildDeliveryLanes(
   pullRequests: SessionPullRequest[],

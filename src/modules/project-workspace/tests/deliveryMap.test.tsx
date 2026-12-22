@@ -261,6 +261,23 @@ test('opens as a view of its own from the chat group of the tab bar, with a lane
   }
 });
 
+test('opens at the step the project page asked for, once', async () => {
+  const prUrl = 'https://github.com/acme/codey/pull/42';
+  sessionPullRequestsMock.mockImplementation(async () => jsonResponse({
+    success: true,
+    data: { pullRequests: [{ url: prUrl, platform: 'github', number: 42, title: 'Show session PRs in header', repository: 'acme/codey' }] },
+  }));
+  function Requested() {
+    const state = useSessionPullRequests(SESSION.id);
+    const [request, setRequest] = useState<{ prUrl: string; step: string } | null>({ prUrl: `${prUrl}/`, step: 'merge' });
+    return <DeliveryMap sessionId={SESSION.id} state={state} request={request} onRequestShown={() => setRequest(null)} />;
+  }
+  render(<Requested />);
+  await screen.findByRole('complementary', { name: /Merge.*42|42.*Merge/ });
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+  assert.equal(screen.queryByRole('complementary') === null, true, 'closed, it stays closed');
+});
+
 test('lights up when the session opens a PR, until the map is looked at', async () => {
   sessionPullRequestsMock
     .mockResolvedValueOnce(jsonResponse({ success: true, data: { pullRequests: [] } }))
@@ -482,8 +499,8 @@ test('the map and its controls have Chinese names in the vocabulary of 统筹推
   const { default: zhTW } = await import('@/modules/i18n/locales/zh-TW/common.json');
   const { default: en } = await import('@/modules/i18n/locales/en/common.json');
 
-  assert.equal(zhCN.deliveryMap.title, '挂图作战');
-  assert.equal(zhTW.deliveryMap.title, '掛圖作戰');
+  assert.equal(zhCN.deliveryMap.title, '全面贯彻');
+  assert.equal(zhTW.deliveryMap.title, '全面貫徹');
   assert.equal(zhCN.sessionPullRequests.autoDrive.start, '统筹推进');
   assert.equal(zhCN.sessionPullRequests.autoDrive.status.driving, '攻坚克难中…');
   assert.equal(zhCN.sessionPullRequests.autoDrive.status.watching, '有序推进');

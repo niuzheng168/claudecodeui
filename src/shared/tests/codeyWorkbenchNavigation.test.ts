@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 
-import { renderHook } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { test } from 'vitest';
 
 import {
+  clearWorkbenchDeliveryRequest,
   markWorkbenchFrame,
   onWorkbenchNewSession,
   onWorkbenchOpenSession,
+  useWorkbenchDeliveryRequest,
   useWorkbenchPageReady,
   WORKBENCH_NEW_SESSION_MESSAGE,
   WORKBENCH_OPEN_SESSION_MESSAGE,
@@ -56,6 +58,25 @@ test('the page passes on each session the Workbench asks for', () => {
   stop();
   ask({ sessionId: 'after-unsubscribe' });
   assert.deepEqual(opened, ['session-1']);
+});
+
+test('a session can be asked for at a step of its delivery map, until the map shows it or another is asked for', () => {
+  const opened: Array<[string, boolean]> = [];
+  const stop = onWorkbenchOpenSession((sessionId, delivery) => opened.push([sessionId, delivery]));
+  const { result, unmount } = renderHook(() => useWorkbenchDeliveryRequest());
+  const step = { prUrl: 'https://github.com/acme/codey/pull/42', step: 'checks' };
+  act(() => ask({ sessionId: 'session-1', delivery: step }));
+  assert.deepEqual(result.current, { sessionId: 'session-1', ...step });
+  act(() => clearWorkbenchDeliveryRequest());
+  assert.equal(result.current, null);
+  act(() => ask({ sessionId: 'session-1', delivery: step }));
+  act(() => ask({ sessionId: 'session-2' }));
+  assert.equal(result.current, null, 'a plain request for a session drops the step');
+  act(() => ask({ sessionId: 'session-3', delivery: { prUrl: 42, step: 'checks' } }));
+  assert.equal(result.current, null);
+  assert.deepEqual(opened, [['session-1', true], ['session-1', true], ['session-2', false], ['session-3', false]]);
+  unmount();
+  stop();
 });
 
 test('inside a frame, the page is marked ready while a drawn workspace is mounted', () => {

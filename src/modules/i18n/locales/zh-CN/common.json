@@ -366,7 +366,7 @@
     "openSettings": "打开设置",
     "toggleTheme": "切换主题",
     "navChat": "前往聊天",
-    "navDelivery": "前往挂图作战",
+    "navDelivery": "前往全面贯彻",
     "navFiles": "前往文件",
     "navShell": "前往终端",
     "navGit": "前往 Git",
@@ -458,7 +458,7 @@
   },
   "cancel": "取消",
   "deliveryMap": {
-    "title": "挂图作战",
+    "title": "全面贯彻",
     "subtitle": "本会话每个 PR 从提交到上线的推进图。",
     "empty": "还没有 PR",
     "emptyHint": "会话一创建 PR，这里就会画出它的推进图：检查、讨论、评审、合并、部署，每一步卡在哪、能做什么都在图上。",

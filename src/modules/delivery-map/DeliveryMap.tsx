@@ -8,8 +8,8 @@ import { LinkPullRequestsForm, ReviewChatSetting } from '@/modules/delivery-map/
 import DeliveryStepPanel from '@/modules/delivery-map/DeliveryStepPanel';
 import { TONE_TEXT } from '@/modules/delivery-map/DeliveryStatus';
 import { useAutoAdvance } from '@/modules/delivery-map/hooks/useAutoAdvance';
-import { usePrReviewChat, type SessionPullRequestsState } from '@/modules/delivery-map/hooks/useSessionPullRequests';
-import { buildDeliveryLanes, countPhases, orderLanes, type DeliveryPhase, type DeliveryStepId, type DeliveryTone } from '@/modules/delivery-map/utils/deliveryLanes';
+import { normalizePrUrlKey, usePrReviewChat, type SessionPullRequestsState } from '@/modules/delivery-map/hooks/useSessionPullRequests';
+import { buildDeliveryLanes, countPhases, DELIVERY_STEPS, orderLanes, type DeliveryPhase, type DeliveryStepId, type DeliveryTone } from '@/modules/delivery-map/utils/deliveryLanes';
 import { cn } from '@/shared/utils';
 
 /** How often live statuses are read again while the map is on screen; the node asks the platform at most once a minute. */
@@ -25,14 +25,19 @@ type DeliveryMapProps = {
   state: SessionPullRequestsState;
   /** Opens a drive's background session in the chat. */
   onOpenSession?: (sessionId: string) => void;
+  /** A step to open at once, from the Workbench's project page; `onRequestShown` is called when it is. */
+  request?: { prUrl: string; step: string } | null;
+  onRequestShown?: () => void;
 };
 
+const isStep = (value: string): value is DeliveryStepId => (DELIVERY_STEPS as readonly string[]).includes(value);
+
 /**
- * 挂图作战, rendered by project-workspace as a view of its own beside Chat and
+ * 全面贯彻, rendered by project-workspace as a view of its own beside Chat and
  * Files: every PR of the open session as a lane from submit to rollout, with
  * what each step waits for, and the controls that move it.
  */
-export default function DeliveryMap({ sessionId, state, onOpenSession }: DeliveryMapProps) {
+export default function DeliveryMap({ sessionId, state, onOpenSession, request = null, onRequestShown }: DeliveryMapProps) {
   const { t } = useTranslation();
   const { pullRequests, drives, refresh, loading, error, loaded } = state;
   // The step whose panel is open, by its PR's key; gone when the PR is.
@@ -62,6 +67,11 @@ export default function DeliveryMap({ sessionId, state, onOpenSession }: Deliver
     }, STATUS_REFRESH_MS);
     return () => clearInterval(timer);
   }, [refresh, unsettled]);
+  useEffect(() => {
+    if (!request) return;
+    if (isStep(request.step)) setSelected({ key: normalizePrUrlKey(request.prUrl), step: request.step });
+    onRequestShown?.();
+  }, [onRequestShown, request]);
   useEffect(() => {
     if (!selected) return undefined;
     const close = (event: KeyboardEvent) => {

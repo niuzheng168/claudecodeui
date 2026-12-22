@@ -55,6 +55,13 @@ export type WorkbenchNewSession = {
   name: string;
 };
 
+/** A step of a PR in a session's delivery map, as the Workbench's project page names it. */
+export type WorkbenchDeliveryRequest = {
+  sessionId: string;
+  prUrl: string;
+  step: string;
+};
+
 export const WORKBENCH_DIRECTORIES_MESSAGE = 'codey-workbench:new-session-directories';
 export const WORKBENCH_CHOOSE_DIRECTORY_MESSAGE = 'codey-workbench:choose-new-session-directory';
 export const WORKBENCH_OPEN_SESSION_MESSAGE = 'codey-workbench:open-session';
@@ -70,7 +77,10 @@ let current: WorkbenchDirectories | null = null;
 let currentFiles: WorkbenchFileContext | null = null;
 const fileListeners = new Set<() => void>();
 const listeners = new Set<() => void>();
-const openSessionListeners = new Set<(sessionId: string) => void>();
+const openSessionListeners = new Set<(sessionId: string, delivery: boolean) => void>();
+const deliveryListeners = new Set<() => void>();
+/** The step of a session's delivery map the Workbench asked for, until the map shows it. */
+let currentDeliveryRequest: WorkbenchDeliveryRequest | null = null;
 const newSessionListeners = new Set<(request: WorkbenchNewSession) => void>();
 let readyHolders = 0;
 
@@ -132,6 +142,17 @@ function readFiles(value: unknown): WorkbenchFileContext | null {
   return valid && ids.has(context.currentRootId) ? context : null;
 }
 
+function readDeliveryRequest(sessionId: string, value: unknown): WorkbenchDeliveryRequest | null {
+  const { prUrl, step } = (value ?? {}) as Record<string, unknown>;
+  return typeof prUrl === 'string' && prUrl && typeof step === 'string' ? { sessionId, prUrl, step } : null;
+}
+
+function setDeliveryRequest(request: WorkbenchDeliveryRequest | null): void {
+  if (request === currentDeliveryRequest) return;
+  currentDeliveryRequest = request;
+  deliveryListeners.forEach((listener) => listener());
+}
+
 function handleMessage(event: MessageEvent): void {
   // Only the page that embeds this one, on this origin, says where sessions may start.
   if (event.source !== window.parent || event.origin !== window.location.origin) return;
@@ -144,7 +165,9 @@ function handleMessage(event: MessageEvent): void {
   }
   if (data.type === WORKBENCH_OPEN_SESSION_MESSAGE) {
     const { sessionId } = data;
-    if (typeof sessionId === 'string' && sessionId) openSessionListeners.forEach((listener) => listener(sessionId));
+    if (typeof sessionId !== 'string' || !sessionId) return;
+    setDeliveryRequest(readDeliveryRequest(sessionId, data.delivery));
+    openSessionListeners.forEach((listener) => listener(sessionId, currentDeliveryRequest !== null));
     return;
   }
   if (data.type === WORKBENCH_NEW_SESSION_MESSAGE) {
@@ -176,10 +199,12 @@ export function markWorkbenchFrame(): void {
 }
 
 /**
- * Calls `listener` with each session the Workbench asks this frame to open.
- * The workspace shell navigates to it, as its own sidebar does.
+ * Calls `listener` with each session the Workbench asks this frame to open,
+ * and whether it asked for the session's delivery map instead of its chat
+ * (`useWorkbenchDeliveryRequest`). The workspace shell navigates to it, as its
+ * own sidebar does.
  */
-export function onWorkbenchOpenSession(listener: (sessionId: string) => void): () => void {
+export function onWorkbenchOpenSession(listener: (sessionId: string, delivery: boolean) => void): () => void {
   openSessionListeners.add(listener);
   return () => openSessionListeners.delete(listener);
 }
@@ -228,6 +253,22 @@ const getFilesSnapshot = () => currentFiles;
 /** File-tree uses the parent's project roots without changing the chat's selected project or session. */
 export function useWorkbenchFiles(): WorkbenchFileContext | null {
   return useSyncExternalStore(subscribeFiles, getFilesSnapshot);
+}
+
+const subscribeDelivery = (listener: () => void) => {
+  deliveryListeners.add(listener);
+  return () => deliveryListeners.delete(listener);
+};
+const getDeliverySnapshot = () => currentDeliveryRequest;
+
+/** The step of a PR the Workbench's project page asked to see in a session's delivery map; project-workspace opens the map there. */
+export function useWorkbenchDeliveryRequest(): WorkbenchDeliveryRequest | null {
+  return useSyncExternalStore(subscribeDelivery, getDeliverySnapshot);
+}
+
+/** Drops the request once the map shows it, so coming back to the map later starts it afresh. */
+export function clearWorkbenchDeliveryRequest(): void {
+  setDeliveryRequest(null);
 }
 
 /** Asks the Workbench to open the new session page in another of the directories it offered. */

@@ -17,7 +17,7 @@ import { EditorSidebar, useEditorSidebar } from '@/modules/code-editor';
 import WorkspaceHeader from '@/modules/project-workspace/WorkspaceHeader';
 import WorkspaceStateView from '@/modules/project-workspace/WorkspaceStateView';
 import WorkspaceErrorBoundary from '@/modules/project-workspace/WorkspaceErrorBoundary';
-import { useWorkbenchPageReady } from '@/shared/codeyWorkbench';
+import { clearWorkbenchDeliveryRequest, useWorkbenchDeliveryRequest, useWorkbenchPageReady } from '@/shared/codeyWorkbench';
 
 type WorkspaceMainProps = {
   selectedProject: Project | null;
@@ -171,16 +171,24 @@ function WorkspaceMain({
     }
   }, [shouldShowBrowserTab, activeTab, setActiveTab]);
 
+  // The step of a PR the Workbench's project page asked to see, for the session it is about.
+  const requested = useWorkbenchDeliveryRequest();
+  const deliveryRequest = requested && requested.sessionId === selectedSession?.id ? requested : null;
+
   // The delivery map is one session's: opening another shows its chat, not an empty map.
   const mappedSessionIdRef = useRef<string | null>(null);
   const selectedSessionId = selectedSession?.id ?? null;
   useEffect(() => {
     const previous = mappedSessionIdRef.current;
     mappedSessionIdRef.current = selectedSessionId;
+    if (deliveryRequest) {
+      setActiveTab('delivery');
+      return;
+    }
     if (activeTab === 'delivery' && !isLoading && (!selectedSessionId || (previous && previous !== selectedSessionId))) {
       setActiveTab('chat');
     }
-  }, [activeTab, isLoading, selectedSessionId, setActiveTab]);
+  }, [activeTab, deliveryRequest, isLoading, selectedSessionId, setActiveTab]);
 
   // Stable so React.memo(ChatInterface) can bail out: an inline arrow here made
   // every WorkspaceMain render re-render the whole chat tree, including during
@@ -280,6 +288,8 @@ function WorkspaceMain({
                 sessionId={selectedSession.id}
                 state={pullRequests}
                 onOpenSession={onNavigateToSession}
+                request={deliveryRequest}
+                onRequestShown={clearWorkbenchDeliveryRequest}
               />
             </div>
           )}

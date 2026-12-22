@@ -187,10 +187,10 @@ export default function DeliveryLaneCard({ lane, state, selectedStep, onSelect, 
       )}
 
       <div className="overflow-x-auto px-3 py-3 sm:px-4">
-        <div className="flex flex-col gap-2 md:min-w-[680px] md:flex-row md:items-stretch md:gap-0">
+        <div className="flex flex-col gap-2 md:min-w-[620px] md:flex-row md:items-stretch md:gap-0">
           {/* As tall as the steps side by side, however tall the rollout beside it gets, so the lines keep meeting their middles. */}
           <div className="flex flex-col gap-2 md:shrink-0 md:flex-row md:items-stretch md:gap-0 md:self-center">
-            <StepButton {...stepProps('submit')} className="md:w-28 md:shrink-0 md:self-center" />
+            <StepButton {...stepProps('submit')} className="md:w-24 md:shrink-0 md:self-center" />
             {settled ? <Connector kind="line" done={[lane.prState === 'merged']} /> : (
               <>
                 <Connector kind="fork" done={[steps.submit.tone === 'done']} />
@@ -202,7 +202,7 @@ export default function DeliveryLaneCard({ lane, state, selectedStep, onSelect, 
                 <Connector kind="join" done={parallel.map((entry) => entry.tone === 'done')} />
               </>
             )}
-            <StepButton {...stepProps('merge')} className="md:w-32 md:shrink-0 md:self-center" />
+            <StepButton {...stepProps('merge')} className="md:w-[116px] md:shrink-0 md:self-center" />
           </div>
           <Connector kind="line" done={[steps.merge.tone === 'done']} />
           <div
