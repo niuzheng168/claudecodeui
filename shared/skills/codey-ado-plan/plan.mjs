@@ -2,7 +2,7 @@
 // Turns a plan file into Azure DevOps work items: a root and the tree below it,
 // with Parent and Predecessor links. SKILL.md beside it says how to write the file.
 //
-//   node plan.mjs context <organization>/<project>   item types, and the area and iteration the user's own items use
+//   node plan.mjs context <organization>/<project>   item types, and the area, iteration and wording of the user's own items
 //   node plan.mjs check  <plan.json>                  validates it, asking Azure DevOps too, and prints the tree; writes nothing
 //   node plan.mjs create <plan.json>                  creates what has no id yet, then the links; safe to run again
 //   node plan.mjs read   <work item URL> <plan.json>  writes an existing tree as a plan file, to add to it
@@ -346,7 +346,7 @@ export async function readTree({ organization, project, id }, ado) {
   };
 }
 
-/** What new items in a project usually look like: its types, and where the user's own latest items sit. */
+/** What new items in a project usually look like: its types, and where the user's own latest items sit and how they are titled. */
 export async function readContext(organization, project, ado) {
   const at = `/${encodeURIComponent(project)}/_apis/wit`;
   const categories = (await ado.send('GET', `${at}/workitemtypecategories?${API}`)).value;
@@ -355,7 +355,7 @@ export async function readContext(organization, project, ado) {
     query: 'SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.CreatedBy] = @Me ORDER BY [System.ChangedDate] DESC',
   });
   const recent = workItems.length === 0 ? [] : (await ado.send('GET',
-    `/_apis/wit/workitems?ids=${workItems.map((item) => item.id).join(',')}&fields=System.WorkItemType,System.AreaPath,System.IterationPath&${API}`)).value;
+    `/_apis/wit/workitems?ids=${workItems.map((item) => item.id).join(',')}&fields=System.Title,System.WorkItemType,System.AreaPath,System.IterationPath&${API}`)).value;
   const usual = (name) => {
     const counts = new Map();
     for (const item of recent) counts.set(item.fields[`System.${name}`], (counts.get(item.fields[`System.${name}`]) ?? 0) + 1);
@@ -364,7 +364,7 @@ export async function readContext(organization, project, ado) {
   return {
     signedInAs: await signedInAs(ado),
     types: { epic: types('Epic'), feature: types('Feature'), requirement: types('Requirement'), task: types('Task'), bug: types('Bug') },
-    yourLatestItems: { count: recent.length, types: usual('WorkItemType'), areaPaths: usual('AreaPath'), iterationPaths: usual('IterationPath') },
+    yourLatestItems: { count: recent.length, types: usual('WorkItemType'), areaPaths: usual('AreaPath'), iterationPaths: usual('IterationPath'), titles: recent.slice(0, 8).map((item) => item.fields['System.Title']) },
   };
 }
 

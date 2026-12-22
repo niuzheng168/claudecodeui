@@ -1,6 +1,6 @@
 ---
 name: codey-ado-plan
-description: Turn the plan agreed in this conversation into Azure DevOps work items — a root item and its child items, with parent and dependency links — after showing the user the tree and getting their OK; also add to an existing root. Use when the user wants a settled feature plan split into, or tracked as, work items (拆成 work item, 建 ADO 工单, 创建 root work item 和子项, "create the work items for this").
+description: Turn the plan agreed in this conversation into Azure DevOps work items — a root item and its child items, with parent and dependency links — after showing the user the tree and getting their OK; also add to an existing root. Use when the user wants a settled feature plan split into, or tracked as, work items (拆成 work item, 建 ADO 工单, 创建 root work item 和子项, "create the work items for this"). Also use it to ask the user, once and before changing code, whether to create work items first, when such a plan is settled or they say to start on it (开始做), it takes several pull requests or repositories, the project uses Azure DevOps, and no work items cover it yet.
 ---
 
 # Codey ADO plan (方案建单)
@@ -24,7 +24,24 @@ run `az login`; don't ask for a token.
   question to the user, not an item.
 - Don't edit, close or re-parent existing items. The script only adds missing
   links and tags to them, and `check` lists each one.
-- Write titles and descriptions in the language the project's items use.
+- Write titles and descriptions in the language of the titles `context` shows,
+  or the conversation's when it shows none.
+
+## Asking about it yourself
+
+When a plan is settled in the conversation, or the user says to start on it,
+ask once, in one line and before changing code, whether to create the work
+items first. For example: 这个方案要分几个 PR 做，要不要先在 ADO 建好工单再开始？
+
+Ask only when all of these hold:
+
+- it takes several pull requests, or more than one repository;
+- the project uses Azure DevOps: an Azure Repos remote, or work items the
+  user, the repository's docs or the project memory mention;
+- no work item covers the plan yet, and this session wasn't started from one.
+
+On a no, or if the user just goes on, start the work and don't ask again in
+this session. On a yes, continue below; the tree still needs its own OK.
 
 ## 1. Where it goes
 
