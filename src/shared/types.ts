@@ -2802,6 +2802,8 @@ export type PrDeployState = {
   endsAt: string | null;
   nextCheckAt: string | null;
   checks: number;
+  /** Set when the user marked the rollout done themselves; `status` is then `succeeded`, the rings stay as last reported. */
+  markedDoneAt?: string;
 };
 
 /** Latest CI, comment, conflict, and approval snapshot captured by PR Auto-Drive. */

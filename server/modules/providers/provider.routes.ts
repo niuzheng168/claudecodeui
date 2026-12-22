@@ -1288,6 +1288,20 @@ router.post(
   }),
 );
 
+/** Marks the rollout of a merged PR done by hand, although not every ring is. */
+router.post(
+  '/sessions/:sessionId/pull-requests/auto-drive/rollout-done',
+  asyncHandler(async (req: Request, res: Response) => {
+    const sessionId = parseSessionId(req.params.sessionId);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const prUrl = typeof body.prUrl === 'string' ? body.prUrl.trim() : '';
+    if (!prUrl) {
+      throw new AppError('prUrl is required.', { code: 'INVALID_REQUEST_BODY', statusCode: 400 });
+    }
+    res.json(createApiSuccessResponse({ drives: [await prAutoDriveService.markRolloutDone(sessionId, prUrl)] }));
+  }),
+);
+
 router.delete(
   '/sessions/:sessionId/pull-requests/auto-drive',
   asyncHandler(async (req: Request, res: Response) => {

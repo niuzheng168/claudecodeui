@@ -148,6 +148,7 @@ function readProgress(value: unknown): PrDriveProgress | undefined {
     const summary = text(deploy.summary, 600);
     const reportedAt = isoTime(deploy.reportedAt);
     const endsAt = isoTime(deploy.endsAt);
+    const markedDoneAt = isoTime(deploy.markedDoneAt);
     progress.deploy = {
       status: deploy.status as NonNullable<PrDriveProgress['deploy']>['status'],
       ...(summary ? { summary } : {}),
@@ -157,6 +158,7 @@ function readProgress(value: unknown): PrDriveProgress | undefined {
       ...(endsAt ? { endsAt } : {}),
       nextCheckAt: isoTime(deploy.nextCheckAt) ?? null,
       checks: count(deploy.checks),
+      ...(markedDoneAt ? { markedDoneAt } : {}),
     };
   }
   return progress;

@@ -257,13 +257,14 @@ test('closing moves the item to its type\'s state of that category, and leaves a
   assert.equal(noRemoved.calls.some(call => call.options.method === 'PATCH'), false);
 });
 
-test('items, item, update and triage routes reject unbounded input before touching ADO', async t => {
+test('items, item, update, plans and triage routes reject unbounded input before touching ADO', async t => {
   const calls: string[] = [];
   const service = {
     items: async () => { calls.push('items'); return { contract: 1, items: [] }; },
     item: async () => { calls.push('item'); return { contract: 1, item: { id: 7, title: 'T', description: 'body', reproSteps: '', comments: [] } }; },
     update: async () => { calls.push('update'); return { contract: 1 }; },
-  } as unknown as Pick<AzureDevOpsService, 'items' | 'item' | 'update'>;
+    plans: async () => { calls.push('plans'); return { contract: 1, plans: [] }; },
+  } as unknown as Pick<AzureDevOpsService, 'items' | 'item' | 'update' | 'plans'>;
   const triage = async () => ({ verdict: 'not_ours' }) as never;
   const app = express();
   app.use(express.json());
@@ -276,7 +277,7 @@ test('items, item, update and triage routes reject unbounded input before touchi
   const post = (path: string, value: unknown) => fetch(`${base}/${path}`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(value),
   });
-  assert.deepEqual(await (await fetch(`${base}/info`)).json(), { contract: 1, features: ['read', 'items', 'item', 'triage', 'update', 'close'] });
+  assert.deepEqual(await (await fetch(`${base}/info`)).json(), { contract: 1, features: ['read', 'items', 'item', 'triage', 'update', 'close', 'plans'] });
   for (const [path, input] of [
     ['items', { ...scope, queryId: "x' OR 1=1" }], ['items', { ...scope, ids: [] }], ['items', { ...scope, ids: ['7'] }],
     ['items', { ...scope, ids: Array.from({ length: 201 }, (_, i) => i + 1) }], ['items', { ...scope, ids: [7], queryId: '11111111-2222-3333-4444-555555555555' }],
@@ -285,6 +286,8 @@ test('items, item, update and triage routes reject unbounded input before touchi
     ['update', { ...scope, id: '7', close: 'Closed' }],
     ['triage', { ...scope, id: '7', context: { project: { name: 'P' }, directories: 'nope' } }],
     ['item', { ...scope, id: '0' }],
+    ['plans', { organization: 'example-org', tag: "a' OR 1=1" }], ['plans', { organization: 'example.org/x', tag: 'autopilot' }],
+    ['plans', { ...scope, tag: 'autopilot' }], ['plans', { organization: 'example-org' }],
   ] as const) assert.equal((await post(path, input)).status, 400, JSON.stringify(input));
   assert.deepEqual(calls, []);
   assert.equal((await post('items', { ...scope, ids: [7, 7] })).status, 200);
@@ -293,5 +296,71 @@ test('items, item, update and triage routes reject unbounded input before touchi
   const body = await triaged.json() as { item: Record<string, unknown>; result: { verdict: string } };
   assert.equal(body.item.description, undefined);
   assert.equal(body.result.verdict, 'not_ours');
-  assert.deepEqual(calls, ['items', 'update', 'item']);
+  assert.equal((await post('plans', { organization: 'example-org', tag: 'autopilot' })).status, 200);
+  assert.deepEqual(calls, ['items', 'update', 'item', 'plans']);
+});
+
+test('plans are the tagged roots assigned to the user or with an item of theirs right below, each with its tree, order and pull requests', async () => {
+  const link = (rel: string, id: number) => ({ rel, url: `https://dev.azure.com/example-org/00000000-0000-0000-0000-000000000001/_apis/wit/workItems/${id}` });
+  const child = (id: number) => link('System.LinkTypes.Hierarchy-Forward', id);
+  const after = (id: number) => link('System.LinkTypes.Dependency-Reverse', id);
+  const guid = '11111111-2222-3333-4444-555555555555';
+  const items: Record<number, { tags?: string; relations?: { rel: string; url: string }[] }> = {
+    1: { tags: 'autopilot; other', relations: [child(10), child(11), child(12)] },
+    2: { tags: 'Autopilot', relations: [child(20)] },
+    3: { tags: 'autopilot-demo', relations: [child(30)] },
+    10: {},
+    11: { tags: 'blocked', relations: [child(13), after(10), after(99), link('System.LinkTypes.Hierarchy-Reverse', 1)] },
+    12: { relations: [after(11)] },
+    13: { relations: [
+      { rel: 'ArtifactLink', url: `vstfs:///Git/PullRequestId/${guid}%2F${guid}%2F501` }, { rel: 'ArtifactLink', url: 'vstfs:///Build/Build/7' },
+      { rel: 'Hyperlink', url: 'https://github.com/example/app/pull/9/files' }, { rel: 'Hyperlink', url: 'https://dev.azure.com/other/Some%20Project/_git/app/pullrequest/77?_a=files' },
+      { rel: 'Hyperlink', url: 'https://example.com/pull/1' }] },
+    20: {},
+    99: {},
+  };
+  const calls: { url: string; body: any }[] = [];
+  const service = new AzureDevOpsService({ token: async () => 'test-only', fetch: (async (url, options) => {
+    const body = JSON.parse(String(options?.body));
+    calls.push({ url: String(url), body });
+    if (String(url).includes('/wiql')) {
+      return json(body.query.includes('WorkItemLinks')
+        ? { workItemRelations: [{ source: null, target: { id: 1 } }, { source: { id: 1 }, target: { id: 10 } }, { source: null, target: { id: 2 } }] }
+        : { workItems: [{ id: 1 }, { id: 3 }] });
+    }
+    return json({ value: body.ids.map((id: number) => (id === 12 ? null : {
+      ...raw(id), fields: { ...raw(id).fields, ...(items[id].tags ? { 'System.Tags': items[id].tags } : {}) }, relations: items[id].relations,
+    })) });
+  }) as typeof fetch });
+  const result = await service.plans({ organization: 'example-org', tag: 'autopilot' });
+  assert.deepEqual(result.plans.map(plan => [plan.root.id, plan.mine, plan.nodes.map(node => [node.id, node.parent])]), [
+    [1, true, [[10, 1], [11, 1], [13, 11]]], [2, false, [[20, 2]]],
+  ], 'an item that is hidden is left out, and so is a root with a longer tag');
+  const [plan] = result.plans;
+  assert.deepEqual(plan.nodes[1].after, [10, 99]);
+  assert.deepEqual(plan.nodes[1].tags, ['blocked']);
+  assert.deepEqual(plan.outside.map(item => [item.id, item.state]), [[99, 'New']]);
+  assert.deepEqual(plan.nodes[2].pullRequests, [
+    `https://dev.azure.com/example-org/${guid}/_git/${guid}/pullrequest/501`, 'https://github.com/example/app/pull/9',
+    'https://dev.azure.com/other/Some%20Project/_git/app/pullrequest/77',
+  ]);
+  assert.equal(result.truncated, false);
+  assert.ok(calls.every(call => call.url.startsWith('https://dev.azure.com/example-org/_apis/wit/')), 'of the organization, not one project');
+  const batches = calls.filter(call => call.url.includes('workitemsbatch')).map(call => call.body);
+  assert.deepEqual(batches.map(body => body.ids), [[1, 3, 2], [10, 11, 12, 20], [13], [99]]);
+  assert.ok(batches.every(body => body.$expand === 'Relations' && body.fields === undefined));
+});
+
+test('a plan is read down to six levels and 200 items, and says so when there is more', async () => {
+  const deep = new AzureDevOpsService({ token: async () => 'test-only', fetch: (async (url, options) => {
+    const body = JSON.parse(String(options?.body));
+    if (String(url).includes('/wiql')) return json(body.query.includes('WorkItemLinks') ? { workItemRelations: [] } : { workItems: [{ id: 1 }, { id: 1000 }] });
+    return json({ value: body.ids.map((id: number) => ({
+      ...raw(id), fields: { ...raw(id).fields, 'System.Tags': 'autopilot' },
+      relations: (id < 1000 ? [id + 1] : id === 1000 ? Array.from({ length: 250 }, (_, index) => 2000 + index) : [])
+        .map(other => ({ rel: 'System.LinkTypes.Hierarchy-Forward', url: `https://dev.azure.com/example-org/_apis/wit/workItems/${other}` })),
+    })) });
+  }) as typeof fetch });
+  const { plans } = await deep.plans({ organization: 'example-org', tag: 'autopilot' });
+  assert.deepEqual(plans.map(plan => [plan.nodes.length, plan.truncated]), [[6, true], [200, true]]);
 });

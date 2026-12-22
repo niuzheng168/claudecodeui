@@ -85,7 +85,9 @@ export function DeployChip({ deploy }: { deploy: PrDeployState }) {
   const { tone, fallback } = DEPLOY_CHIPS[deploy.status];
   return (
     <ToneChip tone={tone}>
-      {t(`sessionPullRequests.deploy.status.${deploy.status === 'needs_human' ? 'needsHuman' : deploy.status}`, { defaultValue: fallback })}
+      {deploy.markedDoneAt
+        ? t('sessionPullRequests.deploy.status.markedDone', { defaultValue: 'Marked done' })
+        : t(`sessionPullRequests.deploy.status.${deploy.status === 'needs_human' ? 'needsHuman' : deploy.status}`, { defaultValue: fallback })}
     </ToneChip>
   );
 }

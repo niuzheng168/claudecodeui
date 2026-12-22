@@ -1,9 +1,9 @@
-import { ArrowUpRight, Loader2, Play, RefreshCw, Rocket, Square } from 'lucide-react';
+import { ArrowUpRight, Check, Loader2, Play, RefreshCw, Rocket, Square } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ACTIVE_DRIVE_STATUSES, type SessionPullRequestsState } from '@/modules/delivery-map/hooks/useSessionPullRequests';
-import type { DeliveryLane } from '@/modules/delivery-map/utils/deliveryLanes';
+import { ROLLOUT_NEEDS_USER, type DeliveryLane } from '@/modules/delivery-map/utils/deliveryLanes';
 import { cn } from '@/shared/utils';
 
 const BUTTON_TONES = {
@@ -64,22 +64,47 @@ export default function DeliveryActions({ lane, state, onOpenSession }: Delivery
     </ActionButton>
   );
   const stop = (label: string) => (
-    <ActionButton tone="danger" disabled={busy} icon={<Square className="h-2.5 w-2.5 fill-current" aria-hidden="true" />} onClick={() => { void state.stopAutoDrive(pr.url); }}>
+    <ActionButton
+      tone="danger"
+      disabled={busy}
+      title={t('sessionPullRequests.autoDrive.stopHint', {
+        defaultValue: 'Codey stops working on this PR, and ends the background session\'s turn and the tasks it left running; you can start again later',
+      })}
+      icon={<Square className="h-2.5 w-2.5 fill-current" aria-hidden="true" />}
+      onClick={() => { void state.stopAutoDrive(pr.url); }}
+    >
       {label}
     </ActionButton>
   );
 
   let actions: ReactNode = null;
   if (prState === 'merged') {
+    const markDone = deploy && deploy.status !== 'succeeded' && state.canMarkRolloutDone && (
+      <ActionButton
+        disabled={busy}
+        title={t('sessionPullRequests.deploy.markDoneHint', {
+          defaultValue: 'For example when the last regions fail for reasons of their own: counts as done and is followed no more, and the rings keep what the last check found',
+        })}
+        icon={<Check className="h-3 w-3" aria-hidden="true" />}
+        onClick={() => { void state.markRolloutDone(pr.url); }}
+      >
+        {t('sessionPullRequests.deploy.markDone', { defaultValue: 'Mark as done' })}
+      </ActionButton>
+    );
+    const stopVerifying = stop(t('sessionPullRequests.deploy.stop', { defaultValue: 'Stop verifying' }));
     if (deploy?.status === 'tracking') {
-      actions = <>{checkNow}{stop(t('sessionPullRequests.deploy.stop', { defaultValue: 'Stop verifying' }))}</>;
+      actions = <>{checkNow}{markDone}{stopVerifying}</>;
     } else if (state.canTrackDeployment) {
       actions = (
-        <ActionButton tone="primary" busy={busy} title={rolloutHint} icon={rocket} onClick={() => { void state.startAutoDrive(pr, { trackDeployment: true }); }}>
-          {deploy
-            ? t('sessionPullRequests.deploy.restart', { defaultValue: 'Verify rollout again' })
-            : t('sessionPullRequests.deploy.start', { defaultValue: 'Verify rollout' })}
-        </ActionButton>
+        <>
+          <ActionButton tone="primary" busy={busy} title={rolloutHint} icon={rocket} onClick={() => { void state.startAutoDrive(pr, { trackDeployment: true }); }}>
+            {deploy
+              ? t('sessionPullRequests.deploy.restart', { defaultValue: 'Verify rollout again' })
+              : t('sessionPullRequests.deploy.start', { defaultValue: 'Verify rollout' })}
+          </ActionButton>
+          {markDone}
+          {deploy && ROLLOUT_NEEDS_USER.has(deploy.status) && state.canStopStuck && stopVerifying}
+        </>
       );
     }
   } else if (prState !== 'closed' && drive && ACTIVE_DRIVE_STATUSES.has(drive.status)) {
@@ -118,6 +143,7 @@ export default function DeliveryActions({ lane, state, onOpenSession }: Delivery
             {t('sessionPullRequests.autoDrive.startWithDeploy', { defaultValue: 'Land & verify rollout' })}
           </ActionButton>
         )}
+        {drive?.status === 'error' && stop(t('sessionPullRequests.autoDrive.stop', { defaultValue: 'Stop Auto-Land' }))}
       </>
     );
   }

@@ -388,6 +388,10 @@ export function createNodeApi(
       startOptions: () => get('/api/codey/v1/sessions/start-options'),
     },
 
+    // The work items a session's project is planned in, as graphs, from the Portal.
+    deliveryPlans: (nodeId: string, sessionId: string, refresh = false) =>
+      portalFetch(`/api/workbench/plans${query({ node: nodeId, session: sessionId, refresh: refresh ? 1 : null })}`),
+
     // Protected endpoints
     // config endpoint removed - no longer needed (frontend uses window.location)
     // After the projectName → projectId migration the path/query identifier is
@@ -734,6 +738,8 @@ export function createNodeApi(
     clearPrReviewChat: () => del('/api/providers/pull-requests/review-chat'),
     checkPrAutoDrive: (sessionId: string, prUrl?: string) =>
       post(`/api/providers/sessions/${encodeURIComponent(sessionId)}/pull-requests/auto-drive/check`, prUrl ? { prUrl } : {}),
+    markPrRolloutDone: (sessionId: string, prUrl: string) =>
+      post(`/api/providers/sessions/${encodeURIComponent(sessionId)}/pull-requests/auto-drive/rollout-done`, { prUrl }),
     stopPrAutoDrive: (sessionId: string, prUrl?: string) =>
       del(`/api/providers/sessions/${encodeURIComponent(sessionId)}/pull-requests/auto-drive${query({ prUrl })}`),
     sessionActiveModel: (provider: string, sessionId: string, options: ApiRequestOptions = {}) =>

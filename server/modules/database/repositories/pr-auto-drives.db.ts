@@ -45,6 +45,8 @@ export type PrAutoDriveRow = {
   deploy_failures: number;
   deploy_started_at: string | null;
   deploy_next_check_at: string | null;
+  /** When the user said the rollout is done; its rings stay as they were last reported. */
+  deploy_marked_done_at: string | null;
   review_request_state: PrReviewRequestRowState | null;
   review_request_at: string | null;
   review_request_json: string | null;
@@ -81,6 +83,7 @@ const COLUMNS = [
   'deploy_failures',
   'deploy_started_at',
   'deploy_next_check_at',
+  'deploy_marked_done_at',
   'review_request_state',
   'review_request_at',
   'review_request_json',
@@ -135,6 +138,7 @@ export const prAutoDrivesDb = {
              deploy_wakeups = CASE WHEN ? THEN 0 ELSE deploy_wakeups END,
              deploy_failures = CASE WHEN ? THEN 0 ELSE deploy_failures END,
              deploy_next_check_at = CASE WHEN ? THEN NULL ELSE deploy_next_check_at END,
+             deploy_marked_done_at = CASE WHEN ? THEN NULL ELSE deploy_marked_done_at END,
              review_request_state = CASE WHEN review_request_state = 'failed' THEN NULL ELSE review_request_state END,
              updated_at = CURRENT_TIMESTAMP
          WHERE id = ?`,
@@ -146,7 +150,7 @@ export const prAutoDrivesDb = {
         input.title ?? null,
         JSON.stringify(input.config),
         input.maxWakeups,
-        ...Array(4).fill(input.config.trackDeployment ? 1 : 0),
+        ...Array(5).fill(input.config.trackDeployment ? 1 : 0),
         existing.id,
       );
       return db.prepare(`SELECT ${COLUMNS} FROM pr_auto_drives WHERE id = ?`).get(existing.id) as PrAutoDriveRow;
@@ -261,7 +265,7 @@ export const prAutoDrivesDb = {
     ) ?? null;
   },
 
-  /** Stops PR driving and rollout tracking; a merged PR stays merged. */
+  /** Stops PR driving and rollout tracking, also a rollout that waits for the user or got stuck; a merged PR stays merged. */
   stop(sessionId: string, prUrl?: string): PrAutoDriveRow[] {
     const db = getConnection();
     const matches = prUrl
@@ -282,7 +286,8 @@ export const prAutoDrivesDb = {
     const update = db.prepare(
       `UPDATE pr_auto_drives
        SET status = CASE WHEN status IN ('merged', 'closed') THEN status ELSE 'stopped' END,
-           deploy_status = CASE WHEN deploy_status = 'tracking' THEN 'stopped' ELSE deploy_status END,
+           deploy_status = CASE WHEN deploy_status IN ('tracking', 'needs_human', 'failed', 'error') THEN 'stopped' ELSE deploy_status END,
+           deploy_next_check_at = NULL,
            worker_turn = NULL,
            last_error = NULL,
            updated_at = CURRENT_TIMESTAMP
@@ -321,6 +326,7 @@ export const prAutoDrivesDb = {
       deployFailures?: number;
       deployStartedAt?: string | null;
       deployNextCheckAt?: string | null;
+      deployMarkedDoneAt?: string | null;
       config?: PrAutoDriveConfig;
       reviewRequestState?: PrReviewRequestRowState | null;
       reviewRequestAt?: string | null;
@@ -356,6 +362,7 @@ export const prAutoDrivesDb = {
     set('deploy_failures', patch.deployFailures);
     set('deploy_started_at', patch.deployStartedAt);
     set('deploy_next_check_at', patch.deployNextCheckAt);
+    set('deploy_marked_done_at', patch.deployMarkedDoneAt);
     set('config_json', patch.config === undefined ? undefined : JSON.stringify(patch.config));
     set('review_request_state', patch.reviewRequestState);
     set('review_request_at', patch.reviewRequestAt);

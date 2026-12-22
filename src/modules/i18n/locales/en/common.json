@@ -473,6 +473,31 @@
       "count": "{{count}} PR(s)",
       "fresh": "new PR"
     },
+    "graph": {
+      "label": "What waits for what in {{title}}",
+      "loading": "Reading what waits for what…",
+      "failed": "The graph could not be read: {{reason}}",
+      "status": {
+        "done": "Done",
+        "active": "In progress",
+        "blocked": "Blocked",
+        "ready": "Ready to start",
+        "new": "Not started",
+        "skipped": "Dropped"
+      },
+      "itemState": "Work item state {{state}}",
+      "progress": "{{done}}/{{total}} items done",
+      "readyCount": "{{count}} ready to start",
+      "truncated": "Too large: only the first 6 levels and 200 items are drawn",
+      "waitsFor": "Waits for:",
+      "before": "Then:",
+      "collapse": "Collapse",
+      "otherSession": "In another session",
+      "noPullRequest": "No PR is linked yet. Link this work item when you open the PR, and its progress shows here.",
+      "loose": "PRs in no graph ({{count}})",
+      "howTo": "To put them in order, say \"split these PRs into work items\" in the chat: it lists what it would create, creates it once you agree, and it is drawn here.",
+      "closed": "Closed:"
+    },
     "phase": {
       "needsYou": "{{count}} need you",
       "active": "{{count}} moving",
@@ -539,9 +564,10 @@
         "closed": "—",
         "tracking": "{{count}} of {{total}} rings done",
         "succeeded": "Verified in every ring",
+        "marked_done": "You marked it done",
         "failed": "Stuck",
         "needs_human": "Waiting for you",
-        "stopped": "Paused",
+        "stopped": "Stopped",
         "error": "Checks stopped"
       }
     },
@@ -609,6 +635,7 @@
       "start": "Auto-Land",
       "resume": "Resume Auto-Land",
       "stop": "Stop Auto-Land",
+      "stopHint": "Codey stops working on this PR, and ends the background session's turn and the tasks it left running; you can start again later",
       "checkNow": "Check now",
       "rounds": "Round {{current}}/{{max}}",
       "status": {
@@ -631,6 +658,9 @@
       "restart": "Verify rollout again",
       "add": "+ Verify rollout",
       "stop": "Stop verifying",
+      "markDone": "Mark as done",
+      "markDoneHint": "For example when the last regions fail for reasons of their own: counts as done and is followed no more, and the rings keep what the last check found",
+      "markedDoneAt": "You marked it done at {{time}}; the rings show the last check",
       "hint": "Follow the rollout (for example TIP → Canary → Prod) in a background session and run E2E checks in each ring; it checks every 2 hours, for up to a week",
       "nextCheck": "Next check {{time}}",
       "until": "until {{time}}",
@@ -640,9 +670,10 @@
       "status": {
         "tracking": "Following rollout",
         "succeeded": "Rolled out",
+        "markedDone": "Marked done",
         "failed": "Rollout failed",
         "needsHuman": "Needs you",
-        "stopped": "Paused",
+        "stopped": "Stopped",
         "error": "Needs attention"
       },
       "stage": {

@@ -5,11 +5,12 @@ import { AppError, asyncHandler } from '@/shared/index.js';
 import type { AzureDevOpsTarget } from '@/shared/index.js';
 
 import { AzureDevOpsService } from './services/azure-devops.service.js';
-import type { AzureDevOpsItemsInput, AzureDevOpsScope, AzureDevOpsUpdateInput } from './services/azure-devops.service.js';
+import type { AzureDevOpsItemsInput, AzureDevOpsPlansInput, AzureDevOpsScope, AzureDevOpsUpdateInput } from './services/azure-devops.service.js';
 import { readTriageContext, triageWorkItem } from './services/work-item-triage.service.js';
 
 /** What the Portal checks before using the intake routes (codey/docs/codey-ado-intake.md §8). */
-const FEATURES = ['read', 'items', 'item', 'triage', 'update', 'close'];
+const FEATURES = ['read', 'items', 'item', 'triage', 'update', 'close', 'plans'];
+const ORGANIZATION = /^[a-z0-9][a-z0-9-]{0,99}$/i;
 const TAG = /^[A-Za-z0-9_.-]{1,64}$/;
 const ITEM_ID = /^[1-9]\d{0,9}$/;
 const QUERY_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -25,7 +26,7 @@ function body(value: unknown, fields: string[]): Record<string, unknown> {
 }
 
 function scope(value: Record<string, unknown>): AzureDevOpsScope {
-  if (typeof value.organization !== 'string' || !/^[a-z0-9][a-z0-9-]{0,99}$/i.test(value.organization) ||
+  if (typeof value.organization !== 'string' || !ORGANIZATION.test(value.organization) ||
       typeof value.project !== 'string' || !value.project || value.project.length > 128 ||
       /[/\\?#\u0000-\u001f\u007f]/.test(value.project) || ['.', '..'].includes(value.project)) throw invalid();
   return { organization: value.organization, project: value.project };
@@ -56,6 +57,13 @@ function items(value: unknown): AzureDevOpsItemsInput {
   return { ...scope(input), ids: [...new Set(input.ids as number[])] };
 }
 
+function plans(value: unknown): AzureDevOpsPlansInput {
+  const input = body(value, ['organization', 'tag']);
+  if (typeof input.organization !== 'string' || !ORGANIZATION.test(input.organization) ||
+      typeof input.tag !== 'string' || !TAG.test(input.tag)) throw invalid();
+  return { organization: input.organization, tag: input.tag };
+}
+
 function tagList(value: unknown): string[] | undefined {
   if (value === undefined) return undefined;
   if (!Array.isArray(value) || value.length > 4 || value.some(tag => typeof tag !== 'string' || !TAG.test(tag))) throw invalid();
@@ -76,7 +84,7 @@ function update(value: unknown): AzureDevOpsUpdateInput {
   };
 }
 
-type Service = Pick<AzureDevOpsService, 'read' | 'items' | 'item' | 'update'>;
+type Service = Pick<AzureDevOpsService, 'read' | 'items' | 'item' | 'update' | 'plans'>;
 
 /** Route tests may supply only the operations they exercise. */
 function operation<K extends keyof Service>(service: Partial<Service>, name: K): Service[K] {
@@ -112,6 +120,9 @@ export function createAzureDevOpsRoutes(
   router.post('/item', asyncHandler(async (req, res) => {
     const input = body(req.body, ['organization', 'project', 'id']);
     res.json(await operation(service, 'item')({ ...scope(input), id: itemId(input.id) }));
+  }));
+  router.post('/plans', asyncHandler(async (req, res) => {
+    res.json(await operation(service, 'plans')(plans(req.body)));
   }));
   router.post('/triage', asyncHandler(async (req, res) => {
     const input = body(req.body, ['organization', 'project', 'id', 'context']);

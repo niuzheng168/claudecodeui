@@ -3,13 +3,16 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import AutoAdvanceControl from '@/modules/delivery-map/AutoAdvanceControl';
+import { DeliveryGraph, PlanItemDetail } from '@/modules/delivery-map/DeliveryGraph';
 import DeliveryLaneCard from '@/modules/delivery-map/DeliveryLane';
 import { LinkPullRequestsForm, ReviewChatSetting } from '@/modules/delivery-map/DeliverySettings';
 import DeliveryStepPanel from '@/modules/delivery-map/DeliveryStepPanel';
-import { TONE_TEXT } from '@/modules/delivery-map/DeliveryStatus';
+import { TONE_TEXT, ToneChip } from '@/modules/delivery-map/DeliveryStatus';
 import { useAutoAdvance } from '@/modules/delivery-map/hooks/useAutoAdvance';
+import { useDeliveryPlans } from '@/modules/delivery-map/hooks/useDeliveryPlans';
 import { normalizePrUrlKey, usePrReviewChat, type SessionPullRequestsState } from '@/modules/delivery-map/hooks/useSessionPullRequests';
-import { buildDeliveryLanes, countPhases, DELIVERY_STEPS, orderLanes, type DeliveryPhase, type DeliveryStepId, type DeliveryTone } from '@/modules/delivery-map/utils/deliveryLanes';
+import { buildDeliveryLanes, countPhases, DELIVERY_STEPS, orderLanes, type DeliveryLane, type DeliveryPhase, type DeliveryStepId, type DeliveryTone } from '@/modules/delivery-map/utils/deliveryLanes';
+import { lanesOf, plansOf, workedOn, type DeliveryPlans } from '@/modules/delivery-map/utils/deliveryPlans';
 import { cn } from '@/shared/utils';
 
 /** How often live statuses are read again while the map is on screen; the node asks the platform at most once a minute. */
@@ -30,12 +33,16 @@ type DeliveryMapProps = {
   onRequestShown?: () => void;
 };
 
+const NO_LISTED: DeliveryPlans['listed'] = new Map();
+
 const isStep = (value: string): value is DeliveryStepId => (DELIVERY_STEPS as readonly string[]).includes(value);
 
 /**
  * 全面贯彻, rendered by project-workspace as a view of its own beside Chat and
- * Files: every PR of the open session as a lane from submit to rollout, with
- * what each step waits for, and the controls that move it.
+ * Files: the work the open session is part of as a graph of what waits for
+ * what, each item with where its PR stands. The item picked in it, at first
+ * the one that needs someone soonest, shows its PR's lane from submit to
+ * rollout with the controls that move it. PRs no plan has are lanes below.
  */
 export default function DeliveryMap({ sessionId, state, onOpenSession, request = null, onRequestShown }: DeliveryMapProps) {
   const { t } = useTranslation();
@@ -45,6 +52,8 @@ export default function DeliveryMap({ sessionId, state, onOpenSession, request =
   // Counts the times the review panel asked to set the Teams chat, which is edited at the foot of the page.
   const [chatFocus, setChatFocus] = useState(0);
   const settingsRef = useRef<HTMLDivElement | null>(null);
+  // The item open below its graph: none picked yet opens the one that matters most, null keeps them all closed.
+  const [picked, setPicked] = useState<{ sessionId: string; item: string | null } | null>(null);
 
   const revision = `${pullRequests.length}/${drives.map((drive) => drive.id).join(',')}`;
   const autoAdvance = useAutoAdvance(sessionId, revision);
@@ -54,6 +63,25 @@ export default function DeliveryMap({ sessionId, state, onOpenSession, request =
     [autoAdvance.state, drives, pullRequests],
   );
   const counts = countPhases(lanes);
+  const map = useDeliveryPlans(sessionId, String(pullRequests.length));
+  const own = useMemo(() => new Map(lanes.map((lane) => [lane.key, lane])), [lanes]);
+  const listed = map.plans?.listed ?? NO_LISTED;
+  const working = useMemo(() => workedOn(sessionId, own, listed), [listed, own, sessionId]);
+  const plans = useMemo(() => plansOf(map.plans?.plans ?? [], working), [map.plans, working]);
+  const covered = useMemo(() => new Set(plans.flatMap((plan) => [plan.root, ...plan.nodes].flatMap((item) => item.pullRequests.map(normalizePrUrlKey)))), [plans]);
+  const loose = lanes.filter((lane) => !covered.has(lane.key));
+  /** `<plan>/<item>` of the item with a PR. */
+  const itemOf = (key: string) => {
+    for (const plan of plans) {
+      const node = plan.nodes.find((entry) => entry.pullRequests.some((url) => normalizePrUrlKey(url) === key));
+      if (node) return `${plan.key}/${node.id}`;
+    }
+    return null;
+  };
+  // Lanes come with what needs the user first.
+  const first = lanes.find((lane) => lane.phase !== 'done' && lane.phase !== 'closed' && itemOf(lane.key))?.key
+    ?? (lanes.length === 0 ? [...working].find(itemOf) : undefined);
+  const openItem = picked?.sessionId === sessionId ? picked.item : first ? itemOf(first) : null;
   const selectedLane = selected ? lanes.find((lane) => lane.key === selected.key) ?? null : null;
   const unsettled = lanes.some((lane) => lane.prState !== 'merged' && lane.prState !== 'closed');
 
@@ -72,6 +100,11 @@ export default function DeliveryMap({ sessionId, state, onOpenSession, request =
     if (isStep(request.step)) setSelected({ key: normalizePrUrlKey(request.prUrl), step: request.step });
     onRequestShown?.();
   }, [onRequestShown, request]);
+  const selectedItem = selected ? itemOf(selected.key) : null;
+  useEffect(() => {
+    // A step opened from elsewhere opens its item too.
+    if (selectedItem) setPicked({ sessionId, item: selectedItem });
+  }, [selectedItem, sessionId]);
   useEffect(() => {
     if (!selected) return undefined;
     const close = (event: KeyboardEvent) => {
@@ -80,6 +113,21 @@ export default function DeliveryMap({ sessionId, state, onOpenSession, request =
     document.addEventListener('keydown', close);
     return () => document.removeEventListener('keydown', close);
   }, [selected]);
+
+  const refreshAll = () => {
+    refresh({ includeStatus: true, forceRefresh: true });
+    map.refresh();
+  };
+  const laneCard = (lane: DeliveryLane) => (
+    <DeliveryLaneCard
+      key={lane.key}
+      lane={lane}
+      state={state}
+      selectedStep={selectedLane?.key === lane.key ? selected?.step ?? null : null}
+      onSelect={(step) => setSelected((current) => (current?.key === lane.key && current.step === step ? null : { key: lane.key, step }))}
+      onOpenSession={onOpenSession}
+    />
+  );
 
   return (
     <div className="relative flex h-full min-h-0 bg-background">
@@ -92,7 +140,7 @@ export default function DeliveryMap({ sessionId, state, onOpenSession, request =
                 {t('deliveryMap.title')}
                 <button
                   type="button"
-                  onClick={() => refresh({ includeStatus: true, forceRefresh: true })}
+                  onClick={refreshAll}
                   disabled={loading}
                   aria-label={t('sessionPullRequests.refresh', { defaultValue: 'Refresh pull requests and status' })}
                   title={t('sessionPullRequests.refresh', { defaultValue: 'Refresh pull requests and status' })}
@@ -116,21 +164,74 @@ export default function DeliveryMap({ sessionId, state, onOpenSession, request =
             <p role="alert" className="rounded-md bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300">{state.actionError}</p>
           )}
 
-          {lanes.length > 0 ? (
-            <ul className="space-y-3">
-              {lanes.map((lane) => (
-                <li key={lane.key}>
-                  <DeliveryLaneCard
-                    lane={lane}
-                    state={state}
-                    selectedStep={selectedLane?.key === lane.key ? selected?.step ?? null : null}
-                    onSelect={(step) => setSelected((current) => (current?.key === lane.key && current.step === step ? null : { key: lane.key, step }))}
+          {map.error && (
+            <p className="text-xs text-muted-foreground">{t('deliveryMap.graph.failed', { reason: map.error })}</p>
+          )}
+
+          {plans.map((plan) => {
+            const select = (id: number) => setPicked({ sessionId, item: openItem === `${plan.key}/${id}` ? null : `${plan.key}/${id}` });
+            const item = plan.nodes.find((node) => openItem === `${plan.key}/${node.id}`);
+            return (
+              <section key={plan.key} className="space-y-2.5" aria-label={plan.root.title}>
+                <div>
+                  <a href={plan.root.url} target="_blank" rel="noopener noreferrer" className="text-sm font-semibold text-foreground outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-primary/60">
+                    {plan.root.title}
+                  </a>
+                  <p className="mt-1 flex flex-wrap items-center gap-2 text-xs tabular-nums text-muted-foreground">
+                    <ToneChip tone={plan.root.status === 'done' ? 'done' : plan.root.status === 'blocked' ? 'failed' : plan.root.status === 'active' ? 'active' : 'idle'}>
+                      {t(`deliveryMap.graph.status.${plan.root.status}`)}
+                    </ToneChip>
+                    <span>#{plan.root.id}</span>
+                    <span>{t('deliveryMap.graph.progress', { done: plan.counts.done, total: plan.counts.total })}</span>
+                    {plan.counts.ready > 0 && <span>{t('deliveryMap.graph.readyCount', { count: plan.counts.ready })}</span>}
+                    {plan.truncated && <span>{t('deliveryMap.graph.truncated')}</span>}
+                  </p>
+                </div>
+                <DeliveryGraph plan={plan} lanesOf={(entry) => lanesOf(entry, own, listed)} selectedId={item?.id ?? null} onSelect={select} />
+                {item && (
+                  <PlanItemDetail
+                    plan={plan}
+                    item={item}
+                    listed={item.pullRequests.map(normalizePrUrlKey).flatMap((key) => (own.has(key) ? [] : listed.get(key) ?? []))}
+                    hasPullRequest={item.pullRequests.length > 0}
+                    onSelect={select}
+                    onClose={() => setPicked({ sessionId, item: null })}
                     onOpenSession={onOpenSession}
-                  />
-                </li>
-              ))}
-            </ul>
-          ) : (
+                  >
+                    {lanesOf(item, own, NO_LISTED).map(laneCard)}
+                  </PlanItemDetail>
+                )}
+                {lanesOf(plan.root, own, NO_LISTED).map(laneCard)}
+              </section>
+            );
+          })}
+
+          {lanes.length > 0 && !map.settled ? (
+            <p className="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              {t('deliveryMap.graph.loading')}
+            </p>
+          ) : lanes.length > 0 ? (loose.length > 0 && (
+            <section className="space-y-3">
+              {plans.length > 0 && loose.some((lane) => lane.phase !== 'closed') && (
+                <h3 className="text-sm font-semibold text-foreground">{t('deliveryMap.graph.loose', { count: loose.filter((lane) => lane.phase !== 'closed').length })}</h3>
+              )}
+              {map.plans && !map.error && loose.some((lane) => lane.pr.platform === 'ado' && lane.phase !== 'closed') && (
+                <p className="text-xs text-muted-foreground">{t('deliveryMap.graph.howTo')}</p>
+              )}
+              {loose.filter((lane) => plans.length === 0 || lane.phase !== 'closed').map(laneCard)}
+              {plans.length > 0 && loose.some((lane) => lane.phase === 'closed') && (
+                <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                  <span>{t('deliveryMap.graph.closed')}</span>
+                  {loose.filter((lane) => lane.phase === 'closed').map((lane) => (
+                    <a key={lane.key} href={lane.pr.url} target="_blank" rel="noopener noreferrer" className="rounded-sm outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-primary/60">
+                      #{lane.pr.number} {lane.pr.title}
+                    </a>
+                  ))}
+                </p>
+              )}
+            </section>
+          )) : plans.length === 0 && (
             <div className="flex flex-1 flex-col items-center justify-center gap-2 py-12 text-center">
               {error ? (
                 <>

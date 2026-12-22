@@ -11,6 +11,7 @@ import {
   closePrAutoDriveMonitor,
   pollSinglePrAutoDrive,
   prAutoDriveService,
+  toDriveProgress,
 } from '@/modules/providers/services/pr-auto-drive.service.js';
 import { parseDeployReport, parsePrWorkerStatus, readWorkerReply } from '@/modules/providers/services/pr-drive-worker.service.js';
 import { parsePullRequestTargetUrl } from '@/modules/providers/services/pr-inspector.service.js';
@@ -397,6 +398,204 @@ test('deployment checks without a report retry, then give up; stopping keeps the
   });
 });
 
+/** A promise a test settles itself, to act while a pass waits for it. */
+function gate<T>() {
+  let open!: (value: T) => void;
+  const passed = new Promise<T>((resolve) => { open = resolve; });
+  return { open, passed };
+}
+
+test('a stop that comes in while the PR is being read stands: no merge, no worker turn, no status written back', async () => {
+  const clean = { checks: [{ name: 'unit', state: 'passed' as const, isBlocking: true }], canMergeNow: true };
+  for (const [name, found, status] of [
+    ['failing checks', {}, 'stopped'],
+    ['ready to merge', clean, 'stopped'],
+    ['merged meanwhile', { prState: 'merged' as const, checks: [], mergeCommitSha: 'f00' }, 'merged'],
+  ] as const) {
+    await withIsolatedDatabase(async (userId, directory) => {
+      sessionsDb.createAppSession(PARENT_ID, 'claude', directory, 'Retry work');
+      const target = parsePullRequestTargetUrl('https://github.com/acme/service/pull/50')!;
+      let turns = 0;
+      let merges = 0;
+      let reading = gate<PrInspectionSnapshot>();
+      const deps = {
+        runtime: makeRuntime(),
+        inspectPr: () => reading.passed,
+        triggerAutoMerge: async () => { merges += 1; return { enabled: true, merged: true, detail: 'merged' }; },
+        runTurn: async () => { turns += 1; return { started: true as const, error: null }; },
+        settleWhenTurnEnds: false,
+        now: () => Date.parse('2026-12-10T08:00:00.000Z'),
+      };
+      reading.open(openSnapshot(target, { checks: [{ name: 'unit', state: 'pending', isBlocking: true }] }));
+      const started = await prAutoDriveService.startDrive(
+        { userId, sessionId: PARENT_ID, prUrl: target.url, config: { trackDeployment: true, requestReview: false } }, deps,
+      );
+      assert.equal(started.status, 'watching', name);
+
+      reading = gate<PrInspectionSnapshot>();
+      const pass = pollSinglePrAutoDrive(started.id, deps);
+      const [stopped] = await prAutoDriveService.stopDrive(PARENT_ID, target.url, deps);
+      assert.equal(stopped?.status, 'stopped', name);
+      reading.open(openSnapshot(target, { headSha: 'sha-2', ...found, checks: [...(found.checks ?? openSnapshot(target).checks)] }));
+      await pass;
+      const row = prAutoDrivesDb.getById(started.id);
+      assert.equal(row?.status, status, name);
+      assert.equal(row?.deploy_status, null, `${name}: its rollout is not followed`);
+      assert.deepEqual([turns, merges], [0, 0], name);
+      assert.equal(prAutoDrivesDb.listActive().length, 0, name);
+    });
+  }
+});
+
+test('a rollout can be stopped at any point: while its check is read, waiting for the user, or stuck', async () => {
+  await withIsolatedDatabase(async (userId, directory) => {
+    sessionsDb.createAppSession(PARENT_ID, 'claude', directory, 'Retry work');
+    const target = parsePullRequestTargetUrl('https://github.com/acme/service/pull/51')!;
+    let nowMs = Date.parse('2026-12-10T08:00:00.000Z');
+    let reply: () => Promise<{ text: string; at: string }> = async () => ({ text: '', at: '' });
+    const deps = {
+      runtime: makeRuntime(),
+      inspectPr: async () => openSnapshot(target, { prState: 'merged', checks: [], mergeCommitSha: 'f00' }),
+      runTurn: async () => ({ started: true as const, error: null }),
+      readReply: () => reply(),
+      settleWhenTurnEnds: false,
+      now: () => nowMs,
+    };
+    const start = () => prAutoDriveService.startDrive(
+      { userId, sessionId: PARENT_ID, prUrl: target.url, config: { trackDeployment: true } }, deps,
+    );
+    const { id } = await start();
+    const reading = gate<{ text: string; at: string }>();
+    reply = () => reading.passed;
+    nowMs += 60_000;
+    const pass = pollSinglePrAutoDrive(id, deps);
+    await prAutoDriveService.stopDrive(PARENT_ID, target.url, deps);
+    reading.open({ text: deployBlock({ state: 'tracking', summary: 'TIP done', stages: [{ name: 'TIP', state: 'succeeded' }] }), at: new Date(nowMs).toISOString() });
+    await pass;
+    assert.equal(prAutoDrivesDb.getById(id)?.deploy_status, 'stopped');
+    assert.match(prAutoDrivesDb.getById(id)?.deploy_report_json ?? '', /TIP done/, 'what the check found is kept');
+    assert.equal(prAutoDrivesDb.listActive().length, 0);
+
+    for (const state of ['needs_human', 'failed'] as const) {
+      await start();
+      nowMs += 60_000;
+      reply = async () => ({ text: deployBlock({ state, summary: 'Prod waits', stages: [] }), at: new Date(nowMs).toISOString() });
+      assert.equal((await pollSinglePrAutoDrive(id, deps))?.deploy?.status, state);
+      const [stopped] = await prAutoDriveService.stopDrive(PARENT_ID, target.url, deps);
+      assert.deepEqual([stopped?.status, stopped?.deploy?.status, stopped?.deploy?.nextCheckAt], ['merged', 'stopped', null], state);
+    }
+  });
+});
+
+test('the user can mark a rollout done whatever it is at: it is followed no more, its rings stay as last seen, and a restart takes it back', async () => {
+  await withIsolatedDatabase(async (userId, directory) => {
+    sessionsDb.createAppSession(PARENT_ID, 'claude', directory, 'Retry work');
+    const target = parsePullRequestTargetUrl('https://github.com/acme/service/pull/53')!;
+    let nowMs = Date.parse('2026-12-10T08:00:00.000Z');
+    let reply: () => Promise<{ text: string; at: string }> = async () => ({ text: '', at: '' });
+    const busy = new Set<string>();
+    const aborted: string[] = [];
+    const deps = {
+      runtime: {
+        hasRuntime: () => true,
+        hasBackgroundWork: (sessionId: string) => busy.has(sessionId),
+        run: async () => undefined,
+        abort: async (_provider: string, sessionId: string) => { aborted.push(sessionId); busy.delete(sessionId); return false; },
+      } as never,
+      inspectPr: async () => openSnapshot(target, { prState: 'merged', checks: [], mergeCommitSha: 'f00' }),
+      runTurn: async () => ({ started: true as const, error: null }),
+      readReply: () => reply(),
+      settleWhenTurnEnds: false,
+      now: () => nowMs,
+    };
+    const start = () => prAutoDriveService.startDrive(
+      { userId, sessionId: PARENT_ID, prUrl: target.url, config: { trackDeployment: true } }, deps,
+    );
+    const stages = [{ name: 'Canary', state: 'succeeded', e2e: 'passed' }, { name: 'South India', state: 'failed', detail: 'helm hook' }];
+    const report = (state: string) => async () => ({ text: deployBlock({ state, summary: 'All but South India', stages }), at: new Date(nowMs).toISOString() });
+
+    // Waiting for the user: marked done as it is.
+    const { id, workerSessionId } = await start();
+    nowMs += 60_000;
+    reply = report('needs_human');
+    assert.equal((await pollSinglePrAutoDrive(id, deps))?.deploy?.status, 'needs_human');
+    const done = await prAutoDriveService.markRolloutDone(PARENT_ID, `${target.url}/files`, deps);
+    assert.deepEqual([done.status, done.deploy?.status, done.deploy?.markedDoneAt, done.lastError], ['merged', 'succeeded', new Date(nowMs).toISOString(), null]);
+    assert.deepEqual(done.deploy?.report?.stages.map((stage) => stage.state), ['succeeded', 'failed'], 'no ring is called done that was not');
+    assert.equal(toDriveProgress(done).deploy?.markedDoneAt, new Date(nowMs).toISOString());
+    assert.equal(prAutoDrivesDb.listActive().length, 0);
+    // Again keeps the first time.
+    nowMs += 60_000;
+    assert.equal((await prAutoDriveService.markRolloutDone(PARENT_ID, target.url, deps)).deploy?.markedDoneAt, done.deploy?.markedDoneAt);
+
+    // Starting over follows it again, and one that goes through by itself is not called marked.
+    assert.equal((await start()).deploy?.status, 'tracking');
+    nowMs += 60_000;
+    reply = report('succeeded');
+    const through = await pollSinglePrAutoDrive(id, deps);
+    assert.deepEqual([through?.deploy?.status, through?.deploy?.markedDoneAt], ['succeeded', undefined]);
+
+    // While a check runs, or its reply is read: the mark stands, and the check's background work ends.
+    await start();
+    busy.add(workerSessionId!);
+    aborted.length = 0;
+    await prAutoDriveService.markRolloutDone(PARENT_ID, target.url, deps);
+    assert.deepEqual(aborted, [workerSessionId]);
+    await start();
+    const reading = gate<{ text: string; at: string }>();
+    reply = () => reading.passed;
+    nowMs += 60_000;
+    const pass = pollSinglePrAutoDrive(id, deps);
+    await prAutoDriveService.markRolloutDone(PARENT_ID, target.url, deps);
+    reading.open(await report('failed')());
+    await pass;
+    assert.equal(prAutoDrivesDb.getById(id)?.deploy_status, 'succeeded');
+    assert.ok(prAutoDrivesDb.getById(id)?.deploy_marked_done_at);
+
+    await assert.rejects(prAutoDriveService.markRolloutDone(PARENT_ID, 'https://github.com/acme/service/pull/99', deps), /does not drive/);
+    const open = parsePullRequestTargetUrl('https://github.com/acme/service/pull/54')!;
+    await prAutoDriveService.startDrive({ userId, sessionId: PARENT_ID, prUrl: open.url }, { ...deps, inspectPr: async () => openSnapshot(open) });
+    await assert.rejects(prAutoDriveService.markRolloutDone(PARENT_ID, open.url, deps), /not being followed/);
+  });
+});
+
+test('stopping a drive ends the background work its worker holds, but not what the user started there', async () => {
+  await withIsolatedDatabase(async (userId, directory) => {
+    sessionsDb.createAppSession(PARENT_ID, 'claude', directory, 'Retry work');
+    const target = parsePullRequestTargetUrl('https://github.com/acme/service/pull/52')!;
+    const nowMs = Date.parse('2026-12-10T08:00:00.000Z');
+    const busy = new Set<string>();
+    const aborted: string[][] = [];
+    const deps = {
+      runtime: {
+        hasRuntime: () => true,
+        hasBackgroundWork: (sessionId: string) => busy.has(sessionId),
+        run: async () => undefined,
+        abort: async (provider: string, sessionId: string) => { aborted.push([provider, sessionId]); busy.delete(sessionId); return false; },
+      } as never,
+      inspectPr: async () => openSnapshot(target),
+      runTurn: async () => ({ started: true as const, error: null }),
+      readReply: async () => ({ text: '<codey-pr-status state="pushed">fixed</codey-pr-status>', at: new Date(nowMs).toISOString() }),
+      settleWhenTurnEnds: false,
+      now: () => nowMs,
+    };
+    const started = await prAutoDriveService.startDrive({ userId, sessionId: PARENT_ID, prUrl: target.url }, deps);
+    const workerId = started.workerSessionId!;
+    // The turn ended with a test run still going in the background: the drive waits for it, for days if need be.
+    busy.add(workerId);
+    assert.equal((await pollSinglePrAutoDrive(started.id, deps))?.status, 'driving');
+    const [stopped] = await prAutoDriveService.stopDrive(PARENT_ID, target.url, deps);
+    assert.equal(stopped?.status, 'stopped');
+    assert.deepEqual(aborted.splice(0), [['claude', workerId]]);
+    assert.equal(busy.size, 0);
+
+    // No turn of the drive is under way there: the user is at work in that session.
+    busy.add(workerId);
+    await prAutoDriveService.stopDrive(PARENT_ID, target.url, deps);
+    assert.deepEqual(aborted, []);
+  });
+});
+
 test('parseDeployReport reads the last block, normalizes states and drops unsafe links', () => {
   const at = '2026-12-10T09:00:00.000Z';
   assert.equal(parseDeployReport('no block here', at), null);
@@ -472,7 +671,7 @@ test('existing pr_auto_drives tables gain the worker and deployment columns', as
     const db = new Database(file, { readonly: true });
     const columns = (db.prepare('PRAGMA table_info(pr_auto_drives)').all() as Array<{ name: string }>).map((c) => c.name);
     db.close();
-    for (const column of ['worker_session_id', 'worker_turn', 'merge_commit_sha', 'deploy_status', 'deploy_report_json', 'deploy_next_check_at']) {
+    for (const column of ['worker_session_id', 'worker_turn', 'merge_commit_sha', 'deploy_status', 'deploy_report_json', 'deploy_next_check_at', 'deploy_marked_done_at']) {
       assert.ok(columns.includes(column), column);
     }
   } finally {

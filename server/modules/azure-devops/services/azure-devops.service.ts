@@ -7,6 +7,13 @@ const RESOURCE = '499b84ac-1321-427f-aa17-267ca6975798';
 const MAX_ITEMS = 1000;
 const MAX_INTAKE_ITEMS = 200;
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
+/** Plans per organization, and how much of each is read (codey/docs/codey-delivery-map.md §6). */
+const MAX_PLANS = 20;
+const MAX_PLAN_DEPTH = 6;
+const MAX_PLAN_NODES = 200;
+/** Items with their links come with every field, so fewer fit in one answer. */
+const PLAN_BATCH = 50;
+const MAX_PLAN_PRS = 20;
 const BASE_FIELDS = ['System.Id', 'System.TeamProject', 'System.Title', 'System.WorkItemType', 'System.State', 'System.AssignedTo'];
 const INTAKE_FIELDS = [
   ...BASE_FIELDS, 'System.Rev', 'System.Tags', 'System.AreaPath', 'System.CreatedBy', 'System.CreatedDate', 'System.ChangedDate',
@@ -18,6 +25,8 @@ type Json = Record<string, any>;
 export type AzureDevOpsScope = { organization: string; project: string };
 /** Items by ID, or the items a saved query returns. */
 export type AzureDevOpsItemsInput = AzureDevOpsScope & ({ ids: number[] } | { queryId: string });
+/** The plans of an organization: trees of work items below a root with this tag. */
+export type AzureDevOpsPlansInput = { organization: string; tag: string };
 export type AzureDevOpsUpdateInput = AzureDevOpsScope & {
   id: string;
   comment?: string;
@@ -126,6 +135,33 @@ function intakeView(raw: Json, scope: AzureDevOpsScope) {
   };
 }
 
+const PR_ARTIFACT = /^vstfs:\/\/\/Git\/PullRequestId\/([a-f0-9-]{36})(?:%2F|\/)([a-f0-9-]{36})(?:%2F|\/)(\d{1,10})$/i;
+const PR_LINK = /^https:\/\/(?:github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+|(?:dev\.azure\.com|[a-z0-9-]+\.visualstudio\.com)\/[^\s?#]+\/pullrequest\/\d+)/i;
+
+/** An item of a plan: what it waits for (`after`), and the pull requests it links as development links or plain ones. */
+function planView(raw: Json, organization: string) {
+  const { rev: _rev, areaPath: _areaPath, createdBy: _createdBy, createdAt: _createdAt, closed: _closed, ...view } = intakeView(raw, { organization, project: '' });
+  const relations: Json[] = Array.isArray(raw.relations) ? raw.relations : [];
+  const linked = (rel: string) => [...new Set(relations.filter(entry => entry?.rel === rel)
+    .map(entry => Number(/\/workItems\/(\d+)$/i.exec(text(entry.url))?.[1])).filter(validId))];
+  const pullRequests = new Set<string>();
+  for (const entry of relations) {
+    const url = text(entry?.url, 2048);
+    const artifact = entry?.rel === 'ArtifactLink' ? PR_ARTIFACT.exec(url) : null;
+    if (artifact) pullRequests.add(`https://dev.azure.com/${encodeURIComponent(organization)}/${artifact[1]}/_git/${artifact[2]}/pullrequest/${artifact[3]}`);
+    const link = entry?.rel === 'Hyperlink' ? PR_LINK.exec(url) : null;
+    if (link) pullRequests.add(link[0]);
+  }
+  return {
+    view: { ...view, after: linked('System.LinkTypes.Dependency-Reverse'), pullRequests: [...pullRequests].slice(0, MAX_PLAN_PRS) },
+    children: linked('System.LinkTypes.Hierarchy-Forward'),
+  };
+}
+
+type PlanItem = ReturnType<typeof planView>['view'];
+/** `mine`: the root is assigned to this identity, not just an item right below it. `outside`: what the plan waits for elsewhere. */
+type Plan = { root: PlanItem; mine: boolean; nodes: (PlanItem & { parent: number })[]; outside: { id: number; title: string; state: string; url: string }[]; truncated: boolean };
+
 type Request = (suffix: string, options?: { method?: string; body?: unknown; patch?: boolean; apiVersion?: string }) => Promise<Json>;
 
 /**
@@ -137,13 +173,14 @@ export class AzureDevOpsService {
   private active = 0;
   constructor(private readonly options: { fetch?: typeof fetch; token?: () => Promise<string>; clock?: () => number } = {}) {}
 
-  private async session<T>(scope: AzureDevOpsScope, work: (request: Request) => Promise<T>): Promise<T> {
+  /** Without a project, `request` reaches the organization as a whole. */
+  private async session<T>(scope: { organization: string; project?: string }, work: (request: Request) => Promise<T>): Promise<T> {
     if (this.active >= 4) throw failure('正在执行其他 ADO 查询，请稍后重试', 429, 'ADO_BUSY');
     this.active++;
     const signal = AbortSignal.timeout(60000);
     try {
       const token = await (this.options.token ?? localToken)();
-      const base = `https://dev.azure.com/${encodeURIComponent(scope.organization)}/${encodeURIComponent(scope.project)}/_apis/wit/`;
+      const base = `https://dev.azure.com/${encodeURIComponent(scope.organization)}/${scope.project ? `${encodeURIComponent(scope.project)}/` : ''}_apis/wit/`;
       const request: Request = async (suffix, { method, body, patch = false, apiVersion = '7.1' } = {}) => {
         const response = await (this.options.fetch ?? fetch)(`${base}${suffix}${suffix.includes('?') ? '&' : '?'}api-version=${apiVersion}`, {
           method: method ?? (body ? 'POST' : 'GET'), redirect: 'error', signal,
@@ -292,6 +329,79 @@ export class AzureDevOpsService {
           comments,
         },
       };
+    });
+  }
+
+  /**
+   * The open plans that are this identity's: roots with the tag that are
+   * assigned to it, or have an item right below them that is; each with the
+   * tree below, down to six levels and 200 items.
+   */
+  async plans(input: AzureDevOpsPlansInput) {
+    return this.session(input, async request => {
+      const closed = CLOSED_STATES.map(state => `'${state}'`).join(', ');
+      const root = (alias: string) => `${alias}[System.Tags] CONTAINS '${input.tag}' AND ${alias}[System.State] NOT IN (${closed})`;
+      const query = (where: string) => request('wiql?$top=200', { body: { query: `SELECT [System.Id] FROM ${where}` } });
+      const [own, contributed] = await Promise.all([
+        query(`WorkItems WHERE ${root('')} AND [System.AssignedTo] = @Me ORDER BY [System.ChangedDate] DESC`),
+        query(`WorkItemLinks WHERE ${root('[Source].')} AND [System.Links.LinkType] = 'System.LinkTypes.Hierarchy-Forward'`
+          + ' AND [Target].[System.AssignedTo] = @Me MODE (MustContain)'),
+      ]);
+      const mine = new Set<number>((own.workItems ?? []).map((item: Json) => item?.id).filter(validId));
+      const found = new Set(mine);
+      for (const relation of contributed.workItemRelations ?? []) if (!relation?.source && validId(relation?.target?.id)) found.add(relation.target.id);
+
+      const read = async (ids: number[]) => {
+        const items = new Map<number, ReturnType<typeof planView>>();
+        for (let offset = 0; offset < ids.length; offset += PLAN_BATCH) {
+          const batch = await request('workitemsbatch', { body: { ids: ids.slice(offset, offset + PLAN_BATCH), $expand: 'Relations', errorPolicy: 'Omit' } });
+          for (const raw of batch.value ?? []) if (validId(raw?.id)) items.set(raw.id, planView(raw, input.organization));
+        }
+        return items;
+      };
+      const plans = new Map<number, Plan>();
+      let level: { root: number; parent: number; id: number }[] = [];
+      for (const [id, { view, children }] of await read([...found].slice(0, MAX_PLANS))) {
+        // CONTAINS also finds longer tags that start the same.
+        if (!view.tags.some(tag => tag.toLowerCase() === input.tag.toLowerCase())) continue;
+        plans.set(id, { root: view, mine: mine.has(id), nodes: [], outside: [], truncated: false });
+        level.push(...children.map(child => ({ root: id, parent: id, id: child })));
+      }
+      const placed = new Set(plans.keys());
+      for (let depth = 1; level.length; depth++) {
+        const counts = new Map<number, number>();
+        const accepted = level.filter(({ root: planId, id }) => {
+          if (placed.has(id)) return false;
+          const count = counts.get(planId) ?? plans.get(planId)!.nodes.length;
+          if (depth > MAX_PLAN_DEPTH || count >= MAX_PLAN_NODES) {
+            plans.get(planId)!.truncated = true;
+            return false;
+          }
+          placed.add(id);
+          counts.set(planId, count + 1);
+          return true;
+        });
+        const items = await read(accepted.map(({ id }) => id));
+        level = accepted.flatMap(({ root: planId, parent, id }) => {
+          const item = items.get(id);
+          if (!item) return [];
+          plans.get(planId)!.nodes.push({ ...item.view, parent });
+          return item.children.map(child => ({ root: planId, parent: id, id: child }));
+        });
+      }
+
+      const waits = new Map([...plans].map(([id, plan]) => {
+        const inside = new Set([id, ...plan.nodes.map(node => node.id)]);
+        return [id, [...new Set(plan.nodes.flatMap(node => node.after))].filter(other => !inside.has(other)).slice(0, PLAN_BATCH)];
+      }));
+      const others = await read([...new Set([...waits.values()].flat())]);
+      for (const [id, ids] of waits) {
+        plans.get(id)!.outside = ids.flatMap(other => {
+          const view = others.get(other)?.view;
+          return view ? [{ id: view.id, title: view.title, state: view.state, url: view.url }] : [];
+        });
+      }
+      return { contract: 1, organization: input.organization, plans: [...plans.values()], truncated: found.size > MAX_PLANS, fetchedAt: this.fetchedAt() };
     });
   }
 
