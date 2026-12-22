@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
-import type { PrAutoDriveSummary, PullRequestLiveStatus, PullRequestPlatform } from '@/shared/index.js';
+import type { PrAutoDriveSummary, PullRequestDetail, PullRequestLiveStatus, PullRequestPlatform, PullRequestReviewer } from '@/shared/index.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -55,6 +55,8 @@ export type PrReviewThreadItem = {
   lastCommentId?: string;
   excerpt: string;
   isBot?: boolean;
+  /** Opens the thread on the PR's page. */
+  url?: string;
 };
 
 export type GitHubMergeMethod = 'squash' | 'merge' | 'rebase';
@@ -71,6 +73,8 @@ export type PrInspectionSnapshot = {
   mergeStatusDetail?: string;
   checks: PrCheckItem[];
   unresolvedThreads: PrReviewThreadItem[];
+  /** Who was asked to review or did; absent where the platform did not say. */
+  reviewers?: PullRequestReviewer[];
   approvalSatisfied: boolean;
   approvalDetail?: string;
   autoMergeEnabled: boolean;
@@ -315,6 +319,7 @@ query($owner: String!, $repo: String!, $number: Int!) {
             nodes {
               id
               body
+              url
               updatedAt
               author {
                 login
@@ -324,10 +329,50 @@ query($owner: String!, $repo: String!, $number: Int!) {
           }
         }
       }
+      latestReviews(first: 30) {
+        nodes {
+          state
+          author {
+            login
+          }
+        }
+      }
+      reviewRequests(first: 30) {
+        nodes {
+          requestedReviewer {
+            ... on User {
+              login
+            }
+          }
+        }
+      }
     }
   }
 }
 `;
+
+const GITHUB_REVIEW_VOTES: Record<string, PullRequestReviewer['vote']> = {
+  APPROVED: 'approved',
+  CHANGES_REQUESTED: 'rejected',
+  COMMENTED: 'commented',
+};
+
+/** Reviewers by their latest review, then those asked who have not reviewed (teams are left out: reading them needs another scope). */
+function readGitHubReviewers(pr: Record<string, unknown>): PullRequestReviewer[] {
+  const nodes = (value: unknown) => ((value as { nodes?: Array<Record<string, unknown> | null> } | null)?.nodes ?? []);
+  const reviewers = new Map<string, PullRequestReviewer>();
+  for (const review of nodes(pr.latestReviews)) {
+    const login = (review?.author as { login?: unknown } | null)?.login;
+    if (typeof login !== 'string') continue;
+    reviewers.set(login, { name: login, vote: GITHUB_REVIEW_VOTES[String(review?.state)] ?? 'waiting' });
+  }
+  for (const request of nodes(pr.reviewRequests)) {
+    const login = (request?.requestedReviewer as { login?: unknown } | null)?.login;
+    // Asked again after a review: the earlier vote no longer counts.
+    if (typeof login === 'string') reviewers.set(login, { name: login, vote: 'waiting' });
+  }
+  return [...reviewers.values()];
+}
 
 export async function inspectGitHubPr(
   target: Extract<ParsedPrTarget, { platform: 'github' }>,
@@ -409,6 +454,7 @@ export async function inspectGitHubPr(
       updatedAt: typeof last.updatedAt === 'string' ? last.updatedAt : undefined,
       lastCommentId: typeof last.id === 'string' ? last.id : undefined,
       excerpt,
+      ...(typeof last.url === 'string' ? { url: last.url } : {}),
       isBot: authorObj?.__typename === 'Bot' || Boolean(authorObj?.login && /\[bot\]$|^copilot$/i.test(authorObj.login)),
     });
   }
@@ -457,6 +503,7 @@ export async function inspectGitHubPr(
     mergeStatusDetail: mergeStateStatus !== 'UNKNOWN' ? mergeStateStatus : undefined,
     checks,
     unresolvedThreads,
+    reviewers: readGitHubReviewers(pr),
     approvalSatisfied,
     approvalDetail: reviewDecision || undefined,
     autoMergeEnabled,
@@ -521,6 +568,20 @@ async function getAdoAccessToken(
   }
 
   return inFlightAdoToken;
+}
+
+/** ADO votes: 10 and 5 approve, -5 waits for the author, -10 rejects, 0 has not voted. */
+function readAdoReviewers(reviewers: Array<Record<string, unknown>>): PullRequestReviewer[] {
+  return reviewers.flatMap((reviewer) => {
+    const name = typeof reviewer.displayName === 'string' ? reviewer.displayName.trim() : '';
+    if (!name) return [];
+    const vote = typeof reviewer.vote === 'number' ? reviewer.vote : 0;
+    return [{
+      name,
+      vote: vote >= 5 ? 'approved' as const : vote <= -5 ? 'rejected' as const : 'waiting' as const,
+      ...(reviewer.isRequired === true ? { required: true } : {}),
+    }];
+  });
 }
 
 export async function inspectAdoPr(
@@ -655,6 +716,7 @@ export async function inspectAdoPr(
         state,
         isBlocking,
         buildId,
+        ...(buildId ? { detailsUrl: `${target.apiBaseUrl}/_build/results?buildId=${buildId}` } : {}),
       });
     }
   }
@@ -715,6 +777,7 @@ export async function inspectAdoPr(
       updatedAt: typeof lastComment.lastUpdatedDate === 'string' ? lastComment.lastUpdatedDate : undefined,
       lastCommentId: lastComment.id !== undefined ? String(lastComment.id) : undefined,
       excerpt: stripHtmlAndWhitespace(String(lastComment.content ?? '')),
+      ...(thread.id !== undefined ? { url: `${target.url}?discussionId=${encodeURIComponent(String(thread.id))}` } : {}),
       isBot: /copilot|agency|bot/i.test(firstAuthor),
     });
   }
@@ -748,6 +811,7 @@ export async function inspectAdoPr(
     mergeStatusDetail: mergeStatus || undefined,
     checks,
     unresolvedThreads,
+    reviewers: readAdoReviewers(reviewers),
     approvalSatisfied,
     approvalDetail: hasRejectingReviewer
       ? 'reviewer_rejected'
@@ -1205,6 +1269,48 @@ export async function inspectPullRequestStatus(
   }
 
   return run;
+}
+
+const MAX_DETAIL_CHECKS = 200;
+const MAX_DETAIL_THREADS = 100;
+
+/**
+ * What a PR waits for, item by item: its checks, open threads and reviewers.
+ * Used by the provider routes for the session's delivery board, which shows
+ * counts from the live status and reads this when a step is opened.
+ */
+export async function describePullRequest(
+  prUrl: string,
+  options: { cwd?: string; deps?: PrInspectorDeps; now?: () => number } = {},
+): Promise<PullRequestDetail> {
+  const snapshot = await inspectPullRequest(prUrl, { cwd: options.cwd, deps: options.deps });
+  const nowMs = (options.now ?? Date.now)();
+  const status = recordPullRequestSnapshot(snapshot, new Date(nowMs).toISOString(), nowMs);
+  const rank = { failed: 0, pending: 1, passed: 2 } as const;
+  return {
+    url: snapshot.target.url,
+    ...(snapshot.title ? { title: snapshot.title } : {}),
+    status,
+    ...(snapshot.sourceBranch ? { sourceBranch: snapshot.sourceBranch } : {}),
+    ...(snapshot.targetBranch ? { targetBranch: snapshot.targetBranch } : {}),
+    ...(snapshot.headSha ? { headSha: snapshot.headSha } : {}),
+    canMergeNow: snapshot.canMergeNow,
+    checks: [...snapshot.checks]
+      .sort((a, b) => rank[a.state] - rank[b.state] || Number(b.isBlocking) - Number(a.isBlocking))
+      .slice(0, MAX_DETAIL_CHECKS)
+      .map(({ name, state, isBlocking, detailsUrl }) => ({ name, state, isBlocking, ...(detailsUrl ? { url: detailsUrl } : {}) })),
+    threads: snapshot.unresolvedThreads.slice(0, MAX_DETAIL_THREADS).map(({ id, filePath, line, author, updatedAt, excerpt, isBot, url }) => ({
+      id,
+      excerpt,
+      ...(filePath ? { filePath } : {}),
+      ...(line ? { line } : {}),
+      ...(author ? { author } : {}),
+      ...(updatedAt ? { updatedAt } : {}),
+      ...(isBot ? { isBot: true } : {}),
+      ...(url ? { url } : {}),
+    })),
+    reviewers: snapshot.reviewers ?? [],
+  };
 }
 
 export function clearPrInspectorCaches(): void {

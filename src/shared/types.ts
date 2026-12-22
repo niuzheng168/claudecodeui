@@ -218,7 +218,7 @@ export type AntigravitySwarmMemberMessage = {
 //----------------- PROJECTS AND SESSIONS ------------
 
 /** Identifies the workspace pane the user is looking at; plugin panes are namespaced by plugin id. */
-export type AppTab = 'chat' | 'files' | 'shell' | 'git' | 'tasks' | 'browser' | `plugin:${string}`;
+export type AppTab = 'chat' | 'delivery' | 'files' | 'shell' | 'git' | 'tasks' | 'browser' | `plugin:${string}`;
 
 /** A message queued to be sent to a session at a future time. */
 export type ScheduledMessage = {
@@ -2575,7 +2575,12 @@ export type SharedSessionRuntime = {
   mode: SharedSessionMode;
   approvals: SharedSessionApprovals;
   expiresAt: string | null;
+  /** Local web servers of the owner's machine shared with the viewer as port previews (`"9445s"`: HTTPS), or null. */
+  previews: SharedSessionPreviews | null;
 };
+
+/** The ports a shared session's grant also opens as port previews, until `expiresAt` (null: as long as the grant). */
+export type SharedSessionPreviews = { ports: string[]; expiresAt: string | null };
 
 /** `GET <api>`: the grant, the session it opens and both users' names; the shared page refreshes its parameters from it. */
 export type SharedSessionInfo = {
@@ -2689,6 +2694,37 @@ export type SessionPullRequest = {
   /** `linked` when the user linked it to the session by hand; absent or `created` when the session made it. */
   source?: 'created' | 'linked';
 };
+
+/** One reviewer of a PR and where their review stands; `waiting` also covers one asked again after new commits. */
+export type PullRequestReviewer = {
+  name: string;
+  vote: 'approved' | 'rejected' | 'commented' | 'waiting';
+  /** Azure DevOps: the PR cannot complete without this reviewer. */
+  required?: boolean;
+};
+
+/** The checks (failed first), open threads and reviewers behind a PR's counts, from `GET .../pull-requests/detail`; read when a step of the delivery map is opened. */
+export type PullRequestDetail = {
+  url: string;
+  sourceBranch?: string;
+  targetBranch?: string;
+  canMergeNow: boolean;
+  checks: Array<{ name: string; state: 'passed' | 'failed' | 'pending'; isBlocking: boolean; url?: string }>;
+  threads: Array<{
+    id: string;
+    excerpt: string;
+    filePath?: string;
+    line?: number;
+    author?: string;
+    updatedAt?: string;
+    isBot?: boolean;
+    url?: string;
+  }>;
+  reviewers: PullRequestReviewer[];
+};
+
+/** How far the Portal takes the PRs of the account's sessions by itself: not at all, to the merge, or on through the rollout. */
+export type AutoAdvanceGoal = 'off' | 'merge' | 'rollout';
 
 /** Lifecycle state of a backend-monitored PR Auto-Drive loop attached to a session. */
 export type PrAutoDriveStatus =

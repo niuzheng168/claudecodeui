@@ -357,6 +357,12 @@ export function createNodeApi(
         }),
     },
 
+    // 自动推进, the Portal's own setting: how far it takes the account's new PRs by itself.
+    autoAdvance: {
+      get: (nodeId: string, sessionId: string) => portalFetch(`/api/workbench/auto-drive${query({ node: nodeId, session: sessionId })}`),
+      set: (goal: 'off' | 'merge' | 'rollout') => portalFetch('/api/workbench/auto-drive', { method: 'PUT', body: { goal } }),
+    },
+
     // Auth endpoints (no token required)
     auth: {
       portalSession: () => fetch('/portal-auth/session', { cache: 'no-store', credentials: 'same-origin' }),
@@ -711,8 +717,13 @@ export function createNodeApi(
         };
       },
     ) => post(`/api/providers/sessions/${encodeURIComponent(sessionId)}/pull-requests/auto-drive`, payload),
-    setPrAutoDriveReviewRequest: (sessionId: string, prUrl: string, requestReview: boolean) =>
-      patch(`/api/providers/sessions/${encodeURIComponent(sessionId)}/pull-requests/auto-drive`, { prUrl, requestReview }),
+    updatePrAutoDrive: (
+      sessionId: string,
+      prUrl: string,
+      change: { requestReview?: boolean; autoMerge?: boolean; trackDeployment?: boolean },
+    ) => patch(`/api/providers/sessions/${encodeURIComponent(sessionId)}/pull-requests/auto-drive`, { prUrl, ...change }),
+    pullRequestDetail: (sessionId: string, prUrl: string, options: ApiRequestOptions = {}) =>
+      get(`/api/providers/sessions/${encodeURIComponent(sessionId)}/pull-requests/detail${query({ prUrl })}`, options),
     linkSessionPullRequests: (sessionId: string, urls: string[]) =>
       post(`/api/providers/sessions/${encodeURIComponent(sessionId)}/pull-requests/links`, { urls }),
     unlinkSessionPullRequest: (sessionId: string, prUrl: string) =>

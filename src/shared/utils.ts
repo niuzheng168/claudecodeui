@@ -611,6 +611,59 @@ export const getCodeySessionAddress = (sessionId: string): string | null => {
   return nodeId && sessionId ? `codey://${nodeId}/${sessionId}` : null;
 };
 
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '0.0.0.0']);
+
+/**
+ * On a session another user shared, `localhost` is the owner's machine. The
+ * Portal opens only the ports the owner shared with the viewer and says so for
+ * the rest, so every such link goes there.
+ */
+const sharedSessionNode = (): string | null => {
+  const shared = typeof window !== 'undefined'
+    ? (window as Window & { __CODEY_SHARED_SESSION__?: { address?: unknown } }).__CODEY_SHARED_SESSION__
+    : undefined;
+  return typeof shared?.address === 'string' ? /^codey:\/\/(n-[a-f0-9]{24})\//.exec(shared.address)?.[1] ?? null : null;
+};
+
+/**
+ * A link to a web server on this machine (`http://localhost:5173/…`), as an
+ * agent prints it, opened from a Codey Workspace or a shared session's page:
+ * the Portal's port preview `/preview/<node>/<port>[s]/…`, which reaches it
+ * from any browser. Null for other links and outside Codey, where
+ * `localhost` is already this machine.
+ */
+export const getPortPreviewHref = (href: string | undefined | null): string | null => {
+  const nodeId = getDeploymentBasePath().match(/^\/cloudcli\/([a-z0-9][a-z0-9-]{0,31})\/$/)?.[1] ?? sharedSessionNode();
+  if (!nodeId || !href) return null;
+  let url: URL;
+  try {
+    url = new URL(href.trim());
+  } catch {
+    return null;
+  }
+  if (!['http:', 'https:'].includes(url.protocol) || !LOOPBACK_HOSTS.has(url.hostname) || url.username || url.password) {
+    return null;
+  }
+  const tls = url.protocol === 'https:';
+  const port = url.port || (tls ? '443' : '80');
+  if (port === '0') return null;
+  return `/preview/${nodeId}/${port}${tls ? 's' : ''}${url.pathname}${url.search}${url.hash}`;
+};
+
+/**
+ * What the command palette's search names as a local server — `5173`,
+ * `:5173`, `localhost:5173/docs` or a full loopback URL — as that URL, when
+ * this Workspace can preview it.
+ */
+export const parsePortPreviewInput = (text: string): string | null => {
+  const value = text.trim();
+  const port = /^:?(\d{1,5})$/.exec(value)?.[1];
+  const href = port ? `http://localhost:${port}/`
+    : /^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):\d{1,5}(?:[/?#]|$)/i.test(value)
+      ? (/^https?:\/\//i.test(value) ? value : `http://${value}`) : null;
+  return href && getPortPreviewHref(href) ? href : null;
+};
+
 /**
  * Main, sidebar and completion notifications keep the authorized machine name
  * first in the tab title. Older portals fall back to the routed node ID;
@@ -926,3 +979,17 @@ export const getQuickSettingsTabId = (tab: QuickSettingsTab): string => `quick-s
 
 /** DOM id of the tabpanel a quick settings tab controls; pairs with `getQuickSettingsTabId`. */
 export const getQuickSettingsTabPanelId = (tab: QuickSettingsTab): string => `quick-settings-tabpanel-${tab}`;
+
+// ---------------------------
+
+//----------------- COMPACT TIMES ------------
+
+/** A moment in a tight space: the time when it is today, the date and time otherwise; empty when unknown. Used across the delivery map. */
+export function formatCompactMoment(iso?: string | null): string {
+  const date = new Date(iso ?? '');
+  if (Number.isNaN(date.getTime())) return '';
+  const time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return date.toDateString() === new Date().toDateString()
+    ? time
+    : `${date.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${time}`;
+}

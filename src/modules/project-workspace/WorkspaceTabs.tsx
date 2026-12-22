@@ -12,8 +12,8 @@ type WorkspaceTabsProps = {
   setActiveTab: Dispatch<SetStateAction<AppTab>>;
   shouldShowTasksTab: boolean;
   shouldShowBrowserTab: boolean;
-  /** The open session's own controls (Side Chat, PRs, background work), drawn in the group beside Chat. */
-  chatActions?: ReactNode;
+  /** The open session's own controls (Side Chat, the delivery map's tab, background work), drawn in the group beside Chat. */
+  chatActions?: (onTabKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => void) => ReactNode;
 };
 
 type BuiltInTab = {
@@ -145,7 +145,7 @@ export default function WorkspaceTabs({
             </Tooltip>
             {tab.id === 'chat' && chatActions && (
               <>
-                {chatActions}
+                {chatActions(handleTabKeyDown)}
                 {index < tabs.length - 1 && <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-border" />}
               </>
             )}

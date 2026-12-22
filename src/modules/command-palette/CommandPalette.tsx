@@ -8,6 +8,7 @@ import {
   FileText,
   GitCommit,
   GitMerge,
+  Globe,
   MessageSquare,
   MessageSquarePlus,
   RefreshCw,
@@ -31,6 +32,7 @@ import { useTheme } from '@/shared/context/ThemeContext';
 import { usePaletteOps } from '@/modules/command-palette/context/PaletteOpsContext';
 import { SETTINGS_MAIN_TABS } from '@/shared/constants';
 import type { AppTab, Project } from '@/shared/types';
+import { getPortPreviewHref, parsePortPreviewInput } from '@/shared/utils';
 import { useSessionsSource } from '@/modules/command-palette/hooks/useSessionsSource';
 import { useFilesSource } from '@/modules/command-palette/hooks/useFilesSource';
 import { useCommitsSource } from '@/modules/command-palette/hooks/useCommitsSource';
@@ -49,6 +51,7 @@ type CommandPaletteProps = {
 
 const NAV_TABS: Array<{ id: AppTab; labelKey: string; keywords: string }> = [
   { id: 'chat', labelKey: 'commandPalette.navChat', keywords: 'chat messages conversation' },
+  { id: 'delivery', labelKey: 'commandPalette.navDelivery', keywords: 'delivery map pull requests pr merge rollout deploy' },
   { id: 'files', labelKey: 'commandPalette.navFiles', keywords: 'files file tree explorer' },
   { id: 'shell', labelKey: 'commandPalette.navShell', keywords: 'shell terminal console' },
   { id: 'git', labelKey: 'commandPalette.navGit', keywords: 'git diff branches' },
@@ -151,6 +154,8 @@ function CommandPalette({
   }, [search, pages.length, popPage]);
 
   const startNewChatDisabled = !selectedProject;
+  // A port or local address typed into the search opens that server's preview.
+  const previewAddress = page ? null : parsePortPreviewInput(search);
   const browseLimit = 5;
   const filesShown = page === 'files' ? files : files.slice(0, browseLimit);
   const commitsShown = page === 'commits' ? commits : commits.slice(0, browseLimit);
@@ -187,6 +192,22 @@ function CommandPalette({
           />
           <CommandList>
             <CommandEmpty>{t('commandPalette.noResults')}</CommandEmpty>
+
+            {previewAddress && (
+              <CommandGroup heading={t('commandPalette.groupPortPreview')}>
+                <CommandItem
+                  value={`${search} port preview localhost`}
+                  onSelect={() => run(() => {
+                    window.open(getPortPreviewHref(previewAddress) ?? previewAddress, '_blank', 'noopener');
+                  })}
+                >
+                  <Globe className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+                  <span className="flex-1">
+                    {t('commandPalette.openPortPreview', { address: previewAddress.replace(/^https?:\/\//, '').replace(/\/$/, '') })}
+                  </span>
+                </CommandItem>
+              </CommandGroup>
+            )}
 
             {showActions && (
               <CommandGroup heading={t('commandPalette.groupActions')}>

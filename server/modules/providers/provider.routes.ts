@@ -1160,6 +1160,19 @@ router.get(
   }),
 );
 
+/** One PR's checks, open threads and reviewers, for the session's delivery board. */
+router.get(
+  '/sessions/:sessionId/pull-requests/detail',
+  asyncHandler(async (req: Request, res: Response) => {
+    const sessionId = parseSessionId(req.params.sessionId);
+    const prUrl = readOptionalQueryString(req.query.prUrl)?.trim() ?? '';
+    if (!prUrl) {
+      throw new AppError('prUrl is required.', { code: 'INVALID_REQUEST', statusCode: 400 });
+    }
+    res.json(createApiSuccessResponse({ detail: await sessionPullRequestsService.describePullRequest(sessionId, prUrl) }));
+  }),
+);
+
 router.post(
   '/sessions/:sessionId/pull-requests/auto-drive',
   asyncHandler(async (req: Request, res: Response) => {
@@ -1204,20 +1217,25 @@ router.post(
   }),
 );
 
-/** Turns one drive's Teams review request on or off. */
+/** Changes one running drive in place: `requestReview`, `autoMerge` and/or `trackDeployment`. */
 router.patch(
   '/sessions/:sessionId/pull-requests/auto-drive',
   asyncHandler(async (req: Request, res: Response) => {
     const sessionId = parseSessionId(req.params.sessionId);
     const body = (req.body ?? {}) as Record<string, unknown>;
     const prUrl = typeof body.prUrl === 'string' ? body.prUrl.trim() : '';
-    if (!prUrl || typeof body.requestReview !== 'boolean') {
-      throw new AppError('prUrl and requestReview are required.', {
+    const change = {
+      ...(typeof body.requestReview === 'boolean' ? { requestReview: body.requestReview } : {}),
+      ...(typeof body.autoMerge === 'boolean' ? { autoMerge: body.autoMerge } : {}),
+      ...(typeof body.trackDeployment === 'boolean' ? { trackDeployment: body.trackDeployment } : {}),
+    };
+    if (!prUrl || Object.keys(change).length === 0) {
+      throw new AppError('prUrl and at least one of requestReview, autoMerge and trackDeployment are required.', {
         code: 'INVALID_REQUEST_BODY',
         statusCode: 400,
       });
     }
-    const drive = prAutoDriveService.setReviewRequest(sessionId, prUrl, body.requestReview);
+    const drive = prAutoDriveService.updateDrive(sessionId, prUrl, change);
     res.json(createApiSuccessResponse({ drive }));
   }),
 );

@@ -18,11 +18,13 @@ import {
 const SESSION_ID = 'session-1';
 
 // Pinned versions as Claude Code's own model picker declares them: id, effort default,
-// whether xhigh is offered. `null` marks a model with no effort control.
+// whether xhigh is offered. `null` marks a model with no effort control. Opus 5.6 is the
+// exception: Codey starts it at xhigh where Claude Code would use medium.
 const PINNED_MODELS: ReadonlyArray<[id: string, defaultEffort: string | null, xhigh: boolean]> = [
   ['claude-fable-5-2', 'medium', true],
   ['claude-fable-5-1', 'high', true],
   ['claude-fable-5', 'high', true],
+  ['claude-opus-5-6', 'xhigh', true],
   ['claude-opus-5-5', 'medium', true],
   ['claude-opus-5', 'high', true],
   ['claude-opus-4-8', 'high', true],

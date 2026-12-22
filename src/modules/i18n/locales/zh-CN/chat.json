@@ -75,6 +75,9 @@
     "copied": "已复制",
     "copyCode": "复制代码"
   },
+  "portPreview": {
+    "title": "通过 Codey 打开这台机器上的 {{url}}"
+  },
   "markdownPreview": {
     "title": "Markdown 预览",
     "preview": "预览",
@@ -682,6 +685,7 @@
     "header": {
       "untitled": "共享的会话",
       "sharedBy": "{{owner}} 共享给你",
+      "previews": "{{owner}} 共享的网页",
       "modeConfirm": "消息需要 {{owner}} 确认",
       "modeAuto": "消息直接交给 agent",
       "expires": "有效期至 {{date}}"

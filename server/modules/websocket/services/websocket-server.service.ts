@@ -1,4 +1,5 @@
-import type { Server as HttpServer } from 'node:http';
+import type { IncomingMessage, Server as HttpServer } from 'node:http';
+import type { Duplex } from 'node:stream';
 
 import { WebSocket, WebSocketServer, type VerifyClientCallbackSync } from 'ws';
 
@@ -14,6 +15,11 @@ type WebSocketServerDependencies = {
   chat: Parameters<typeof handleChatConnection>[2];
   shell: Parameters<typeof handleShellConnection>[1];
   getPluginPort: Parameters<typeof handlePluginWsProxy>[2];
+  /**
+   * Takes an upgrade that is not this server's WebSocket (port previews splice
+   * it to a local server byte for byte) and returns true; false leaves it here.
+   */
+  interceptUpgrade?: (request: IncomingMessage, socket: Duplex, head: Buffer) => boolean;
 };
 
 /**
@@ -84,11 +90,17 @@ export function createWebSocketServer(
   server: HttpServer,
   dependencies: WebSocketServerDependencies
 ): WebSocketServer {
+  // `noServer` so an intercepted upgrade never also reaches ws, which would
+  // answer it with its own handshake or error on the same socket.
   const wss = new WebSocketServer({
-    server,
+    noServer: true,
     verifyClient: ((
       info: Parameters<VerifyClientCallbackSync<AuthenticatedWebSocketRequest>>[0]
     ) => verifyWebSocketClient(info, dependencies.verifyClient)),
+  });
+  server.on('upgrade', (request: IncomingMessage, socket: Duplex, head: Buffer) => {
+    if (dependencies.interceptUpgrade?.(request, socket, head)) return;
+    wss.handleUpgrade(request, socket, head, (ws) => wss.emit('connection', ws, request));
   });
 
   wss.on('connection', (ws, request) => {

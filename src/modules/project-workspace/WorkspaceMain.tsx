@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, type Dispatch, type SetStateAction, useState } from 'react';
 
 import { ChatInterface, SideChatPanel, useSideChat } from '@/modules/chat';
+import { DeliveryMap, useSessionPullRequests } from '@/modules/delivery-map';
 import { ProjectFileTree } from '@/modules/file-tree';
 import { StandaloneShell } from '@/modules/standalone-shell';
 import { GitPanel } from '@/modules/git-panel';
@@ -18,7 +19,7 @@ import type { EditorFileClient } from '@/modules/code-editor';
 import WorkspaceHeader from '@/modules/project-workspace/WorkspaceHeader';
 import WorkspaceStateView from '@/modules/project-workspace/WorkspaceStateView';
 import WorkspaceErrorBoundary from '@/modules/project-workspace/WorkspaceErrorBoundary';
-import { useWorkbenchPageReady } from '@/shared/codeyWorkbench';
+import { clearWorkbenchDeliveryRequest, useWorkbenchDeliveryRequest, useWorkbenchPageReady } from '@/shared/codeyWorkbench';
 
 type WorkspaceMainProps = {
   selectedProject: Project | null;
@@ -55,7 +56,7 @@ function WorkbenchReadyMark() {
   return null;
 }
 
-/** Rendered by ProjectMainRegion to show the selected project's active tab: chat, files, shell, git, tasks, browser or a plugin. */
+/** Rendered by ProjectMainRegion to show the selected project's active tab: chat, the session's delivery map, files, shell, git, tasks, browser or a plugin. */
 function WorkspaceMain({
   selectedProject,
   selectedSession,
@@ -85,6 +86,8 @@ function WorkspaceMain({
   const { tasksEnabled, isTaskMasterInstalled } = useTasksSettings();
   const browserUseEnabled = useBrowserUseEnabled();
   const sessionState = useSessionActivityState(selectedSession?.id);
+  // Loaded once for the delivery map, its tab and the background-work menu.
+  const pullRequests = useSessionPullRequests(selectedSession?.id ?? null);
 
   useTaskMasterProjectSync(selectedProject);
   // The folder an in-chat `path/` reference asked to reveal. Held as an object
@@ -236,6 +239,25 @@ function WorkspaceMain({
     }
   }, [shouldShowBrowserTab, activeTab, setActiveTab]);
 
+  // The step of a PR the Workbench's project page asked to see, for the session it is about.
+  const requested = useWorkbenchDeliveryRequest();
+  const deliveryRequest = requested && requested.sessionId === selectedSession?.id ? requested : null;
+
+  // The delivery map is one session's: opening another shows its chat, not an empty map.
+  const mappedSessionIdRef = useRef<string | null>(null);
+  const selectedSessionId = selectedSession?.id ?? null;
+  useEffect(() => {
+    const previous = mappedSessionIdRef.current;
+    mappedSessionIdRef.current = selectedSessionId;
+    if (deliveryRequest) {
+      setActiveTab('delivery');
+      return;
+    }
+    if (activeTab === 'delivery' && !isLoading && (!selectedSessionId || (previous && previous !== selectedSessionId))) {
+      setActiveTab('chat');
+    }
+  }, [activeTab, deliveryRequest, isLoading, selectedSessionId, setActiveTab]);
+
   // Stable so React.memo(ChatInterface) can bail out: an inline arrow here made
   // every WorkspaceMain render re-render the whole chat tree, including during
   // an editor-divider drag.
@@ -297,6 +319,7 @@ function WorkspaceMain({
         canOpenSideChat={Boolean(selectedSession && supportsSideChat && activeTab === 'chat')}
         isSideChatOpen={isSideChatVisible}
         onToggleSideChat={handleToggleSideChat}
+        pullRequests={pullRequests}
         onOpenSession={onNavigateToSession}
       />
 
@@ -328,6 +351,19 @@ function WorkspaceMain({
               />
             </WorkspaceErrorBoundary>
           </div>
+
+          {activeTab === 'delivery' && selectedSession && (
+            <div className="h-full overflow-hidden">
+              <DeliveryMap
+                key={selectedSession.id}
+                sessionId={selectedSession.id}
+                state={pullRequests}
+                onOpenSession={onNavigateToSession}
+                request={deliveryRequest}
+                onRequestShown={clearWorkbenchDeliveryRequest}
+              />
+            </div>
+          )}
 
           {activeTab === 'files' && (
             <div className="h-full overflow-hidden">

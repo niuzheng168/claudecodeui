@@ -60,7 +60,7 @@ function getTabTitle(activeTab: AppTab, shouldShowTasksTab: boolean, t: (key: st
 
 /**
  * Rendered by WorkspaceHeader to label the workspace with the active session or
- * tab name. On the chat tab the session title can be double-clicked to rename
+ * tab name. On the chat and delivery map tabs the session title can be double-clicked to rename
  * the session in place, as a second way in beside the sidebar's rename.
  */
 export default function WorkspaceTitle({
@@ -78,7 +78,8 @@ export default function WorkspaceTitle({
     ? plugins.find((p) => p.name === activeTab.replace('plugin:', ''))?.displayName
     : undefined;
 
-  const showSessionIcon = activeTab === 'chat' && Boolean(selectedSession);
+  // The delivery map is a view of the session, so the session stays its title.
+  const showSessionTitle = (activeTab === 'chat' || activeTab === 'delivery') && Boolean(selectedSession);
   const stateLabel = sessionState
     ? t(`mainContent.sessionState.${sessionState}`, { defaultValue: SESSION_STATE_LABEL[sessionState] })
     : '';
@@ -102,7 +103,7 @@ export default function WorkspaceTitle({
 
   return (
     <div className="scrollbar-hide flex min-w-0 flex-1 items-center gap-2 overflow-x-auto">
-      {showSessionIcon && (
+      {showSessionTitle && (
         <div className="relative flex h-5 w-5 flex-shrink-0 items-center justify-center">
           <LLMProviderLogo provider={selectedSession?.__provider} className="h-4 w-4" />
           {sessionState && (
@@ -117,7 +118,7 @@ export default function WorkspaceTitle({
       )}
 
       <div className="min-w-0 flex-1">
-        {activeTab === 'chat' && selectedSession ? (
+        {showSessionTitle ? (
           <div className="min-w-0">
             {isRenaming ? (
               <input

@@ -279,48 +279,156 @@
       "resizeSidebar": "調整側邊欄寬度"
     }
   },
+  "deliveryMap": {
+    "title": "全面貫徹",
+    "subtitle": "本會話每個 PR 從提交到上線的推進圖。",
+    "empty": "還沒有 PR",
+    "emptyHint": "會話一建立 PR，這裡就會畫出它的推進圖：檢查、討論、評審、合併、部署，每一步卡在哪、能做什麼都在圖上。",
+    "link": "關聯其他 PR",
+    "needsYou": "需要你",
+    "working": "背景處理中…",
+    "workingHint": "背景會話正在處理這一步。",
+    "tab": {
+      "count": "{{count}} 個 PR",
+      "fresh": "有新 PR"
+    },
+    "phase": {
+      "needsYou": "{{count}} 個需要你",
+      "active": "{{count}} 個推進中",
+      "waiting": "{{count}} 個等待中",
+      "done": "{{count}} 個已完成",
+      "closed": "{{count}} 個已關閉"
+    },
+    "step": {
+      "submit": "提交",
+      "checks": "檢查",
+      "discussion": "討論與衝突",
+      "review": "評審",
+      "merge": "合併",
+      "rollout": "部署"
+    },
+    "state": {
+      "submit": {
+        "open": "已提交",
+        "draft": "草稿",
+        "closed": "已關閉",
+        "unknown": "讀取中…"
+      },
+      "checks": {
+        "failed": "{{count}}/{{total}} 項失敗",
+        "running": "執行中，{{count}}/{{total}} 項已通過",
+        "passed": "{{count}} 項通過",
+        "none": "沒有檢查",
+        "settled": "已通過",
+        "closed": "—",
+        "unknown": "讀取中…"
+      },
+      "discussion": {
+        "conflict": "和目標分支衝突",
+        "open": "{{count}} 則未解決",
+        "clear": "沒有未解決的",
+        "settled": "已解決",
+        "closed": "—",
+        "unknown": "讀取中…"
+      },
+      "review": {
+        "changesRequested": "要求修改",
+        "approved": "已批准",
+        "notRequired": "不需要批准",
+        "pending": "等待批准",
+        "draft": "轉為正式後",
+        "settled": "已完成",
+        "closed": "—",
+        "unknown": "讀取中…"
+      },
+      "merge": {
+        "merged": "已合併",
+        "closed": "已關閉，未合併",
+        "auto": "已開啟自動合入",
+        "merging": "正在合併…",
+        "ready": "可以合併了",
+        "planned": "就緒後自動合併",
+        "blocked": "還差 {{count}} 步",
+        "draft": "轉為正式後",
+        "unknown": "讀取中…"
+      },
+      "rollout": {
+        "off": "沒有追蹤",
+        "planned": "合併後開始追蹤",
+        "closed": "—",
+        "tracking": "{{count}}/{{total}} 環已完成",
+        "succeeded": "每一環都已驗證",
+        "failed": "受阻",
+        "needs_human": "等你處理",
+        "stopped": "已暫緩",
+        "error": "核查已停止"
+      }
+    },
+    "need": {
+      "driveStopped": "統籌推進停下了。",
+      "rollout": "部署需要你決定。",
+      "conflict": "和目標分支有衝突。",
+      "checks": "檢查失敗，還沒有人處理。",
+      "discussion": "有未解決的評論，還沒有人處理。",
+      "changesRequested": "評審人要求修改。",
+      "merge": "都通過了，可以合併。"
+    },
+    "vote": {
+      "approved": "已批准",
+      "rejected": "要求修改",
+      "commented": "已評論",
+      "waiting": "未評審"
+    },
+    "auto": {
+      "label": "自動推進",
+      "off": "關",
+      "merge": "到合併",
+      "rollout": "到上線",
+      "offHint": "新建的 PR 不會自動推進，要你點「統籌推進」。",
+      "mergeHint": "之後所有機器上的會話新建的 PR 都會自動推進：修 CI、回評論、解決衝突、請人評審，檢查通過且不缺批准時直接合併。",
+      "rolloutHint": "之後所有機器上的會話新建的 PR 都會自動推進到合併，再逐環追蹤部署、跑 E2E，直到上線。",
+      "projectHint": "這個會話所在的專案已開啟自動推進，新建的 PR 會推進到合併。",
+      "pending": "會話停下後自動開始推進。",
+      "failed": "沒有自動開始推進：{{detail}}",
+      "saveFailed": "沒有儲存成功，請再試一次。"
+    },
+    "panel": {
+      "label": "PR #{{number}} 的{{step}}",
+      "close": "關閉",
+      "refresh": "重新讀取",
+      "loading": "正在從 PR 讀取…",
+      "checks": "檢查項",
+      "optional": "可選",
+      "morePassed": "還有 {{count}} 項已通過",
+      "threads": "未解決的評論（{{count}}）",
+      "bot": "機器人",
+      "reviewers": "評審人",
+      "required": "必需",
+      "beforeMerge": "合併前要完成",
+      "conflict": "和目標分支有衝突，解決後才能合併。",
+      "autoMerge": "都通過後自動合併",
+      "autoMergeHint": "關掉後，就緒時等你來合併。",
+      "platformAutoMerge": "PR 本身已開啟自動合入，要取消請到 PR 頁面。",
+      "created": "建立於 {{time}}",
+      "lastWord": "統籌推進的最新情況",
+      "readyHint": "點「統籌推進」由 Codey 合併，或者到 PR 頁面自己合併。"
+    }
+  },
   "sessionPullRequests": {
-    "button": "PR",
-    "ariaLabel": "目前會話建立的 PR",
-    "ariaLabelWithCount": "目前會話建立的 PR（{{count}}）",
-    "title": "工作階段的 PR",
-    "empty": "目前會話尚未建立 PR",
-    "emptyHint": "此會話在 GitHub 或 Azure DevOps 建立的 PR 會自動列在這裡。",
     "loading": "正在載入 PR…",
-    "checkingStatus": "正在檢查狀態…",
     "error": "載入 PR 清單失敗",
     "refresh": "重新整理 PR 清單與狀態",
     "copyUrl": "複製 PR 連結",
     "copied": "已複製",
     "openInNewTab": "在新分頁開啟 PR",
-    "draft": "草稿",
     "github": "GitHub",
     "ado": "ADO",
     "fallbackTitle": "Pull Request #{{number}}",
-    "status": {
-      "open": "開啟中",
-      "active": "進行中",
-      "merged": "已合併",
-      "completed": "已完成",
-      "closed": "已關閉",
-      "abandoned": "已放棄",
-      "conflict": "存在衝突",
-      "approved": "已核准",
-      "changesRequested": "需修改",
-      "approvalPending": "待核准"
-    },
     "autoDrive": {
       "start": "統籌推進",
       "resume": "持續推進",
       "stop": "暫停推進",
       "checkNow": "核查進展",
-      "activeIndicator": "正在統籌推進",
-      "ciFailed": "{{count}} 項 CI 失敗",
-      "ciPending": "{{count}} 項 CI 執行中",
-      "ciPassed": "{{count}} 項 CI 通過",
-      "comments": "{{count}} 則未解決評論",
-      "conflicts": "存在衝突",
-      "autoMergeOn": "已開啟自動合併",
       "rounds": "第 {{current}}/{{max}} 輪",
       "status": {
         "watching": "有序推進",

@@ -349,8 +349,12 @@ export function getStandaloneNodeTransport(): NodeTransport {
     resolveUrl,
     resolveWsUrl,
     storageKey: deploymentStorageKey,
-    fetch: authenticatedFetch,
-    api,
+    get fetch() {
+      return authenticatedFetch;
+    },
+    get api() {
+      return api;
+    },
     chatSocket: standaloneChatSocket,
     openShellSocket: () => {
       const wsUrl = resolveWsUrl('/shell');

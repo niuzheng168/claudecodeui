@@ -5,10 +5,9 @@ import { useTranslation } from 'react-i18next';
 import type { AppTab, Project, ProjectSession, SessionActivityState } from '@/shared/types';
 import { Pill, Tooltip } from '@/shared/ui';
 import { cn } from '@/shared/utils';
+import { DeliveryMapTab, type SessionPullRequestsState } from '@/modules/delivery-map';
 import BackgroundWorkMenu from '@/modules/project-workspace/BackgroundWorkMenu';
 import MobileMenuButton from '@/modules/project-workspace/MobileMenuButton';
-import { SessionPullRequestsMenuView } from '@/modules/project-workspace/SessionPullRequestsMenu';
-import { useSessionPullRequests } from '@/modules/project-workspace/hooks/useSessionPullRequests';
 import WorkspaceConnectionStatus from '@/modules/project-workspace/WorkspaceConnectionStatus';
 import WorkspaceTabs from '@/modules/project-workspace/WorkspaceTabs';
 import WorkspaceTitle from '@/modules/project-workspace/WorkspaceTitle';
@@ -32,11 +31,13 @@ type WorkspaceHeaderProps = {
   isSideChatOpen?: boolean;
   /** Toggles the Side Chat drawer open/closed. */
   onToggleSideChat?: () => void;
+  /** The open session's PRs and drives, for the delivery map's tab and the background-work menu. */
+  pullRequests: SessionPullRequestsState;
   /** Opens another session, e.g. the background session a PR drive works in. */
   onOpenSession?: (sessionId: string) => void;
 };
 
-/** Rendered by WorkspaceMain to show the workspace title and chat connection status alongside the scrollable tab bar, whose chat group holds the session's Side Chat, PR and background-work controls. */
+/** Rendered by WorkspaceMain to show the workspace title and chat connection status alongside the scrollable tab bar, whose chat group holds the session's Side Chat, delivery map and background-work controls. */
 export default function WorkspaceHeader({
   activeTab,
   setActiveTab,
@@ -51,6 +52,7 @@ export default function WorkspaceHeader({
   canOpenSideChat = false,
   isSideChatOpen = false,
   onToggleSideChat,
+  pullRequests,
   onOpenSession,
 }: WorkspaceHeaderProps) {
   const { t } = useTranslation();
@@ -59,8 +61,6 @@ export default function WorkspaceHeader({
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
   const hasOverflow = canScrollLeft || canScrollRight;
-  // Loaded once for both the PR menu and the background-work menu's drive list.
-  const pullRequests = useSessionPullRequests(selectedSession?.id ?? null);
   const showChat = useCallback(() => setActiveTab('chat'), [setActiveTab]);
 
   const updateScrollState = useCallback(() => {
@@ -155,7 +155,7 @@ export default function WorkspaceHeader({
                 setActiveTab={setActiveTab}
                 shouldShowTasksTab={shouldShowTasksTab}
                 shouldShowBrowserTab={shouldShowBrowserTab}
-                chatActions={selectedSession ? (
+                chatActions={selectedSession ? (onTabKeyDown) => (
                   <>
                     {canOpenSideChat && onToggleSideChat && (
                       <Tooltip
@@ -180,10 +180,12 @@ export default function WorkspaceHeader({
                         </Pill>
                       </Tooltip>
                     )}
-                    <SessionPullRequestsMenuView
+                    <DeliveryMapTab
                       sessionId={selectedSession.id}
-                      onOpenSession={onOpenSession}
                       state={pullRequests}
+                      isActive={activeTab === 'delivery'}
+                      onSelect={() => setActiveTab('delivery')}
+                      onKeyDown={onTabKeyDown}
                     />
                     <BackgroundWorkMenu
                       sessionId={selectedSession.id}
@@ -193,7 +195,7 @@ export default function WorkspaceHeader({
                       onShowChat={showChat}
                     />
                   </>
-                ) : null}
+                ) : undefined}
               />
             </div>
             {canScrollRight && (

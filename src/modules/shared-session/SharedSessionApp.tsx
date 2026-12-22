@@ -4,6 +4,7 @@ import { i18n } from '@/modules/i18n';
 import { ThemeProvider } from '@/shared/context/ThemeContext';
 import { UiPreferencesProvider } from '@/shared/context/UiPreferencesContext';
 import type { LLMProvider, SharedSessionRuntime } from '@/shared/types';
+import { readSharedSessionPreviews } from '@/modules/shared-session/sharedSessionPreviews';
 import SharedSessionPage from '@/modules/shared-session/SharedSessionPage';
 
 const KNOWN_PROVIDERS = new Set<string>(['claude', 'cursor', 'codex', 'opencode', 'antigravity']);
@@ -39,6 +40,7 @@ function readSharedSessionRuntime(value: unknown): SharedSessionRuntime | null {
     mode: input.mode === 'auto' ? 'auto' : 'confirm',
     approvals: input.approvals === 'user' ? 'user' : 'owner',
     expiresAt: text(input.expiresAt),
+    previews: readSharedSessionPreviews(input.previews),
   };
 }
 

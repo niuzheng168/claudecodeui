@@ -16,8 +16,8 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
 import { useBackgroundTaskStops, useSessionBackgroundWork, type BackgroundWorkItem } from '@/modules/chat';
+import { isDriveActive } from '@/modules/delivery-map';
 import { useChildSessions } from '@/modules/project-workspace/hooks/useChildSessions';
-import { isDriveActive } from '@/modules/project-workspace/hooks/useSessionPullRequests';
 import { useProcessingSessions } from '@/shared/context/SessionProtectionContext';
 import type { ChildSessionSummary, PrAutoDriveState, ProjectSession, SessionActivity } from '@/shared/types';
 import { LLMProviderLogo, Tooltip } from '@/shared/ui';
@@ -27,7 +27,7 @@ type BackgroundWorkMenuProps = {
   sessionId: string;
   /** The project's loaded sessions, for a node too old to list a session's children itself. */
   projectSessions: ProjectSession[] | undefined;
-  /** The session's PR drives, as the PR menu beside it loaded them. */
+  /** The session's PR drives, as WorkspaceMain loaded them for the delivery map. */
   drives: PrAutoDriveState[];
   /** Opens a child session or a drive's worker. */
   onOpenSession?: (sessionId: string) => void;

@@ -57,8 +57,9 @@ export default function ProjectEffects({
   }, [navigate, refreshProjectsSilently, setActiveTab, setSidebarOpen]);
 
   // The Codey Workbench lists the sessions itself and switches this workspace between them.
-  const handleWorkbenchOpenSession = useCallback((sessionId: string) => {
-    setActiveTab('chat');
+  const handleWorkbenchOpenSession = useCallback((sessionId: string, delivery?: boolean) => {
+    // WorkspaceMain opens the delivery map once the session is the selected one.
+    if (!delivery) setActiveTab('chat');
     navigate(`/session/${encodeURIComponent(sessionId)}`);
   }, [navigate, setActiveTab]);
 

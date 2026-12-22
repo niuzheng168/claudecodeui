@@ -37,6 +37,7 @@ import {
     validateApiKey,
     portalSsoMiddleware,
     authenticatePortalWebSocket,
+    isCodeyOwnerRequest,
 } from './modules/auth/index.js';
 import { taskmasterRoutes } from './modules/taskmaster/index.js';
 import { commandsRoutes } from './modules/commands/index.js';
@@ -73,6 +74,7 @@ import browserUseMcpRoutes from './modules/browser-use/browser-use-mcp.routes.js
 import { browserUseService } from './modules/browser-use/browser-use.service.js';
 import { initializeDatabase, sessionsDb } from './modules/database/index.js';
 import { configureWebPush } from './modules/notifications/index.js';
+import { createPortPreviewProxy, isPortPreviewPath } from './modules/port-preview/index.js';
 
 const __dirname = getModuleDirectory(import.meta.url);
 // The server source runs from /server, while the compiled output runs from /dist-server/server.
@@ -106,6 +108,11 @@ const server = portalTls
         minVersion: 'TLSv1.2',
     }, app)
     : http.createServer(app);
+// The owner's own loopback servers, opened through the Portal (port previews).
+// Never this server or the Codey model gateway and its data endpoint.
+const portPreview = createPortPreviewProxy({
+    deniedPorts: [process.env.SERVER_PORT || 3001, process.env.COPILOT_API_CODEY_HTTPS_PORT || 8443, 4141].map(Number),
+});
 const queryClaude = providerRuntimeService.getRunner('claude');
 const queryCursor = providerRuntimeService.getRunner('cursor');
 const gitRoutes = createGitModule({
@@ -141,10 +148,32 @@ createWebSocketServer(server, {
         },
     },
     getPluginPort,
+    interceptUpgrade: (request, socket, head) => {
+        if (!isPortPreviewPath(request.url)) return false;
+        if (!authenticatePortalWebSocket?.(request) || !isCodeyOwnerRequest(request)) {
+            socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+        } else {
+            portPreview.handleUpgrade(request, socket, head);
+        }
+        return true;
+    },
 });
 
 // Must precede body parsers, CORS, local auth/API-key routes, and static assets.
 app.use(portalSsoMiddleware);
+// Port previews stream raw bodies and keep the previewed server's own CORS, so
+// they come before both. Only a Codey-managed node's SSO-verified owner gets them.
+app.use((req, res, next) => {
+    if (!isPortPreviewPath(req.url)) {
+        next();
+        return;
+    }
+    if (!isCodeyOwnerRequest(req)) {
+        res.status(404).end();
+        return;
+    }
+    portPreview.handleRequest(req, res);
+});
 app.use(cors({ exposedHeaders: ['X-Refreshed-Token', 'X-Auth-Error'] }));
 
 function createBodyParsers(limit: string) {

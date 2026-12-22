@@ -9,6 +9,7 @@ import {
   buildPrDriveWakeupPrompt,
   clearPrInspectorCaches,
   computeBlockerFingerprint,
+  describePullRequest,
   inspectAdoPr,
   inspectGitHubPr,
   inspectPullRequestStatus,
@@ -253,6 +254,86 @@ test('inspectAdoPr filters informational bot threads and interprets blocking pol
   assert.match(fp, /Unit gate:555/);
   assert.match(fp, /comments:102:1/);
   assert.doesNotMatch(fp, /Optional gate/);
+});
+
+test('describePullRequest lists checks (failed first), open threads and reviewers with links, on both platforms', async () => {
+  const github = await describePullRequest('https://github.com/acme/app/pull/77', {
+    now: () => Date.parse('2026-12-22T08:00:00Z'),
+    deps: {
+      runCli: async () => ({
+        stdout: JSON.stringify({
+          data: {
+            repository: {
+              pullRequest: {
+                title: 'Ship it',
+                state: 'OPEN',
+                headRefName: 'feat/ship',
+                baseRefName: 'main',
+                headRefOid: 'abc1234',
+                mergeable: 'MERGEABLE',
+                mergeStateStatus: 'BLOCKED',
+                reviewDecision: 'REVIEW_REQUIRED',
+                commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: [
+                  { __typename: 'CheckRun', name: 'lint', status: 'COMPLETED', conclusion: 'SUCCESS' },
+                  { __typename: 'CheckRun', name: 'e2e', status: 'IN_PROGRESS', conclusion: null },
+                  { __typename: 'CheckRun', name: 'unit', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: 'https://github.com/acme/app/actions/runs/1' },
+                ] } } } }] },
+                reviewThreads: { nodes: [{
+                  id: 'PRRT_1', isResolved: false, path: 'src/index.ts', line: 42,
+                  comments: { nodes: [{ id: 'c1', body: 'Guard this.', url: 'https://github.com/acme/app/pull/77#discussion_r1', author: { login: 'alice', __typename: 'User' } }] },
+                }] },
+                latestReviews: { nodes: [
+                  { state: 'APPROVED', author: { login: 'bob' } },
+                  { state: 'CHANGES_REQUESTED', author: { login: 'alice' } },
+                ] },
+                // Asked again after her review; a team comes back without a login.
+                reviewRequests: { nodes: [{ requestedReviewer: { login: 'alice' } }, { requestedReviewer: {} }] },
+              },
+            },
+          },
+        }),
+        stderr: '',
+      }),
+    },
+  });
+  assert.deepEqual(github.checks, [
+    { name: 'unit', state: 'failed', isBlocking: true, url: 'https://github.com/acme/app/actions/runs/1' },
+    { name: 'e2e', state: 'pending', isBlocking: true },
+    { name: 'lint', state: 'passed', isBlocking: true },
+  ]);
+  assert.deepEqual(github.threads, [
+    { id: 'PRRT_1', excerpt: 'Guard this.', filePath: 'src/index.ts', line: 42, author: 'alice', url: 'https://github.com/acme/app/pull/77#discussion_r1' },
+  ]);
+  assert.deepEqual(github.reviewers, [{ name: 'bob', vote: 'approved' }, { name: 'alice', vote: 'waiting' }]);
+  assert.deepEqual([github.sourceBranch, github.targetBranch, github.canMergeNow], ['feat/ship', 'main', false]);
+  assert.equal(github.status.checkedAt, '2026-12-22T08:00:00.000Z');
+
+  const ado = await describePullRequest('https://contoso.visualstudio.com/Platform/_git/orchestrator/pullrequest/48468', {
+    deps: {
+      runCli: async () => ({ stdout: 'fake-ado-token\n', stderr: '' }),
+      fetchJson: async (url: string) => {
+        if (url.includes('/threads?')) {
+          return { value: [{ id: 102, status: 'active', comments: [{ id: 1, commentType: 'text', author: { displayName: 'Reviewer' }, content: 'Why?' }] }] };
+        }
+        if (url.includes('/policy/evaluations')) {
+          return { value: [{ status: 'rejected', configuration: { isEnabled: true, isBlocking: true, type: { displayName: 'Build' }, settings: { displayName: 'Unit gate' } }, context: { buildId: 555 } }] };
+        }
+        return {
+          status: 'active', repository: { id: 'repo-1', project: { id: 'proj-1' } },
+          reviewers: [
+            { displayName: 'Lead', vote: 0, isRequired: true }, { displayName: 'Peer', vote: 5 }, { displayName: 'Critic', vote: -10 },
+          ],
+        };
+      },
+    },
+  });
+  assert.deepEqual(ado.checks, [
+    { name: 'Unit gate', state: 'failed', isBlocking: true, url: 'https://dev.azure.com/contoso/Platform/_build/results?buildId=555' },
+  ]);
+  assert.equal(ado.threads[0]?.url, 'https://dev.azure.com/contoso/Platform/_git/orchestrator/pullrequest/48468?discussionId=102');
+  assert.deepEqual(ado.reviewers, [
+    { name: 'Lead', vote: 'waiting', required: true }, { name: 'Peer', vote: 'approved' }, { name: 'Critic', vote: 'rejected' },
+  ]);
 });
 
 test('inspectAdoPr counts a code-review compliance status as waiting for approval, not CI, and names status checks', async () => {
@@ -962,7 +1043,7 @@ test('prAutoDriveService skips the review request when it is off, unset, or the 
 
     // Turned off for this PR: nothing either.
     chat = { chatId: '19:review@thread.v2', topic: 'Reviews' };
-    const off = prAutoDriveService.setReviewRequest(SESSION_ID, url, false, deps);
+    const off = prAutoDriveService.updateDrive(SESSION_ID, url, { requestReview: false }, deps);
     assert.equal(off.config.requestReview, false);
     nowMs += 60_000;
     await pollSinglePrAutoDrive(started.id, deps);
@@ -970,7 +1051,7 @@ test('prAutoDriveService skips the review request when it is off, unset, or the 
 
     // Back on: the PR is looked at right away; the first post fails and is kept as failed.
     nowMs += 60_000;
-    prAutoDriveService.setReviewRequest(SESSION_ID, url, true, deps);
+    prAutoDriveService.updateDrive(SESSION_ID, url, { requestReview: true }, deps);
     for (let i = 0; i < 100 && !prAutoDriveService.listForSession(SESSION_ID)[0]?.reviewRequest; i += 1) {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
@@ -1038,5 +1119,44 @@ test('a review request sent before commits were recorded is not repeated after t
     nowMs += 60_000;
     await pollSinglePrAutoDrive(started.id, deps);
     assert.deepEqual(posts, ['fffffff6'], 'a later commit asks again');
+  });
+});
+
+test('updateDrive turns merging and rollout tracking on for a running drive without starting it over', async () => {
+  await withIsolatedDatabase(async (userId) => {
+    const url = 'https://github.com/acme/app/pull/90';
+    let merges = 0;
+    const deps = {
+      runtime: makeFakeRuntime(false),
+      inspectPr: async (): Promise<PrInspectionSnapshot> => ({
+        target: parsePullRequestTargetUrl(url)!,
+        title: 'Ready',
+        prState: 'open',
+        isDraft: false,
+        headSha: 'sha-1',
+        hasConflicts: false,
+        checks: [{ name: 'ci', state: 'passed', isBlocking: true }],
+        unresolvedThreads: [],
+        approvalSatisfied: true,
+        autoMergeEnabled: false,
+        canMergeNow: true,
+      }),
+      triggerAutoMerge: async () => {
+        merges += 1;
+        return { enabled: true, merged: false, detail: 'Enabled GitHub auto-merge' };
+      },
+    };
+    await prAutoDriveService.startDrive({ userId, sessionId: SESSION_ID, prUrl: url, config: { autoMerge: false } }, deps);
+    assert.equal(merges, 0);
+
+    const tracked = prAutoDriveService.updateDrive(SESSION_ID, url, { trackDeployment: true }, deps);
+    assert.deepEqual([tracked.config.trackDeployment, tracked.config.autoMerge, tracked.status], [true, false, 'watching']);
+
+    prAutoDriveService.updateDrive(SESSION_ID, url, { autoMerge: true }, deps);
+    for (let i = 0; i < 100 && merges === 0; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(merges, 1);
+    assert.throws(() => prAutoDriveService.updateDrive(SESSION_ID, 'https://github.com/acme/app/pull/91', { autoMerge: true }), /does not drive/);
   });
 });

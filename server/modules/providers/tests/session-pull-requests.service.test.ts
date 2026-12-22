@@ -1631,4 +1631,193 @@ test('handles actionable .url.json PR artifacts while excluding read-only and pa
   ]);
 });
 
+test('reads PRs created by Antigravity scratch scripts named for it or posting through an argv list', async () => {
+  const scratch = '/sessions/ea70/sdk/app/brain/ea70/scratch';
+  const run = (id: string, command: string, output: string) => makeMessage({
+    id,
+    provider: 'antigravity',
+    timestamp: `2026-12-22T01:58:${id.padStart(2, '0')}.000Z`,
+    kind: 'tool_use',
+    toolName: 'run_command',
+    toolInput: { CommandLine: command, Cwd: '/home/zhn/voice-agent/tasks/codey-ado-42677/voice-agent-orchestrator' },
+    toolResult: { content: JSON.stringify({ output }), isError: false },
+  });
+  const messages = [
+    // A script whose name carries a suffix after `pr`.
+    run('1', `python3 ${scratch}/create_pr_42677.py`, [
+      'Created PR #51074',
+      'Linked work items: [42677]',
+      '{"pullRequestId": 51074, "url": "https://dev.azure.com/speedme/TextToSpeech/_git/voice-agent-orchestrator/pullrequest/51074", "mergeStatus": "succeeded"}',
+      '',
+    ].join('\r\n')),
+    // The creation verb is not next to `pr`.
+    run('2', `python3 ${scratch}/open_voicelive_pr.py`, [
+      'Created Task #41952',
+      'Created PR #50273: https://dev.azure.com/speedme/TextToSpeech/_git/voice-agent-orchestrator/pullrequest/50273',
+      '',
+    ].join('\r\n')),
+    // An inline script that POSTs with `az rest` through subprocess argv.
+    run('3', [
+      "python3 - <<'PY'",
+      'import json, subprocess',
+      'uri = f"https://dev.azure.com/speedme/{PROJECT_ID}/_apis/git/repositories/{REPO_ID}/pullrequests?api-version=7.1"',
+      'res = subprocess.run(["az", "rest", "--method", "post", "--resource", ADO_RESOURCE, "--uri", uri, "--body", f"@{body_path}"], capture_output=True, text=True)',
+      'PY',
+    ].join('\n'), [
+      'Description length: 3898',
+      '{"pullRequestId": 50567, "status": "active", "url": "https://dev.azure.com/speedme/TextToSpeech/_git/voice-agent-orchestrator/pullrequest/50567"}',
+      '',
+    ].join('\r\n')),
+    // Named for an existing PR's comments, or reading with GET: not creations.
+    run('4', `python3 ${scratch}/create_pr_comment.py`, 'Posted to https://dev.azure.com/speedme/TextToSpeech/_git/voice-agent-orchestrator/pullrequest/49001\r\n'),
+    run('5', [
+      "python3 - <<'PY'",
+      'uri = f"https://dev.azure.com/speedme/{PROJECT_ID}/_apis/git/repositories/{REPO_ID}/pullrequests?api-version=7.1"',
+      'subprocess.run(["az", "rest", "--method", "get", "--uri", uri])',
+      'PY',
+    ].join('\n'), '{"pullRequestId": 49002, "url": "https://dev.azure.com/speedme/TextToSpeech/_git/voice-agent-orchestrator/pullrequest/49002"}\r\n'),
+  ];
+
+  const prs = await extractSessionPullRequestsFromMessages(messages);
+  assert.deepEqual(prs.map((pr) => pr.url), [
+    'https://dev.azure.com/speedme/TextToSpeech/_git/voice-agent-orchestrator/pullrequest/50567',
+    'https://dev.azure.com/speedme/TextToSpeech/_git/voice-agent-orchestrator/pullrequest/50273',
+    'https://dev.azure.com/speedme/TextToSpeech/_git/voice-agent-orchestrator/pullrequest/51074',
+  ]);
+});
+
+test('does not misread preceding stdout numbers as PR IDs when az repos pr create -o tsv is captured or preceded by output', async () => {
+  const messages = [
+    // 1. Exact reproduction: description length printed first, then `pr=$(az repos pr create ... -o tsv) && echo "PR $pr"`.
+    makeMessage({
+      id: 'tsv-1',
+      timestamp: '2026-12-21T05:19:27.663Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: {
+        command: [
+          'python3 -c "print(len(open(\'/tmp/desc.md\',encoding=\'utf-8\').read()))";',
+          'pr=$(az repos pr create --org https://msdata.visualstudio.com --project Vienna --repository vienna --source-branch feat/metrics --target-branch master --title "feat(voice): wire metrics" --description "$(cat /tmp/desc.md)" --query pullRequestId -o tsv)',
+          '&& echo "PR $pr";',
+          'az repos pr show --id "$pr" --org https://msdata.visualstudio.com --query "{status:status,source:sourceRefName}" -o json',
+        ].join(' '),
+      },
+      toolResult: {
+        content: '2655\nPR 2519444\n{\n  "source": "refs/heads/feat/metrics",\n  "status": "active"\n}',
+        isError: false,
+      },
+    }),
+    // 2. Captured `pr=$(az ... --repository vienna)` with no later assistant URL mention still builds the PR from CLI flags.
+    makeMessage({
+      id: 'tsv-2',
+      timestamp: '2026-12-21T05:20:00.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: {
+        command: 'pr=$(az repos pr create --org https://msdata.visualstudio.com --project Vienna --title "Captured az PR" --query pullRequestId -o tsv --repository vienna) && echo "PR $pr"',
+      },
+      toolResult: {
+        content: 'PR 2519445',
+        isError: false,
+      },
+    }),
+    // 3. Preceding python stdout + bare `az ... -o tsv` without label: neither number is trusted until the assistant cites the URL.
+    makeMessage({
+      id: 'tsv-3',
+      timestamp: '2026-12-21T05:21:00.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: {
+        command: 'python3 -c "print(2655)"; az repos pr create --org https://msdata.visualstudio.com --project Vienna --repository vienna --title "Bare after python" --query pullRequestId -o tsv',
+      },
+      toolResult: {
+        content: '2655\n2519446',
+        isError: false,
+      },
+    }),
+    // 4. Multiple labelled PR numbers in output: ambiguous, so wait for assistant URL citation instead of picking the first.
+    makeMessage({
+      id: 'tsv-4',
+      timestamp: '2026-12-21T05:22:00.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: {
+        command: 'echo "Follows PR 100"; pr=$(az repos pr create --org https://msdata.visualstudio.com --project Vienna --repository vienna --title "Follow-up PR" --query pullRequestId -o tsv) && echo "PR $pr"',
+      },
+      toolResult: {
+        content: 'Follows PR 100\nPR 2519447',
+        isError: false,
+      },
+    }),
+    // 5. Silent setup (mkdir, redirected heredoc, cd, timeout) before direct `az ... -o tsv` still reads the first TSV ID.
+    makeMessage({
+      id: 'tsv-5',
+      timestamp: '2026-12-21T05:23:00.000Z',
+      kind: 'tool_use',
+      toolName: 'Bash',
+      toolInput: {
+        command: [
+          "mkdir -p /tmp/pr && cat > /tmp/pr/desc.md <<'EOF'",
+          'PR body',
+          'EOF',
+          'cd /work/repo && timeout 180 az repos pr create --org https://dev.azure.com/contoso --project Speech --repository orchestrator --title "Silent setup TSV" -o tsv --query "[pullRequestId,status,isDraft]" 2>&1',
+        ].join('\n'),
+      },
+      toolResult: {
+        content: '47977\nactive\nfalse\nShell cwd was reset to /work/repo',
+        isError: false,
+      },
+    }),
+    makeMessage({
+      id: 'tsv-asst',
+      timestamp: '2026-12-21T05:24:00.000Z',
+      kind: 'text',
+      role: 'assistant',
+      content: [
+        '- [Vienna PR 2519444](https://msdata.visualstudio.com/Vienna/_git/vienna/pullrequest/2519444)',
+        '- [Vienna PR 2519446](https://msdata.visualstudio.com/Vienna/_git/vienna/pullrequest/2519446)',
+        '- [Vienna PR 2519447](https://msdata.visualstudio.com/Vienna/_git/vienna/pullrequest/2519447)',
+      ].join('\n'),
+    }),
+  ];
+
+  const prs = await extractSessionPullRequestsFromMessages(messages);
+  assert.deepEqual(
+    prs.map((pr) => ({ number: pr.number, url: pr.url, title: pr.title, createdAt: pr.createdAt })),
+    [
+      {
+        number: 2519447,
+        url: 'https://msdata.visualstudio.com/Vienna/_git/vienna/pullrequest/2519447',
+        title: 'Vienna PR 2519447',
+        createdAt: '2026-12-21T05:22:00.000Z',
+      },
+      {
+        number: 2519446,
+        url: 'https://msdata.visualstudio.com/Vienna/_git/vienna/pullrequest/2519446',
+        title: 'Vienna PR 2519446',
+        createdAt: '2026-12-21T05:21:00.000Z',
+      },
+      {
+        number: 47977,
+        url: 'https://dev.azure.com/contoso/Speech/_git/orchestrator/pullrequest/47977',
+        title: 'Silent setup TSV',
+        createdAt: '2026-12-21T05:23:00.000Z',
+      },
+      {
+        number: 2519445,
+        url: 'https://dev.azure.com/msdata/Vienna/_git/vienna/pullrequest/2519445',
+        title: 'Captured az PR',
+        createdAt: '2026-12-21T05:20:00.000Z',
+      },
+      {
+        number: 2519444,
+        url: 'https://dev.azure.com/msdata/Vienna/_git/vienna/pullrequest/2519444',
+        title: 'feat(voice): wire metrics',
+        createdAt: '2026-12-21T05:19:27.663Z',
+      },
+    ],
+  );
+});
+
+
 

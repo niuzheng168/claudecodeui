@@ -122,8 +122,10 @@ export type {
   PrDriveProgress,
   PrReviewChat,
   PrReviewRequestState,
+  PullRequestDetail,
   PullRequestLiveStatus,
   PullRequestPlatform,
+  PullRequestReviewer,
   SessionPullRequest,
   SessionPullRequestsLookup,
 } from './types.js';

@@ -78,9 +78,16 @@ const CLAUDE_PINNED_MODEL_OPTIONS: ProviderModelOption[] = [
     effort: buildPinnedModelEffort('high', EFFORT_LEVELS_WITH_XHIGH, { ultracode: true }),
   },
   {
+    value: 'claude-opus-5-6',
+    label: 'Opus 5.6',
+    description: 'Pinned to Opus 5.6, the current Opus release.',
+    // Claude Code defaults Opus 5.6 to medium; Codey starts it at xhigh (the user's choice, 2026-12-22).
+    effort: buildPinnedModelEffort('xhigh', EFFORT_LEVELS_WITH_XHIGH, { ultracode: true }),
+  },
+  {
     value: 'claude-opus-5-5',
     label: 'Opus 5.5',
-    description: 'Pinned to Opus 5.5, the current Opus release.',
+    description: 'Pinned to Opus 5.5.',
     effort: buildPinnedModelEffort('medium', EFFORT_LEVELS_WITH_XHIGH, { ultracode: true }),
   },
   {

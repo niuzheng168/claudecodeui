@@ -75,6 +75,9 @@
     "copied": "Copied",
     "copyCode": "Copy code"
   },
+  "portPreview": {
+    "title": "Opens {{url}} on this machine through Codey"
+  },
   "markdownPreview": {
     "title": "Markdown preview",
     "preview": "Preview",
@@ -772,6 +775,7 @@
     "header": {
       "untitled": "Shared session",
       "sharedBy": "{{owner}} shared this with you",
+      "previews": "Pages {{owner}} shared",
       "modeConfirm": "Your messages wait for {{owner}} to confirm",
       "modeAuto": "Your messages go straight to the agent",
       "expires": "Until {{date}}"

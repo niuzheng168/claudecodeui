@@ -9,11 +9,26 @@ import type { ITerminalOptions } from '@xterm/xterm';
 
 import { useTheme } from '@/shared/context/ThemeContext';
 import type { MobileTerminalSelectionManager, Project } from '@/shared/types';
-import { copyTextToClipboard } from '@/shared/utils';
+import { copyTextToClipboard, getPortPreviewHref } from '@/shared/utils';
 import { TERMINAL_INIT_DELAY_MS } from '@/shared/constants';
 import { installMobileTerminalSelection } from '@/modules/shell/utils/mobileTerminalSelection';
 import { sendSocketMessage } from '@/modules/shell/utils/socket';
 import { ensureXtermFocusStyles } from '@/modules/shell/utils/terminalStyles';
+
+/**
+ * The web-links addon's own opener (a blank window without an opener), except
+ * that a `localhost` address opens this machine's server as a Codey port preview.
+ */
+function openTerminalLink(_event: MouseEvent, uri: string): void {
+  const newWindow = window.open();
+  if (!newWindow) return;
+  try {
+    newWindow.opener = null;
+  } catch {
+    // Some browsers do not allow clearing it; the preview needs no opener either way.
+  }
+  newWindow.location.href = new URL(getPortPreviewHref(uri) ?? uri, window.location.href).href;
+}
 
 const TERMINAL_RESIZE_DELAY_MS = 50;
 
@@ -243,7 +258,7 @@ export function useShellTerminal({
 
     // Avoid wrapped partial links in compact login flows.
     if (!minimal) {
-      nextTerminal.loadAddon(new WebLinksAddon());
+      nextTerminal.loadAddon(new WebLinksAddon(openTerminalLink));
     }
 
     try {
