@@ -470,6 +470,31 @@
       "count": "{{count}} 个 PR",
       "fresh": "有新 PR"
     },
+    "graph": {
+      "label": "{{title}} 的依赖图",
+      "loading": "正在读取依赖关系…",
+      "failed": "依赖图没有读到：{{reason}}",
+      "status": {
+        "done": "已完成",
+        "active": "进行中",
+        "blocked": "受阻",
+        "ready": "可以开始",
+        "new": "未开始",
+        "skipped": "不做了"
+      },
+      "itemState": "工单状态 {{state}}",
+      "progress": "{{done}}/{{total}} 项完成",
+      "readyCount": "{{count}} 项可以开始",
+      "truncated": "太大，只画了前 6 层、200 项",
+      "waitsFor": "要等：",
+      "before": "之后：",
+      "collapse": "收起",
+      "otherSession": "在另一个会话里",
+      "noPullRequest": "还没有关联 PR。开 PR 时关联这个工单，进展就会显示在图上。",
+      "loose": "没有排进依赖图的 PR（{{count}}）",
+      "howTo": "想排出先后，在对话里说「把这些 PR 拆成 work item」：会先列出要建的工单，你同意后才创建，然后画在这里。",
+      "closed": "已关闭："
+    },
     "phase": {
       "needsYou": "{{count}} 个需要你",
       "active": "{{count}} 个推进中",

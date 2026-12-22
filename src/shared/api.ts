@@ -298,6 +298,10 @@ export const api = {
     set: (goal: 'off' | 'merge' | 'rollout') => portalFetch('/api/workbench/auto-drive', { method: 'PUT', body: { goal } }),
   },
 
+  // The work items a session's project is planned in, as graphs, from the Portal.
+  deliveryPlans: (nodeId: string, sessionId: string, refresh = false) =>
+    portalFetch(`/api/workbench/plans${query({ node: nodeId, session: sessionId, refresh: refresh ? 1 : null })}`),
+
   // Auth endpoints (no token required)
   auth: {
     portalSession: () => fetch('/portal-auth/session', { cache: 'no-store', credentials: 'same-origin' }),

@@ -21,6 +21,7 @@ const updateDriveMock = vi.fn();
 const detailMock = vi.fn();
 const autoAdvanceGetMock = vi.fn();
 const autoAdvanceSetMock = vi.fn();
+const deliveryPlansMock = vi.fn();
 const reviewChatMock = vi.fn();
 const setReviewChatMock = vi.fn();
 const wsContextValue = {
@@ -56,6 +57,7 @@ vi.mock('@/shared/api', () => ({
       get: (...args: unknown[]) => autoAdvanceGetMock(...args),
       set: (...args: unknown[]) => autoAdvanceSetMock(...args),
     },
+    deliveryPlans: (...args: unknown[]) => deliveryPlansMock(...args),
     providers: {
       sessionPullRequests: (...args: unknown[]) => sessionPullRequestsMock(...args),
       startPrAutoDrive: (...args: unknown[]) => startPrAutoDriveMock(...args),
@@ -155,6 +157,8 @@ beforeEach(() => {
   detailMock.mockReset();
   autoAdvanceGetMock.mockReset();
   autoAdvanceSetMock.mockReset();
+  deliveryPlansMock.mockReset();
+  deliveryPlansMock.mockImplementation(async () => jsonResponse({ error: 'Not found' }, 404));
   reviewChatMock.mockReset();
   setReviewChatMock.mockReset();
   reviewChatMock.mockImplementation(async () => jsonResponse({ success: true, data: { chat: null, available: true } }));
@@ -957,3 +961,145 @@ test('matches ADO *.visualstudio.com PRs against canonical dev.azure.com Auto-Dr
   fireEvent.click(workerButtons[0]);
   assert.deepEqual(opened, ['worker-vienna']);
 });
+
+const NODE_ID = 'n-0123456789abcdef01234567';
+
+/** The plan of a session with a merged service PR whose rollout is stuck and a TypeSpec PR with failed checks, as the Portal answers it. */
+function planFixture() {
+  const item = (id: number, title: string, status: string, extra: Record<string, unknown> = {}) => ({
+    id, title, status, url: `https://dev.azure.com/contoso/Platform/_workitems/edit/${id}`, type: 'Task', state: 'Active', assignedTo: 'Ann', group: false, after: [], parent: 1, pullRequests: [], ...extra,
+  });
+  return {
+    organization: 'contoso', truncated: false, counts: { total: 4, done: 1, ready: 0, needsYou: 0 },
+    root: { ...item(1, 'MCP tools in delegation', 'active'), pullRequests: [] },
+    nodes: [
+      item(10, 'Service', 'active', { pullRequests: ['https://dev.azure.com/contoso/Platform/_git/svc/pullrequest/950'] }),
+      item(11, 'TypeSpec', 'active', { after: [10], pullRequests: ['https://github.com/acme/specs/pull/42'] }),
+      item(12, 'SDK', 'new', { after: [11, 99], state: 'New' }),
+      item(13, 'Demo app', 'done', { after: [10], assignedTo: 'Bo', pullRequests: ['https://github.com/acme/demo/pull/7', 'https://github.com/acme/demo/pull/8'] }),
+    ],
+    outside: [{ id: 99, title: 'Another team', status: 'done', url: 'https://dev.azure.com/contoso/Platform/_workitems/edit/99' }],
+    layout: {
+      width: 796, height: 250,
+      boxes: [10, 11, 13, 12].map((id, index) => ({ id, x: index * 200, y: 0, width: 236, height: id === 12 ? 70 : 118 })),
+      edges: [{ from: 10, to: 11, path: 'M 0 0 L 1 1', open: true }, { from: 11, to: 12, path: 'M 0 0 L 2 2', open: true }, { from: 10, to: 13, path: 'M 0 0 L 3 3', open: true }],
+    },
+  };
+}
+
+/** Runs with the app as the Portal serves it for this machine. */
+async function throughPortal(run: () => Promise<void>) {
+  vi.stubEnv('VITE_CODEY_PORTAL_SSO', 'true');
+  const page = window as Window & { __CLOUDCLI_BASE_PATH__?: string };
+  page.__CLOUDCLI_BASE_PATH__ = `/cloudcli/${NODE_ID}/`;
+  autoAdvanceGetMock.mockImplementation(async () => jsonResponse({}, 404));
+  try {
+    await run();
+  } finally {
+    delete page.__CLOUDCLI_BASE_PATH__;
+  }
+}
+
+const PLANNED_PRS = [
+  { url: 'https://dev.azure.com/contoso/Platform/_git/svc/pullrequest/950', platform: 'ado', number: 950, title: 'Service PR', repository: 'Platform/svc', status: liveStatus({ state: 'merged' }) },
+  { url: 'https://github.com/acme/specs/pull/42', platform: 'github', number: 42, title: 'TypeSpec PR', repository: 'acme/specs', status: liveStatus({ ciFailed: 1 }) },
+  { url: 'https://github.com/acme/misc/pull/5', platform: 'github', number: 5, title: 'Loose PR', repository: 'acme/misc', status: liveStatus() },
+  { url: 'https://github.com/acme/misc/pull/6', platform: 'github', number: 6, title: 'Dropped PR', repository: 'acme/misc', status: liveStatus({ state: 'closed' }) },
+];
+
+test('draws the work the session is part of as one graph, with the lane of the item that needs someone soonest', () => throughPortal(async () => {
+  sessionPullRequestsMock.mockImplementation(async () => jsonResponse({ success: true, data: { pullRequests: PLANNED_PRS, drives: [driveFixture()] } }));
+  deliveryPlansMock.mockImplementation(async () => jsonResponse({
+    plans: [planFixture(), { ...planFixture(), root: { ...planFixture().root, id: 2, title: 'Somebody else\'s plan' }, nodes: [], layout: { width: 0, height: 0, boxes: [], edges: [] } }],
+    pullRequests: [{
+      url: 'https://github.com/acme/demo/pull/7', platform: 'github', number: 7, title: 'Demo PR', status: liveStatus({ state: 'merged' }),
+      sessions: [{ nodeId: 'n-bbbbbbbbbbbbbbbbbbbbbbbb', sessionId: 'other-session', role: 'created' }],
+    }],
+  }));
+  renderWorkspace(SESSION);
+  await openMap(4);
+  const graph = within(await screen.findByRole('group', { name: 'What waits for what in MCP tools in delegation' }));
+  assert.deepEqual(deliveryPlansMock.mock.calls[0], [NODE_ID, SESSION.id, false]);
+  assert.equal(screen.queryByText('Somebody else\'s plan') === null, true, 'a plan without a PR of this session is not its work');
+  graph.getByRole('button', { name: '#10 Service, In progress, Rollout · 1 of 3 rings done' });
+  graph.getByRole('button', { name: /^#11 TypeSpec, In progress, Needs you · Checks failed/ });
+  graph.getByRole('button', { name: '#12 SDK, Not started' });
+  graph.getByRole('button', { name: /^#13 Demo app, Done, Merge · Merged/ });
+  assert.equal(document.querySelectorAll('svg path[marker-end]').length, 3);
+
+  // The one that needs the user is open, with its lane; PRs of no plan follow, closed ones by name only.
+  const spec = screen.getByRole('region', { name: 'TypeSpec' });
+  within(spec).getByRole('article', { name: '#42 TypeSpec PR' });
+  within(spec).getByRole('button', { name: 'Service' });
+  within(spec).getByRole('button', { name: 'SDK' });
+  assert.deepEqual(screen.getAllByRole('article').map((entry) => entry.getAttribute('aria-label')), ['#42 TypeSpec PR', '#5 Loose PR']);
+  screen.getByText('PRs in no graph (1)');
+  screen.getByRole('link', { name: '#6 Dropped PR' });
+
+  // Another item: its PR belongs to a session on another machine.
+  fireEvent.click(graph.getByRole('button', { name: /^#13 / }));
+  const demo = within(screen.getByRole('region', { name: 'Demo app' }));
+  demo.getByRole('link', { name: /#7 Demo PR/ });
+  assert.equal(demo.getByRole('link', { name: 'In another session' }).getAttribute('href'), '/workbench?node=n-bbbbbbbbbbbbbbbbbbbbbbbb&session=other-session');
+  assert.equal(screen.queryByRole('article', { name: '#42 TypeSpec PR' }) === null, true);
+  fireEvent.click(graph.getByRole('button', { name: /^#12 / }));
+  screen.getByText(/No PR is linked yet/);
+  assert.equal(within(screen.getByRole('region', { name: 'SDK' })).getByRole('link', { name: 'Another team' }).getAttribute('target'), '_blank');
+  fireEvent.click(screen.getByRole('button', { name: 'Collapse' }));
+  assert.equal(screen.queryByRole('region', { name: 'SDK' }) === null, true);
+
+  // A step still opens the side panel, and the refresh reads the work items again too.
+  fireEvent.click(graph.getByRole('button', { name: /^#10 / }));
+  fireEvent.click(lane(950).getByRole('button', { name: /^#950 Rollout: / }));
+  await screen.findByRole('complementary');
+  fireEvent.click(screen.getByRole('button', { name: /Refresh pull requests and status/ }));
+  await waitFor(() => assert.deepEqual(deliveryPlansMock.mock.calls.at(-1), [NODE_ID, SESSION.id, true]));
+}));
+
+test('opens the item of the step the project page asked for', () => throughPortal(async () => {
+  sessionPullRequestsMock.mockImplementation(async () => jsonResponse({ success: true, data: { pullRequests: PLANNED_PRS, drives: [driveFixture()] } }));
+  deliveryPlansMock.mockImplementation(async () => jsonResponse({ plans: [planFixture()], pullRequests: [] }));
+  function Requested() {
+    const state = useSessionPullRequests('session-asked');
+    const [request, setRequest] = useState<{ prUrl: string; step: string } | null>({ prUrl: PLANNED_PRS[0]!.url, step: 'rollout' });
+    return <DeliveryMap sessionId="session-asked" state={state} request={request} onRequestShown={() => setRequest(null)} />;
+  }
+  render(<Requested />);
+  within(await screen.findByRole('region', { name: 'Service' })).getByRole('article', { name: '#950 Service PR' });
+  await screen.findByRole('complementary');
+}));
+
+test('shows every PR as a lane when there is no plan, or none that could be read', () => throughPortal(async () => {
+  sessionPullRequestsMock.mockImplementation(async () => jsonResponse({ success: true, data: { pullRequests: PLANNED_PRS, drives: [] } }));
+  deliveryPlansMock.mockImplementation(async () => jsonResponse({ plans: [], pullRequests: [] }));
+  const other = { ...SESSION, id: 'session-unplanned' };
+  const { unmount } = renderWorkspace(other);
+  await openMap(4);
+  await screen.findByRole('article', { name: '#950 Service PR' });
+  assert.equal(screen.getAllByRole('article').length, 4);
+  screen.getByText(/split these PRs into work items/);
+  unmount();
+
+  deliveryPlansMock.mockImplementation(async () => jsonResponse({ error: '主节点暂时不可用' }, 503));
+  renderWorkspace({ ...SESSION, id: 'session-unread' });
+  await openMap(4);
+  await screen.findByText('The graph could not be read: 主节点暂时不可用');
+  assert.equal(screen.getAllByRole('article').length, 4);
+  assert.equal(screen.queryByText(/split these PRs/) === null, true);
+}));
+
+test('a background session shows the graph of the PR it drives', () => throughPortal(async () => {
+  sessionPullRequestsMock.mockImplementation(async () => jsonResponse({ success: true, data: { pullRequests: [], drives: [] } }));
+  deliveryPlansMock.mockImplementation(async () => jsonResponse({
+    plans: [planFixture()],
+    pullRequests: [{
+      url: PLANNED_PRS[1]!.url, platform: 'github', number: 42, title: 'TypeSpec PR', status: liveStatus({ ciFailed: 1 }),
+      sessions: [{ nodeId: NODE_ID, sessionId: 'its-owner', role: 'created' }, { nodeId: NODE_ID, sessionId: 'session-worker', role: 'worker' }],
+    }],
+  }));
+  renderWorkspace({ ...SESSION, id: 'session-worker' });
+  await openMap(0);
+  await screen.findByRole('group', { name: 'What waits for what in MCP tools in delegation' });
+  within(screen.getByRole('region', { name: 'TypeSpec' })).getByText('In another session');
+  assert.equal(screen.queryByRole('article') === null, true);
+}));

@@ -473,6 +473,31 @@
       "count": "{{count}} PR(s)",
       "fresh": "new PR"
     },
+    "graph": {
+      "label": "What waits for what in {{title}}",
+      "loading": "Reading what waits for what…",
+      "failed": "The graph could not be read: {{reason}}",
+      "status": {
+        "done": "Done",
+        "active": "In progress",
+        "blocked": "Blocked",
+        "ready": "Ready to start",
+        "new": "Not started",
+        "skipped": "Dropped"
+      },
+      "itemState": "Work item state {{state}}",
+      "progress": "{{done}}/{{total}} items done",
+      "readyCount": "{{count}} ready to start",
+      "truncated": "Too large: only the first 6 levels and 200 items are drawn",
+      "waitsFor": "Waits for:",
+      "before": "Then:",
+      "collapse": "Collapse",
+      "otherSession": "In another session",
+      "noPullRequest": "No PR is linked yet. Link this work item when you open the PR, and its progress shows here.",
+      "loose": "PRs in no graph ({{count}})",
+      "howTo": "To put them in order, say \"split these PRs into work items\" in the chat: it lists what it would create, creates it once you agree, and it is drawn here.",
+      "closed": "Closed:"
+    },
     "phase": {
       "needsYou": "{{count}} need you",
       "active": "{{count}} moving",

@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict';
+
+import { test } from 'vitest';
+
+import { normalizePrUrlKey } from '@/modules/delivery-map/hooks/useSessionPullRequests';
+import { buildDeliveryLanes } from '@/modules/delivery-map/utils/deliveryLanes';
+import { lanesOf, plansOf, readDeliveryPlans, workedOn } from '@/modules/delivery-map/utils/deliveryPlans';
+import type { PullRequestLiveStatus, SessionPullRequest } from '@/shared/types';
+
+const status = (overrides: Partial<PullRequestLiveStatus> = {}): PullRequestLiveStatus => ({
+  state: 'open', isDraft: false, hasConflicts: false, ciPending: 0, ciFailed: 0, ciPassed: 3, unresolvedComments: 0, approvalSatisfied: false, autoMergeEnabled: false, ...overrides,
+});
+const pull = (number: number, overrides: Partial<SessionPullRequest> = {}): SessionPullRequest => ({
+  url: `https://github.com/acme/app/pull/${number}`, platform: 'github', number, title: `PR ${number}`, status: status(), ...overrides,
+});
+const item = (id: number, overrides: Record<string, unknown> = {}) => ({
+  id, title: `Item ${id}`, url: `https://dev.azure.com/contoso/P/_workitems/edit/${id}`, status: 'active', type: 'Task', state: 'Active', assignedTo: '', group: false, after: [], pullRequests: [], ...overrides,
+});
+const plan = (overrides: Record<string, unknown> = {}) => ({
+  organization: 'contoso', truncated: false, counts: { total: 1, done: 0, ready: 0 }, root: item(1), nodes: [item(2)], outside: [],
+  layout: { width: 260, height: 94, boxes: [{ id: 2, x: 12, y: 12, width: 236, height: 70 }], edges: [] }, ...overrides,
+});
+
+test('takes a Portal that has no plans apart from one that has none to show', () => {
+  assert.equal(readDeliveryPlans(null), null);
+  assert.equal(readDeliveryPlans('<!doctype html>'), null);
+  assert.deepEqual(readDeliveryPlans({ plans: [] }), { plans: [], listed: new Map() });
+});
+
+test('leaves out what could not be drawn or opened', () => {
+  const read = readDeliveryPlans({
+    plans: [
+      plan({
+        nodes: [item(2, { after: [3, 'x'], pullRequests: ['https://github.com/acme/app/pull/1', 'javascript:alert(1)'] }), item(3, { url: 'javascript:alert(1)' }), item(4, { status: 'odd' })],
+        layout: { width: 500, height: 94, boxes: [{ id: 2, x: 12, y: 12, width: 236, height: 70 }, { id: 3, x: 0, y: 0, width: 1, height: 1 }, { id: 2, x: 'left', y: 0, width: 1, height: 1 }], edges: [] },
+      }),
+      plan({ root: item(5), layout: null }), plan({ root: null }), 'plan',
+    ],
+    pullRequests: [{ url: 'javascript:alert(1)', number: 1 }, { url: 'https://github.com/acme/app/pull/9' }],
+  })!;
+  assert.deepEqual(read.plans.map((entry) => entry.key), ['contoso/1']);
+  assert.deepEqual(read.plans[0]!.nodes.map(({ id, after, pullRequests }) => ({ id, after, pullRequests })), [{ id: 2, after: [3], pullRequests: ['https://github.com/acme/app/pull/1'] }]);
+  assert.deepEqual(read.plans[0]!.layout.boxes, [{ id: 2, x: 12, y: 12, width: 236, height: 70 }]);
+  assert.equal(read.listed.size, 0);
+});
+
+test('a PR of another session follows the same rules as one of this session', () => {
+  const read = readDeliveryPlans({
+    plans: [],
+    pullRequests: [
+      {
+        ...pull(7, { status: status({ state: 'merged' }) }), sessions: [{ nodeId: 'n-other', sessionId: 'creator', role: 'created' }],
+        drives: [{
+          nodeId: 'n-other', sessionId: 'driver', status: 'merged', workerSessionId: 'worker',
+          progress: { wakeups: 1, maxWakeups: 5, deploy: { status: 'tracking', checks: 2, nextCheckAt: '2026-12-22T13:00:00Z', stages: [{ name: 'TIP', state: 'deployed' }, { name: 'Prod', state: 'pending' }] } },
+        }],
+      },
+      { ...pull(8, { status: status({ ciFailed: 1 }) }), sessions: [{ nodeId: 'n-other', sessionId: 'hidden', role: 'worker' }, { nodeId: 'n-other', sessionId: 'creator', role: 'created' }] },
+      { ...pull(9), status: undefined },
+    ],
+  })!;
+  const merged = read.listed.get(normalizePrUrlKey(pull(7).url))!;
+  assert.deepEqual(merged.session, { nodeId: 'n-other', sessionId: 'driver' });
+  assert.deepEqual([merged.lane.phase, merged.lane.steps.rollout.tone, merged.lane.steps.rollout.count, merged.lane.steps.rollout.total], ['active', 'active', 1, 2]);
+  const failed = read.listed.get(normalizePrUrlKey(pull(8).url))!;
+  assert.deepEqual([failed.session?.sessionId, failed.lane.phase, failed.lane.need?.kind], ['creator', 'needsYou', 'checks']);
+  const unknown = read.listed.get(normalizePrUrlKey(pull(9).url))!;
+  assert.deepEqual([unknown.session, unknown.lane.prState], [null, 'unknown']);
+});
+
+test('an item shows this session\'s PRs first, and only plans that have one are its work', () => {
+  const lanes = buildDeliveryLanes([pull(1), pull(2, { status: status({ ciFailed: 2 }) })], []);
+  const own = new Map(lanes.map((lane) => [lane.key, lane]));
+  const read = readDeliveryPlans({
+    plans: [
+      plan({ nodes: [item(2, { pullRequests: [pull(3).url, pull(1).url, `${pull(2).url}/`, pull(4).url] })] }),
+      plan({ root: item(6, { pullRequests: [pull(1).url] }), nodes: [] }),
+      plan({ root: item(7), nodes: [item(8, { pullRequests: [pull(3).url] })] }),
+    ],
+    pullRequests: [{ ...pull(3), sessions: [{ nodeId: 'n-other', sessionId: 'creator', role: 'created' }, { nodeId: 'n-other', sessionId: 'worker', role: 'worker' }] }],
+  })!;
+  assert.deepEqual(plansOf(read.plans, workedOn('mine', own, read.listed)).map((entry) => entry.key), ['contoso/1', 'contoso/6']);
+  // A drive's background session has no PR of its own, but works on one.
+  assert.deepEqual(plansOf(read.plans, workedOn('worker', new Map(), read.listed)).map((entry) => entry.key), ['contoso/1', 'contoso/7']);
+  assert.deepEqual(plansOf(read.plans, workedOn('elsewhere', new Map(), read.listed)), []);
+  // #2 has failed checks; #4 is of no session at all.
+  assert.deepEqual(lanesOf(read.plans[0]!.nodes[0]!, own, read.listed).map((lane) => lane.pr.number), [2, 1, 3]);
+});

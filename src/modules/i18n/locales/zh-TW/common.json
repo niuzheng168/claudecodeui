@@ -292,6 +292,31 @@
       "count": "{{count}} 個 PR",
       "fresh": "有新 PR"
     },
+    "graph": {
+      "label": "{{title}} 的依賴圖",
+      "loading": "正在讀取依賴關係…",
+      "failed": "依賴圖沒有讀到：{{reason}}",
+      "status": {
+        "done": "已完成",
+        "active": "進行中",
+        "blocked": "受阻",
+        "ready": "可以開始",
+        "new": "未開始",
+        "skipped": "不做了"
+      },
+      "itemState": "工單狀態 {{state}}",
+      "progress": "{{done}}/{{total}} 項完成",
+      "readyCount": "{{count}} 項可以開始",
+      "truncated": "太大，只畫了前 6 層、200 項",
+      "waitsFor": "要等：",
+      "before": "之後：",
+      "collapse": "收起",
+      "otherSession": "在另一個會話裡",
+      "noPullRequest": "還沒有關聯 PR。開 PR 時關聯這個工單，進展就會顯示在圖上。",
+      "loose": "沒有排進依賴圖的 PR（{{count}}）",
+      "howTo": "想排出先後，在對話裡說「把這些 PR 拆成 work item」：會先列出要建的工單，你同意後才建立，然後畫在這裡。",
+      "closed": "已關閉："
+    },
     "phase": {
       "needsYou": "{{count}} 個需要你",
       "active": "{{count}} 個推進中",
