@@ -239,6 +239,9 @@ function UnifiedCommandPaletteDialog({
   );
 
   const switchToLegacy = useCallback(() => {
+    if (typeof document !== 'undefined') {
+      document.cookie = 'codey_workbench_shell=legacy; Path=/; Max-Age=31536000; SameSite=Lax';
+    }
     if (onSwitchToLegacy) {
       onSwitchToLegacy(legacyFallbackUrl);
     } else if (typeof window !== 'undefined') {

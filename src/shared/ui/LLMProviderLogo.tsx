@@ -25,7 +25,7 @@ export function LLMProviderLogo({
   if (provider === 'opencode') {
     return <OpenCodeLogo className={className} />;
   }
-  if (provider === 'antigravity') {
+  if (provider === 'antigravity' || provider === 'gemini') {
     // Reuse Workbench's existing Gemini mark, not a second Google icon system.
     return (
       <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
@@ -34,5 +34,13 @@ export function LLMProviderLogo({
     );
   }
 
-  return <ClaudeLogo className={className} />;
+  if (!provider || provider === 'claude') {
+    return <ClaudeLogo className={className} />;
+  }
+
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+      <circle cx="12" cy="12" r="5.5" fill="currentColor" />
+    </svg>
+  );
 }

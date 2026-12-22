@@ -1,22 +1,31 @@
 import { useState } from 'react';
-import { ArrowUpRight, RotateCcw, Server, Settings as SettingsIcon, Shield } from 'lucide-react';
+import { ArrowUpRight, BarChart3, RotateCcw, Server, Settings as SettingsIcon, Shield } from 'lucide-react';
 
 import type { PortalApiClient } from '@/modules/workbench-shell/api/portalApi';
 import type { NotifyFn } from '@/modules/workbench-shell/panels/project/projectPanelUtils';
 import { MachinesSection } from '@/modules/workbench-shell/panels/settings/MachinesSection';
 import { SecuritySection } from '@/modules/workbench-shell/panels/settings/SecuritySection';
 import type { SecurityPrincipalSummary } from '@/modules/workbench-shell/panels/settings/SecuritySection';
-import type { WorkbenchMachineSummary } from '@/modules/workbench-shell/store';
+import { UsagePanel } from '@/modules/workbench-shell/panels/usage/UsagePanel';
+import type {
+  WorkbenchMachineSummary,
+  WorkbenchProject,
+  WorkbenchSessionSummary,
+} from '@/modules/workbench-shell/store';
 import { Badge } from '@/shared/ui';
 import { cn } from '@/shared/utils';
 
-export type SettingsSectionFilter = 'all' | 'machines' | 'security';
+export type SettingsSectionFilter = 'all' | 'machines' | 'security' | 'usage';
 
 export type SettingsPanelProps = {
   /** Unified Portal API client. */
   portalApi: PortalApiClient;
   /** Optional account machines; falls back to `WorkbenchStoreContext`. */
   machines?: readonly WorkbenchMachineSummary[];
+  /** Optional account projects forwarded to the embedded Usage tab. */
+  projects?: readonly WorkbenchProject[];
+  /** Optional known sessions forwarded to the embedded Usage tab. */
+  sessions?: readonly WorkbenchSessionSummary[];
   /** Optional primary node ID; falls back to store / `/api/workbench/main-node`. */
   mainNodeId?: string | null;
   /** Optional logged-in account principal metadata. */
@@ -25,7 +34,7 @@ export type SettingsPanelProps = {
   legacyFallbackUrl?: string;
   /** Optional UI release identifier shown in the header. */
   uiRelease?: string;
-  /** Initial visible section when uncontrolled (`'all' | 'machines' | 'security'`). Defaults to `'all'`. */
+  /** Initial visible section when uncontrolled (`'all' | 'machines' | 'security' | 'usage'`). Defaults to `'all'`. */
   initialSection?: SettingsSectionFilter;
   /** Optional controlled active section filter. */
   section?: SettingsSectionFilter;
@@ -35,6 +44,8 @@ export type SettingsPanelProps = {
   onMainNodeChange?: (nodeId: string | null) => void;
   /** Invoked when the user triggers a machine status refresh. */
   onRefreshMachines?: () => Promise<void> | void;
+  /** Optional handler to jump into a session from the embedded Usage breakdown. */
+  onOpenSession?: (nodeId: string, sessionId: string) => void;
   /** Optional global toast notifier. */
   onNotify?: NotifyFn;
   className?: string;
@@ -44,20 +55,29 @@ const SECTION_PILLS: ReadonlyArray<{
   id: SettingsSectionFilter;
   label: string;
 }> = [
-  { id: 'all', label: '全部' },
+  { id: 'all', label: '通用' },
   { id: 'machines', label: '机器与主节点' },
   { id: 'security', label: '账号与安全' },
+  { id: 'usage', label: '用量' },
 ];
+
+function persistLegacyShellPreference(): void {
+  if (typeof document !== 'undefined') {
+    document.cookie = 'codey_workbench_shell=legacy; Path=/; Max-Age=31536000; SameSite=Lax';
+  }
+}
 
 /**
  * Unified React Shell Settings Panel.
  * Combines account primary node & machines inventory (`MachinesSection`),
- * account/login security (`SecuritySection`), and an explicit escape hatch
- * to switch back to the Legacy Workbench (`/workbench?legacy=1`).
+ * account/login security (`SecuritySection`), multi-machine usage (`UsagePanel`),
+ * and an explicit escape hatch to switch back to the Legacy Workbench (`/workbench?legacy=1`).
  */
 export function SettingsPanel({
   portalApi,
   machines,
+  projects,
+  sessions,
   mainNodeId,
   principal,
   legacyFallbackUrl = '/workbench?legacy=1',
@@ -67,6 +87,7 @@ export function SettingsPanel({
   onSectionChange,
   onMainNodeChange,
   onRefreshMachines,
+  onOpenSession,
   onNotify,
   className,
 }: SettingsPanelProps) {
@@ -81,12 +102,17 @@ export function SettingsPanel({
     onSectionChange?.(next);
   };
 
+  const showUsage = activeSection === 'usage';
   const showMachines = activeSection === 'all' || activeSection === 'machines';
   const showSecurity = activeSection === 'all' || activeSection === 'security';
 
   return (
     <div
-      className={cn('mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-6 sm:px-6', className)}
+      className={cn(
+        'mx-auto flex w-full flex-col gap-6 px-4 py-6 sm:px-6',
+        showUsage ? 'max-w-6xl' : 'max-w-5xl',
+        className,
+      )}
       data-testid="settings-panel"
     >
       {/* ── Panel Header ── */}
@@ -102,12 +128,13 @@ export function SettingsPanel({
             )}
           </div>
           <p className="text-xs text-muted-foreground">
-            管理主节点、机器健康状态与远程更新，以及账号登录安全与 API 访问令牌。
+            管理主节点、机器健康状态与远程更新，查看多机 Token 用量与配额，以及账号登录安全与 API 访问令牌。
           </p>
         </div>
 
         <a
           href={legacyFallbackUrl}
+          onClick={persistLegacyShellPreference}
           className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
           data-testid="legacy-workbench-link-header"
         >
@@ -142,11 +169,25 @@ export function SettingsPanel({
             >
               {pill.id === 'machines' && <Server className="size-3.5" aria-hidden="true" />}
               {pill.id === 'security' && <Shield className="size-3.5" aria-hidden="true" />}
+              {pill.id === 'usage' && <BarChart3 className="size-3.5" aria-hidden="true" />}
               {pill.label}
             </button>
           );
         })}
       </div>
+
+      {/* ── Embedded Multi-Machine Usage Tab ── */}
+      {showUsage && (
+        <UsagePanel
+          embedded
+          portalApi={portalApi}
+          machines={machines}
+          projects={projects}
+          sessions={sessions}
+          onOpenSession={onOpenSession}
+          onNotify={onNotify}
+        />
+      )}
 
       {/* ── Machines & Primary Node Section ── */}
       {showMachines && (
@@ -190,6 +231,7 @@ export function SettingsPanel({
           </div>
           <a
             href={legacyFallbackUrl}
+            onClick={persistLegacyShellPreference}
             className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border bg-card px-3.5 text-xs font-medium text-foreground shadow-sm transition-colors hover:bg-accent hover:text-accent-foreground"
             data-testid="legacy-workbench-link-footer"
           >

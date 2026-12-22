@@ -14,7 +14,6 @@ import { ProjectHubPanel } from '@/modules/workbench-shell/panels/project';
 import type { NewSessionLaunchParams } from '@/modules/workbench-shell/panels/project';
 import { SettingsPanel } from '@/modules/workbench-shell/panels/settings';
 import type { SettingsSectionFilter } from '@/modules/workbench-shell/panels/settings';
-import { UsagePanel } from '@/modules/workbench-shell/panels/usage';
 import { ensureAndroidCallbackBridge } from '@/modules/workbench-shell/platform';
 import { useWorkbenchRoute } from '@/modules/workbench-shell/routing';
 import {
@@ -144,6 +143,7 @@ function WorkbenchShellInner({
   const [createProjectOpen, setCreateProjectOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [settingsSubSection, setSettingsSubSection] = useState<'all' | 'machines'>('all');
 
   const nodeIds = useWorkbenchKey('nodeIds');
   const nodesById = useWorkbenchKey('nodesById');
@@ -576,13 +576,20 @@ function WorkbenchShellInner({
   const isWorkspaceRoute = route.kind === 'session' || route.kind === 'new-session';
 
   const settingsSection: SettingsSectionFilter =
-    route.kind === 'overview' && route.tab === 'security' ? 'security' : 'all';
+    route.kind === 'overview' && route.tab === 'usage'
+      ? 'usage'
+      : route.kind === 'overview' && route.tab === 'security'
+        ? 'security'
+        : settingsSubSection;
 
   const handleSettingsSectionChange = useCallback(
     (section: SettingsSectionFilter) => {
-      if (section === 'security') {
+      if (section === 'usage') {
+        openOverview('usage', { replace: true });
+      } else if (section === 'security') {
         openOverview('security', { replace: true });
       } else {
+        setSettingsSubSection(section);
         openOverview('settings', { replace: true });
       }
     },
@@ -661,17 +668,6 @@ function WorkbenchShellInner({
           />
         )}
 
-        {route.kind === 'overview' && route.tab === 'usage' && (
-          <UsagePanel
-            portalApi={portalApi}
-            machines={orderedMachines}
-            projects={orderedProjects}
-            sessions={allSessions}
-            onOpenSession={(nodeId, sessionId) => handleOpenSession(nodeId, sessionId)}
-            onNotify={notify}
-          />
-        )}
-
         {route.kind === 'overview' && route.tab === 'messages' && (
           <WorkbenchMessagesView
             portalApi={portalApi}
@@ -682,10 +678,15 @@ function WorkbenchShellInner({
         )}
 
         {route.kind === 'overview'
-          && (route.tab === 'settings' || route.tab === 'security' || route.tab === 'admin') && (
+          && (route.tab === 'settings'
+            || route.tab === 'security'
+            || route.tab === 'usage'
+            || route.tab === 'admin') && (
             <SettingsPanel
               portalApi={portalApi}
               machines={orderedMachines}
+              projects={orderedProjects}
+              sessions={allSessions}
               mainNodeId={mainNodeId}
               principal={{
                 username: runtime.principal.username,
@@ -697,6 +698,7 @@ function WorkbenchShellInner({
               onSectionChange={handleSettingsSectionChange}
               onMainNodeChange={handleMainNodeChange}
               onRefreshMachines={handleRefresh}
+              onOpenSession={(nodeId, sessionId) => handleOpenSession(nodeId, sessionId)}
               onNotify={notify}
             />
           )}

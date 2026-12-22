@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Archive,
-  BarChart3,
   CheckCheck,
   CheckSquare,
   ChevronRight,
-  FolderKanban,
   FolderPlus,
   Inbox,
   Moon,
@@ -17,7 +15,6 @@ import {
   Server,
   Settings,
   Share2,
-  Shield,
   Sun,
   X,
 } from 'lucide-react';
@@ -368,7 +365,26 @@ export function WorkbenchSidebar({
     );
   }, [machineForests, orderedMachines, queryLower]);
 
-  const isAdmin = principal?.role === 'admin';
+  const onlineMachineCount = useMemo(
+    () => orderedMachines.filter((node) => node.online).length,
+    [orderedMachines],
+  );
+  const machinesCountLabel =
+    orderedMachines.length > 0 ? `${onlineMachineCount}/${orderedMachines.length}` : '';
+  const settingsActive =
+    activeRoute.kind === 'overview'
+    && (activeRoute.tab === 'settings'
+      || activeRoute.tab === 'security'
+      || activeRoute.tab === 'usage'
+      || activeRoute.tab === 'admin');
+  const accountName = principal?.username?.trim() ?? '';
+  const accountInitial = accountName ? accountName.slice(0, 1).toUpperCase() : '';
+
+  const handleSwitchToLegacy = useCallback(() => {
+    if (typeof document !== 'undefined') {
+      document.cookie = 'codey_workbench_shell=legacy; Path=/; Max-Age=31536000; SameSite=Lax';
+    }
+  }, []);
 
   return (
     <aside className={cn('wb-sidebar', className)} aria-label="工作台侧栏">
@@ -381,7 +397,10 @@ export function WorkbenchSidebar({
           aria-label="返回 Codey 总览"
         >
           <span className="wb-logo-mark" aria-hidden="true">
-            C
+            <svg className="wb-logo-svg" viewBox="0 0 32 32">
+              <path d="M16 3.5 26.8 9.8v12.4L16 28.5 5.2 22.2V9.8L16 3.5Z" />
+              <path d="m10.4 13.1 5.6-3.2 5.6 3.2v6.2L16 22.5l-5.6-3.2v-6.2Z" />
+            </svg>
           </span>
           <span className="wb-logo-text">Codey</span>
         </button>
@@ -473,30 +492,20 @@ export function WorkbenchSidebar({
         <SidebarOverviewRow onOpenOverview={handleOpenOverview} />
       </div>
 
-      {/* Projects / Machines segmented view switch */}
-      <div className="wb-view-switch" role="group" aria-label="侧栏视图切换">
-        <button
-          type="button"
-          className={cn('wb-view-switch-btn', viewMode === 'projects' && 'is-active')}
-          aria-pressed={viewMode === 'projects'}
-          onClick={() => setViewMode('projects')}
-        >
-          <FolderKanban className="h-3.5 w-3.5" aria-hidden />
-          <span>项目</span>
-        </button>
-        <button
-          type="button"
-          className={cn('wb-view-switch-btn', viewMode === 'machines' && 'is-active')}
-          aria-pressed={viewMode === 'machines'}
-          onClick={() => setViewMode('machines')}
-        >
-          <Server className="h-3.5 w-3.5" aria-hidden />
-          <span>机器</span>
-        </button>
-      </div>
-
       {/* Scrollable tree */}
       <nav className="wb-tree" aria-label={viewMode === 'projects' ? '项目与会话树' : '机器与会话树'}>
+        {viewMode === 'machines' && (
+          <div className="wb-machines-banner">
+            <span className="wb-machines-banner-title">按机器浏览</span>
+            <button
+              type="button"
+              className="wb-machines-banner-btn"
+              onClick={() => setViewMode('projects')}
+            >
+              返回项目
+            </button>
+          </div>
+        )}
         {/* Pinned sessions */}
         {pinnedForest.length > 0 && (
           <section className="wb-group wb-group-pinned" data-section="pinned">
@@ -813,40 +822,32 @@ export function WorkbenchSidebar({
         </div>
       )}
 
-      {/* Bottom utility dock */}
-      <footer className="wb-sidebar-footer">
-        <div className="wb-sidebar-utils">
+      {/* Bottom utility dock (aligned with main New UI: only Machines + Settings; Usage lives inside Settings) */}
+      <div className="wb-sidebar-footer">
+        <nav className="wb-sidebar-utils" aria-label="快捷入口">
           <button
             type="button"
-            className={cn(
-              'wb-util-item',
-              activeRoute.kind === 'overview' && activeRoute.tab === 'usage' && 'is-active',
-            )}
-            aria-current={
-              activeRoute.kind === 'overview' && activeRoute.tab === 'usage' ? 'page' : undefined
-            }
-            onClick={() => navigateTo({ kind: 'overview', tab: 'usage' })}
+            className={cn('wb-util-item', viewMode === 'machines' && 'is-active')}
+            data-sidebar-util="machines"
+            aria-pressed={viewMode === 'machines'}
+            onClick={() => setViewMode((prev) => (prev === 'machines' ? 'projects' : 'machines'))}
           >
             <span className="wb-util-left">
-              <BarChart3 className="wb-util-icon" aria-hidden />
-              <span>用量</span>
+              <Server className="wb-util-icon" aria-hidden />
+              <span>机器</span>
             </span>
+            {machinesCountLabel && (
+              <span className="wb-util-count" data-testid="sidebar-machines-count">
+                {machinesCountLabel}
+              </span>
+            )}
           </button>
 
           <button
             type="button"
-            className={cn(
-              'wb-util-item',
-              activeRoute.kind === 'overview'
-                && (activeRoute.tab === 'settings' || activeRoute.tab === 'security')
-                && 'is-active',
-            )}
-            aria-current={
-              activeRoute.kind === 'overview'
-              && (activeRoute.tab === 'settings' || activeRoute.tab === 'security')
-                ? 'page'
-                : undefined
-            }
+            className={cn('wb-util-item', settingsActive && 'is-active')}
+            data-sidebar-util="settings"
+            aria-current={settingsActive ? 'page' : undefined}
             onClick={() => navigateTo({ kind: 'overview', tab: 'settings' })}
           >
             <span className="wb-util-left">
@@ -854,51 +855,54 @@ export function WorkbenchSidebar({
               <span>设置</span>
             </span>
           </button>
-
-          {isAdmin && (
-            <button
-              type="button"
-              className={cn(
-                'wb-util-item',
-                activeRoute.kind === 'overview' && activeRoute.tab === 'admin' && 'is-active',
-              )}
-              aria-current={
-                activeRoute.kind === 'overview' && activeRoute.tab === 'admin' ? 'page' : undefined
-              }
-              onClick={() => navigateTo({ kind: 'overview', tab: 'admin' })}
-            >
-              <span className="wb-util-left">
-                <Shield className="wb-util-icon" aria-hidden />
-                <span>管理</span>
-              </span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            className="wb-util-item"
-            onClick={handleToggleTheme}
-            aria-label={isDarkMode ? '切换到浅色主题' : '切换到深色主题'}
-          >
-            <span className="wb-util-left">
-              {isDarkMode ? (
-                <Sun className="wb-util-icon" aria-hidden />
-              ) : (
-                <Moon className="wb-util-icon" aria-hidden />
-              )}
-              <span>{isDarkMode ? '浅色主题' : '深色主题'}</span>
-            </span>
-          </button>
-        </div>
+        </nav>
 
         {legacyFallbackUrl && (
           <div className="wb-sidebar-mode">
-            <a className="wb-legacy-link" href={legacyFallbackUrl}>
-              返回经典页面
+            <a
+              id="wb-new-ui-toggle"
+              className="wb-new-ui-toggle"
+              href={legacyFallbackUrl}
+              role="switch"
+              aria-checked="true"
+              aria-label="切换新版界面 (New UI)"
+              title="当前为新版界面，点击切回旧版工作台"
+              onClick={handleSwitchToLegacy}
+            >
+              <span className="wb-new-ui-toggle-meta">
+                <span className="wb-new-ui-toggle-label">新版界面</span>
+                <span className="wb-new-ui-toggle-badge">New UI</span>
+              </span>
+              <span className="wb-new-ui-toggle-track" aria-hidden="true">
+                <span className="wb-new-ui-toggle-thumb" />
+              </span>
             </a>
           </div>
         )}
-      </footer>
+
+        <footer className="wb-footer">
+          <span
+            className="wb-account"
+            data-initial={accountInitial || undefined}
+            title={accountName || undefined}
+          >
+            {accountName}
+          </span>
+          <button
+            type="button"
+            className="wb-icon-button wb-theme-toggle-btn"
+            onClick={handleToggleTheme}
+            aria-label={isDarkMode ? '切换到浅色主题' : '切换到深色主题'}
+            title={isDarkMode ? '切换到浅色主题' : '切换到深色主题'}
+          >
+            {isDarkMode ? (
+              <Sun className="h-3.5 w-3.5" aria-hidden />
+            ) : (
+              <Moon className="h-3.5 w-3.5" aria-hidden />
+            )}
+          </button>
+        </footer>
+      </div>
     </aside>
   );
 }

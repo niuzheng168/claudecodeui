@@ -82,6 +82,8 @@ export type UsagePanelProps = {
   onOpenSession?: (nodeId: string, sessionId: string) => void;
   /** Optional global toast notifier. */
   onNotify?: NotifyFn;
+  /** When true, omits outer page padding and duplicate H1 header (used inside SettingsPanel). */
+  embedded?: boolean;
   className?: string;
 };
 
@@ -175,6 +177,7 @@ export function UsagePanel({
   initialSelectedNodes = null,
   onFilterChange,
   onOpenSession,
+  embedded = false,
   className,
 }: UsagePanelProps) {
   // Optional store fallback when props are not explicitly provided
@@ -437,38 +440,58 @@ export function UsagePanel({
 
   return (
     <div
-      className={cn('mx-auto flex w-full max-w-6xl flex-col gap-5 px-4 py-4 sm:px-6', className)}
+      className={cn(
+        embedded
+          ? 'flex w-full flex-col gap-5'
+          : 'mx-auto flex w-full max-w-6xl flex-col gap-5 px-4 py-4 sm:px-6',
+        className,
+      )}
       data-testid="usage-panel"
     >
       {/* Header */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
-        <div className="space-y-0.5">
-          <div className="flex items-center gap-2">
-            <BarChart3 className="size-5 text-muted-foreground" />
-            <h1 className="text-lg font-semibold tracking-tight text-foreground">用量</h1>
+      {!embedded && (
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-2">
+              <BarChart3 className="size-5 text-muted-foreground" />
+              <h1 className="text-lg font-semibold tracking-tight text-foreground">用量</h1>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              汇总各机器 Codey 模型网关记录的 Token、费用、缓存命中率与账号配额
+              {fetchState.lastUpdatedAt ? ` · 更新于 ${formatDateTime(fetchState.lastUpdatedAt)}` : ''}
+            </p>
           </div>
-          <p className="text-xs text-muted-foreground">
-            汇总各机器 Codey 模型网关记录的 Token、费用、缓存命中率与账号配额
-            {fetchState.lastUpdatedAt ? ` · 更新于 ${formatDateTime(fetchState.lastUpdatedAt)}` : ''}
-          </p>
-        </div>
 
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="h-8 gap-1.5 text-xs"
-          disabled={loading}
-          onClick={() => setRefreshNonce((prev) => prev + 1)}
-        >
-          <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
-          {loading ? '读取中…' : '刷新'}
-        </Button>
-      </header>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-8 gap-1.5 text-xs"
+            disabled={loading}
+            onClick={() => setRefreshNonce((prev) => prev + 1)}
+          >
+            <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
+            {loading ? '读取中…' : '刷新'}
+          </Button>
+        </header>
+      )}
 
       {/* Period & Group-By Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
+          {embedded && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 gap-1.5 text-xs"
+              disabled={loading}
+              onClick={() => setRefreshNonce((prev) => prev + 1)}
+            >
+              <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
+              {loading ? '读取中…' : '刷新'}
+            </Button>
+          )}
           <div
             role="group"
             aria-label="时间范围"

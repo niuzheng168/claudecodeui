@@ -515,11 +515,19 @@
   justify-content: center;
   width: 24px;
   height: 24px;
+  padding: 4px;
   border-radius: 7px;
-  background: var(--wb-primary);
-  color: var(--wb-primary-fg);
-  font-size: 13px;
-  font-weight: 700;
+  background: var(--wb-surface-active);
+  color: var(--wb-text);
+}
+
+.wb-logo-svg {
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
 }
 
 .wb-logo-text {
@@ -680,42 +688,38 @@
   color: var(--wb-amber);
 }
 
-/* View Mode Segmented Switch (Projects / Machines) */
-.wb-view-switch {
-  display: grid;
-  flex: none;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 3px;
-  margin: 0 10px 8px;
-  padding: 3px;
-  border: 1px solid var(--wb-border);
-  border-radius: var(--wb-radius);
-  background: var(--wb-surface-subtle);
+/* Machines View Banner (toggled from bottom utility dock) */
+.wb-machines-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 2px 8px;
+  padding: 5px 6px 5px 10px;
+  border-radius: 8px;
+  background: var(--wb-surface-hover);
 }
 
-.wb-view-switch-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  height: 26px;
+.wb-machines-banner-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--wb-text-muted);
+}
+
+.wb-machines-banner-btn {
+  height: 24px;
+  padding: 0 8px;
   border: 0;
   border-radius: 6px;
-  background: transparent;
-  color: var(--wb-text-muted);
-  font-size: 12px;
+  background: var(--wb-surface-active);
+  color: var(--wb-text);
+  font-size: 11px;
   font-weight: 500;
   cursor: pointer;
 }
 
-.wb-view-switch-btn:hover {
-  color: var(--wb-text);
-}
-
-.wb-view-switch-btn.is-active {
-  background: var(--wb-surface);
-  color: var(--wb-text);
-  box-shadow: var(--wb-shadow-sm);
+.wb-machines-banner-btn:hover {
+  background: var(--wb-border-strong);
 }
 
 /* Scrollable Tree */
@@ -1134,7 +1138,7 @@
   cursor: not-allowed;
 }
 
-/* Sidebar Footer Utility Dock */
+/* Sidebar Footer Utility Dock (aligned with main New UI: Machines + Settings + New UI switch + 1-line footer) */
 .wb-sidebar-footer {
   display: flex;
   flex: none;
@@ -1144,25 +1148,29 @@
 }
 
 .wb-sidebar-utils {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 2px;
-  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 8px 2px;
 }
 
 .wb-util-item {
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
   height: 30px;
-  padding: 0 8px;
+  padding: 0 10px;
   border: 0;
-  border-radius: var(--wb-radius-sm);
+  border-radius: 8px;
   background: transparent;
   color: var(--wb-text-muted);
   font-size: 12px;
   font-weight: 500;
+  text-align: left;
   cursor: pointer;
+  transition: background-color 100ms ease, color 100ms ease;
 }
 
 .wb-util-item:hover {
@@ -1170,7 +1178,9 @@
   color: var(--wb-text);
 }
 
-.wb-util-item.is-active {
+.wb-util-item.is-active,
+.wb-util-item[aria-current="page"],
+.wb-util-item[aria-pressed="true"] {
   background: var(--wb-surface-active);
   color: var(--wb-text);
 }
@@ -1178,7 +1188,7 @@
 .wb-util-left {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -1186,27 +1196,170 @@
   width: 14px;
   height: 14px;
   flex: none;
+  color: var(--wb-text-faint);
+  transition: color 100ms ease;
+}
+
+.wb-util-item:hover .wb-util-icon,
+.wb-util-item.is-active .wb-util-icon {
+  color: var(--wb-text);
+}
+
+.wb-util-count {
+  flex: none;
+  color: var(--wb-text-faint);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-util-item.is-active .wb-util-count {
+  color: var(--wb-text-muted);
 }
 
 .wb-sidebar-mode {
   display: flex;
+  flex: none;
   flex-direction: column;
-  gap: 4px;
-  padding: 6px 10px 8px;
-  border-top: 1px solid var(--wb-border);
+  padding: 1px 8px 6px;
+  background: var(--wb-surface);
 }
 
-.wb-legacy-link {
-  display: block;
-  padding: 3px 8px;
-  font-size: 11.5px;
-  color: var(--wb-text-faint);
+.wb-new-ui-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--wb-text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  text-align: left;
   text-decoration: none;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
-.wb-legacy-link:hover {
+.wb-new-ui-toggle:hover,
+.wb-new-ui-toggle:focus-visible {
+  background: var(--wb-surface-hover);
   color: var(--wb-text);
-  text-decoration: underline;
+}
+
+.wb-new-ui-toggle-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.wb-new-ui-toggle-meta::before {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  background: var(--wb-text-faint);
+  content: "";
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9Z'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9Z'/%3E%3C/svg%3E") center / contain no-repeat;
+  transition: background-color 120ms ease;
+}
+
+.wb-new-ui-toggle:hover .wb-new-ui-toggle-meta::before,
+.wb-new-ui-toggle:focus-visible .wb-new-ui-toggle-meta::before {
+  background: var(--wb-text);
+}
+
+.wb-new-ui-toggle-label {
+  white-space: nowrap;
+}
+
+.wb-new-ui-toggle-badge {
+  display: none;
+}
+
+.wb-new-ui-toggle-track {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  width: 30px;
+  height: 17px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.32);
+  transition: background-color 160ms ease;
+}
+
+.wb-new-ui-toggle[aria-checked="true"] .wb-new-ui-toggle-track {
+  background: var(--wb-primary);
+}
+
+.wb-new-ui-toggle-thumb {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #f8fafc;
+  transform: translateX(2px);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1), background-color 160ms ease;
+}
+
+.wb-new-ui-toggle[aria-checked="true"] .wb-new-ui-toggle-thumb {
+  background: var(--wb-primary-fg);
+  transform: translateX(15px);
+}
+
+/* Sleek 1-line bottom account footer with circular initial avatar + theme toggle */
+.wb-footer {
+  display: flex;
+  flex: none;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 8px 8px 10px;
+  border-top: 1px solid var(--wb-border);
+  background: var(--wb-surface);
+}
+
+.wb-account {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--wb-text-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.wb-account[data-initial]::before {
+  content: attr(data-initial);
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--wb-surface-active);
+  color: var(--wb-text);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.wb-theme-toggle-btn {
+  flex: none;
+  width: 28px;
+  height: 28px;
 }
 
 /* ---------- Shared Panel Containers (Overview / Project / Usage / Settings) ---------- */

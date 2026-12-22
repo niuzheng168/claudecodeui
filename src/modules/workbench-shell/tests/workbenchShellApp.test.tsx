@@ -294,11 +294,15 @@ describe('WorkbenchShellApp integration', () => {
     expect(screen.getByTestId('retained-slot-n-alpha').getAttribute('data-retained-slot-active')).toBe('false');
     expect(screen.getByTestId('retained-slot-n-beta').getAttribute('data-retained-slot-active')).toBe('true');
 
-    // 5. Switch to Usage, Settings, Messages, and SharedSessionInline -> still 0 iframes and retained slots preserved.
+    // 5. Switch to Usage (embedded inside Settings), Messages, Security, and SharedSessionInline -> still 0 iframes and retained slots preserved.
     act(() => {
       setWorkbenchRoute(store, { kind: 'overview', tab: 'usage' });
     });
     expect(screen.getByTestId('workbench-workspace-layer').className).toContain('hidden');
+    expect(screen.getByTestId('settings-panel')).toBeTruthy();
+    expect(screen.getByTestId('settings-section-pill-usage').getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByTestId('usage-panel')).toBeTruthy();
+    expect(document.querySelector('[data-sidebar-util="settings"]')?.classList.contains('is-active')).toBe(true);
     expect(document.querySelectorAll('iframe').length).toBe(0);
 
     act(() => {
@@ -310,6 +314,7 @@ describe('WorkbenchShellApp integration', () => {
     act(() => {
       setWorkbenchRoute(store, { kind: 'overview', tab: 'security' });
     });
+    expect(screen.getByTestId('settings-section-pill-security').getAttribute('aria-selected')).toBe('true');
     expect(document.querySelectorAll('iframe').length).toBe(0);
 
     act(() => {

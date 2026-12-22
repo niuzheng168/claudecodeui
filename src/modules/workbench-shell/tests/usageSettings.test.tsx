@@ -548,12 +548,19 @@ describe('SettingsPanel', () => {
       expect(screen.queryByTestId('security-token-tok-1')).toBeNull();
     });
 
-    // Filter pills isolate sections cleanly
+    // Filter pills isolate sections cleanly (including embedded Usage tab inside Settings)
     fireEvent.click(screen.getByTestId('settings-section-pill-security'));
     expect(screen.queryByTestId('settings-machines-section')).toBeNull();
     expect(screen.getByTestId('settings-security-section')).toBeTruthy();
+    expect(screen.queryByTestId('usage-panel')).toBeNull();
 
-    // Even when filtered to security, Legacy Workbench escape hatch remains accessible
+    // Switching to the Usage pill renders UsagePanel inside Settings while hiding machines/security
+    fireEvent.click(screen.getByTestId('settings-section-pill-usage'));
+    expect(screen.queryByTestId('settings-machines-section')).toBeNull();
+    expect(screen.queryByTestId('settings-security-section')).toBeNull();
+    expect(screen.getByTestId('usage-panel')).toBeTruthy();
+
+    // Even when filtered to usage, Legacy Workbench escape hatch remains accessible
     expect(within(screen.getByTestId('legacy-workbench-escape-card')).getByRole('link').getAttribute('href')).toBe(
       '/workbench?legacy=1',
     );

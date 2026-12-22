@@ -206,10 +206,17 @@ describe('WorkbenchSidebar', () => {
           onBatchSessionAction={onBatchSessionAction}
           onMobileItemSelect={onMobileItemSelect}
           principal={{ username: 'admin', role: 'admin' }}
+          legacyFallbackUrl="/workbench?legacy=1"
           now={FIXED_NOW}
         />
       </WorkbenchStoreContext.Provider>,
     );
+
+    // Brand logo renders Codey's nested-hexagon SVG rather than a plain "C" letter badge.
+    const logoSvg = document.querySelector('.wb-logo-svg');
+    expect(logoSvg).not.toBeNull();
+    expect(logoSvg?.querySelectorAll('path').length).toBe(2);
+    expect(document.querySelector('.wb-logo-mark')?.textContent).toBe('');
 
     // Clicking a session row calls onNavigate and onMobileItemSelect.
     fireEvent.click(screen.getByText('Write onboarding guide'));
@@ -229,15 +236,34 @@ describe('WorkbenchSidebar', () => {
       tab: 'sessions',
     });
 
-    // Bottom utility dock buttons trigger Usage, Settings, and Admin routes.
-    fireEvent.click(screen.getByRole('button', { name: '用量' }));
-    expect(onNavigate).toHaveBeenCalledWith({ kind: 'overview', tab: 'usage' });
+    // Bottom utility dock stays aligned with main New UI: only Machines + Settings (no standalone Usage/Admin).
+    expect(screen.queryByRole('button', { name: '用量' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '管理' })).toBeNull();
+
+    expect(screen.getByTestId('sidebar-machines-count').textContent).toBe('1/2');
+    const machinesDockBtn = document.querySelector<HTMLButtonElement>('[data-sidebar-util="machines"]');
+    expect(machinesDockBtn).not.toBeNull();
+    fireEvent.click(machinesDockBtn!);
+    expect(screen.getByText('按机器浏览')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '返回项目' }));
+    expect(screen.queryByText('按机器浏览')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: '设置' }));
     expect(onNavigate).toHaveBeenCalledWith({ kind: 'overview', tab: 'settings' });
 
-    fireEvent.click(screen.getByRole('button', { name: '管理' }));
-    expect(onNavigate).toHaveBeenCalledWith({ kind: 'overview', tab: 'admin' });
+    // New UI switch link points to legacy fallback and persists shell=legacy cookie on click.
+    const newUiSwitch = screen.getByRole('switch', { name: /新版界面/ });
+    expect(newUiSwitch.getAttribute('id')).toBe('wb-new-ui-toggle');
+    expect(newUiSwitch.getAttribute('aria-checked')).toBe('true');
+    expect(newUiSwitch.getAttribute('href')).toBe('/workbench?legacy=1');
+    const preventNav = (event: Event) => event.preventDefault();
+    document.addEventListener('click', preventNav);
+    try {
+      fireEvent.click(newUiSwitch);
+      expect(document.cookie).toContain('codey_workbench_shell=legacy');
+    } finally {
+      document.removeEventListener('click', preventNav);
+    }
 
     // Clicking ⌘K button opens the command palette.
     fireEvent.click(screen.getByRole('button', { name: '打开统一命令面板' }));
