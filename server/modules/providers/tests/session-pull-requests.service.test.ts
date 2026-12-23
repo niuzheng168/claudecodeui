@@ -8,6 +8,7 @@ import {
 } from '@/modules/providers/services/pr-inspector.service.js';
 import {
   enrichPullRequestsWithStatus,
+  extractSessionPlansFromMessages,
   extractSessionPullRequestsFromMessages,
 } from '@/modules/providers/services/session-pull-requests.service.js';
 import type { NormalizedMessage, PrAutoDriveState } from '@/shared/index.js';
@@ -1684,6 +1685,34 @@ test('reads PRs created by Antigravity scratch scripts named for it or posting t
     'https://dev.azure.com/speedme/TextToSpeech/_git/voice-agent-orchestrator/pullrequest/50273',
     'https://dev.azure.com/speedme/TextToSpeech/_git/voice-agent-orchestrator/pullrequest/51074',
   ]);
+});
+
+test('finds the plans a session made with codey-ado-plan, however the harness wraps the output', () => {
+  const tree = (organization: string, id: number, created = 7) =>
+    `#${id} Team dashboard\n#${id + 1} CI\n\n#${id} Team dashboard\n└─ [ci] #${id + 1} CI\n\n${created} created. https://dev.azure.com/${organization}/My%20Project/_workitems/edit/${id}`;
+  const run = (toolName: string, toolInput: unknown, content: string, fields: Partial<NormalizedMessage> = {}) =>
+    makeMessage({ toolName, toolInput, toolResult: { content, isError: false }, ...fields });
+  const script = '/opt/skills/codey-ado-plan/plan.mjs';
+  assert.deepEqual(extractSessionPlansFromMessages([
+    // The script named by a variable, more commands after it, and one of those failing.
+    run('Bash', { command: `S=${script}\nnode $S create ~/.codey/ado-plans/a.json; echo "exit $?"\naz rest --url x` }, `${tree('Contoso', 100)}\nexit 0\nERROR: denied`, {
+      toolResult: { content: `${tree('Contoso', 100)}\nexit 0\nERROR: denied`, isError: true },
+    }),
+    makeMessage({ provider: 'antigravity', toolId: 'call-1', toolName: 'run_command', toolInput: { CommandLine: `node ${script} create plan.json` } }),
+    makeMessage({ provider: 'antigravity', kind: 'tool_result', toolId: 'call-1', content: JSON.stringify({ output: `${tree('fabrikam', 200).replace(/\n/g, '\r\n')}\r\n` }) }),
+    run('exec_command', { cmd: `node ${script} create plan.json` }, `Exit code: 0\nOutput:\n${tree('contoso', 300)}\n`, { provider: 'codex' }),
+    // Items added to a plan that exists, by a later run on the same file.
+    run('Bash', { command: `node ${script} create ~/.codey/ado-plans/a.json` }, tree('contoso', 100, 1)),
+  ]), [{ organization: 'contoso', id: 100 }, { organization: 'fabrikam', id: 200 }, { organization: 'contoso', id: 300 }]);
+
+  assert.deepEqual(extractSessionPlansFromMessages([
+    run('Bash', { command: `node ${script} check plan.json` }, '#1 Team dashboard\n\n7 to create, 0 exist. Azure DevOps accepts the new ones; nothing was written.'),
+    run('Bash', { command: `node ${script} create plan.json` }, '#100 Team dashboard\nItem "ci" got no answer; look for it first.'),
+    run('Bash', { command: `node ${script} read https://dev.azure.com/contoso/P/_workitems/edit/100 plan.json` }, '#100 Team dashboard\n\nWritten to plan.json.'),
+    // Another session's output, printed again.
+    run('Bash', { command: 'cat /tmp/other-session.log' }, tree('contoso', 100)),
+    makeMessage({ kind: 'text', role: 'assistant', content: tree('contoso', 100) }),
+  ]), []);
 });
 
 test('does not misread preceding stdout numbers as PR IDs when az repos pr create -o tsv is captured or preceded by output', async () => {

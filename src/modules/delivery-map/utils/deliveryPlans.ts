@@ -237,9 +237,10 @@ export function workedOn(sessionId: string, own: Map<string, DeliveryLane>, list
   return new Set([...own.keys(), ...[...listed].flatMap(([key, entry]) => (entry.sessionIds.includes(sessionId) ? [key] : []))]);
 }
 
-/** The plans that have one of the PRs, or that had the session opened for one of their items. */
-export function plansOf(plans: DeliveryPlan[], keys: Set<string>, sessionId = ''): DeliveryPlan[] {
-  return plans.filter((plan) => [plan.root, ...plan.nodes].some((item) => item.pullRequests.some((url) => keys.has(normalizePrUrlKey(url))))
+/** The plans that have one of the PRs, that had the session opened for one of their items, or that the session made (`made`, by their keys). */
+export function plansOf(plans: DeliveryPlan[], keys: Set<string>, sessionId = '', made: string[] = []): DeliveryPlan[] {
+  return plans.filter((plan) => made.includes(plan.key)
+    || [plan.root, ...plan.nodes].some((item) => item.pullRequests.some((url) => keys.has(normalizePrUrlKey(url))))
     || (sessionId !== '' && [...plan.run?.steps.values() ?? []].some((step) => step.session?.sessionId === sessionId)));
 }
 

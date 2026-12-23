@@ -71,11 +71,12 @@ export default function DeliveryMap({ sessionId, state, onOpenSession, request =
     [autoAdvance.state, drives, pullRequests],
   );
   const counts = countPhases(lanes);
-  const map = useDeliveryPlans(sessionId, String(pullRequests.length));
+  const made = useMemo(() => state.plans.map((plan) => `${plan.organization}/${plan.id}`), [state.plans]);
+  const map = useDeliveryPlans(sessionId, String(pullRequests.length), made);
   const own = useMemo(() => new Map(lanes.map((lane) => [lane.key, lane])), [lanes]);
   const listed = map.plans?.listed ?? NO_LISTED;
   const working = useMemo(() => workedOn(sessionId, own, listed), [listed, own, sessionId]);
-  const plans = useMemo(() => plansOf(map.plans?.plans ?? [], working, sessionId), [map.plans, sessionId, working]);
+  const plans = useMemo(() => plansOf(map.plans?.plans ?? [], working, sessionId, made), [made, map.plans, sessionId, working]);
   const covered = useMemo(() => new Set(plans.flatMap((plan) => [plan.root, ...plan.nodes].flatMap((item) => item.pullRequests.map(normalizePrUrlKey)))), [plans]);
   const loose = lanes.filter((lane) => !covered.has(lane.key));
   /** `<plan>/<item>` of the item with a PR. */
@@ -216,7 +217,7 @@ export default function DeliveryMap({ sessionId, state, onOpenSession, request =
             );
           })}
 
-          {lanes.length > 0 && !map.settled ? (
+          {(lanes.length > 0 || made.length > 0) && !map.settled ? (
             <p className="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
               {t('deliveryMap.graph.loading')}

@@ -21,9 +21,11 @@ function keep(sessionId: string, plans: DeliveryPlans) {
 /**
  * The plans in Azure DevOps this session's project works on, read by the
  * Portal through the account's main node; null outside the Portal and until
- * it answered. `revision` changes when the session's PRs do.
+ * it answered. `revision` changes when the session's PRs do; `made` are the
+ * keys of the plans the session made, which the Portal reads even when the
+ * project has no part in them yet.
  */
-export function useDeliveryPlans(sessionId: string, revision: string) {
+export function useDeliveryPlans(sessionId: string, revision: string, made: string[]) {
   const transport = useNodeTransport();
   const nodeApi = transport.api;
   const fallbackNodeId = isCodeyPortalSso()
@@ -36,6 +38,7 @@ export function useDeliveryPlans(sessionId: string, revision: string) {
   const [state, setState] = useState<{ sessionId: string; plans: DeliveryPlans | null; error: string; settled: boolean }>(
     () => ({ sessionId, plans: answers.get(sessionId) ?? null, error: '', settled: false }),
   );
+  const madeKeys = made.join(',');
   const loadRef = useRef<(refresh?: boolean) => Promise<void>>(async () => undefined);
 
   useEffect(() => {
@@ -45,7 +48,7 @@ export function useDeliveryPlans(sessionId: string, revision: string) {
       let plans: DeliveryPlans | null = null;
       let error = '';
       try {
-        const response = await nodeApi.deliveryPlans(nodeId, sessionId, refresh);
+        const response = await nodeApi.deliveryPlans(nodeId, sessionId, refresh, madeKeys ? madeKeys.split(',') : []);
         const body = await response.json().catch(() => null) as { error?: unknown } | null;
         // An older Portal answers with a page or a 404, which is no news.
         if (response.ok) plans = readDeliveryPlans(body);
@@ -71,7 +74,7 @@ export function useDeliveryPlans(sessionId: string, revision: string) {
       clearInterval(timer);
       loadRef.current = async () => undefined;
     };
-  }, [nodeApi, nodeId, revision, sessionId]);
+  }, [madeKeys, nodeApi, nodeId, revision, sessionId]);
 
   const refresh = useCallback(() => { void loadRef.current(true); }, []);
   const current = state.sessionId === sessionId ? state : { plans: answers.get(sessionId) ?? null, error: '', settled: false };

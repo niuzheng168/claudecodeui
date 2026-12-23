@@ -21,6 +21,7 @@ import type {
   PullRequestDetail,
   PullRequestLiveStatus,
   PullRequestPlatform,
+  SessionPlan,
   SessionPullRequest,
   SessionPullRequestsLookup,
   SubagentActivity,
@@ -119,6 +120,9 @@ const BATCH_CREATION_REPORT = new RegExp([
 ].join('|'), 'im');
 const STANDALONE_PR_URL = /^[ \t]*(https?:\/\/[^\s?#]+\/(?:pull|pullrequest)\/[1-9]\d*)[ \t]*$/gim;
 const URL_ARTIFACT_TOOL_NAMES = new Set(['create_file', 'write_to_file']);
+/** codey-ado-plan's `plan.mjs create`, and the line it ends with once every item of the tree exists. */
+const PLAN_CREATE_CMD = /\bplan\.mjs\b[\s\S]*\bcreate\b/;
+const CREATED_PLAN_LINE = /^\d+ created\. https:\/\/dev\.azure\.com\/([^/\s]+)\/\S+\/_workitems\/edit\/([1-9]\d*)\s*$/gm;
 const TOOL_OUTPUT_TEXT_KEYS = ['output', 'stdout', 'stderr', 'text', 'content', 'result', 'message'] as const;
 
 type PrToolKind = PullRequestPlatform | 'generic' | null;
@@ -2238,6 +2242,25 @@ export async function extractSessionPullRequestsFromMessages(
     });
 }
 
+/**
+ * The plans in Azure DevOps a session created or added to with codey-ado-plan
+ * (统筹规划), so its 全面贯彻 page has their graph before any PR is linked.
+ */
+export function extractSessionPlansFromMessages(messages: NormalizedMessage[]): SessionPlan[] {
+  const plans = new Map<string, SessionPlan>();
+  for (const { toolName, toolInput, resultContent, resultPayload } of collectToolInvocations(messages).invocations) {
+    if (!SHELL_TOOL_NAMES.has(toolName.toLowerCase()) || !PLAN_CREATE_CMD.test(readShellCommand(toolInput))) continue;
+    // A command that failed after the line was printed still created the plan.
+    for (const text of [resultContent, ...extractUnwrappedToolResultTexts(resultContent, resultPayload)]) {
+      for (const [, name, id] of text.matchAll(CREATED_PLAN_LINE)) {
+        const organization = decodeSegment(name!).toLowerCase();
+        plans.set(`${organization}/${id}`, { organization, id: Number(id) });
+      }
+    }
+  }
+  return [...plans.values()];
+}
+
 const MAX_LIVE_STATUS_PRS = 10;
 const MAX_CONCURRENT_STATUS_CHECKS = 4;
 
@@ -2497,10 +2520,13 @@ async function transcriptSignature(session: SessionRecord, nowMs = Date.now()): 
   return parts.join('|');
 }
 
+async function readTranscript(sessionId: string): Promise<NormalizedMessage[]> {
+  return (await sessionsService.fetchHistory(sessionId, { limit: null, offset: 0 })).messages;
+}
+
 /** The PRs a session's transcript shows it created. */
-async function extractCreatedPullRequests(sessionId: string, projectPath: string): Promise<SessionPullRequest[]> {
-  const history = await sessionsService.fetchHistory(sessionId, { limit: null, offset: 0 });
-  return extractSessionPullRequestsFromMessages(history.messages, {
+async function extractCreatedPullRequests(sessionId: string, projectPath: string, messages?: NormalizedMessage[]): Promise<SessionPullRequest[]> {
+  return extractSessionPullRequestsFromMessages(messages ?? await readTranscript(sessionId), {
     getGitRemoteUrl: (commandCwd) => {
       const targetDir = resolveShellDirectory(projectPath, commandCwd);
       return targetDir ? resolveGitOriginRemote(targetDir) : null;
@@ -2521,7 +2547,7 @@ async function runLimited<T>(items: T[], limit: number, work: (item: T) => Promi
 
 /**
  * Used by `provider.routes.ts` to list GitHub and Azure DevOps pull requests created by a session,
- * plus the ones the user linked to it by hand.
+ * plus the ones the user linked to it by hand, and the plans it made in Azure DevOps.
  */
 export const sessionPullRequestsService = {
   async listSessionPullRequests(
@@ -2531,12 +2557,13 @@ export const sessionPullRequestsService = {
       forceRefresh?: boolean;
       drives?: PrAutoDriveState[];
     } = {},
-  ): Promise<{ pullRequests: SessionPullRequest[] }> {
+  ): Promise<{ pullRequests: SessionPullRequest[]; plans: SessionPlan[] }> {
     const session = sessionsDb.getSessionById(sessionId);
     const projectPath = session?.project_path?.trim() ?? '';
     // Taken before reading, so a turn that lands meanwhile makes the next read start over.
     const signature = session ? await transcriptSignature(session) : null;
-    const extracted = await extractCreatedPullRequests(sessionId, projectPath);
+    const messages = await readTranscript(sessionId);
+    const extracted = await extractCreatedPullRequests(sessionId, projectPath, messages);
     if (session && signature) {
       try {
         sessionPrIndexDb.put(sessionId, signature, extracted);
@@ -2554,7 +2581,7 @@ export const sessionPullRequestsService = {
       states: session ? databaseStateStore : undefined,
     });
 
-    return { pullRequests };
+    return { pullRequests, plans: extractSessionPlansFromMessages(messages) };
   },
 
   /** One PR's checks, open threads and reviewers, read now with the session's credentials and working directory. */

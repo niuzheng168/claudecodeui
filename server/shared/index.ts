@@ -126,6 +126,7 @@ export type {
   PullRequestLiveStatus,
   PullRequestPlatform,
   PullRequestReviewer,
+  SessionPlan,
   SessionPullRequest,
   SessionPullRequestsLookup,
 } from './types.js';

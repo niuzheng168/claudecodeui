@@ -1022,7 +1022,7 @@ test('draws the work the session is part of as one graph, with the lane of the i
   renderWorkspace(SESSION);
   await openMap(4);
   const graph = within(await screen.findByRole('group', { name: 'What waits for what in MCP tools in delegation' }));
-  assert.deepEqual(deliveryPlansMock.mock.calls[0], [NODE_ID, SESSION.id, false]);
+  assert.deepEqual(deliveryPlansMock.mock.calls[0], [NODE_ID, SESSION.id, false, []]);
   assert.equal(screen.queryByText('Somebody else\'s plan') === null, true, 'a plan without a PR of this session is not its work');
   graph.getByRole('button', { name: '#10 Service, In progress, Rollout · 1 of 3 rings done' });
   graph.getByRole('button', { name: /^#11 TypeSpec, In progress, Needs you · Checks failed/ });
@@ -1056,7 +1056,7 @@ test('draws the work the session is part of as one graph, with the lane of the i
   fireEvent.click(lane(950).getByRole('button', { name: /^#950 Rollout: / }));
   await screen.findByRole('complementary');
   fireEvent.click(screen.getByRole('button', { name: /Refresh pull requests and status/ }));
-  await waitFor(() => assert.deepEqual(deliveryPlansMock.mock.calls.at(-1), [NODE_ID, SESSION.id, true]));
+  await waitFor(() => assert.deepEqual(deliveryPlansMock.mock.calls.at(-1), [NODE_ID, SESSION.id, true, []]));
 }));
 
 test('a session a plan\'s run opened shows the plan before it has a PR, and leaves changing the run to the project page', () => throughPortal(async () => {
@@ -1074,6 +1074,24 @@ test('a session a plan\'s run opened shows the plan before it has a PR, and leav
   assert.equal(screen.queryByRole('button', { name: /Stop…|Change…/ }) === null, true);
   fireEvent.click(graph.getByRole('button', { name: '#12 SDK, Not started, A session is on it' }));
   within(screen.getByRole('region', { name: 'SDK' })).getByText(/A session is on it/);
+}));
+
+test('the session that made a plan shows it before anything of it has a PR', () => throughPortal(async () => {
+  sessionPullRequestsMock.mockImplementation(async () => jsonResponse({
+    success: true, data: { pullRequests: [], plans: [{ organization: 'contoso', id: 1 }, { organization: 'contoso' }, null], drives: [] },
+  }));
+  const nodes = planFixture().nodes.map((node) => ({ ...node, status: 'new', pullRequests: [] }));
+  const fixture = { ...planFixture(), nodes };
+  deliveryPlansMock.mockImplementation(async () => jsonResponse({
+    projectId: 'p-1', plans: [fixture, { ...fixture, root: { ...fixture.root, id: 2, title: 'Another new plan' } }], pullRequests: [],
+  }));
+  const planner = { ...SESSION, id: 'session-planner' };
+  renderWorkspace(planner);
+  await openMap(0);
+  const graph = within(await screen.findByRole('group', { name: 'What waits for what in MCP tools in delegation' }));
+  graph.getByRole('button', { name: '#12 SDK, Not started' });
+  assert.equal(screen.queryByText('Another new plan') === null, true, 'a plan of another session is not its work');
+  await waitFor(() => assert.deepEqual(deliveryPlansMock.mock.calls.at(-1), [NODE_ID, planner.id, false, ['contoso/1']]));
 }));
 
 test('opens the item of the step the project page asked for', () => throughPortal(async () => {

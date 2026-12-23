@@ -103,6 +103,8 @@ test('an item shows this session\'s PRs first, and only plans that have one are 
   // A drive's background session has no PR of its own, but works on one.
   assert.deepEqual(plansOf(read.plans, workedOn('worker', new Map(), read.listed)).map((entry) => entry.key), ['contoso/1', 'contoso/7']);
   assert.deepEqual(plansOf(read.plans, workedOn('elsewhere', new Map(), read.listed)), []);
+  // The session that made a plan has it from the start.
+  assert.deepEqual(plansOf(read.plans, new Set(), 'planner', ['contoso/7', 'contoso/70']).map((entry) => entry.key), ['contoso/7']);
   // #2 has failed checks; #4 is of no session at all.
   assert.deepEqual(lanesOf(read.plans[0]!.nodes[0]!, own, read.listed).map((lane) => lane.pr.number), [2, 1, 3]);
 });

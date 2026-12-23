@@ -16,6 +16,7 @@ import type {
   PrReviewChat,
   PrReviewRequestState,
   PullRequestLiveStatus,
+  SessionPlan,
   SessionPullRequest,
 } from '@/shared/types';
 
@@ -27,6 +28,8 @@ export type RefreshPullRequestsOptions = {
 type PullRequestsSnapshot = {
   sessionId: string;
   pullRequests: SessionPullRequest[];
+  /** The plans the session made in Azure DevOps; older nodes name none. */
+  plans: SessionPlan[];
   drives: PrAutoDriveState[];
   /** Drive features the node announced; older nodes announce none. */
   driveFeatures: string[];
@@ -152,6 +155,11 @@ function parsePullRequests(value: unknown): SessionPullRequest[] {
     });
   }
   return parsed;
+}
+
+function parsePlans(value: unknown): SessionPlan[] {
+  return (Array.isArray(value) ? value : []).filter((plan): plan is SessionPlan =>
+    typeof plan?.organization === 'string' && Number.isSafeInteger(plan.id));
 }
 
 function parseSummary(value: unknown): PrAutoDriveSummary | null {
@@ -347,6 +355,7 @@ export function useSessionPullRequests(sessionId: string | null) {
       setSnapshot((previous) => ({
         sessionId: targetSessionId,
         pullRequests: previous?.sessionId === targetSessionId ? previous.pullRequests : [],
+        plans: previous?.sessionId === targetSessionId ? previous.plans : [],
         drives: previous?.sessionId === targetSessionId ? previous.drives : [],
         driveFeatures: previous?.sessionId === targetSessionId ? previous.driveFeatures : [],
         loading: true,
@@ -373,6 +382,7 @@ export function useSessionPullRequests(sessionId: string | null) {
             setSnapshot({
               sessionId: targetSessionId,
               pullRequests: [],
+              plans: [],
               drives: [],
               driveFeatures: [],
               loading: false,
@@ -385,6 +395,7 @@ export function useSessionPullRequests(sessionId: string | null) {
         }
 
         const fetchedPullRequests = parsePullRequests(payload?.data?.pullRequests ?? payload?.pullRequests);
+        const plans = parsePlans(payload?.data?.plans ?? payload?.plans);
         const drives = parseDrives(payload?.data?.drives ?? payload?.drives);
         const rawFeatures = payload?.data?.driveFeatures ?? payload?.driveFeatures;
         const driveFeatures = Array.isArray(rawFeatures)
@@ -407,6 +418,7 @@ export function useSessionPullRequests(sessionId: string | null) {
           return {
             sessionId: targetSessionId,
             pullRequests,
+            plans,
             drives,
             driveFeatures,
             loading: false,
@@ -419,6 +431,7 @@ export function useSessionPullRequests(sessionId: string | null) {
         setSnapshot((previous) => ({
           sessionId: targetSessionId,
           pullRequests: previous?.sessionId === targetSessionId ? previous.pullRequests : [],
+          plans: previous?.sessionId === targetSessionId ? previous.plans : [],
           drives: previous?.sessionId === targetSessionId ? previous.drives : [],
           driveFeatures: previous?.sessionId === targetSessionId ? previous.driveFeatures : [],
           loading: false,
@@ -662,6 +675,7 @@ export function useSessionPullRequests(sessionId: string | null) {
 
   return {
     pullRequests: current?.pullRequests ?? [],
+    plans: current?.plans ?? [],
     drives: current?.drives ?? [],
     /** 深化落实 needs a node that follows deployments; older nodes would silently ignore the flag. */
     canTrackDeployment: Boolean(current?.driveFeatures.includes('deploy-tracking')),

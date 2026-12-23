@@ -398,8 +398,9 @@ export function createNodeApi(
     },
 
     // The work items a session's project is planned in, as graphs, from the Portal.
-    deliveryPlans: (nodeId: string, sessionId: string, refresh = false) =>
-      portalFetch(`/api/workbench/plans${query({ node: nodeId, session: sessionId, refresh: refresh ? 1 : null })}`),
+    // `made`: the plans the session made itself, as `<organization>/<root>`.
+    deliveryPlans: (nodeId: string, sessionId: string, refresh = false, made: string[] = []) =>
+      portalFetch(`/api/workbench/plans${query({ node: nodeId, session: sessionId, made: made.join(',') || null, refresh: refresh ? 1 : null })}`),
 
     // Protected endpoints
     // config endpoint removed - no longer needed (frontend uses window.location)
