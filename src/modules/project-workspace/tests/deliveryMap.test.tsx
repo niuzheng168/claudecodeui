@@ -22,6 +22,7 @@ const detailMock = vi.fn();
 const autoAdvanceGetMock = vi.fn();
 const autoAdvanceSetMock = vi.fn();
 const deliveryPlansMock = vi.fn();
+const planRunsMock = { options: vi.fn(), machine: vi.fn(), startDraft: vi.fn(), readDraft: vi.fn(), save: vi.fn(), stop: vi.fn(), act: vi.fn() };
 const reviewChatMock = vi.fn();
 const setReviewChatMock = vi.fn();
 const wsContextValue = {
@@ -58,6 +59,7 @@ vi.mock('@/shared/api', () => ({
       set: (...args: unknown[]) => autoAdvanceSetMock(...args),
     },
     deliveryPlans: (...args: unknown[]) => deliveryPlansMock(...args),
+    get planRuns() { return planRunsMock; },
     providers: {
       sessionPullRequests: (...args: unknown[]) => sessionPullRequestsMock(...args),
       startPrAutoDrive: (...args: unknown[]) => startPrAutoDriveMock(...args),
@@ -77,7 +79,7 @@ vi.mock('@/shared/api', () => ({
 }));
 
 const { default: WorkspaceHeader } = await import('@/modules/project-workspace/WorkspaceHeader');
-const { DeliveryMap, useSessionPullRequests } = await import('@/modules/delivery-map');
+const { DeliveryMap, PlanRunNotice, useSessionPullRequests } = await import('@/modules/delivery-map');
 
 const PROJECT: Project = {
   projectId: 'project-1',
@@ -158,6 +160,8 @@ beforeEach(() => {
   autoAdvanceGetMock.mockReset();
   autoAdvanceSetMock.mockReset();
   deliveryPlansMock.mockReset();
+  Object.values(planRunsMock).forEach((mock) => mock.mockReset());
+  window.localStorage.clear();
   deliveryPlansMock.mockImplementation(async () => jsonResponse({ error: 'Not found' }, 404));
   reviewChatMock.mockReset();
   setReviewChatMock.mockReset();
@@ -1059,21 +1063,178 @@ test('draws the work the session is part of as one graph, with the lane of the i
   await waitFor(() => assert.deepEqual(deliveryPlansMock.mock.calls.at(-1), [NODE_ID, SESSION.id, true, []]));
 }));
 
-test('a session a plan\'s run opened shows the plan before it has a PR, and leaves changing the run to the project page', () => throughPortal(async () => {
+test('a session a plan\'s run opened shows the plan before it has a PR, with who is at work on its item, and can answer for it', () => throughPortal(async () => {
   sessionPullRequestsMock.mockImplementation(async () => jsonResponse({ success: true, data: { pullRequests: [], drives: [] } }));
   const run = {
-    id: 'r-1', status: 'running', counts: { total: 3, done: 1, working: 1, waiting: 1 },
-    steps: [{ id: 12, step: 'working', session: { nodeId: NODE_ID, sessionId: SESSION.id } }],
+    id: 'r-1', status: 'running', counts: { total: 3, done: 1, working: 1, waiting: 1, needsUser: 1 },
+    steps: [
+      { id: 12, step: 'working', how: 'agent_space', session: { nodeId: NODE_ID, sessionId: SESSION.id } },
+      { id: 10, step: 'no_pr', needsUser: true, actions: ['confirm'], session: { nodeId: NODE_ID, sessionId: 'session-other' } },
+    ],
   };
   deliveryPlansMock.mockImplementation(async () => jsonResponse({ projectId: 'p-1', plans: [{ ...planFixture(), run }], pullRequests: [] }));
   renderWorkspace(SESSION);
   await openMap(0);
   const graph = within(await screen.findByRole('group', { name: 'What waits for what in MCP tools in delegation' }));
   screen.getByText('1/3 items done · 1 session(s) at work · 1 waiting for others');
-  assert.equal(screen.getByRole('link', { name: 'Manage on the project page' }).getAttribute('href'), '/workbench?overview=p-1');
-  assert.equal(screen.queryByRole('button', { name: /Stop…|Change…/ }) === null, true);
-  fireEvent.click(graph.getByRole('button', { name: '#12 SDK, Not started, A session is on it' }));
-  within(screen.getByRole('region', { name: 'SDK' })).getByText(/A session is on it/);
+  screen.getByText('Needs you 1');
+  fireEvent.click(graph.getByRole('button', { name: '#12 SDK, Not started, Agent Space is on it' }));
+  within(screen.getByRole('region', { name: 'SDK' })).getByText(/Agent Space is on it/);
+
+  // The user's answer, refused and then taken; and stopping it all.
+  planRunsMock.act.mockImplementationOnce(async () => jsonResponse({ error: 'It changed meanwhile' }, 409)).mockImplementation(async () => jsonResponse({ ok: true }));
+  fireEvent.click(graph.getByRole('button', { name: /^#10 / }));
+  fireEvent.click(within(screen.getByRole('region', { name: 'Service' })).getByRole('button', { name: 'It is done' }));
+  assert.equal((await screen.findByText('#10: that did not work: It changed meanwhile')).getAttribute('role'), 'alert');
+  fireEvent.click(within(screen.getByRole('region', { name: 'Service' })).getByRole('button', { name: 'It is done' }));
+  await waitFor(() => assert.deepEqual(deliveryPlansMock.mock.calls.at(-1), [NODE_ID, SESSION.id, true, []]));
+  assert.deepEqual(planRunsMock.act.mock.calls.at(-1), ['p-1', 'r-1', 10, 'confirm']);
+  planRunsMock.stop.mockImplementation(async () => jsonResponse({ run: { id: 'r-1', status: 'stopped', problems: [{ item: 12, error: 'no answer' }] } }));
+  fireEvent.click(screen.getByRole('button', { name: 'Stop…' }));
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Stop' }));
+  await screen.findByText('Stopped, but 1 did not stop: #12 no answer');
+  assert.deepEqual(planRunsMock.stop.mock.calls[0], ['p-1', 'r-1', { work: true }]);
+}));
+
+const PLANNER = 'session-planner-2';
+const madePlan = () => {
+  const plan = planFixture();
+  return { ...plan, counts: { total: 3, done: 0, ready: 1 }, nodes: plan.nodes.map((node) => ({ ...node, status: 'new', pullRequests: [] })) };
+};
+const offerFixture = (choice: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => ({
+  items: [
+    { id: 10, title: 'Service', step: 'queued', open: true, pullRequests: 0, selectable: true, checked: true },
+    { id: 11, title: 'TypeSpec', step: 'waiting', waitsFor: [10], open: true, pullRequests: 0, selectable: true, checked: true },
+    { id: 12, title: 'SDK', step: 'waiting', waitsFor: [11], open: true, pullRequests: 0, selectable: true, checked: true },
+  ],
+  places: [{ nodeId: NODE_ID, path: '/work/app', task: true }],
+  choice: {
+    how: {}, until: {}, session: { nodeId: NODE_ID, sessionId: PLANNER }, maxParallel: 2, updateItems: true, nodeId: NODE_ID, path: '/work/app',
+    provider: 'claude', model: 'opus', effort: 'xhigh', permission: 'bypassPermissions', note: '', ...choice,
+  },
+  run: null, ...extra,
+});
+const machineFixture = {
+  machine: 'desk', startable: true,
+  agents: { claude: { models: [{ value: 'opus', label: 'Opus', efforts: ['high', 'xhigh'], defaultEffort: 'high' }], defaultModel: 'opus', permissionModes: ['default', 'bypassPermissions'], defaultPermissionMode: 'default' } },
+};
+
+/** The chat of the session that made the plan, with the notice above it. */
+async function openNotice() {
+  sessionPullRequestsMock.mockImplementation(async () => jsonResponse({ success: true, data: { pullRequests: [], plans: [{ organization: 'contoso', id: 1 }], drives: [] } }));
+  const openMapMock = vi.fn();
+  function Chat() {
+    return <PlanRunNotice sessionId={PLANNER} state={useSessionPullRequests(PLANNER)} onOpenMap={openMapMock} />;
+  }
+  const view = render(<Chat />);
+  const notice = within(await screen.findByRole('region', { name: 'MCP tools in delegation' }));
+  return { notice, openMapMock, view };
+}
+
+test('the chat of the session that made a plan carries it out, with settings the session fills in', () => throughPortal(async () => {
+  deliveryPlansMock.mockImplementation(async () => jsonResponse({ projectId: 'p-1', plans: [madePlan()], pullRequests: [] }));
+  planRunsMock.options.mockImplementation(async () => jsonResponse(offerFixture()));
+  planRunsMock.machine.mockImplementation(async () => jsonResponse(machineFixture));
+  planRunsMock.startDraft.mockImplementation(async () => jsonResponse({ draft: { state: 'running' } }));
+  let answer: (value: Response) => void = () => undefined;
+  planRunsMock.readDraft.mockImplementation(() => new Promise<Response>((resolve) => { answer = resolve; }));
+  planRunsMock.save.mockImplementation(async () => jsonResponse({ run: { id: 'r-1', status: 'running' } }));
+  const { notice, openMapMock } = await openNotice();
+  notice.getByText(/not carried out yet, 3 item\(s\) left/);
+  fireEvent.click(notice.getByRole('button', { name: 'See the graph' }));
+  assert.equal(openMapMock.mock.calls.length, 1);
+
+  fireEvent.click(notice.getByRole('button', { name: 'Carry out the plan…' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Carry out: MCP tools in delegation' }));
+  await dialog.findByText('Items to do (3 chosen)');
+  assert.deepEqual(planRunsMock.options.mock.calls[0], ['p-1', { organization: 'contoso', root: 1, node: NODE_ID, session: PLANNER }]);
+  // Nothing about a machine or a folder: it is this session's.
+  await dialog.findByText('Claude · Opus · xhigh · Full access');
+  assert.equal(dialog.queryByLabelText('Where') === null, true);
+  // It cannot start with settings that are still being written.
+  await waitFor(() => assert.equal(planRunsMock.readDraft.mock.calls.length, 1));
+  assert.equal((dialog.getByRole('button', { name: 'Filling in the settings…' }) as HTMLButtonElement).disabled, true);
+  const { id } = planRunsMock.startDraft.mock.calls[0]![1] as { id: string };
+  assert.deepEqual(planRunsMock.startDraft.mock.calls[0], ['p-1', { organization: 'contoso', root: 1, session: { nodeId: NODE_ID, sessionId: PLANNER }, id }]);
+  assert.deepEqual(planRunsMock.readDraft.mock.calls[0], ['p-1', { node: NODE_ID, session: PLANNER, id }]);
+  await act(async () => answer(jsonResponse({ draft: { state: 'done', note: 'Ask before merging.', how: { 10: 'agent_space', 11: 'agent_space', 12: 'operate' }, until: { 10: 'deployed', 11: 'merge' } } })));
+
+  assert.equal((dialog.getByLabelText('Notes') as HTMLTextAreaElement).value, 'Ask before merging.');
+  assert.deepEqual([10, 11, 12].map((item) => (dialog.getByLabelText(`How #${item} is done`) as HTMLSelectElement).value), ['agent_space', 'agent_space', 'operate']);
+  dialog.getByText('Can start · the next items wait for its rollout');
+  // How many at a time is asked for what is done here only.
+  dialog.getByLabelText(/Sessions at a time here/);
+  fireEvent.click(dialog.getByRole('checkbox', { name: /SDK/ }));
+  assert.equal(dialog.queryByLabelText(/Sessions at a time/) === null, true);
+  fireEvent.click(dialog.getByRole('checkbox', { name: /SDK/ }));
+  fireEvent.change(dialog.getByLabelText('How #11 is done'), { target: { value: 'local' } });
+  fireEvent.change(dialog.getByLabelText('Notes'), { target: { value: 'Ask before merging. And be quick.' } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Carry it out' }));
+  await waitFor(() => assert.equal(screen.queryByRole('dialog') === null, true));
+  assert.deepEqual(planRunsMock.save.mock.calls[0], ['p-1', {
+    organization: 'contoso', root: 1, items: [10, 11, 12], how: { 10: 'agent_space', 11: 'local', 12: 'operate' }, until: { 10: 'deployed', 11: 'merge' },
+    session: { nodeId: NODE_ID, sessionId: PLANNER }, maxParallel: 2, updateItems: true, nodeId: NODE_ID, path: '/work/app',
+    provider: 'claude', model: 'opus', effort: 'xhigh', permission: 'bypassPermissions', note: 'Ask before merging. And be quick.',
+  }]);
+  await waitFor(() => assert.deepEqual(deliveryPlansMock.mock.calls.at(-1), [NODE_ID, PLANNER, true, ['contoso/1']]));
+
+  // Opened again soon, the session is not asked twice; asked for it, it writes anew.
+  fireEvent.click(notice.getByRole('button', { name: 'Carry out the plan…' }));
+  await waitFor(() => assert.equal(planRunsMock.startDraft.mock.calls.length, 2));
+  assert.equal((planRunsMock.startDraft.mock.calls[1]![1] as { id: string }).id, id);
+  await waitFor(() => assert.equal(planRunsMock.readDraft.mock.calls.length, 2));
+  await act(async () => answer(jsonResponse({ draft: { state: 'failed', error: 'usage limit' } })));
+  assert.equal(screen.getByText('Could not be written: usage limit').getAttribute('role'), 'alert');
+  assert.equal((screen.getByRole('button', { name: 'Carry it out' }) as HTMLButtonElement).disabled, false, 'the user can go on without');
+  fireEvent.click(screen.getByRole('button', { name: 'Write anew' }));
+  await waitFor(() => assert.equal(planRunsMock.startDraft.mock.calls.length, 3));
+  assert.notEqual((planRunsMock.startDraft.mock.calls[2]![1] as { id: string }).id, id);
+  fireEvent.click(screen.getByRole('button', { name: 'Fill them in myself' }));
+  assert.equal((screen.getByLabelText('Notes') as HTMLTextAreaElement).disabled, false);
+}));
+
+test('a run that is not through keeps its settings, and a closed notice stays closed until the plan runs', () => throughPortal(async () => {
+  const stopped = { ...madePlan(), run: { id: 'r-1', status: 'stopped', counts: { total: 3, done: 1 }, steps: [] } };
+  deliveryPlansMock.mockImplementation(async () => jsonResponse({ projectId: 'p-1', plans: [stopped], pullRequests: [] }));
+  planRunsMock.options.mockImplementation(async () => jsonResponse(offerFixture({ note: 'As agreed.', how: { 10: 'agent_space' }, model: 'gone' }, { run: { id: 'r-1', status: 'stopped' } })));
+  planRunsMock.machine.mockImplementation(async () => jsonResponse(machineFixture));
+  const { notice, view } = await openNotice();
+  fireEvent.click(notice.getByRole('button', { name: 'Go on…' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Go on with: MCP tools in delegation' }));
+  assert.equal((await dialog.findByLabelText('Notes') as HTMLTextAreaElement).value, 'As agreed.');
+  assert.equal((dialog.getByLabelText('How #10 is done') as HTMLSelectElement).value, 'agent_space');
+  assert.equal(planRunsMock.startDraft.mock.calls.length, 0);
+  await dialog.findByText('Claude · Opus · xhigh · Full access');
+  fireEvent.click(dialog.getByRole('button', { name: 'Change' }));
+  assert.equal((dialog.getByLabelText('Model') as HTMLSelectElement).value, '', 'a model the machine no longer has is not asked for');
+  fireEvent.change(dialog.getByLabelText('Permissions'), { target: { value: 'default' } });
+  dialog.getByText(/Nobody watches these sessions/);
+  fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+
+  fireEvent.click(notice.getByRole('button', { name: 'Don\'t show this for the plan again' }));
+  assert.equal(screen.queryByRole('region', { name: 'MCP tools in delegation' }) === null, true);
+  view.unmount();
+  deliveryPlansMock.mockImplementation(async () => jsonResponse({ projectId: 'p-1', plans: [{ ...stopped, run: { ...stopped.run, status: 'running', counts: { total: 3, done: 1, needsUser: 1 } } }], pullRequests: [] }));
+  const again = await openNotice();
+  await again.notice.findByText('Needs you 1');
+  again.notice.getByText(/Carrying out the plan · 1\/3 items done/);
+
+  // Through with the chosen items, the rest is offered.
+  again.view.unmount();
+  window.localStorage.clear();
+  deliveryPlansMock.mockImplementation(async () => jsonResponse({ projectId: 'p-1', plans: [{ ...stopped, run: { ...stopped.run, status: 'done' } }], pullRequests: [] }));
+  const more = await openNotice();
+  await more.notice.findByText(/the chosen items are done, 3 left/);
+  more.notice.getByRole('button', { name: 'Do more of it…' });
+}));
+
+test('a session in no project says why its plan cannot be carried out from here', () => throughPortal(async () => {
+  sessionPullRequestsMock.mockImplementation(async () => jsonResponse({ success: true, data: { pullRequests: [], plans: [{ organization: 'contoso', id: 1 }], drives: [] } }));
+  deliveryPlansMock.mockImplementation(async () => jsonResponse({ plans: [madePlan()], pullRequests: [] }));
+  renderWorkspace({ ...SESSION, id: 'session-homeless' });
+  await openMap(0);
+  await screen.findByText(/This session is in no project/);
+  assert.equal(screen.queryByRole('button', { name: 'Carry out the plan…' }) === null, true);
 }));
 
 test('the session that made a plan shows it before anything of it has a PR', () => throughPortal(async () => {

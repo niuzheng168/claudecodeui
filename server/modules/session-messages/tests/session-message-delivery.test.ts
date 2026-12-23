@@ -14,6 +14,7 @@ import { closeConnection, initializeDatabase, sessionDraftsDb, sessionsDb, userD
 import { providerModelsService } from '@/modules/providers/index.js';
 import { createCodeyV1Routes } from '@/modules/session-messages/codey-v1.routes.js';
 import { crossSessionMessage } from '@/modules/session-messages/services/claude-peer-message.service.js';
+import { askSession } from '@/modules/session-messages/services/session-ask.service.js';
 import { continueSession, lastReply, startSession } from '@/modules/session-messages/services/session-start.service.js';
 import {
   deliverSessionMessage,
@@ -243,7 +244,7 @@ test('the Portal\'s node API reports its contract, resolves sessions, and delive
     sessionsDb.createAppSession('app-1', 'codex', root, 'Review');
     sessionsDb.assignProviderSessionId('app-1', 'thread-1');
     assert.deepEqual((await get('/info')).body.data, {
-      contract: 1, features: ['messages', 'sessions', 'session-archive', 'session-start', 'session-start-options', 'session-start-task', 'session-turn', 'session-stop', 'session-live', 'automations'],
+      contract: 1, features: ['messages', 'sessions', 'session-archive', 'session-start', 'session-start-options', 'session-start-task', 'session-turn', 'session-stop', 'session-ask', 'session-live', 'automations'],
     });
     const session = (await get('/sessions/thread-1')).body.data;
     assert.equal(session.sessionId, 'app-1');
@@ -765,5 +766,47 @@ test('another user answers only a waiting request of their own turn, once, and e
       { requestId: 'req-1', decision: { allow: true, updatedInput: answers } },
       { requestId: 'req-2', decision: { allow: false, message: 'Not now' } },
     ]);
+  }, [], gateway);
+});
+
+test('a session is asked on the side once per ID, and its answer is read when it is there', async () => {
+  const asked: Array<{ provider: string; request: Record<string, unknown> }> = [];
+  let answer: (outcome: unknown) => void = () => undefined;
+  const gateway = {
+    hasRuntime: () => true, getPendingApprovalsForSession: () => [], run: async () => undefined, abort: async () => true,
+    askSideQuestion: (provider: string, request: Record<string, unknown>) => {
+      asked.push({ provider, request });
+      return new Promise((resolve) => { answer = resolve; });
+    },
+  };
+  await withRoutes(async ({ root, postTo, get }) => {
+    sessionsDb.createAppSession('app-1', 'claude', root, 'Plan');
+    sessionsDb.assignProviderSessionId('app-1', 'native-1');
+    sessionsDb.createAppSession('app-2', 'antigravity', root, 'Plan');
+    const ask = { askId: 'draft-0001', question: 'How?' };
+    // The first look is still open when the answer comes.
+    const first = postTo('/sessions/app-1/ask', ask);
+    while (!asked.length) await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.deepEqual([asked[0]!.provider, asked[0]!.request.appSessionId, asked[0]!.request.providerSessionId, asked[0]!.request.question], ['claude', 'app-1', 'native-1', 'How?']);
+    answer({ status: 'done', answer: 'Like this.' });
+    assert.deepEqual((await first).body.data, { state: 'done', answer: 'Like this.' });
+    assert.deepEqual((await postTo('/sessions/app-1/ask', ask)).body.data, { state: 'done', answer: 'Like this.' });
+    assert.deepEqual((await get('/sessions/app-1/ask/draft-0001')).body.data, { state: 'done', answer: 'Like this.' });
+    assert.equal(asked.length, 1);
+
+    assert.equal((await get('/sessions/app-1/ask/draft-0002')).status, 404);
+    assert.equal((await get('/sessions/app-2/ask/draft-0001')).status, 404, 'an answer stays with its session');
+    assert.equal((await postTo('/sessions/nope/ask', ask)).status, 404);
+    assert.equal((await postTo('/sessions/app-1/ask', { askId: 'x', question: 'How?' })).status, 400);
+    assert.equal((await postTo('/sessions/app-1/ask', { askId: 'draft-0003', question: ' ' })).status, 400);
+    assert.deepEqual((await postTo('/sessions/app-2/ask', { askId: 'draft-0004', question: 'How?' })).body.data, { state: 'failed', error: 'antigravity sessions cannot be asked on the side.' });
+
+    // One nobody answers is given up, and the question is told to stop.
+    const slow = { sessionId: 'app-1', askId: 'draft-0005', question: 'How?' };
+    assert.deepEqual(await askSession(slow, gateway as never, { waitMs: 1, limitMs: 30 }), { state: 'running' });
+    assert.deepEqual(await askSession(slow, gateway as never, { waitMs: 1000, limitMs: 30 }), { state: 'failed', error: 'The session took too long to answer.' });
+    assert.equal((asked[1]!.request.signal as AbortSignal).aborted, true);
+    const session = (await get('/sessions/app-1')).body.data;
+    assert.deepEqual([session.model, session.effort, session.permissionMode], [null, null, null]);
   }, [], gateway);
 });

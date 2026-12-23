@@ -145,10 +145,15 @@ Each new item's number is saved to the plan file at once. If the run stops,
 fix the cause and run the same command again; it goes on where it stopped. If
 it says an item got no answer, look for that item first, as the message says.
 
-Report the root's link and the numbers, and that the graph's 一键全面贯彻
-button, on the project page's 全面贯彻 tab, carries the plan out: a session
-per item in order, its PRs merged and rolled out. That is for the user to
-press; don't start on the items yourself unless they ask. When the `memory_note` tool is
+Report the root's link and the numbers, and that the 一键全面贯彻 button above
+this chat, also on this session's and the project's 全面贯彻 page, carries the
+plan out: a child session per item in order, its PRs merged and rolled out
+where that applies. That is for the user to press; don't start on the items
+yourself unless they ask. When it is pressed, Codey asks this session, on the
+side, how each item is best done — by a session here, by Agent Space, or as an
+operation — and what the child sessions have to know, which see nothing of
+this conversation. So settle with the user here who does what and what must be
+asked first; there is no need to write that note out for them to paste. When the `memory_note` tool is
 available, propose the root's link and what it covers as project memory, so
 other sessions find it.
 

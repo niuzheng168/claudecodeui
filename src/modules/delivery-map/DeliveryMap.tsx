@@ -11,6 +11,7 @@ import { PlanRunBar } from '@/modules/delivery-map/PlanRun';
 import { TONE_TEXT, ToneChip } from '@/modules/delivery-map/DeliveryStatus';
 import { useAutoAdvance } from '@/modules/delivery-map/hooks/useAutoAdvance';
 import { useDeliveryPlans } from '@/modules/delivery-map/hooks/useDeliveryPlans';
+import { useSessionPlanRuns } from '@/modules/delivery-map/hooks/useSessionPlanRuns';
 import { normalizePrUrlKey, usePrReviewChat, type SessionPullRequestsState } from '@/modules/delivery-map/hooks/useSessionPullRequests';
 import { buildDeliveryLanes, countPhases, DELIVERY_STEPS, orderLanes, type DeliveryLane, type DeliveryPhase, type DeliveryStepId, type DeliveryTone } from '@/modules/delivery-map/utils/deliveryLanes';
 import { lanesOf, plansOf, workedOn, type DeliveryPlans } from '@/modules/delivery-map/utils/deliveryPlans';
@@ -73,6 +74,7 @@ export default function DeliveryMap({ sessionId, state, onOpenSession, request =
   const counts = countPhases(lanes);
   const made = useMemo(() => state.plans.map((plan) => `${plan.organization}/${plan.id}`), [state.plans]);
   const map = useDeliveryPlans(sessionId, String(pullRequests.length), made);
+  const runs = useSessionPlanRuns(sessionId, map.plans?.projectId ?? '', map.refresh);
   const own = useMemo(() => new Map(lanes.map((lane) => [lane.key, lane])), [lanes]);
   const listed = map.plans?.listed ?? NO_LISTED;
   const working = useMemo(() => workedOn(sessionId, own, listed), [listed, own, sessionId]);
@@ -173,6 +175,10 @@ export default function DeliveryMap({ sessionId, state, onOpenSession, request =
             <p role="alert" className="rounded-md bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300">{state.actionError}</p>
           )}
 
+          {runs.message && (
+            <p role="alert" className="rounded-md bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300">{runs.message}</p>
+          )}
+
           {map.error && (
             <p className="text-xs text-muted-foreground">{t('deliveryMap.graph.failed', { reason: map.error })}</p>
           )}
@@ -195,7 +201,7 @@ export default function DeliveryMap({ sessionId, state, onOpenSession, request =
                     {plan.counts.ready > 0 && <span>{t('deliveryMap.graph.readyCount', { count: plan.counts.ready })}</span>}
                     {plan.truncated && <span>{t('deliveryMap.graph.truncated')}</span>}
                   </p>
-                  <PlanRunBar plan={plan} projectUrl={map.plans?.projectId ? `/workbench?overview=${encodeURIComponent(map.plans.projectId)}` : undefined} />
+                  <PlanRunBar plan={plan} controls={runs.controls} unavailable={runs.unavailable} showNeeds />
                 </div>
                 <DeliveryGraph plan={plan} lanesOf={(entry) => lanesOf(entry, own, listed)} selectedId={item?.id ?? null} onSelect={select} />
                 {item && (
@@ -206,6 +212,7 @@ export default function DeliveryMap({ sessionId, state, onOpenSession, request =
                     hasPullRequest={item.pullRequests.length > 0}
                     onSelect={select}
                     onClose={() => setPicked({ sessionId, item: null })}
+                    runControls={runs.controls}
                     openerOf={(session) => (session.nodeId === here && onOpenSession ? () => onOpenSession(session.sessionId) : null)}
                     unknown={item.pullRequests.filter((url) => !own.has(normalizePrUrlKey(url)) && !listed.has(normalizePrUrlKey(url)))}
                   >
@@ -278,6 +285,8 @@ export default function DeliveryMap({ sessionId, state, onOpenSession, request =
           )}
         </div>
       </div>
+
+      {runs.dialog}
 
       {selected && selectedLane && (
         <DeliveryStepPanel

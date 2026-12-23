@@ -7,6 +7,7 @@ import { codeyInboundMessagesDb, sessionsDb } from '@/modules/database/index.js'
 import { readTaskInput } from '@/modules/project-home/index.js';
 import type { TaskInput } from '@/modules/project-home/index.js';
 import { applyClaudeArchiveChanges } from '@/modules/providers/index.js';
+import { askSession, readSessionAnswer } from '@/modules/session-messages/services/session-ask.service.js';
 import { abortSessionRun, answerSessionPermission, readSessionLive, stopSessionWork } from '@/modules/session-messages/services/session-live.service.js';
 import { deliverSessionMessage } from '@/modules/session-messages/services/session-message-delivery.service.js';
 import { continueSession, lastReply, PROVIDER_ID, startOptions, startSession } from '@/modules/session-messages/services/session-start.service.js';
@@ -19,6 +20,7 @@ type AuthenticatedRequest = Request & { user?: { id?: number | string } };
 /** The internal API version the Portal checks before using these routes. */
 export const CODEY_NODE_CONTRACT = 1;
 const MAX_TEXT_CHARS = 32_000;
+const MAX_QUESTION_CHARS = 100_000;
 const MAX_ARCHIVE_SESSIONS = 100;
 const SESSION_ID = /^[A-Za-z0-9._:-]{1,160}$/;
 const MESSAGE_ID = /^[A-Za-z0-9_-]{8,64}$/;
@@ -52,7 +54,7 @@ export function createCodeyV1Routes({ runtime, environment = process.env }: {
   const router = express.Router();
 
   router.get('/info', (_req: Request, res: Response) => {
-    const features = ['messages', 'sessions', 'session-archive', 'session-start', 'session-start-options', 'session-start-task', 'session-turn', 'session-stop', 'session-live', 'automations'];
+    const features = ['messages', 'sessions', 'session-archive', 'session-start', 'session-start-options', 'session-start-task', 'session-turn', 'session-stop', 'session-ask', 'session-live', 'automations'];
     if (environment.CODEY_MACHINE_UPDATE_MODULE) features.push('machine-update');
     res.json(createApiSuccessResponse({ contract: CODEY_NODE_CONTRACT, features }));
   });
@@ -252,6 +254,32 @@ export function createCodeyV1Routes({ runtime, environment = process.env }: {
     res.json(createApiSuccessResponse(await stopSessionWork(id, runtime)));
   }));
 
+  /** A question to the owner's session on the side of its work, asked once per askId; the GET looks for its answer again. */
+  const askedSession = (req: Request, askId: unknown): { sessionId: string; askId: string } => {
+    if (!Number.isInteger(Number((req as AuthenticatedRequest).user?.id))) {
+      throw new AppError('Asking sessions needs a Codey-managed node.', { code: 'SESSION_ASK_UNAVAILABLE', statusCode: 403 });
+    }
+    const sessionId = String(req.params.sessionId ?? '');
+    if (!SESSION_ID.test(sessionId)) throw invalid('sessionId is invalid.');
+    if (typeof askId !== 'string' || !MESSAGE_ID.test(askId)) throw invalid('askId is invalid.');
+    return { sessionId, askId };
+  };
+
+  router.post('/sessions/:sessionId/ask', asyncHandler(async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const asked = askedSession(req, body.askId);
+    if (Object.keys(body).some((key) => !['askId', 'question'].includes(key))) throw invalid('The request has unsupported fields.');
+    if (typeof body.question !== 'string' || !body.question.trim() || body.question.length > MAX_QUESTION_CHARS) {
+      throw invalid(`question must be 1–${MAX_QUESTION_CHARS} characters.`);
+    }
+    res.json(createApiSuccessResponse(await askSession({ ...asked, question: body.question }, runtime)));
+  }));
+
+  router.get('/sessions/:sessionId/ask/:askId', asyncHandler(async (req: Request, res: Response) => {
+    const { sessionId, askId } = askedSession(req, req.params.askId);
+    res.json(createApiSuccessResponse(await readSessionAnswer(sessionId, askId)));
+  }));
+
   /**
    * A session shared with another user, as their page follows it
    * (codey/docs/codey-shared-sessions.md §4): the run and its events after
@@ -315,7 +343,7 @@ export function createCodeyV1Routes({ runtime, environment = process.env }: {
     }, runtime)));
   });
 
-  /** A session by its CloudCLI or provider session ID, as the Portal records it for a grant. */
+  /** A session by its CloudCLI or provider session ID, as the Portal records it for a grant, with what it runs with, for sessions started beside it. */
   router.get('/sessions/:sessionId', (req: Request, res: Response) => {
     const id = String(req.params.sessionId ?? '');
     if (!SESSION_ID.test(id)) throw invalid('sessionId is invalid.');
@@ -326,6 +354,7 @@ export function createCodeyV1Routes({ runtime, environment = process.env }: {
       providerSessionId: session.provider_session_id ?? null,
       provider: session.provider,
       title: session.custom_name?.trim() ? session.custom_name.trim().slice(0, 200) : null,
+      model: session.model ?? null, effort: session.effort ?? null, permissionMode: session.permission_mode ?? null,
     }));
   });
 

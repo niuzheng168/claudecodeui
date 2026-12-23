@@ -22,6 +22,8 @@ export type PlanNode = PlanItem & {
 export type PlanRunStep = {
   id: number;
   step: string;
+  /** Who does it when its session does not itself: `agent_space`, or `operate` for carrying something out. */
+  how: string;
   /** It waits for the user, who can answer with one of `actions`. */
   needsUser: boolean;
   waitsFor: number[];
@@ -105,7 +107,7 @@ function readRun(value: unknown): PlanRun | null {
     steps: new Map(records(value.steps).filter((step) => Number.isSafeInteger(step.id)).map((step) => {
       const session = isRecord(step.session) ? step.session : {};
       return [step.id as number, {
-        id: step.id as number, step: text(step.step), needsUser: step.needsUser === true, waitsFor: numbers(step.waitsFor), detail: text(step.detail),
+        id: step.id as number, step: text(step.step), how: text(step.how), needsUser: step.needsUser === true, waitsFor: numbers(step.waitsFor), detail: text(step.detail),
         session: text(session.nodeId) && text(session.sessionId) ? { nodeId: text(session.nodeId), sessionId: text(session.sessionId) } : null,
         actions: (Array.isArray(step.actions) ? step.actions : []).filter((action): action is PlanRunAction => action === 'retry' || action === 'confirm'),
       }];
@@ -243,6 +245,9 @@ export function plansOf(plans: DeliveryPlan[], keys: Set<string>, sessionId = ''
     || [plan.root, ...plan.nodes].some((item) => item.pullRequests.some((url) => keys.has(normalizePrUrlKey(url))))
     || (sessionId !== '' && [...plan.run?.steps.values() ?? []].some((step) => step.session?.sessionId === sessionId)));
 }
+
+/** The words of a step, under `deliveryMap.run.step`: who is at work says it better than that a session is. */
+export const stepWord = ({ step, how }: PlanRunStep): string => (step === 'working' && how ? `working_${how}` : step);
 
 /** Steps an item's box has no line for: its status or its PR says it already, as the Portal's `RUN_STEPS` have it. */
 const QUIET_STEPS = new Set(['done', 'skipped', 'excluded', 'waiting', 'pr', 'closing', 'reached']);

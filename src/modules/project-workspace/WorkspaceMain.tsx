@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, type Dispatch, type SetStateAction, useState } from 'react';
 
 import { ChatInterface, SideChatPanel, useSideChat } from '@/modules/chat';
-import { DeliveryMap, useSessionPullRequests } from '@/modules/delivery-map';
+import { DeliveryMap, PlanRunNotice, useSessionPullRequests } from '@/modules/delivery-map';
 import { ProjectFileTree } from '@/modules/file-tree';
 import { StandaloneShell } from '@/modules/standalone-shell';
 import { GitPanel } from '@/modules/git-panel';
@@ -325,31 +325,36 @@ function WorkspaceMain({
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div className={`flex min-h-0 min-w-[200px] flex-col overflow-hidden ${editorExpanded ? 'hidden' : ''} flex-1`}>
-          <div className={`h-full ${activeTab === 'chat' ? 'block' : 'hidden'}`}>
-            <WorkspaceErrorBoundary showDetails>
-              <ChatInterface
-                isActive={activeTab === 'chat'}
-                selectedProject={selectedProject}
-                selectedSession={selectedSession}
-                ws={ws}
-                sendMessage={sendMessage}
-                onFileOpen={handleFileOpen}
-                onNavigateToSession={onNavigateToSession}
-                onSessionEstablished={onSessionEstablished}
-                onShowSettings={onShowSettings}
-                showRawParameters={showRawParameters}
-                showThinking={showThinking}
-                sendByCtrlEnter={sendByCtrlEnter}
-                externalMessageUpdate={externalMessageUpdate}
-                newSessionTrigger={newSessionTrigger}
-                onShowAllTasks={tasksEnabled ? showAllTasks : null}
-                excludedSessionId={activeSideChat?.session.id ?? null}
-                onPermissionModeChange={handleMainPermissionModeChange}
-                onSupportsSideChatChange={setSupportsSideChat}
-                onAskSelectionInSideChat={handleAskSelectionInSideChat}
-                onSessionDetachDesktop={onSessionDetachDesktop}
-              />
-            </WorkspaceErrorBoundary>
+          <div className={`h-full flex-col ${activeTab === 'chat' ? 'flex' : 'hidden'}`}>
+            {activeTab === 'chat' && selectedSession && (
+              <PlanRunNotice sessionId={selectedSession.id} state={pullRequests} onOpenMap={() => setActiveTab('delivery')} />
+            )}
+            <div className="min-h-0 flex-1">
+              <WorkspaceErrorBoundary showDetails>
+                <ChatInterface
+                  isActive={activeTab === 'chat'}
+                  selectedProject={selectedProject}
+                  selectedSession={selectedSession}
+                  ws={ws}
+                  sendMessage={sendMessage}
+                  onFileOpen={handleFileOpen}
+                  onNavigateToSession={onNavigateToSession}
+                  onSessionEstablished={onSessionEstablished}
+                  onShowSettings={onShowSettings}
+                  showRawParameters={showRawParameters}
+                  showThinking={showThinking}
+                  sendByCtrlEnter={sendByCtrlEnter}
+                  externalMessageUpdate={externalMessageUpdate}
+                  newSessionTrigger={newSessionTrigger}
+                  onShowAllTasks={tasksEnabled ? showAllTasks : null}
+                  excludedSessionId={activeSideChat?.session.id ?? null}
+                  onPermissionModeChange={handleMainPermissionModeChange}
+                  onSupportsSideChatChange={setSupportsSideChat}
+                  onAskSelectionInSideChat={handleAskSelectionInSideChat}
+                  onSessionDetachDesktop={onSessionDetachDesktop}
+                />
+              </WorkspaceErrorBoundary>
+            </div>
           </div>
 
           {activeTab === 'delivery' && selectedSession && (

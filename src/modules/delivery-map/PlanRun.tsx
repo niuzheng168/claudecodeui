@@ -3,13 +3,13 @@ import { useTranslation } from 'react-i18next';
 
 import { ActionButton } from '@/modules/delivery-map/DeliveryActions';
 import { ToneChip } from '@/modules/delivery-map/DeliveryStatus';
-import type { DeliveryPlan, PlanNode, PlanRunAction } from '@/modules/delivery-map/utils/deliveryPlans';
+import { stepWord, type DeliveryPlan, type PlanNode, type PlanRunAction } from '@/modules/delivery-map/utils/deliveryPlans';
 import { cn } from '@/shared/utils';
 
 const LINK = 'inline-flex items-center gap-1 rounded-sm outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-primary/60';
 const COUNTS = ['working', 'pullRequests', 'queued', 'waiting'] as const;
 
-/** What the project's page can do with a plan: a session's own page has none of it and links there. */
+/** What a page can do with a plan: the project's always, a session's when it is in a project. */
 export type PlanRunControls = {
   /** Opens the dialog that starts the plan's run, changes it or has it go on. */
   onOpen: (plan: DeliveryPlan) => void;
@@ -20,26 +20,32 @@ export type PlanRunControls = {
   acting: string | null;
 };
 
-/** Rendered in a plan's heading: starts 一键全面贯彻, and says how far it is while it runs. */
-export function PlanRunBar({ plan, controls, projectUrl }: { plan: DeliveryPlan; controls?: PlanRunControls; projectUrl?: string }) {
+type PlanRunBarProps = {
+  plan: DeliveryPlan;
+  controls?: PlanRunControls;
+  /** Why a plan cannot be started from here, on a page without `controls`. */
+  unavailable?: string;
+  /** Says how many items need the user, on a page whose heading does not. */
+  showNeeds?: boolean;
+};
+
+/** Rendered in a plan's heading and by the chat's notice: starts 一键全面贯彻, and says how far it is while it runs. */
+export function PlanRunBar({ plan, controls, unavailable, showNeeds = false }: PlanRunBarProps) {
   const { t } = useTranslation();
   const { run, counts } = plan;
-  const manage = !controls && projectUrl && (
-    <a href={projectUrl} target="_blank" rel="noopener noreferrer" className={cn(LINK, 'text-muted-foreground')}>
-      {t('deliveryMap.run.manage')}<ArrowUpRight className="h-3 w-3" aria-hidden="true" />
-    </a>
-  );
   const open = (label: string, tone: 'primary' | 'plain' = 'plain') => controls && (
     <ActionButton tone={tone} onClick={() => controls.onOpen(plan)}>{t(`deliveryMap.run.${label}`)}</ActionButton>
   );
   const left = counts.done < counts.total;
-  if (!run) return left && controls ? <div className="mt-2 flex">{open('start', 'primary')}</div> : null;
+  if (!run) {
+    if (!left) return null;
+    return controls ? <div className="mt-2 flex">{open('start', 'primary')}</div> : unavailable ? <p className="mt-2 text-xs text-muted-foreground">{unavailable}</p> : null;
+  }
   if (run.status !== 'running') {
     return (
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
         <span>{t(`deliveryMap.run.${run.status}`)}{run.detail && `：${run.detail}`}</span>
         {run.status === 'stopped' ? open('resume', 'primary') : left && open('more', 'primary')}
-        {manage}
       </div>
     );
   }
@@ -50,15 +56,13 @@ export function PlanRunBar({ plan, controls, projectUrl }: { plan: DeliveryPlan;
         {[t('deliveryMap.run.progress', { done: run.counts.done, total: run.counts.total }),
           ...COUNTS.filter((name) => run.counts[name] > 0).map((name) => t(`deliveryMap.run.${name}`, { count: run.counts[name] }))].join(' · ')}
       </span>
-      {/* The project page says it above, with what the PRs need. */}
-      {!controls && run.counts.needsUser > 0 && <ToneChip tone="waiting">{t('deliveryMap.needsYou')} {run.counts.needsUser}</ToneChip>}
+      {showNeeds && run.counts.needsUser > 0 && <ToneChip tone="waiting">{t('deliveryMap.needsYou')} {run.counts.needsUser}</ToneChip>}
       {controls && (
         <span className="flex items-center gap-1.5">
           {open('change')}
           <ActionButton onClick={() => controls.onStop(plan)}>{t('deliveryMap.run.stop')}</ActionButton>
         </span>
       )}
-      {manage}
       {run.problem && <span className="basis-full text-red-700 dark:text-red-300">{t('deliveryMap.run.problem', { reason: run.problem })}</span>}
     </div>
   );
@@ -84,7 +88,7 @@ export function PlanRunItem({ plan, item, controls, openerOf }: PlanRunItemProps
     <div className={cn('flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg px-3 py-2 text-xs', step.needsUser ? 'bg-amber-500/10' : 'bg-primary/5')}>
       <p className="min-w-0 flex-1 basis-60 break-words">
         <strong className="font-semibold">{t(step.needsUser ? 'deliveryMap.needsYou' : 'deliveryMap.title')}</strong>
-        {' '}{t(`deliveryMap.run.step.${step.step}`, { defaultValue: step.step })}
+        {' '}{t(`deliveryMap.run.step.${stepWord(step)}`, { defaultValue: step.step })}
         {step.waitsFor.length > 0 && ` ${step.waitsFor.map((id) => `#${id}`).join(', ')}`}
         {step.detail && <span className="block text-muted-foreground">{step.detail}</span>}
       </p>

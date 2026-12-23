@@ -266,6 +266,8 @@ export const sessionMessagesUrl = (
  * by the Portal login cookie (the browser adds the Origin a write needs) and
  * never by a CloudCLI bearer token.
  */
+const planRunsPath = (projectId: string): string => `/api/workbench/projects/${encodeURIComponent(projectId)}/plan-runs`;
+
 const portalFetch = (
   url: string,
   { method = 'GET', body, headers = {} }: { method?: string; body?: unknown; headers?: Record<string, string> } = {},
@@ -401,6 +403,22 @@ export function createNodeApi(
     // `made`: the plans the session made itself, as `<organization>/<root>`.
     deliveryPlans: (nodeId: string, sessionId: string, refresh = false, made: string[] = []) =>
       portalFetch(`/api/workbench/plans${query({ node: nodeId, session: sessionId, made: made.join(',') || null, refresh: refresh ? 1 : null })}`),
+
+    // Carrying a plan out (一键全面贯彻), which the Portal does: what the dialog offers, the settings the
+    // session fills in, then start or change, stop, and the user's answer for one item.
+    planRuns: {
+      options: (projectId: string, params: { organization: string; root: number; node?: string; session?: string }) =>
+        portalFetch(`${planRunsPath(projectId)}/options${query(params)}`),
+      machine: (projectId: string, nodeId: string) =>
+        portalFetch(`/api/workbench/projects/${encodeURIComponent(projectId)}/ado/intake/start-options${query({ nodeId })}`),
+      startDraft: (projectId: string, body: Record<string, unknown>) => portalFetch(`${planRunsPath(projectId)}/draft`, { method: 'POST', body }),
+      readDraft: (projectId: string, params: { node: string; session: string; id: string }) => portalFetch(`${planRunsPath(projectId)}/draft${query(params)}`),
+      save: (projectId: string, body: Record<string, unknown>) => portalFetch(planRunsPath(projectId), { method: 'PUT', body }),
+      stop: (projectId: string, runId: string, body: { work: boolean }) =>
+        portalFetch(`${planRunsPath(projectId)}/${encodeURIComponent(runId)}/stop`, { method: 'POST', body }),
+      act: (projectId: string, runId: string, itemId: number, action: 'retry' | 'confirm') =>
+        portalFetch(`${planRunsPath(projectId)}/${encodeURIComponent(runId)}/items/${itemId}`, { method: 'POST', body: { action } }),
+    },
 
     // Protected endpoints
     // config endpoint removed - no longer needed (frontend uses window.location)

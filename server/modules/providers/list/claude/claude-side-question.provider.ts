@@ -1,5 +1,6 @@
 import { query } from '@anthropic-ai/claude-agent-sdk';
 
+import { buildClaudeContextLaunch, codeyClaudeGateway, findManagedClaudeModel } from '@/modules/providers/services/codey-claude-gateway.service.js';
 import { stripHostSessionLineageEnv } from '@/modules/providers/services/session-lineage.service.js';
 import { resolveClaudeCodeExecutablePath } from '@/shared/claude-cli-path.js';
 import { errorMessage, SIDE_QUESTION_ANSWER_SEPARATOR, stripServerInternalEnv } from '@/shared/utils.js';
@@ -65,7 +66,26 @@ type ForkExtraOptions = {
   resume?: string;
   forkSession?: true;
   model?: string;
+  env: NodeJS.ProcessEnv;
 };
+
+/**
+ * The model and environment the fork starts with. On a managed node both come
+ * from its model gateway, as for the session's own turns: the fork loads no
+ * settings that could sign it in, and without the catalog's window Claude Code
+ * takes a long session for one that no longer fits.
+ */
+async function forkLaunch(
+  model: string | null,
+  gateway: Pick<typeof codeyClaudeGateway, 'isManaged' | 'buildEnvironment' | 'getModels'>,
+): Promise<{ model: string | undefined; env: NodeJS.ProcessEnv }> {
+  const env = stripServerInternalEnv(stripHostSessionLineageEnv(gateway.buildEnvironment()));
+  if (!gateway.isManaged()) return { model: model || undefined, env };
+  const { OPTIONS, DEFAULT } = await gateway.getModels();
+  const managed = findManagedClaudeModel(OPTIONS, model) ?? findManagedClaudeModel(OPTIONS, DEFAULT);
+  if (!managed) return { model: model || undefined, env };
+  return managed.contextWindow ? buildClaudeContextLaunch(managed.value, managed.contextWindow, env) : { model: managed.value, env };
+}
 
 /**
  * Runs one read-only, forked Claude query to completion and turns its
@@ -112,7 +132,6 @@ async function runSideQuestionQuery(
     maxTurns: 4,
     includePartialMessages: true,
     cwd: request.projectPath ?? undefined,
-    env: stripServerInternalEnv(stripHostSessionLineageEnv(process.env)),
     abortController,
     pathToClaudeCodeExecutable: resolveClaudeCodeExecutablePath(process.env.CLAUDE_CLI_PATH),
     systemPrompt: { type: 'preset', preset: 'claude_code', append: SIDE_QUESTION_SYSTEM_PROMPT_APPEND },
@@ -173,6 +192,10 @@ async function runSideQuestionQuery(
         }
         const subtype = message.subtype;
         const resultText = typeof message.result === 'string' ? message.result : '';
+        // Claude Code answers a request it could not make, such as one without a sign-in, in its own words.
+        if (subtype === 'success' && message.is_error === true) {
+          return finish({ status: 'error', error: resultText || 'Claude could not answer.', answer: '' });
+        }
         if (subtype === 'success') {
           if (hasText) {
             return finish({ status: 'done', answer });
@@ -211,18 +234,26 @@ export async function askClaudeSideQuestion(
     createQuery?: ProviderRuntimeContext['createQuery'];
     liveTasks: BackgroundTaskSummary[];
     now?: () => number;
+    gateway?: Parameters<typeof forkLaunch>[1];
   },
 ): Promise<SideQuestionOutcome> {
   const createQueryFn = deps.createQuery
     ?? (query as unknown as NonNullable<ProviderRuntimeContext['createQuery']>);
   const now = deps.now ?? Date.now;
   const promptText = buildForkPromptText(request.question, deps.liveTasks, now);
+  let launch: Awaited<ReturnType<typeof forkLaunch>>;
+  try {
+    launch = await forkLaunch(request.model, deps.gateway ?? codeyClaudeGateway);
+  } catch (error) {
+    return { status: 'error', error: errorMessage(error), answer: '' };
+  }
 
   return runSideQuestionQuery(request, sink, promptText, {
     resume: request.providerSessionId ?? undefined,
     forkSession: true,
     // Keeps the fork on the session's prompt cache; left unset lets the SDK
     // pick its own default instead of sending another provider's model id.
-    model: request.model || undefined,
+    model: launch.model,
+    env: launch.env,
   }, createQueryFn);
 }

@@ -6,7 +6,7 @@ import { STEP_ICONS, TONE_TEXT, ToneChip } from '@/modules/delivery-map/Delivery
 import { PlanRunItem, type PlanRunControls } from '@/modules/delivery-map/PlanRun';
 import { useStepText } from '@/modules/delivery-map/hooks/useStepText';
 import type { DeliveryLane, DeliveryStepId, DeliveryTone } from '@/modules/delivery-map/utils/deliveryLanes';
-import { shownStep, type DeliveryPlan, type ListedLane, type PlanNode, type PlanStatus } from '@/modules/delivery-map/utils/deliveryPlans';
+import { shownStep, stepWord, type DeliveryPlan, type ListedLane, type PlanNode, type PlanStatus } from '@/modules/delivery-map/utils/deliveryPlans';
 import { cn } from '@/shared/utils';
 
 const PLAN_TONES: Record<PlanStatus, DeliveryTone> = { done: 'done', active: 'active', blocked: 'failed', ready: 'active', new: 'idle', skipped: 'idle' };
@@ -93,7 +93,7 @@ export function DeliveryGraph({ plan, lanesOf, selectedId, onSelect }: DeliveryG
     const [lane, ...more] = lanesOf(item);
     const at = lane ? laneText(lane) : null;
     const step = shownStep(plan, item.id, Boolean(lane));
-    const doing = step ? `${step.needsUser ? `${t('deliveryMap.needsYou')} · ` : ''}${t(`deliveryMap.run.step.${step.step}`, { defaultValue: step.step })}` : '';
+    const doing = step ? `${step.needsUser ? `${t('deliveryMap.needsYou')} · ` : ''}${t(`deliveryMap.run.step.${stepWord(step)}`, { defaultValue: step.step })}` : '';
     const status = t(`deliveryMap.graph.status.${item.status}`);
     const owner = item.assignedTo && item.assignedTo !== plan.root.assignedTo ? item.assignedTo : '';
     return (

@@ -383,10 +383,16 @@ export function createPortalApiClient(options: PortalApiClientOptions = {}) {
           signal,
           SLOW_REQUEST_TIMEOUT_MS,
         ),
-      /** Carrying a plan out (一键全面贯彻): what the dialog offers, then start or change, stop, and answer for one item. */
+      /** Carrying a plan out (一键全面贯彻): what the dialog offers, the settings a session fills in, then start or change, stop, and answer for one item. */
       planRuns: {
-        options: (projectId: string, params: { organization: string; root: number }) =>
+        options: (projectId: string, params: { organization: string; root: number; node?: string; session?: string }) =>
           get<Record<string, unknown>>(`${projectBase(projectId)}/plan-runs/options${buildQuery(params)}`, undefined, SLOW_REQUEST_TIMEOUT_MS),
+        machine: (projectId: string, nodeId: string) =>
+          get<Record<string, unknown>>(`${projectBase(projectId)}/ado/intake/start-options${buildQuery({ nodeId })}`, undefined, SLOW_REQUEST_TIMEOUT_MS),
+        startDraft: (projectId: string, body: Record<string, unknown>) =>
+          post<Record<string, unknown>>(`${projectBase(projectId)}/plan-runs/draft`, body, { timeoutMs: SLOW_REQUEST_TIMEOUT_MS }),
+        readDraft: (projectId: string, params: { node: string; session: string; id: string }) =>
+          get<Record<string, unknown>>(`${projectBase(projectId)}/plan-runs/draft${buildQuery(params)}`, undefined, SLOW_REQUEST_TIMEOUT_MS),
         save: (projectId: string, body: Record<string, unknown>) =>
           request<Record<string, unknown>>(`${projectBase(projectId)}/plan-runs`, { method: 'PUT', body, timeoutMs: SLOW_REQUEST_TIMEOUT_MS }),
         // Ends the sessions' turns one after another.

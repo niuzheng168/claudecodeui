@@ -498,3 +498,27 @@ test('side-question query strips server-internal and session-lineage env vars', 
     }
   }
 });
+
+test('on a managed node the fork is signed in by the model gateway and sized by its catalog', { timeout: 5000 }, async () => {
+  const { createQuery, script } = createScriptedQuery();
+  const { sink } = createSink();
+  const outcome = askClaudeSideQuestion({ ...createRequest(), model: 'claude-opus-5-6' }, sink, {
+    createQuery, liveTasks: [],
+    gateway: {
+      isManaged: () => true,
+      buildEnvironment: () => ({ PATH: '/bin', DATABASE_PATH: '/prod/auth.db', ANTHROPIC_BASE_URL: 'http://127.0.0.1:4141', ANTHROPIC_AUTH_TOKEN: 'node-key' }),
+      getModels: async () => ({ DEFAULT: 'claude-opus-5.5', OPTIONS: [{ value: 'claude-opus-5.5', label: '5.5' }, { value: 'claude-opus-5.6', label: '5.6', contextWindow: 1_000_000 }] }),
+    },
+  });
+  await waitFor(() => script.calls.length === 1);
+  const { options } = script.calls[0]!;
+  const env = options.env as NodeJS.ProcessEnv;
+  assert.equal(options.model, 'claude-opus-5.6[1m]');
+  assert.deepEqual([env.ANTHROPIC_BASE_URL, env.ANTHROPIC_AUTH_TOKEN, env.DATABASE_PATH], ['http://127.0.0.1:4141', 'node-key', undefined]);
+  assert.ok(Number(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW) > 500_000);
+
+  // What Claude Code says instead of an answer is an error, not the answer.
+  script.emit(assistantText('Not logged in · Please run /login'));
+  script.emit({ ...result('success', 'Not logged in · Please run /login'), is_error: true });
+  assert.deepEqual(await outcome, { status: 'error', error: 'Not logged in · Please run /login', answer: '' });
+});

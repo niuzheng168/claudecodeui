@@ -1,12 +1,11 @@
 import { useCallback, useMemo, useState } from 'react';
 
-import { ProjectDeliveryMap } from '@/modules/delivery-map';
+import { PlanRunDialog, ProjectDeliveryMap, StopPlanRunDialog } from '@/modules/delivery-map';
 import type { DeliveryPlan, ProjectDeliverySource } from '@/modules/delivery-map';
 import { useWorkbenchActions } from '@/modules/workbench-shell/actions';
 import type { PortalApiClient } from '@/modules/workbench-shell/api/portalApi';
 import { sessionKey } from '@/modules/workbench-shell/model';
 import { UnwatchedList } from '@/modules/workbench-shell/panels/overview';
-import { PlanRunDialog, StopPlanRunDialog } from '@/modules/workbench-shell/panels/project/PlanRunDialog';
 import { useWorkbenchKey } from '@/modules/workbench-shell/store';
 import type { NodeTransportRegistry } from '@/shared/transport';
 
@@ -77,10 +76,10 @@ export function ProjectDeliveryTab({ projectId, portalApi, registry, onCountsCha
       unwatchedSessions={unwatchedSessions}
     />
     {dialog?.kind === 'run' && (
-      <PlanRunDialog projectId={projectId} plan={dialog.plan} portalApi={portalApi} machineName={machineName} onNotify={notify} onSaved={dialog.refresh} onClose={closeDialog} />
+      <PlanRunDialog projectId={projectId} plan={dialog.plan} session={null} api={portalApi.projects.planRuns} machineName={machineName} onNotify={notify} onSaved={dialog.refresh} onClose={closeDialog} />
     )}
     {dialog?.kind === 'stop' && (
-      <StopPlanRunDialog projectId={projectId} plan={dialog.plan} portalApi={portalApi} onNotify={notify} onSaved={dialog.refresh} onClose={closeDialog} />
+      <StopPlanRunDialog projectId={projectId} plan={dialog.plan} session={null} api={portalApi.projects.planRuns} onNotify={notify} onSaved={dialog.refresh} onClose={closeDialog} />
     )}
   </>);
 }

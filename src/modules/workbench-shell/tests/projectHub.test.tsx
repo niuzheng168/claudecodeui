@@ -210,11 +210,11 @@ describe('a project\'s page', () => {
         items: [
           { id: 2, title: '先做协议', step: 'done', pullRequests: 0, selectable: false, checked: false },
           { id: 3, title: '再做服务', step: 'pr', pullRequests: 1, selectable: true, checked: true },
-          { id: 4, title: '文档', step: 'waiting', waitsFor: [3], pullRequests: 0, selectable: true, checked: true },
-          { id: 5, title: '别人的', step: 'queued', note: 'other_person', assignedTo: '小王', pullRequests: 0, selectable: true, checked: false },
+          { id: 4, title: '文档', step: 'waiting', waitsFor: [3], open: true, pullRequests: 0, selectable: true, checked: true },
+          { id: 5, title: '别人的', step: 'queued', note: 'other_person', assignedTo: '小王', open: true, pullRequests: 0, selectable: true, checked: false },
         ],
         places: [{ nodeId: NODE_A, path: '/x', task: true }, { nodeId: NODE_B, path: '/y', task: false }], run: null,
-        choice: { goal: 'rollout', advance: 'merge', maxParallel: 2, updateItems: true, nodeId: NODE_A, path: '/x', provider: 'claude', model: '', effort: 'xhigh', permission: 'bypassPermissions', note: '' },
+        choice: { how: {}, until: {}, session: null, goal: 'rollout', advance: 'merge', maxParallel: 2, updateItems: true, nodeId: NODE_A, path: '/x', provider: 'claude', model: '', effort: 'xhigh', permission: 'bypassPermissions', note: '' },
       },
       'GET PROJECT/ado/intake/start-options': machine,
       'PUT PROJECT/plan-runs': { run: { id: 'r-1', status: 'running' } },
@@ -227,15 +227,20 @@ describe('a project\'s page', () => {
     expect(dialog.getByText('指派给 小王')).toBeTruthy();
     expect(dialog.getByText('等 #3')).toBeTruthy();
     expect((dialog.getByRole('checkbox', { name: /先做协议/ }) as HTMLInputElement).disabled).toBe(true);
-    fireEvent.click(dialog.getByRole('checkbox', { name: /文档/ }));
-    await dialog.findByLabelText('模型');
-    expect((dialog.getByLabelText('权限') as HTMLSelectElement).value).toBe('bypassPermissions');
-    fireEvent.change(dialog.getByLabelText('后一项什么时候开始'), { target: { value: 'rollout' } });
+    // Nobody is asked how far a PR goes; without a session that knows the plan, the rest is the user's.
+    expect(dialog.queryByLabelText('每个 PR 做到哪一步')).toBeNull();
+    expect((dialog.getByLabelText('补充说明') as HTMLTextAreaElement).value).toBe('');
+    fireEvent.change(dialog.getByLabelText('#4 怎么做'), { target: { value: 'agent_space' } });
+    expect(dialog.queryByLabelText(/同时做几个会话/)).toBeNull();
+    fireEvent.change(dialog.getByLabelText('#4 怎么做'), { target: { value: 'operate' } });
+    dialog.getByLabelText('同时做几个会话');
+    expect((dialog.getByLabelText('在哪里做') as HTMLSelectElement).options.length).toBe(2);
+    await dialog.findByText(/完全访问/);
     fireEvent.click(dialog.getByRole('button', { name: '开始全面贯彻' }));
     await waitFor(() => expect(toasts().at(-1)?.message).toContain('全面贯彻开始了'));
     expect(callsTo(`/api/workbench/projects/${projectId}/plan-runs`, 'PUT')[0].body).toEqual({
-      organization: 'contoso', root: 1, items: [3], goal: 'rollout', advance: 'rollout', maxParallel: 2, updateItems: true, nodeId: NODE_A, path: '/x', provider: 'claude', note: '',
-      model: '', effort: 'xhigh', permission: 'bypassPermissions',
+      organization: 'contoso', root: 1, items: [3, 4], how: { 3: 'local', 4: 'operate' }, until: {}, session: null, maxParallel: 2, updateItems: true,
+      nodeId: NODE_A, path: '/x', provider: 'claude', note: '', model: '', effort: 'xhigh', permission: 'bypassPermissions',
     });
     expect(screen.queryByRole('dialog')).toBeNull();
   });
