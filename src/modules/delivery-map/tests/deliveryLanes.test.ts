@@ -82,6 +82,7 @@ test('自动推进 covers PRs the session created since it was turned on, and th
   const failing = { status: status({ ciFailed: 1 }) };
   const auto = { goal: 'merge' as const, since, projectSince: null, pending: new Map() };
   assert.deepEqual(only(pr(1, failing), [], auto).advance, { state: 'pending' });
+  assert.equal(only(pr(1), [], auto).need, null);
   assert.equal(only(pr(1, failing), [], auto).need, null);
   assert.equal(only(pr(1, { ...failing, createdAt: '2026-12-22T07:00:00Z' }), [], auto).advance, null);
   assert.equal(only(pr(1, { ...failing, source: 'linked' }), [], auto).advance, null);

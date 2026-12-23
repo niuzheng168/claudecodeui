@@ -7,6 +7,7 @@ import { DeliveryGraph, PlanItemDetail } from '@/modules/delivery-map/DeliveryGr
 import DeliveryLaneCard from '@/modules/delivery-map/DeliveryLane';
 import { LinkPullRequestsForm, ReviewChatSetting } from '@/modules/delivery-map/DeliverySettings';
 import DeliveryStepPanel from '@/modules/delivery-map/DeliveryStepPanel';
+import { PlanRunBar } from '@/modules/delivery-map/PlanRun';
 import { TONE_TEXT, ToneChip } from '@/modules/delivery-map/DeliveryStatus';
 import { useAutoAdvance } from '@/modules/delivery-map/hooks/useAutoAdvance';
 import { useDeliveryPlans } from '@/modules/delivery-map/hooks/useDeliveryPlans';
@@ -74,7 +75,7 @@ export default function DeliveryMap({ sessionId, state, onOpenSession, request =
   const own = useMemo(() => new Map(lanes.map((lane) => [lane.key, lane])), [lanes]);
   const listed = map.plans?.listed ?? NO_LISTED;
   const working = useMemo(() => workedOn(sessionId, own, listed), [listed, own, sessionId]);
-  const plans = useMemo(() => plansOf(map.plans?.plans ?? [], working), [map.plans, working]);
+  const plans = useMemo(() => plansOf(map.plans?.plans ?? [], working, sessionId), [map.plans, sessionId, working]);
   const covered = useMemo(() => new Set(plans.flatMap((plan) => [plan.root, ...plan.nodes].flatMap((item) => item.pullRequests.map(normalizePrUrlKey)))), [plans]);
   const loose = lanes.filter((lane) => !covered.has(lane.key));
   /** `<plan>/<item>` of the item with a PR. */
@@ -193,6 +194,7 @@ export default function DeliveryMap({ sessionId, state, onOpenSession, request =
                     {plan.counts.ready > 0 && <span>{t('deliveryMap.graph.readyCount', { count: plan.counts.ready })}</span>}
                     {plan.truncated && <span>{t('deliveryMap.graph.truncated')}</span>}
                   </p>
+                  <PlanRunBar plan={plan} projectUrl={map.plans?.projectId ? `/workbench?overview=${encodeURIComponent(map.plans.projectId)}` : undefined} />
                 </div>
                 <DeliveryGraph plan={plan} lanesOf={(entry) => lanesOf(entry, own, listed)} selectedId={item?.id ?? null} onSelect={select} />
                 {item && (

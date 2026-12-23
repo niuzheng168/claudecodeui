@@ -2,6 +2,7 @@ import { sessionsDb } from '@/modules/database/index.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
 import type { ChatRunOrigin, ProviderRuntimeGateway } from '@/modules/websocket/index.js';
 import { AppError, readObjectRecord } from '@/shared/index.js';
+import type { LLMProvider } from '@/shared/types.js';
 
 /**
  * What the Portal reads and does for another user who watches a session
@@ -19,6 +20,8 @@ const MAX_LIVE_EVENTS = 500;
  * every poll. A single larger event still goes, on a page of its own.
  */
 const MAX_LIVE_EVENT_BYTES = 8 * 1024 * 1024;
+
+const MAX_WAITING_CHARS = 2_000;
 
 /** How many of `events` fit in one read. */
 function eventsWithinBudget(events: unknown[]): number {
@@ -83,6 +86,19 @@ function pendingPermissions(sessionId: string, runtime: ProviderRuntimeGateway):
       receivedAt: epochMs(request.receivedAt),
     }];
   });
+}
+
+/** What a running turn waits for the user with: the question it asked, else the tool it wants allowed. */
+export function waitingForUser(sessionId: string, runtime: ProviderRuntimeGateway): { kind: 'question' | 'permission'; text: string } | null {
+  const pending = pendingPermissions(sessionId, runtime);
+  if (!pending.length) return null;
+  const asked = pending.filter((request) => request.toolName === 'AskUserQuestion').flatMap((request) => {
+    const questions = readObjectRecord(request.input)?.questions;
+    return Array.isArray(questions) ? questions.map((entry) => readObjectRecord(entry)?.question) : [null];
+  });
+  return asked.length
+    ? { kind: 'question', text: asked.filter((question) => typeof question === 'string').join('\n').slice(0, MAX_WAITING_CHARS) }
+    : { kind: 'permission', text: pending[0].toolName.slice(0, MAX_WAITING_CHARS) };
 }
 
 /**
@@ -155,6 +171,30 @@ export async function abortSessionRun(
   }
   // A late Stop acknowledgement must only finish THIS run, not a successor.
   chatRunRegistry.completeRunIfCurrent(run, { exitCode: 0, aborted: true });
+  return { stopped: true };
+}
+
+/**
+ * Ends the turn running in the owner's own session and the background work
+ * its turns left behind, as when the Portal stops a plan it carries out
+ * (codey/docs/codey-delivery-map.md §7). `stopped` is false when there was
+ * nothing to end.
+ */
+export async function stopSessionWork(sessionId: string, runtime: ProviderRuntimeGateway): Promise<{ stopped: boolean }> {
+  const session = findSession(sessionId);
+  const provider = session.provider as LLMProvider;
+  const run = chatRunRegistry.getRun(session.session_id);
+  const running = run?.status === 'running';
+  if (!running && runtime.hasBackgroundWork?.(session.session_id) !== true) return { stopped: false };
+  const ended = await runtime.abort(running ? run.provider : provider, session.session_id);
+  if (!ended) {
+    throw new AppError('The provider has not confirmed stopping this session.', { code: 'SESSION_TURN_STOP_UNCONFIRMED', statusCode: 409 });
+  }
+  if (running) {
+    chatRunRegistry.completeRunIfCurrent(run, { exitCode: 0, aborted: true });
+    // Between turns this closes a process that still holds such work; without one it does nothing.
+    await runtime.abort(provider, session.session_id);
+  }
   return { stopped: true };
 }
 

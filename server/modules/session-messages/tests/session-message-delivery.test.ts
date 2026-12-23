@@ -28,10 +28,11 @@ const FROM = { address: `codey://${OTHER}/sender-session`, machine: 'zhn-a100', 
 
 type RunCall = { provider: string; command: string; options: Record<string, unknown> };
 
-function runtime(runs: RunCall[], { busy = false, run }: { busy?: boolean; run?: (provider: string, command: string, options: Record<string, unknown>, writer: { send(message: unknown): void }) => Promise<void> } = {}) {
+function runtime(runs: RunCall[], { busy = false, pending = [], run }: { busy?: boolean; pending?: unknown[]; run?: (provider: string, command: string, options: Record<string, unknown>, writer: { send(message: unknown): void }) => Promise<void> } = {}) {
   return {
     hasRuntime: () => true,
     hasBackgroundWork: () => busy,
+    getPendingApprovalsForSession: () => pending,
     run: async (provider: string, command: string, options: Record<string, unknown>, writer: { send(message: unknown): void }) => {
       runs.push({ provider, command, options });
       await run?.(provider, command, options, writer);
@@ -242,7 +243,7 @@ test('the Portal\'s node API reports its contract, resolves sessions, and delive
     sessionsDb.createAppSession('app-1', 'codex', root, 'Review');
     sessionsDb.assignProviderSessionId('app-1', 'thread-1');
     assert.deepEqual((await get('/info')).body.data, {
-      contract: 1, features: ['messages', 'sessions', 'session-archive', 'session-start', 'session-start-options', 'session-start-task', 'session-turn', 'session-live', 'automations'],
+      contract: 1, features: ['messages', 'sessions', 'session-archive', 'session-start', 'session-start-options', 'session-start-task', 'session-turn', 'session-stop', 'session-live', 'automations'],
     });
     const session = (await get('/sessions/thread-1')).body.data;
     assert.equal(session.sessionId, 'app-1');
@@ -474,6 +475,15 @@ test('an idle session takes one more turn as typed, with a checked model; its la
       () => 'failed')).failed, true);
     assert.equal((await lastReply(started.sessionId, runtime(runs, { busy: true }), async () => ({ messages: [...asked, apiError] }), () => null)).failed, false,
       'a running turn has not failed yet');
+
+    // What only the user can answer keeps a turn running for as long as they do not.
+    const waiting = async (pending: unknown[], busy = true) =>
+      (await lastReply(started.sessionId, runtime(runs, { busy, pending }), async () => ({ messages: asked }), () => null)).waiting;
+    assert.equal(await waiting([]), undefined);
+    assert.deepEqual(await waiting([{ requestId: 'r1', toolName: 'Bash', input: { command: 'ls' } }]), { kind: 'permission', text: 'Bash' });
+    assert.deepEqual(await waiting([{ requestId: 'r1', toolName: 'AskUserQuestion', input: { questions: [{ question: '用哪个库？' }, { question: '几号上线？' }] } }]),
+      { kind: 'question', text: '用哪个库？\n几号上线？' });
+    assert.equal(await waiting([{ requestId: 'r1', toolName: 'Bash' }], false), undefined);
   });
 });
 
@@ -690,6 +700,31 @@ test('another user can stop only the running turn their message started', async 
     assert.equal(run.status, 'completed');
     assert.equal(run.outcome, 'interrupted');
     assert.equal(run.events.at(-1)?.kind, 'complete');
+  }, [], gateway);
+});
+
+test('the owner\'s Portal ends a session\'s turn and what it left in the background, and leaves an idle one alone', async () => {
+  const { state, gateway } = liveRuntime();
+  await withRoutes(async ({ userId, root, postTo }) => {
+    sessionsDb.createAppSession('live-stop', 'claude', root, 'Work item');
+    const stop = () => postTo('/sessions/live-stop/stop', {});
+    assert.equal((await postTo('/sessions/nope/stop', {})).body.error.code, 'SESSION_MESSAGE_NO_SESSION');
+    assert.deepEqual((await stop()).body.data, { stopped: false });
+    assert.equal(state.aborts.length, 0);
+
+    const run = startMessageRun('live-stop', userId, null);
+    state.abortConfirms = false;
+    const unconfirmed = await stop();
+    assert.deepEqual([unconfirmed.status, unconfirmed.body.error.code], [409, 'SESSION_TURN_STOP_UNCONFIRMED']);
+    assert.equal(run.status, 'running');
+    state.abortConfirms = true;
+    assert.deepEqual((await stop()).body.data, { stopped: true });
+    assert.equal(run.outcome, 'interrupted');
+
+    state.background = true;
+    const before = state.aborts.length;
+    assert.deepEqual((await stop()).body.data, { stopped: true }, 'a background task between turns');
+    assert.equal(state.aborts.length, before + 1);
   }, [], gateway);
 });
 

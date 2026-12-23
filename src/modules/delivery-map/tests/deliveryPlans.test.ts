@@ -4,7 +4,7 @@ import { test } from 'vitest';
 
 import { normalizePrUrlKey } from '@/modules/delivery-map/hooks/useSessionPullRequests';
 import { buildDeliveryLanes } from '@/modules/delivery-map/utils/deliveryLanes';
-import { lanesOf, plansOf, readDeliveryPlans, workedOn } from '@/modules/delivery-map/utils/deliveryPlans';
+import { lanesOf, plansOf, readDeliveryPlans, shownStep, workedOn } from '@/modules/delivery-map/utils/deliveryPlans';
 import type { PullRequestLiveStatus, SessionPullRequest } from '@/shared/types';
 
 const status = (overrides: Partial<PullRequestLiveStatus> = {}): PullRequestLiveStatus => ({
@@ -24,7 +24,7 @@ const plan = (overrides: Record<string, unknown> = {}) => ({
 test('takes a Portal that has no plans apart from one that has none to show', () => {
   assert.equal(readDeliveryPlans(null), null);
   assert.equal(readDeliveryPlans('<!doctype html>'), null);
-  assert.deepEqual(readDeliveryPlans({ plans: [] }), { plans: [], listed: new Map() });
+  assert.deepEqual(readDeliveryPlans({ plans: [] }), { projectId: '', plans: [], listed: new Map() });
 });
 
 test('leaves out what could not be drawn or opened', () => {
@@ -42,6 +42,26 @@ test('leaves out what could not be drawn or opened', () => {
   assert.deepEqual(read.plans[0]!.nodes.map(({ id, after, pullRequests }) => ({ id, after, pullRequests })), [{ id: 2, after: [3], pullRequests: ['https://github.com/acme/app/pull/1'] }]);
   assert.deepEqual(read.plans[0]!.layout.boxes, [{ id: 2, x: 12, y: 12, width: 236, height: 70 }]);
   assert.equal(read.listed.size, 0);
+});
+
+test('a plan being carried out says what its items do until their PR says more', () => {
+  const run = {
+    id: 'r-1', status: 'running', counts: { total: 3, working: 1, needsUser: 'x' }, problem: '主节点离线',
+    steps: [
+      { id: 2, step: 'working', session: { nodeId: 'n-a', sessionId: 's-1' } }, { id: 3, step: 'waiting', waitsFor: [2, 'x'] },
+      { id: 4, step: 'needs_user', needsUser: true, detail: '选哪个？', actions: ['confirm', 'explode'] }, { step: 'working' }, 'step',
+    ],
+  };
+  const read = readDeliveryPlans({ projectId: 'p-1', plans: [plan({ run }), plan({ root: item(5), run: { ...run, status: 'odd' } }), plan({ root: item(6), run: { ...run, status: 'stopped' } })] })!;
+  assert.equal(read.projectId, 'p-1');
+  const [going, odd, stopped] = read.plans;
+  assert.deepEqual(going!.run!.counts, { total: 3, done: 0, working: 1, pullRequests: 0, queued: 0, waiting: 0, needsUser: 0 });
+  assert.deepEqual([going!.run!.steps.size, going!.run!.problem, going!.run!.steps.get(4)!.actions, going!.run!.steps.get(3)!.waitsFor], [3, '主节点离线', ['confirm'], [2]]);
+  assert.equal(odd!.run, null);
+  assert.deepEqual([shownStep(going!, 2, false)?.step, shownStep(going!, 2, true), shownStep(going!, 3, false), shownStep(going!, 4, true)?.step], ['working', null, null, 'needs_user']);
+  assert.equal(shownStep(stopped!, 2, false), null);
+  // A session the run opened works on the plan before it has a PR.
+  assert.deepEqual(plansOf(read.plans, new Set(), 's-1').map((entry) => entry.key), ['contoso/1', 'contoso/6']);
 });
 
 test('a PR of another session follows the same rules as one of this session', () => {

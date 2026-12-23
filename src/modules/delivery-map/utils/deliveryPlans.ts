@@ -18,9 +18,36 @@ export type PlanNode = PlanItem & {
   pullRequests: string[];
 };
 
+/** What a run of 全面贯彻 does with an item now (codey's src/plan-run-steps.mjs); the words are `deliveryMap.run.step.*`. */
+export type PlanRunStep = {
+  id: number;
+  step: string;
+  /** It waits for the user, who can answer with one of `actions`. */
+  needsUser: boolean;
+  waitsFor: number[];
+  detail: string;
+  session: { nodeId: string; sessionId: string } | null;
+  actions: PlanRunAction[];
+};
+export type PlanRunAction = 'retry' | 'confirm';
+
+/** A plan being carried out: its items one after another, a session and its PRs each. */
+export type PlanRun = {
+  id: string;
+  status: 'running' | 'stopped' | 'done';
+  detail: string;
+  /** Why the Portal's last look at it did not go through. */
+  problem: string;
+  counts: { total: number; done: number; working: number; pullRequests: number; queued: number; waiting: number; needsUser: number };
+  steps: Map<number, PlanRunStep>;
+};
+
 /** A tree of Azure DevOps work items, as the Portal worked it out and laid it out (codey's src/workbench-plans.mjs). */
 export type DeliveryPlan = {
   key: string;
+  organization: string;
+  /** Null when nobody had it carried out, or the Portal cannot. */
+  run: PlanRun | null;
   root: PlanItem & { assignedTo: string; pullRequests: string[] };
   /** Of the pieces of work: the items without children. */
   counts: { total: number; done: number; ready: number };
@@ -49,7 +76,8 @@ export type ListedLane = {
   drives: ListedDrive[];
 };
 
-export type DeliveryPlans = { plans: DeliveryPlan[]; listed: Map<string, ListedLane> };
+/** `projectId`: the Codey project a session's plans are of; empty from an older Portal. */
+export type DeliveryPlans = { projectId: string; plans: DeliveryPlan[]; listed: Map<string, ListedLane> };
 
 type Json = Record<string, unknown>;
 
@@ -63,6 +91,26 @@ const links = (value: unknown): string[] => (Array.isArray(value) ? value.filter
 function readItem(value: Json): PlanItem | null {
   if (!Number.isSafeInteger(value.id) || !text(value.url).startsWith('https://') || !STATUSES.has(value.status)) return null;
   return { id: value.id as number, title: text(value.title), url: text(value.url), status: value.status as PlanStatus };
+}
+
+const RUN_STATUSES = new Set<unknown>(['running', 'stopped', 'done']);
+const RUN_COUNTS = ['total', 'done', 'working', 'pullRequests', 'queued', 'waiting', 'needsUser'] as const;
+
+function readRun(value: unknown): PlanRun | null {
+  if (!isRecord(value) || !text(value.id) || !RUN_STATUSES.has(value.status)) return null;
+  const counts = isRecord(value.counts) ? value.counts : {};
+  return {
+    id: text(value.id), status: value.status as PlanRun['status'], detail: text(value.detail), problem: text(value.problem),
+    counts: Object.fromEntries(RUN_COUNTS.map((name) => [name, Number(counts[name]) || 0])) as PlanRun['counts'],
+    steps: new Map(records(value.steps).filter((step) => Number.isSafeInteger(step.id)).map((step) => {
+      const session = isRecord(step.session) ? step.session : {};
+      return [step.id as number, {
+        id: step.id as number, step: text(step.step), needsUser: step.needsUser === true, waitsFor: numbers(step.waitsFor), detail: text(step.detail),
+        session: text(session.nodeId) && text(session.sessionId) ? { nodeId: text(session.nodeId), sessionId: text(session.sessionId) } : null,
+        actions: (Array.isArray(step.actions) ? step.actions : []).filter((action): action is PlanRunAction => action === 'retry' || action === 'confirm'),
+      }];
+    })),
+  };
 }
 
 function readPlan(value: Json): DeliveryPlan | null {
@@ -80,6 +128,8 @@ function readPlan(value: Json): DeliveryPlan | null {
   const counts = isRecord(value.counts) ? value.counts : {};
   return {
     key: `${text(value.organization)}/${root.id}`,
+    organization: text(value.organization),
+    run: readRun(value.run),
     root: { ...root, assignedTo: text((value.root as Json).assignedTo), pullRequests: links((value.root as Json).pullRequests) },
     counts: { total: Number(counts.total) || 0, done: Number(counts.done) || 0, ready: Number(counts.ready) || 0 },
     truncated: value.truncated === true,
@@ -168,6 +218,7 @@ export function withChangedDrives(entry: ListedLane, changed: ListedDrive[]): Li
 export function readDeliveryPlans(value: unknown): DeliveryPlans | null {
   if (!isRecord(value) || !Array.isArray(value.plans)) return null;
   return {
+    projectId: text(value.projectId),
     plans: records(value.plans).flatMap((plan) => readPlan(plan) ?? []),
     listed: readListedLanes(value),
   };
@@ -186,7 +237,17 @@ export function workedOn(sessionId: string, own: Map<string, DeliveryLane>, list
   return new Set([...own.keys(), ...[...listed].flatMap(([key, entry]) => (entry.sessionIds.includes(sessionId) ? [key] : []))]);
 }
 
-/** The plans that have one of the PRs. */
-export function plansOf(plans: DeliveryPlan[], keys: Set<string>): DeliveryPlan[] {
-  return plans.filter((plan) => [plan.root, ...plan.nodes].some((item) => item.pullRequests.some((url) => keys.has(normalizePrUrlKey(url)))));
+/** The plans that have one of the PRs, or that had the session opened for one of their items. */
+export function plansOf(plans: DeliveryPlan[], keys: Set<string>, sessionId = ''): DeliveryPlan[] {
+  return plans.filter((plan) => [plan.root, ...plan.nodes].some((item) => item.pullRequests.some((url) => keys.has(normalizePrUrlKey(url))))
+    || (sessionId !== '' && [...plan.run?.steps.values() ?? []].some((step) => step.session?.sessionId === sessionId)));
+}
+
+/** Steps an item's box has no line for: its status or its PR says it already, as the Portal's `RUN_STEPS` have it. */
+const QUIET_STEPS = new Set(['done', 'skipped', 'excluded', 'waiting', 'pr', 'closing', 'reached']);
+
+/** What a running plan's item shows of its step: always when it needs the user, else while no PR says more. */
+export function shownStep(plan: DeliveryPlan, itemId: number, hasLane: boolean): PlanRunStep | null {
+  const step = plan.run?.status === 'running' ? plan.run.steps.get(itemId) : null;
+  return step && !QUIET_STEPS.has(step.step) && (step.needsUser || !hasLane) ? step : null;
 }

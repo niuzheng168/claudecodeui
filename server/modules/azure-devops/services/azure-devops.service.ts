@@ -36,6 +36,8 @@ export type AzureDevOpsUpdateInput = AzureDevOpsScope & {
   assignTo?: string;
   /** Moves the item to its type's state of that category (`Completed`: Closed, Done; `Removed`), unless it is closed already. */
   close?: 'completed' | 'removed';
+  /** Moves an item nobody started yet to its type's first state of work (Active, Doing); any other is left as it is. */
+  activate?: boolean;
 };
 /** ADO's state categories that `close` moves an item to, and that count as closed already. */
 const CLOSE_CATEGORY = { completed: 'Completed', removed: 'Removed' } as const;
@@ -166,7 +168,7 @@ type Request = (suffix: string, options?: { method?: string; body?: unknown; pat
 
 /**
  * Owner-only Azure DevOps access through this node's `az login`. Reads queries
- * and items; writes only comments, tags, the assignee and a closing state of
+ * and items; writes only comments, tags, the assignee and a working or closing state of
  * one item at a time.
  */
 export class AzureDevOpsService {
@@ -406,7 +408,7 @@ export class AzureDevOpsService {
   }
 
   /**
-   * Writes a comment, tag changes, the assignee and/or a closing state in one
+   * Writes a comment, tag changes, the assignee and/or a working or closing state in one
    * JSON Patch that tests the revision it was computed from, so a concurrent
    * edit is not lost.
    */
@@ -416,10 +418,10 @@ export class AzureDevOpsService {
       const fields: Json = current.fields ?? {};
       // Each process names its states; their categories are the same everywhere.
       let state = '';
+      const type = text(fields['System.WorkItemType'], 100);
+      const states: Json[] = type && (input.close || input.activate) ? ((await request(`workitemtypes/${encodeURIComponent(type)}/states`)).value ?? []) : [];
+      const category = (name: unknown) => states.find(entry => entry?.name === name)?.category;
       if (input.close) {
-        const type = text(fields['System.WorkItemType'], 100);
-        const states: Json[] = type ? ((await request(`workitemtypes/${encodeURIComponent(type)}/states`)).value ?? []) : [];
-        const category = (name: unknown) => states.find(entry => entry?.name === name)?.category;
         const target = states.find(entry => entry?.category === CLOSE_CATEGORY[input.close!] && typeof entry.name === 'string');
         if (!target) {
           const kind = type ? `${type} ` : '这种';
@@ -427,6 +429,8 @@ export class AzureDevOpsService {
             : `读不到${kind}工单的完成状态，请在 ADO 里手动关闭，或不改状态。`, 400, 'ADO_UPDATE_INVALID');
         }
         if (!Object.values(CLOSE_CATEGORY).includes(category(fields['System.State']))) state = text(target.name, 100);
+      } else if (input.activate && category(fields['System.State']) === 'Proposed') {
+        state = text(states.find(entry => entry?.category === 'InProgress' && typeof entry.name === 'string')?.name, 100);
       }
       const remove = new Set((input.removeTags ?? []).map(tag => tag.toLowerCase()));
       const existing = tags(fields['System.Tags']);

@@ -47,6 +47,10 @@ test('fenceWorkerStatusBlocks shows a background worker\'s status blocks as code
     fenceWorkerStatusBlocks('Pushed.\n<codey-pr-status state="pushed">fixed lint</codey-pr-status>'),
     'Pushed.\n\n```text\n<codey-pr-status state="pushed">fixed lint</codey-pr-status>\n```\n',
   );
+  assert.equal(
+    fenceWorkerStatusBlocks('Done.\n<plan-item>\n{"status":"done"}\n</plan-item>'),
+    'Done.\n\n```text\n<plan-item>\n{"status":"done"}\n</plan-item>\n```\n',
+  );
 });
 
 test('fenceWorkerStatusBlocks leaves fenced blocks, inline mentions and other text alone', () => {

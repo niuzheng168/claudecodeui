@@ -1059,6 +1059,23 @@ test('draws the work the session is part of as one graph, with the lane of the i
   await waitFor(() => assert.deepEqual(deliveryPlansMock.mock.calls.at(-1), [NODE_ID, SESSION.id, true]));
 }));
 
+test('a session a plan\'s run opened shows the plan before it has a PR, and leaves changing the run to the project page', () => throughPortal(async () => {
+  sessionPullRequestsMock.mockImplementation(async () => jsonResponse({ success: true, data: { pullRequests: [], drives: [] } }));
+  const run = {
+    id: 'r-1', status: 'running', counts: { total: 3, done: 1, working: 1, waiting: 1 },
+    steps: [{ id: 12, step: 'working', session: { nodeId: NODE_ID, sessionId: SESSION.id } }],
+  };
+  deliveryPlansMock.mockImplementation(async () => jsonResponse({ projectId: 'p-1', plans: [{ ...planFixture(), run }], pullRequests: [] }));
+  renderWorkspace(SESSION);
+  await openMap(0);
+  const graph = within(await screen.findByRole('group', { name: 'What waits for what in MCP tools in delegation' }));
+  screen.getByText('1/3 items done · 1 sessions at work · 1 waiting for others');
+  assert.equal(screen.getByRole('link', { name: 'Manage on the project page' }).getAttribute('href'), '/workbench?overview=p-1');
+  assert.equal(screen.queryByRole('button', { name: /Stop…|Change…/ }) === null, true);
+  fireEvent.click(graph.getByRole('button', { name: '#12 SDK, Not started, A session is on it' }));
+  within(screen.getByRole('region', { name: 'SDK' })).getByText(/A session is on it/);
+}));
+
 test('opens the item of the step the project page asked for', () => throughPortal(async () => {
   sessionPullRequestsMock.mockImplementation(async () => jsonResponse({ success: true, data: { pullRequests: PLANNED_PRS, drives: [driveFixture()] } }));
   deliveryPlansMock.mockImplementation(async () => jsonResponse({ plans: [planFixture()], pullRequests: [] }));

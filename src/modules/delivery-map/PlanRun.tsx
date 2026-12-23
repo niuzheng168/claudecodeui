@@ -1,0 +1,107 @@
+import { ArrowUpRight } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+
+import { ActionButton } from '@/modules/delivery-map/DeliveryActions';
+import { ToneChip } from '@/modules/delivery-map/DeliveryStatus';
+import type { DeliveryPlan, PlanNode, PlanRunAction } from '@/modules/delivery-map/utils/deliveryPlans';
+import { cn } from '@/shared/utils';
+
+const LINK = 'inline-flex items-center gap-1 rounded-sm outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-primary/60';
+const COUNTS = ['working', 'pullRequests', 'queued', 'waiting'] as const;
+
+/** What the project's page can do with a plan: a session's own page has none of it and links there. */
+export type PlanRunControls = {
+  /** Opens the dialog that starts the plan's run, changes it or has it go on. */
+  onOpen: (plan: DeliveryPlan) => void;
+  onStop: (plan: DeliveryPlan) => void;
+  /** The user's answer for an item whose session needs them. */
+  onAct: (plan: DeliveryPlan, itemId: number, action: PlanRunAction) => void;
+  /** `<plan>/<item>` of the answer being sent. */
+  acting: string | null;
+};
+
+/** Rendered in a plan's heading: starts 一键全面贯彻, and says how far it is while it runs. */
+export function PlanRunBar({ plan, controls, projectUrl }: { plan: DeliveryPlan; controls?: PlanRunControls; projectUrl?: string }) {
+  const { t } = useTranslation();
+  const { run, counts } = plan;
+  const manage = !controls && projectUrl && (
+    <a href={projectUrl} target="_blank" rel="noopener noreferrer" className={cn(LINK, 'text-muted-foreground')}>
+      {t('deliveryMap.run.manage')}<ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+    </a>
+  );
+  const open = (label: string, tone: 'primary' | 'plain' = 'plain') => controls && (
+    <ActionButton tone={tone} onClick={() => controls.onOpen(plan)}>{t(`deliveryMap.run.${label}`)}</ActionButton>
+  );
+  const left = counts.done < counts.total;
+  if (!run) return left && controls ? <div className="mt-2 flex">{open('start', 'primary')}</div> : null;
+  if (run.status !== 'running') {
+    return (
+      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
+        <span>{t(`deliveryMap.run.${run.status}`)}{run.detail && `：${run.detail}`}</span>
+        {run.status === 'stopped' ? open('resume', 'primary') : left && open('more', 'primary')}
+        {manage}
+      </div>
+    );
+  }
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg bg-primary/5 px-3 py-2 text-xs">
+      <strong className="font-semibold text-foreground">{t('deliveryMap.run.running')}</strong>
+      <span className="tabular-nums text-foreground/80">
+        {[t('deliveryMap.run.progress', { done: run.counts.done, total: run.counts.total }),
+          ...COUNTS.filter((name) => run.counts[name] > 0).map((name) => t(`deliveryMap.run.${name}`, { count: run.counts[name] }))].join(' · ')}
+      </span>
+      {/* The project page says it above, with what the PRs need. */}
+      {!controls && run.counts.needsUser > 0 && <ToneChip tone="waiting">{t('deliveryMap.needsYou')} {run.counts.needsUser}</ToneChip>}
+      {controls && (
+        <span className="flex items-center gap-1.5">
+          {open('change')}
+          <ActionButton onClick={() => controls.onStop(plan)}>{t('deliveryMap.run.stop')}</ActionButton>
+        </span>
+      )}
+      {manage}
+      {run.problem && <span className="basis-full text-red-700 dark:text-red-300">{t('deliveryMap.run.problem', { reason: run.problem })}</span>}
+    </div>
+  );
+}
+
+type PlanRunItemProps = {
+  plan: DeliveryPlan;
+  item: PlanNode;
+  controls?: PlanRunControls;
+  /** Opens a session on this page; null for one this page cannot show, which gets a link instead. */
+  openerOf: (session: { nodeId: string; sessionId: string }) => (() => void) | null;
+};
+
+/** Rendered in an item's details: what the plan's run does with it, its session, and the answers the user can give. */
+export function PlanRunItem({ plan, item, controls, openerOf }: PlanRunItemProps) {
+  const { t } = useTranslation();
+  const step = plan.run?.steps.get(item.id);
+  const running = plan.run?.status === 'running';
+  if (!step || (!running && !step.session) || (!step.session && ['done', 'skipped', 'excluded'].includes(step.step))) return null;
+  const open = step.session && openerOf(step.session);
+  const busy = controls?.acting === `${plan.key}/${item.id}`;
+  return (
+    <div className={cn('flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg px-3 py-2 text-xs', step.needsUser ? 'bg-amber-500/10' : 'bg-primary/5')}>
+      <p className="min-w-0 flex-1 basis-60 break-words">
+        <strong className="font-semibold">{t(step.needsUser ? 'deliveryMap.needsYou' : 'deliveryMap.title')}</strong>
+        {' '}{t(`deliveryMap.run.step.${step.step}`, { defaultValue: step.step })}
+        {step.waitsFor.length > 0 && ` ${step.waitsFor.map((id) => `#${id}`).join(', ')}`}
+        {step.detail && <span className="block text-muted-foreground">{step.detail}</span>}
+      </p>
+      <span className="flex flex-wrap items-center gap-1.5">
+        {step.session && (open
+          ? <ActionButton onClick={open}>{t('deliveryMap.run.openSession')}</ActionButton>
+          : (
+            <a href={`/workbench?node=${encodeURIComponent(step.session.nodeId)}&session=${encodeURIComponent(step.session.sessionId)}`} target="_blank" rel="noopener noreferrer" className={cn(LINK, 'text-muted-foreground')}>
+              {t('deliveryMap.run.openSession')}<ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+            </a>
+          ))}
+        {running && controls && (['confirm', 'retry'] as const).filter((action) => step.actions.includes(action)).map((action) => (
+          <ActionButton key={action} busy={busy} title={t(`deliveryMap.run.${action}Hint`)} onClick={() => controls.onAct(plan, item.id, action)}>
+            {t(`deliveryMap.run.${action}`)}
+          </ActionButton>
+        ))}
+      </span>
+    </div>
+  );
+}

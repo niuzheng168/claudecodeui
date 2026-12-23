@@ -7,7 +7,7 @@ import { codeyInboundMessagesDb, sessionsDb } from '@/modules/database/index.js'
 import { readTaskInput } from '@/modules/project-home/index.js';
 import type { TaskInput } from '@/modules/project-home/index.js';
 import { applyClaudeArchiveChanges } from '@/modules/providers/index.js';
-import { abortSessionRun, answerSessionPermission, readSessionLive } from '@/modules/session-messages/services/session-live.service.js';
+import { abortSessionRun, answerSessionPermission, readSessionLive, stopSessionWork } from '@/modules/session-messages/services/session-live.service.js';
 import { deliverSessionMessage } from '@/modules/session-messages/services/session-message-delivery.service.js';
 import { continueSession, lastReply, PROVIDER_ID, startOptions, startSession } from '@/modules/session-messages/services/session-start.service.js';
 import type { SessionMessageResult } from '@/modules/session-messages/services/session-message-delivery.service.js';
@@ -52,7 +52,7 @@ export function createCodeyV1Routes({ runtime, environment = process.env }: {
   const router = express.Router();
 
   router.get('/info', (_req: Request, res: Response) => {
-    const features = ['messages', 'sessions', 'session-archive', 'session-start', 'session-start-options', 'session-start-task', 'session-turn', 'session-live', 'automations'];
+    const features = ['messages', 'sessions', 'session-archive', 'session-start', 'session-start-options', 'session-start-task', 'session-turn', 'session-stop', 'session-live', 'automations'];
     if (environment.CODEY_MACHINE_UPDATE_MODULE) features.push('machine-update');
     res.json(createApiSuccessResponse({ contract: CODEY_NODE_CONTRACT, features }));
   });
@@ -240,6 +240,16 @@ export function createCodeyV1Routes({ runtime, environment = process.env }: {
     }
     codeyInboundMessagesDb.complete(key, result);
     res.json(createApiSuccessResponse(result));
+  }));
+
+  /** Ends what the owner's session has going: its turn, and the background work earlier turns left. An idle one is left as it is. */
+  router.post('/sessions/:sessionId/stop', asyncHandler(async (req: Request, res: Response) => {
+    if (!Number.isInteger(Number((req as AuthenticatedRequest).user?.id))) {
+      throw new AppError('Stopping sessions needs a Codey-managed node.', { code: 'SESSION_TURN_UNAVAILABLE', statusCode: 403 });
+    }
+    const id = String(req.params.sessionId ?? '');
+    if (!SESSION_ID.test(id)) throw invalid('sessionId is invalid.');
+    res.json(createApiSuccessResponse(await stopSessionWork(id, runtime)));
   }));
 
   /**

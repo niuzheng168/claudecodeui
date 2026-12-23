@@ -6,10 +6,11 @@ import DeliveryActions from '@/modules/delivery-map/DeliveryActions';
 import { DeliveryGraph, PlanItemDetail, PlanMark, StepStrip, useLaneText } from '@/modules/delivery-map/DeliveryGraph';
 import DeliveryLaneCard from '@/modules/delivery-map/DeliveryLane';
 import { DeployChip, DriveChip, ToneChip } from '@/modules/delivery-map/DeliveryStatus';
+import { PlanRunBar, type PlanRunControls } from '@/modules/delivery-map/PlanRun';
 import { useProjectDelivery, type ProjectDeliverySource } from '@/modules/delivery-map/hooks/useProjectDelivery';
 import { normalizePrUrlKey } from '@/modules/delivery-map/hooks/useSessionPullRequests';
 import { orderLanes, type DeliveryStepId } from '@/modules/delivery-map/utils/deliveryLanes';
-import { lanesOf, type DeliveryPlan, type ListedLane, type PlanStatus } from '@/modules/delivery-map/utils/deliveryPlans';
+import { lanesOf, type DeliveryPlan, type ListedLane, type PlanRunAction, type PlanStatus } from '@/modules/delivery-map/utils/deliveryPlans';
 import type { NodeApiClient } from '@/shared/api';
 
 type Session = { nodeId: string; sessionId: string };
@@ -30,6 +31,12 @@ export type ProjectDeliveryMapProps = {
   onNotify: (message: string, action?: { label: string; run: () => void }) => void;
   /** How many PRs are on their way and how many of them wait for the user, for the tab's badge. */
   onCountsChange?: (counts: { needsYou: number; total: number }) => void;
+  /** Carries plans out (一键全面贯彻): the dialogs that start, change and stop a run, which call `refresh` when it changed, and the user's answers to it. */
+  runs: {
+    onOpen: (plan: DeliveryPlan, refresh: () => void) => void;
+    onStop: (plan: DeliveryPlan, refresh: () => void) => void;
+    act: (runId: string, itemId: number, action: PlanRunAction) => Promise<unknown>;
+  };
   /** The project's other sessions under 取消关注, below their PRs; `skip` are those with a PR shown here. */
   unwatchedSessions: (skip: ReadonlySet<string>) => { rows: ReactNode; count: number };
 };
@@ -45,7 +52,7 @@ const sessionKeyOf = ({ nodeId, sessionId }: Session) => `${nodeId}/${sessionId}
  * the PRs no graph has, and last what the user took off their watch.
  */
 export default function ProjectDeliveryMap({
-  projectId, source, apiOf, machineName, sessionTitle, isUnwatched, onWatch, onOpenSession, onOpenStep, onNotify, onCountsChange, unwatchedSessions,
+  projectId, source, apiOf, machineName, sessionTitle, isUnwatched, onWatch, onOpenSession, onOpenStep, onNotify, onCountsChange, runs, unwatchedSessions,
 }: ProjectDeliveryMapProps) {
   const { t, i18n } = useTranslation();
   const laneText = useLaneText();
@@ -56,6 +63,23 @@ export default function ProjectDeliveryMap({
     onNotify(t(`deliveryMap.project.${how === 'done' ? 'markedDone' : 'stopped'}`, { title: pr.title || `#${pr.number}` }), { label: t('sessionPullRequests.deploy.restart', { defaultValue: 'Verify rollout again' }), run: again });
   }, [onNotify, t]);
   const { data, loading, known, lanes, failures, controlsOf, refresh } = useProjectDelivery({ projectId, source, apiOf, onSettled });
+
+  // The answer to a run's item being sent, and why the last one did not go through.
+  const [acting, setActing] = useState<string | null>(null);
+  const [actError, setActError] = useState('');
+  const runControls: PlanRunControls = {
+    acting,
+    onOpen: (plan) => runs.onOpen(plan, refresh),
+    onStop: (plan) => runs.onStop(plan, refresh),
+    onAct: (plan, itemId, action) => {
+      if (!plan.run || acting) return;
+      setActing(`${plan.key}/${itemId}`);
+      setActError('');
+      runs.act(plan.run.id, itemId, action)
+        .then(refresh, (error: unknown) => setActError(t('deliveryMap.run.failed', { id: itemId, reason: error instanceof Error ? error.message : String(error) })))
+        .finally(() => setActing(null));
+    },
+  };
 
   const watched = useCallback((entry: ListedLane) => !entry.session || !isUnwatched(entry.session), [isUnwatched]);
   const ordered = useMemo(() => orderLanes([...lanes.values()].map((entry) => entry.lane)).map((lane) => lanes.get(lane.key)!), [lanes]);
@@ -69,7 +93,8 @@ export default function ProjectDeliveryMap({
   /** The lanes of an item as its box shows them: a PR nobody watches asks for nobody. */
   const shownLanesOf = (item: { pullRequests: string[] }) => lanesOf(item, none, known)
     .map((lane) => (lane.need && !watched(known.get(lane.key)!) ? { ...lane, need: null } : lane));
-  const needsOf = (plan: DeliveryPlan) => plan.nodes.reduce((count, item) => count + shownLanesOf(item).filter((lane) => lane.need).length, 0);
+  const needsOf = ({ nodes, run }: DeliveryPlan) => nodes.reduce((count, item) => count
+    + (shownLanesOf(item).filter((lane) => lane.need).length || Number(run?.status === 'running' && run.steps.get(item.id)?.needsUser === true)), 0);
   // What waits for the user first; else as they were changed.
   const plans = [...(data.plans ?? [])].map((plan) => ({ plan, needs: needsOf(plan) })).sort((a, b) => Number(b.needs > 0) - Number(a.needs > 0));
   const covered = new Set(plans.flatMap(({ plan }) => [plan.root, ...plan.nodes].flatMap((item) => item.pullRequests.map(normalizePrUrlKey))));
@@ -186,6 +211,7 @@ export default function ProjectDeliveryMap({
         )}
         {problem(t('deliveryMap.project.workItems'), data.plansError, Boolean(data.plans))}
         {problem('PR', data.lanesError, Boolean(data.lanes))}
+        {actError && <p role="alert" className="text-xs text-red-700 dark:text-red-300">{actError}</p>}
         {data.organizations.filter((entry) => entry.error).map((entry) => <p key={entry.name}>{t('deliveryMap.project.organizationFailed', { name: entry.name, reason: entry.error })}</p>)}
         {missing.length > 0 && <p>{t('deliveryMap.project.machinesMissing', { machines: missing.map((node) => `${machineName(node.nodeId)}${node.error ? ` (${node.error})` : ''}`).join('、') })}</p>}
         {data.unknown > 0 && <p>{t('deliveryMap.project.unknownStates', { count: data.unknown })}</p>}
@@ -221,6 +247,7 @@ export default function ProjectDeliveryMap({
                 {needs > 0 && <ToneChip tone="waiting">{t('deliveryMap.needsYou')} {needs}</ToneChip>}
                 {plan.truncated && <span>{t('deliveryMap.graph.truncated')}</span>}
               </p>
+              <PlanRunBar plan={plan} controls={runControls} />
             </div>
             {plan.nodes.length > 0
               ? <DeliveryGraph plan={plan} lanesOf={shownLanesOf} selectedId={item?.id ?? null} onSelect={select} />
@@ -235,6 +262,7 @@ export default function ProjectDeliveryMap({
                 onClose={() => setSelected(null)}
                 openerOf={(session) => () => onOpenSession(session.nodeId, session.sessionId)}
                 unknown={item.pullRequests.filter((url) => !known.has(normalizePrUrlKey(url)))}
+                runControls={runControls}
               >
                 {going.map(laneCard)}
               </PlanItemDetail>

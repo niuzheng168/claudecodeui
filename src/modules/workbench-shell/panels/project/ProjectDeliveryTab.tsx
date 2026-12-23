@@ -1,11 +1,12 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 
 import { ProjectDeliveryMap } from '@/modules/delivery-map';
-import type { ProjectDeliverySource } from '@/modules/delivery-map';
+import type { DeliveryPlan, ProjectDeliverySource } from '@/modules/delivery-map';
 import { useWorkbenchActions } from '@/modules/workbench-shell/actions';
 import type { PortalApiClient } from '@/modules/workbench-shell/api/portalApi';
 import { sessionKey } from '@/modules/workbench-shell/model';
 import { UnwatchedList } from '@/modules/workbench-shell/panels/overview';
+import { PlanRunDialog, StopPlanRunDialog } from '@/modules/workbench-shell/panels/project/PlanRunDialog';
 import { useWorkbenchKey } from '@/modules/workbench-shell/store';
 import type { NodeTransportRegistry } from '@/shared/transport';
 
@@ -47,7 +48,16 @@ export function ProjectDeliveryTab({ projectId, portalApi, registry, onCountsCha
     rows: <UnwatchedList projectId={projectId} skip={skip} />,
   }), [overview, projectId]);
 
-  return (
+  const [dialog, setDialog] = useState<{ kind: 'run' | 'stop'; plan: DeliveryPlan; refresh: () => void } | null>(null);
+  const runs = useMemo(() => ({
+    onOpen: (plan: DeliveryPlan, refresh: () => void) => setDialog({ kind: 'run', plan, refresh }),
+    onStop: (plan: DeliveryPlan, refresh: () => void) => setDialog({ kind: 'stop', plan, refresh }),
+    act: (runId: string, itemId: number, action: 'retry' | 'confirm') => portalApi.projects.planRuns.act(projectId, runId, itemId, action),
+  }), [portalApi, projectId]);
+  const closeDialog = useCallback(() => setDialog(null), []);
+  const notify = useCallback((message: string, failed = false) => actions.notify(message, failed ? 'error' : 'success'), [actions]);
+
+  return (<>
     <ProjectDeliveryMap
       projectId={projectId}
       source={source}
@@ -63,7 +73,14 @@ export function ProjectDeliveryTab({ projectId, portalApi, registry, onCountsCha
       onOpenStep={({ nodeId, sessionId }, step) => actions.openSession(nodeId, sessionId, { step })}
       onNotify={(message, action) => actions.notify(message, 'success', action)}
       onCountsChange={onCountsChange}
+      runs={runs}
       unwatchedSessions={unwatchedSessions}
     />
-  );
+    {dialog?.kind === 'run' && (
+      <PlanRunDialog projectId={projectId} plan={dialog.plan} portalApi={portalApi} machineName={machineName} onNotify={notify} onSaved={dialog.refresh} onClose={closeDialog} />
+    )}
+    {dialog?.kind === 'stop' && (
+      <StopPlanRunDialog projectId={projectId} plan={dialog.plan} portalApi={portalApi} onNotify={notify} onSaved={dialog.refresh} onClose={closeDialog} />
+    )}
+  </>);
 }

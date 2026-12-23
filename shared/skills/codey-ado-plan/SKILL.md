@@ -80,7 +80,9 @@ node <this skill's directory>/plan.mjs read <work item URL> <new plan file>
 - **Title**: area or repository first, then ` · `, then the result:
   `Voice Agent · vienna: relay GPT Live sessions`.
 - **Description** of a leaf: what to do, where (repository, component), how
-  to tell it is done, and decisions from the conversation it depends on.
+  to tell it is done, and decisions from the conversation it depends on. A
+  session may start on it later with nothing but this text and the root's.
+  Say so when a step is for a person, such as approving a release.
 - **Order**: `after` only where the work really can't start or ship before
   the other. What isn't linked can run in parallel. When a whole group waits,
   put it on the group.
@@ -143,7 +145,10 @@ Each new item's number is saved to the plan file at once. If the run stops,
 fix the cause and run the same command again; it goes on where it stopped. If
 it says an item got no answer, look for that item first, as the message says.
 
-Report the root's link and the numbers. When the `memory_note` tool is
+Report the root's link and the numbers, and that the graph's 一键全面贯彻
+button, on the project page's 全面贯彻 tab, carries the plan out: a session
+per item in order, its PRs merged and rolled out. That is for the user to
+press; don't start on the items yourself unless they ask. When the `memory_note` tool is
 available, propose the root's link and what it covers as project memory, so
 other sessions find it.
 
@@ -156,7 +161,8 @@ GitHub or in another organization.
 Only when the user said yes to keeping items current: `Active` when work on an
 item starts, the `blocked` tag while it waits on a person, `Closed` once its PR
 merged and nothing else in it is left. Use the project's own state names. Don't
-close the root.
+close the root. While 一键全面贯彻 carries the plan out, it keeps the items
+it does current itself.
 
 When the plan changes, add the new items to the plan file (or `read` the tree
 into a new one) and go through §4 and §5 again.

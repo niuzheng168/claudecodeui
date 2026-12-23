@@ -383,6 +383,18 @@ export function createPortalApiClient(options: PortalApiClientOptions = {}) {
           signal,
           SLOW_REQUEST_TIMEOUT_MS,
         ),
+      /** Carrying a plan out (一键全面贯彻): what the dialog offers, then start or change, stop, and answer for one item. */
+      planRuns: {
+        options: (projectId: string, params: { organization: string; root: number }) =>
+          get<Record<string, unknown>>(`${projectBase(projectId)}/plan-runs/options${buildQuery(params)}`, undefined, SLOW_REQUEST_TIMEOUT_MS),
+        save: (projectId: string, body: Record<string, unknown>) =>
+          request<Record<string, unknown>>(`${projectBase(projectId)}/plan-runs`, { method: 'PUT', body, timeoutMs: SLOW_REQUEST_TIMEOUT_MS }),
+        // Ends the sessions' turns one after another.
+        stop: (projectId: string, runId: string, body: { work: boolean }) =>
+          post<Record<string, unknown>>(`${projectBase(projectId)}/plan-runs/${encodeSegment(runId)}/stop`, body, { timeoutMs: 2 * SLOW_REQUEST_TIMEOUT_MS }),
+        act: (projectId: string, runId: string, itemId: number, action: 'retry' | 'confirm') =>
+          post<Record<string, unknown>>(`${projectBase(projectId)}/plan-runs/${encodeSegment(runId)}/items/${itemId}`, { action }),
+      },
       data: {
         list: (projectId: string, kind: 'tasks' | 'resources' | 'memory', params: Record<string, PortalQueryValue> = {}, signal?: AbortSignal) =>
           get<Record<string, unknown>>(`${projectBase(projectId)}/${kind}${buildQuery(params)}`, signal),

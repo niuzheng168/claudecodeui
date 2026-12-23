@@ -3,9 +3,10 @@ import { useId, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { STEP_ICONS, TONE_TEXT, ToneChip } from '@/modules/delivery-map/DeliveryStatus';
+import { PlanRunItem, type PlanRunControls } from '@/modules/delivery-map/PlanRun';
 import { useStepText } from '@/modules/delivery-map/hooks/useStepText';
 import type { DeliveryLane, DeliveryStepId, DeliveryTone } from '@/modules/delivery-map/utils/deliveryLanes';
-import type { DeliveryPlan, ListedLane, PlanNode, PlanStatus } from '@/modules/delivery-map/utils/deliveryPlans';
+import { shownStep, type DeliveryPlan, type ListedLane, type PlanNode, type PlanStatus } from '@/modules/delivery-map/utils/deliveryPlans';
 import { cn } from '@/shared/utils';
 
 const PLAN_TONES: Record<PlanStatus, DeliveryTone> = { done: 'done', active: 'active', blocked: 'failed', ready: 'active', new: 'idle', skipped: 'idle' };
@@ -91,6 +92,8 @@ export function DeliveryGraph({ plan, lanesOf, selectedId, onSelect }: DeliveryG
   const node = (item: PlanNode, box: DeliveryPlan['layout']['boxes'][number]) => {
     const [lane, ...more] = lanesOf(item);
     const at = lane ? laneText(lane) : null;
+    const step = shownStep(plan, item.id, Boolean(lane));
+    const doing = step ? `${step.needsUser ? `${t('deliveryMap.needsYou')} · ` : ''}${t(`deliveryMap.run.step.${step.step}`, { defaultValue: step.step })}` : '';
     const status = t(`deliveryMap.graph.status.${item.status}`);
     const owner = item.assignedTo && item.assignedTo !== plan.root.assignedTo ? item.assignedTo : '';
     return (
@@ -99,12 +102,12 @@ export function DeliveryGraph({ plan, lanesOf, selectedId, onSelect }: DeliveryG
         type="button"
         onClick={() => onSelect(item.id)}
         aria-pressed={selectedId === item.id}
-        aria-label={[`#${item.id} ${item.title}`, status, at?.text].filter(Boolean).join(', ')}
+        aria-label={[`#${item.id} ${item.title}`, status, doing || at?.text].filter(Boolean).join(', ')}
         title={[`#${item.id} ${item.title}`, [item.type, item.state, item.assignedTo].filter(Boolean).join(' · '), lane ? `PR #${lane.pr.number}${lane.pr.repository ? ` · ${lane.pr.repository}` : ''}` : ''].filter(Boolean).join('\n')}
         style={{ left: box.x, top: box.y, width: box.width, height: item.group ? box.head : box.height }}
         className={cn(
           'absolute flex min-w-0 flex-col overflow-hidden rounded-lg text-left outline-none transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-primary/60',
-          item.group ? 'justify-center px-3' : cn('justify-between border bg-background px-2.5 py-2', PLAN_BORDERS[item.status], lane?.need && 'border-solid border-amber-500'),
+          item.group ? 'justify-center px-3' : cn('justify-between border bg-background px-2.5 py-2', PLAN_BORDERS[item.status], (lane?.need || step?.needsUser) && 'border-solid border-amber-500'),
           selectedId === item.id && 'ring-2 ring-primary',
         )}
       >
@@ -114,13 +117,13 @@ export function DeliveryGraph({ plan, lanesOf, selectedId, onSelect }: DeliveryG
         <span className="block w-full truncate text-[11px] text-muted-foreground">
           {[`#${item.id}`, status, owner, lane ? '' : item.pullRequests.length > 0 ? t('deliveryMap.tab.count', { count: item.pullRequests.length }) : ''].filter(Boolean).join(' · ')}
         </span>
-        {lane && at && (
-          <>
-            <StepStrip lane={lane} />
-            <span className={cn('block w-full truncate text-[11px] font-medium', TONE_TEXT[at.tone])}>
-              {at.text}{more.length > 0 && ` · +${more.length}`}
-            </span>
-          </>
+        {lane && <StepStrip lane={lane} />}
+        {step ? (
+          <span className={cn('block w-full truncate text-[11px] font-medium', TONE_TEXT[step.needsUser ? 'waiting' : step.step === 'queued' ? 'idle' : 'active'])} title={step.detail || undefined}>{doing}</span>
+        ) : at && (
+          <span className={cn('block w-full truncate text-[11px] font-medium', TONE_TEXT[at.tone])}>
+            {at.text}{more.length > 0 && ` · +${more.length}`}
+          </span>
         )}
       </button>
     );
@@ -173,12 +176,14 @@ type PlanItemDetailProps = {
   openerOf: (session: { nodeId: string; sessionId: string }) => (() => void) | null;
   /** The item's PRs nobody here opened. */
   unknown?: string[];
+  /** Changes the plan's run; without them its state is only shown. */
+  runControls?: PlanRunControls;
   /** The PRs this page can move on, as lanes. */
   children?: ReactNode;
 };
 
 /** Rendered by DeliveryMap below a graph: the item picked in it, what it waits for and what waits for it, and its PRs. */
-export function PlanItemDetail({ plan, item, listed, hasPullRequest, onSelect, onClose, openerOf, unknown = [], children }: PlanItemDetailProps) {
+export function PlanItemDetail({ plan, item, listed, hasPullRequest, onSelect, onClose, openerOf, unknown = [], runControls, children }: PlanItemDetailProps) {
   const { t } = useTranslation();
   const laneText = useLaneText();
   const inside = new Map(plan.nodes.map((node) => [node.id, node]));
@@ -212,6 +217,7 @@ export function PlanItemDetail({ plan, item, listed, hasPullRequest, onSelect, o
       </div>
       {related(t('deliveryMap.graph.waitsFor'), item.after)}
       {related(t('deliveryMap.graph.before'), plan.nodes.filter((node) => node.after.includes(item.id)).map((node) => node.id))}
+      <PlanRunItem plan={plan} item={item} controls={runControls} openerOf={openerOf} />
       {children}
       {listed.map(({ lane, session }) => {
         const at = laneText(lane);
@@ -246,7 +252,7 @@ export function PlanItemDetail({ plan, item, listed, hasPullRequest, onSelect, o
           <span>{t('deliveryMap.graph.unknownPullRequest')}</span>
         </p>
       )}
-      {!hasPullRequest && !item.group && <p className="text-xs text-muted-foreground">{t('deliveryMap.graph.noPullRequest')}</p>}
+      {!hasPullRequest && !item.group && plan.run?.status !== 'running' && <p className="text-xs text-muted-foreground">{t('deliveryMap.graph.noPullRequest')}</p>}
     </section>
   );
 }

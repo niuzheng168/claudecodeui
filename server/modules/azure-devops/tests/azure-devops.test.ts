@@ -227,7 +227,7 @@ test('update writes one JSON Patch that tests the revision, edits tags case-inse
   assert.equal((await unchanged.update({ ...scope, id: '7', removeTags: ['codey_A'] })).changed, false);
 });
 
-test('closing moves the item to its type\'s state of that category, and leaves a closed one as it is', async () => {
+test('closing and starting move the item to its type\'s state of that category, and leave one that is there or past it as it is', async () => {
   const states = { value: [
     { name: 'New', category: 'Proposed' }, { name: 'Active', category: 'InProgress' }, { name: 'Resolved', category: 'Resolved' },
     { name: 'Closed', category: 'Completed' }, { name: 'Removed', category: 'Removed' },
@@ -255,6 +255,13 @@ test('closing moves the item to its type\'s state of that category, and leaves a
   const noRemoved = service('Active', { value: states.value.filter(entry => entry.category !== 'Removed') });
   await assert.rejects(noRemoved.service.update({ ...scope, id: '7', close: 'removed' }), { code: 'ADO_UPDATE_INVALID' });
   assert.equal(noRemoved.calls.some(call => call.options.method === 'PATCH'), false);
+
+  const started = service('New');
+  assert.equal((await started.service.update({ ...scope, id: '7', activate: true })).state, 'Active');
+  for (const state of ['Active', 'Resolved', 'Closed']) {
+    const later = service(state);
+    assert.equal((await later.service.update({ ...scope, id: '7', activate: true })).changed, false, `${state} stays`);
+  }
 });
 
 test('items, item, update, plans and triage routes reject unbounded input before touching ADO', async t => {
@@ -277,13 +284,14 @@ test('items, item, update, plans and triage routes reject unbounded input before
   const post = (path: string, value: unknown) => fetch(`${base}/${path}`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(value),
   });
-  assert.deepEqual(await (await fetch(`${base}/info`)).json(), { contract: 1, features: ['read', 'items', 'item', 'triage', 'update', 'close', 'plans'] });
+  assert.deepEqual(await (await fetch(`${base}/info`)).json(), { contract: 1, features: ['read', 'items', 'item', 'triage', 'update', 'close', 'plans', 'activate'] });
   for (const [path, input] of [
     ['items', { ...scope, queryId: "x' OR 1=1" }], ['items', { ...scope, ids: [] }], ['items', { ...scope, ids: ['7'] }],
     ['items', { ...scope, ids: Array.from({ length: 201 }, (_, i) => i + 1) }], ['items', { ...scope, ids: [7], queryId: '11111111-2222-3333-4444-555555555555' }],
     ['update', { ...scope, id: '7', addTags: ['a', 'b', 'c', 'd', 'e'] }], ['update', { ...scope, id: '7', assignTo: 'someone' }],
     ['update', { ...scope, id: '7', comment: 'x'.repeat(4001) }], ['update', { ...scope, id: '7', fields: {} }],
-    ['update', { ...scope, id: '7', close: 'Closed' }],
+    ['update', { ...scope, id: '7', close: 'Closed' }], ['update', { ...scope, id: '7', activate: 'Active' }],
+    ['update', { ...scope, id: '7', activate: true, close: 'completed' }],
     ['triage', { ...scope, id: '7', context: { project: { name: 'P' }, directories: 'nope' } }],
     ['item', { ...scope, id: '0' }],
     ['plans', { organization: 'example-org', tag: "a' OR 1=1" }], ['plans', { organization: 'example.org/x', tag: 'autopilot' }],

@@ -3,6 +3,7 @@ import { stat } from 'node:fs/promises';
 import { projectsDb, sessionsDb } from '@/modules/database/index.js';
 import { createProject } from '@/modules/projects/index.js';
 import { codexThreadStatus, providerCapabilitiesService, providerModelsService, sessionsService } from '@/modules/providers/index.js';
+import { waitingForUser } from '@/modules/session-messages/services/session-live.service.js';
 import { turnOptions, watchStart } from '@/modules/session-messages/services/session-message-delivery.service.js';
 import { chatRunRegistry, runDetachedChatTurn } from '@/modules/websocket/index.js';
 import type { ProviderRuntimeGateway } from '@/modules/websocket/index.js';
@@ -282,13 +283,14 @@ function turnOutcome(sessionId: string): string | null {
  * The session's reply to its last user message, as text, whether a turn is
  * running, and whether the turn failed: it ended in an error, or (Claude) no
  * model wrote any of the reply, as with the API-error and usage-limit notices
- * Claude Code writes itself. The end of a long reply is kept.
+ * Claude Code writes itself. The end of a long reply is kept. A running turn
+ * that waits for the user says so (`waiting`): nothing moves it but them.
  */
 export async function lastReply(
   sessionId: string, runtime: ProviderRuntimeGateway,
   history: (id: string) => Promise<{ messages: NormalizedMessage[] }> = (id) => sessionsService.fetchHistory(id, { limit: 100, offset: 0 }),
   outcome: (id: string) => string | null = turnOutcome,
-): Promise<{ sessionId: string; busy: boolean; failed: boolean; text: string; at: string | null }> {
+): Promise<{ sessionId: string; busy: boolean; failed: boolean; text: string; at: string | null; waiting?: { kind: 'question' | 'permission'; text: string } }> {
   const session = sessionsDb.getSessionById(sessionId);
   if (!session) {
     throw new AppError('No such session on this machine.', { code: 'SESSION_TURN_NO_SESSION', statusCode: 404 });
@@ -298,10 +300,12 @@ export async function lastReply(
   let lastUser = -1;
   messages.forEach((message, index) => { if (message.role === 'user' && message.kind === 'text') lastUser = index; });
   const reply = messages.slice(lastUser + 1).filter((message) => message.role === 'assistant' && message.kind === 'text' && message.content);
+  const waiting = busy ? waitingForUser(sessionId, runtime) : null;
   const unanswered = session.provider === 'claude' && reply.length > 0 && reply.every((message) => !message.model);
   return {
     sessionId, busy, failed: !busy && (outcome(sessionId) === 'failed' || unanswered),
     text: reply.map((message) => message.content).join('\n\n').slice(-MAX_REPLY_CHARS),
     at: reply.at(-1)?.timestamp ?? null,
+    ...(waiting ? { waiting } : {}),
   };
 }

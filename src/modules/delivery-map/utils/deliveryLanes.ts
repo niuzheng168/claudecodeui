@@ -123,7 +123,7 @@ function findNeed(lane: Omit<DeliveryLane, 'need' | 'phase'>): DeliveryNeed | nu
   // A running drive fixes what blocks the PR, and one that is about to start will.
   const handled = Boolean(drive && ACTIVE_DRIVE_STATUSES.has(drive.status)) || advance?.state === 'pending';
   if (blocked && !handled) return { step: at, kind: blocked };
-  return steps.merge.state === 'ready' ? { step: 'merge', kind: 'merge' } : null;
+  return steps.merge.state === 'ready' && advance?.state !== 'pending' ? { step: 'merge', kind: 'merge' } : null;
 }
 
 function phaseOf(lane: Omit<DeliveryLane, 'phase'>): DeliveryPhase {

@@ -200,6 +200,73 @@ describe('a project\'s page', () => {
     expect(screen.getByRole('article', { name: '#8 PR 8' })).toBeTruthy();
   });
 
+  it('carries a plan out: the dialog offers its items and where to do them, and what was chosen is sent', async () => {
+    const machine = {
+      machine: 'machine-1', startable: true, tasks: true,
+      agents: { claude: { available: true, models: [{ value: 'opus', label: 'Opus', efforts: ['high', 'xhigh'], defaultEffort: 'high' }], defaultModel: 'opus', permissionModes: ['default', 'bypassPermissions'], defaultPermissionMode: 'default' } },
+    };
+    const { callsTo, toasts } = await open({ portal: {
+      'GET PROJECT/plan-runs/options': {
+        items: [
+          { id: 2, title: '先做协议', step: 'done', pullRequests: 0, selectable: false, checked: false },
+          { id: 3, title: '再做服务', step: 'pr', pullRequests: 1, selectable: true, checked: true },
+          { id: 4, title: '文档', step: 'waiting', waitsFor: [3], pullRequests: 0, selectable: true, checked: true },
+          { id: 5, title: '别人的', step: 'queued', note: 'other_person', assignedTo: '小王', pullRequests: 0, selectable: true, checked: false },
+        ],
+        places: [{ nodeId: NODE_A, path: '/x', task: true }, { nodeId: NODE_B, path: '/y', task: false }], run: null,
+        choice: { goal: 'rollout', advance: 'merge', maxParallel: 2, updateItems: true, nodeId: NODE_A, path: '/x', provider: 'claude', model: '', effort: 'xhigh', permission: 'bypassPermissions', note: '' },
+      },
+      'GET PROJECT/ado/intake/start-options': machine,
+      'PUT PROJECT/plan-runs': { run: { id: 'r-1', status: 'running' } },
+    } });
+    const plan = await screen.findByRole('region', { name: '迁移接口' });
+    fireEvent.click(within(plan).getByRole('button', { name: '一键全面贯彻…' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '全面贯彻：迁移接口' }));
+    await dialog.findByText('做哪些（已选 2 项）');
+    expect(callsTo(`/api/workbench/projects/${projectId}/plan-runs/options`)[0].path).toContain('organization=contoso&root=1');
+    expect(dialog.getByText('指派给 小王')).toBeTruthy();
+    expect(dialog.getByText('等 #3')).toBeTruthy();
+    expect((dialog.getByRole('checkbox', { name: /先做协议/ }) as HTMLInputElement).disabled).toBe(true);
+    fireEvent.click(dialog.getByRole('checkbox', { name: /文档/ }));
+    await dialog.findByLabelText('模型');
+    expect((dialog.getByLabelText('权限') as HTMLSelectElement).value).toBe('bypassPermissions');
+    fireEvent.change(dialog.getByLabelText('后一项什么时候开始'), { target: { value: 'rollout' } });
+    fireEvent.click(dialog.getByRole('button', { name: '开始全面贯彻' }));
+    await waitFor(() => expect(toasts().at(-1)?.message).toContain('全面贯彻开始了'));
+    expect(callsTo(`/api/workbench/projects/${projectId}/plan-runs`, 'PUT')[0].body).toEqual({
+      organization: 'contoso', root: 1, items: [3], goal: 'rollout', advance: 'rollout', maxParallel: 2, updateItems: true, nodeId: NODE_A, path: '/x', provider: 'claude', note: '',
+      model: '', effort: 'xhigh', permission: 'bypassPermissions',
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('shows how far a plan is, takes the user\'s answer for an item, and stops it', async () => {
+    const run = {
+      id: 'r-1', status: 'running', counts: { total: 2, done: 1, working: 0, needsUser: 1 },
+      steps: [{ id: 2, step: 'reached' }, { id: 3, step: 'needs_user', needsUser: true, detail: '用哪个库？', session: { nodeId: NODE_A, sessionId: 's-1' }, actions: ['retry', 'confirm'] }],
+    };
+    const { callsTo, toasts } = await open({ portal: {
+      'GET PROJECT/plans': { plans: [{ ...PLAN, run }], pullRequests: [merged], others: [], organizations: [{ name: 'contoso' }] },
+      'POST PROJECT/plan-runs/r-1/items/3': { ok: true },
+      'POST PROJECT/plan-runs/r-1/stop': { run: { id: 'r-1', status: 'stopped', problems: [{ item: 3, error: '会话没有停下：机器没有回应' }] } },
+    } });
+    const plan = await screen.findByRole('region', { name: '迁移接口' });
+    expect(within(plan).getByText('1/2 项做完')).toBeTruthy();
+    fireEvent.click(within(plan).getByRole('button', { name: '#3 再做服务, 进行中, 需要你 · 会话等你处理' }));
+    expect(within(plan).getByText('用哪个库？')).toBeTruthy();
+    fireEvent.click(within(plan).getByRole('button', { name: '打开会话' }));
+    expect(fixture.navigate).toHaveBeenLastCalledWith({ kind: 'session', nodeId: NODE_A, sessionId: 's-1' }, expect.anything());
+    fireEvent.click(within(plan).getByRole('button', { name: '确认做完了' }));
+    await waitFor(() => expect(callsTo(`/api/workbench/projects/${projectId}/plans`).at(-1)?.path).toContain('refresh=1'));
+    expect(callsTo(`/api/workbench/projects/${projectId}/plan-runs/r-1/items/3`, 'POST')[0].body).toEqual({ action: 'confirm' });
+
+    fireEvent.click(within(plan).getByRole('button', { name: '停止…' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '停止全面贯彻：迁移接口' }));
+    fireEvent.click(dialog.getByRole('button', { name: '停止' }));
+    await waitFor(() => expect(toasts().at(-1)?.message).toBe('已停止，但有 1 处没有停下：#3 会话没有停下：机器没有回应'));
+    expect(callsTo(`/api/workbench/projects/${projectId}/plan-runs/r-1/stop`, 'POST')[0].body).toEqual({ work: true });
+  });
+
   it('moves between tabs with the keyboard and starts a session in the project', async () => {
     const start = vi.spyOn((await open()).actions, 'startNewSession').mockResolvedValue();
     fireEvent.keyDown(screen.getByTestId('project-tab-delivery'), { key: 'ArrowLeft' });
