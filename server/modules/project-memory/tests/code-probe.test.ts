@@ -27,7 +27,7 @@ async function createTempRepo(t: test.TestContext) {
   git(dir, 'init', '-b', 'main');
   await mkdir(path.join(dir, 'src'), { recursive: true });
   await writeFile(path.join(dir, 'src/app.ts'), 'export const VERSION = "1.0";\nexport function greet() { return "hello"; }\n');
-  await writeFile(path.join(dir, '.env'), 'SECRET_TOKEN=sk-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n');
+  await writeFile(path.join(dir, '.env'), 'SECRET_TOKEN=sk-made-up-secret-aaaaaaaaaaaaaaaaaaaa\n');
   git(dir, 'add', '.');
   git(dir, 'commit', '-m', 'initial commit');
   return dir;
