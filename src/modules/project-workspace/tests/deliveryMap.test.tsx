@@ -1069,7 +1069,7 @@ test('a session a plan\'s run opened shows the plan before it has a PR, and leav
   renderWorkspace(SESSION);
   await openMap(0);
   const graph = within(await screen.findByRole('group', { name: 'What waits for what in MCP tools in delegation' }));
-  screen.getByText('1/3 items done · 1 sessions at work · 1 waiting for others');
+  screen.getByText('1/3 items done · 1 session(s) at work · 1 waiting for others');
   assert.equal(screen.getByRole('link', { name: 'Manage on the project page' }).getAttribute('href'), '/workbench?overview=p-1');
   assert.equal(screen.queryByRole('button', { name: /Stop…|Change…/ }) === null, true);
   fireEvent.click(graph.getByRole('button', { name: '#12 SDK, Not started, A session is on it' }));
