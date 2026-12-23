@@ -148,11 +148,11 @@ function ProjectIdentityForm({
 }
 
 const AUTO_DRIVE_CHOICES = [
-  { value: 'on', label: '打开：项目会话新建的 PR 自动统筹推进' },
-  { value: 'off', label: '关闭：在会话的「全面贯彻」里手动点「统筹推进」' },
+  { value: 'on', label: '打开：项目会话新建的 PR 自动持续攻坚' },
+  { value: 'off', label: '关闭：在会话的「全面贯彻」里手动点「持续攻坚」' },
 ];
 
-/** Whether the project's new PRs get 统筹推进 by themselves. */
+/** Whether the project's new PRs get 持续攻坚 by themselves. */
 function AutoDriveDialog({ project, portalApi, onProjectUpdated, onNotify, onClose }: ProjectFormProps & { onClose: () => void }) {
   const [choice, setChoice] = useState(project.autoDrive ? 'on' : 'off');
   return (
@@ -253,8 +253,8 @@ export function ProjectSettingsTab({
         </div>
         <p className="text-xs text-foreground">
           {autoDrive
-            ? `开：项目会话新建的 PR 自动统筹推进${autoDriveSince ? `（${autoDriveSince}打开）` : ''}`
-            : '关：在会话的「全面贯彻」里手动点「统筹推进」'}
+            ? `开：项目会话新建的 PR 自动持续攻坚${autoDriveSince ? `（${autoDriveSince}打开）` : ''}`
+            : '关：在会话的「全面贯彻」里手动点「持续攻坚」'}
         </p>
         <p className="text-[11px] leading-relaxed text-muted-foreground">{AUTO_DRIVE_HINT}</p>
       </section>

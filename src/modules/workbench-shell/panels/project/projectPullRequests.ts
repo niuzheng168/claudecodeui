@@ -109,7 +109,7 @@ const STATE_LABELS: Readonly<Record<string, Readonly<Record<string, string>>>> =
 /** The same words as the session's 全面贯彻. */
 export const DRIVE_LABELS: Readonly<Record<string, string>> = Object.freeze({
   watching: '有序推进',
-  driving: '攻坚克难中…',
+  driving: '攻坚中…',
   waiting_approval: '待批复',
   merged: '顺利收官',
   closed: '已关闭',
@@ -254,7 +254,7 @@ export function autoDriveNote(pr: ProjectPullRequest): (PrBadge & { title: strin
     return {
       tone: 'waiting',
       label: '等待自动推进',
-      title: detail ? `自动推进上次没开始（${detail}），稍后再试` : '自动推进：等创建它的会话停下后开始统筹推进',
+      title: detail ? `自动推进上次没开始（${detail}），稍后再试` : '自动推进：等创建它的会话停下后开始持续攻坚',
     };
   }
   if (state === 'failed') {
@@ -274,7 +274,7 @@ export function pullRequestBadges(pr: ProjectPullRequest): PrBadge[] {
   }
   const drives = pr.drives ?? [];
   const drive = drives.find((entry) => ACTIVE_DRIVES.has(entry.status) || entry.status === 'error' || entry.status === 'stopped');
-  if (drive) badges.push({ tone: driveTone(drive.status), label: `统筹推进 · ${DRIVE_LABELS[drive.status] ?? drive.status}` });
+  if (drive) badges.push({ tone: driveTone(drive.status), label: `持续攻坚 · ${DRIVE_LABELS[drive.status] ?? drive.status}` });
   const deploy = drives.map((entry) => entry.progress?.deploy).find(Boolean);
   if (deploy) badges.push({ tone: deployTone(deploy.status), label: `深化落实 · ${deployLabel(deploy)}` });
   const note = drives.length ? null : autoDriveNote(pr);

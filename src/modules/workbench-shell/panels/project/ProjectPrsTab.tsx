@@ -243,7 +243,7 @@ function DriveProgress({
   const progress = drive.progress;
   const workerSessionId = drive.workerSessionId;
   const head = [
-    `统筹推进：${DRIVE_LABELS[drive.status] ?? drive.status}`,
+    `持续攻坚：${DRIVE_LABELS[drive.status] ?? drive.status}`,
     progress?.maxWakeups ? `第 ${progress.wakeups ?? 0}/${progress.maxWakeups} 轮` : '',
     machineName,
   ];
@@ -389,7 +389,7 @@ function PullRequestCard({ pr, expanded, machines, sessionTitle, now, onToggle, 
 /**
  * The project page's PR tab: every pull request the project's sessions created
  * or were linked to. Only the time window is read anew; status and repository
- * filter what was read. A PR unfolds into its 统筹推进 and 深化落实 progress and
+ * filter what was read. A PR unfolds into its 持续攻坚 and 深化落实 progress and
  * its sessions.
  */
 export function ProjectPrsTab({
@@ -491,7 +491,7 @@ export function ProjectPrsTab({
     <div className="space-y-4" data-testid="project-prs-tab">
       <p className="text-xs text-muted-foreground">
         项目会话创建或手动关联的 PR，以及在后台推进它们的会话。点 PR 展开它的推进进度和会话，点会话打开。
-        {Boolean(project.autoDrive) && ' 自动推进已打开：项目会话新建的 PR 会自动统筹推进（在设置里改）。'}
+        {Boolean(project.autoDrive) && ' 自动推进已打开：项目会话新建的 PR 会自动持续攻坚（在设置里改）。'}
       </p>
 
       <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-border bg-card p-3">

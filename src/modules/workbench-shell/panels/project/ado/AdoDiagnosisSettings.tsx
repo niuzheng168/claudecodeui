@@ -211,7 +211,7 @@ function DiagnosisSettingsDialog({
           ['checked', '置信度高且交叉验证也是高时自动执行'],
         ]}
         onChange={(value) => setExecute(value as ExecuteMode)}
-        hint="不等你确认，直接在诊断会话里按方案修复、测试、推送分支、开 PR 并自动推进 PR（统筹推进）；PR 合并后自动关闭工单并归档会话。置信度高时：诊断结论是「可以修」且置信度高就执行。交叉验证也是高时：诊断结论是「可以修」且置信度高后，先让另一个模型独立诊断一遍，它的结论也是「可以修」且置信度高才执行，否则由你决定。"
+        hint="不等你确认，直接在诊断会话里按方案修复、测试、推送分支、开 PR 并持续攻坚到合并；PR 合并后自动关闭工单并归档会话。置信度高时：诊断结论是「可以修」且置信度高就执行。交叉验证也是高时：诊断结论是「可以修」且置信度高后，先让另一个模型独立诊断一遍，它的结论也是「可以修」且置信度高才执行，否则由你决定。"
       />
       {execute === 'checked' && (
         <AgentChoiceFields
@@ -264,8 +264,8 @@ export function AdoDiagnosisSettings({ project, portalApi, onNotify }: AdoDiagno
           !settings.autoExecute
             ? '关：诊断完由你决定'
             : settings.crossCheck
-              ? `开：结论是可以修、置信度高时，先由 ${agentSummary(settings.crossCheck)} 独立诊断交叉验证，也是可以修且置信度高就在诊断会话里自动修复、开 PR 并推进 PR`
-              : '开：结论是可以修、置信度高时，在诊断会话里自动修复、开 PR 并推进 PR',
+              ? `开：结论是可以修、置信度高时，先由 ${agentSummary(settings.crossCheck)} 独立诊断交叉验证，也是可以修且置信度高就在诊断会话里自动修复、开 PR 并持续攻坚到合并`
+              : '开：结论是可以修、置信度高时，在诊断会话里自动修复、开 PR 并持续攻坚到合并',
         ],
       ]
     : [];

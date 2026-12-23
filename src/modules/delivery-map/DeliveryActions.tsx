@@ -51,7 +51,7 @@ type DeliveryActionsProps = {
 
 /**
  * Used by each lane and its panel: everything that moves this PR — start, stop
- * or check its drive (统筹推进), follow its rollout (深化落实), and open the
+ * or check its drive (持续攻坚), follow its rollout (深化落实), and open the
  * background session that does the work.
  */
 export default function DeliveryActions({ lane, state, onOpenSession }: DeliveryActionsProps) {

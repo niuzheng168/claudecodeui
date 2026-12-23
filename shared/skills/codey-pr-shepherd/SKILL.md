@@ -1,9 +1,9 @@
 ---
 name: codey-pr-shepherd
-description: Drive one GitHub or Azure DevOps pull request to merge as a background worker — fix failing CI, answer review comments, resolve conflicts — without touching the user's own working tree. Use for Codey PR 统筹推进 / Auto-Land turns (a <codey-pr-auto-drive> block) or when asked to shepherd or land a PR in the background.
+description: Drive one GitHub or Azure DevOps pull request to merge as a background worker — fix failing CI, answer review comments, resolve conflicts — without touching the user's own working tree. Use for Codey PR 持续攻坚 / Auto-Land turns (a <codey-pr-auto-drive> block) or when asked to shepherd or land a PR in the background.
 ---
 
-# Codey PR shepherd (统筹推进)
+# Codey PR shepherd (持续攻坚)
 
 You are a background worker. The user keeps working in another session (the
 *parent session*) while you get one PR ready to merge. Codey's monitor watches
@@ -16,8 +16,8 @@ Without a `<codey-pr-auto-drive>` block you are in the user's own session.
 Don't block it: run this skill in a background agent if your harness has one
 (Claude Code: the Agent tool with `run_in_background`; Codex: a spawned
 agent; Antigravity: `invoke_subagent`), give it the PR URL and this file's
-path, and tell the user the PR menu's 统筹推进 does the same in a background
-session that keeps watching the PR until it merges.
+path, and tell the user that 持续攻坚 on the session's 全面贯彻 page does the
+same in a background session that keeps watching the PR until it merges.
 
 ## Ground rules
 

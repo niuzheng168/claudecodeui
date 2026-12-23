@@ -83,9 +83,9 @@ describe('ProjectSettingsTab', () => {
   it('turns 自动推进 on through the project itself', async () => {
     const { sent, onProjectUpdated } = renderTab({ routes: { 'PATCH ': { project: { ...PROJECT, autoDrive: true }, released: 0 } } });
     const section = within(screen.getByTestId('project-autodrive-settings'));
-    section.getByText('关：在会话的「全面贯彻」里手动点「统筹推进」');
+    section.getByText('关：在会话的「全面贯彻」里手动点「持续攻坚」');
     fireEvent.click(section.getByRole('button', { name: '修改…' }));
-    fireEvent.click(screen.getByLabelText('打开：项目会话新建的 PR 自动统筹推进'));
+    fireEvent.click(screen.getByLabelText('打开：项目会话新建的 PR 自动持续攻坚'));
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
     await waitFor(() => expect(sent('PATCH', '')[0]?.body).toEqual({ autoDrive: true }));
     await waitFor(() => expect(onProjectUpdated).toHaveBeenCalledWith(expect.objectContaining({ autoDrive: true })));

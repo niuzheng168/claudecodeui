@@ -58,7 +58,7 @@ const DRIVE_CHIPS: Record<PrAutoDriveState['status'], { tone: DeliveryTone; key:
   stopped: { tone: 'idle', key: 'stopped', fallback: 'Stopped' },
 };
 
-/** Used by a lane's header: where its drive (统筹推进) stands. */
+/** Used by a lane's header: where its drive (持续攻坚) stands. */
 export function DriveChip({ drive }: { drive: PrAutoDriveState }) {
   const { t } = useTranslation();
   const { tone, key, fallback } = DRIVE_CHIPS[drive.status];

@@ -1,14 +1,15 @@
 ---
 name: codey-ado-plan
-description: Turn the plan agreed in this conversation into Azure DevOps work items — a root item and its child items, with parent and dependency links — after showing the user the tree and getting their OK; also add to an existing root. Use when the user wants a settled feature plan split into, or tracked as, work items (拆成 work item, 建 ADO 工单, 创建 root work item 和子项, "create the work items for this"). Also use it to ask the user, once and before changing code, whether to create work items first, when such a plan is settled or they say to start on it (开始做), it takes several pull requests or repositories, the project uses Azure DevOps, and no work items cover it yet.
+description: Turn the plan agreed in this conversation into Azure DevOps work items — a root item and its child items, with parent and dependency links — after showing the user the tree and getting their OK; also add to an existing root. Use when the user wants a settled feature plan split into, or tracked as, work items (统筹规划, 拆成 work item, 建 ADO 工单, 创建 root work item 和子项, "create the work items for this"). Also use it to ask the user, once and before changing code, whether to create work items first, when such a plan is settled or they say to start on it (开始做), it takes several pull requests or repositories, the project uses Azure DevOps, and no work items cover it yet.
 ---
 
-# Codey ADO plan (方案建单)
+# Codey ADO plan (统筹规划)
 
 A feature was discussed in this session and its plan is mostly settled. Write
 the plan down as a tree of work items: one root for the feature, one item per
 piece of work, and links that say what waits for what. People, delivery boards
-and later sessions then work from the same plan.
+and later sessions then work from the same plan, and Codey draws it as a flow
+graph (流程图) on its 全面贯彻 page.
 
 `plan.mjs` beside this file does the Azure DevOps part. It needs Node and an
 `az login` on this machine. If it reports no usable sign-in, ask the user to
@@ -31,7 +32,7 @@ run `az login`; don't ask for a token.
 
 When a plan is settled in the conversation, or the user says to start on it,
 ask once, in one line and before changing code, whether to create the work
-items first. For example: 这个方案要分几个 PR 做，要不要先在 ADO 建好工单再开始？
+items first. For example: 这个方案要分几个 PR 做，要不要先做统筹规划，在 ADO 拆成 work item 再开始？
 
 Ask only when all of these hold:
 

@@ -70,7 +70,7 @@ describe('ProjectPrsTab', () => {
     screen.getByText('有冲突');
     screen.getByText('CI 失败 2');
     expect(screen.getByText('测试一直失败').className).toContain('text-destructive');
-    screen.getByText('统筹推进：请示汇报 · 第 3/12 轮 · usw2');
+    screen.getByText('持续攻坚：请示汇报 · 第 3/12 轮 · usw2');
 
     fireEvent.click(screen.getByRole('button', { name: /上线/ }));
     screen.getByText('深化落实 · 已标记完成 0/1');

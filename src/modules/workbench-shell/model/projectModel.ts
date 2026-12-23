@@ -21,7 +21,7 @@ export const TAB_LABELS: Readonly<Record<ProjectTabId, string>> = Object.freeze(
 export const PROJECT_DATA_KINDS = Object.freeze(['memory'] as const);
 
 export const AUTO_DRIVE_HINT =
-  '打开后，项目会话新建的 PR 自动开始统筹推进，和在会话的「全面贯彻」里点「统筹推进」一样：'
+  '打开后，项目会话新建的 PR 自动开始持续攻坚，和在会话的「全面贯彻」里点「持续攻坚」一样：'
   + '在 PR 所在的机器上开后台会话修 CI、处理评审意见和冲突，CI 通过后在 Teams 请人评审，批准后合并。'
   + '等创建 PR 的会话停下才开始；手动关联的 PR 和打开之前的 PR 不算；每个 PR 只自动开始一次，停掉的不会再自动开始。';
 

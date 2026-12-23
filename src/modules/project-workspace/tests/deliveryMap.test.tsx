@@ -501,24 +501,27 @@ test('leaves the merge to the user when they want it, on nodes that change a run
   assert.equal(startPrAutoDriveMock.mock.calls.length, 0);
 });
 
-test('the map and its controls have Chinese names in the vocabulary of 统筹推进 and 深化落实', async () => {
+test('the map and its controls have Chinese names in the vocabulary of 统筹规划, 持续攻坚 and 深化落实', async () => {
   const { default: zhCN } = await import('@/modules/i18n/locales/zh-CN/common.json');
   const { default: zhTW } = await import('@/modules/i18n/locales/zh-TW/common.json');
   const { default: en } = await import('@/modules/i18n/locales/en/common.json');
 
   assert.equal(zhCN.deliveryMap.title, '全面贯彻');
   assert.equal(zhTW.deliveryMap.title, '全面貫徹');
-  assert.equal(zhCN.sessionPullRequests.autoDrive.start, '统筹推进');
-  assert.equal(zhCN.sessionPullRequests.autoDrive.status.driving, '攻坚克难中…');
+  assert.match(zhCN.deliveryMap.graph.howTo, /统筹规划.*流程图/);
+  assert.match(zhTW.deliveryMap.graph.howTo, /統籌規劃.*流程圖/);
+  assert.equal(zhCN.sessionPullRequests.autoDrive.start, '持续攻坚');
+  assert.equal(zhCN.sessionPullRequests.autoDrive.status.driving, '攻坚中…');
   assert.equal(zhCN.sessionPullRequests.autoDrive.status.watching, '有序推进');
   assert.equal(zhCN.sessionPullRequests.autoDrive.status.waitingApproval, '待批复');
   assert.equal(zhCN.sessionPullRequests.autoDrive.status.merged, '顺利收官');
   assert.equal(zhCN.sessionPullRequests.autoDrive.status.error, '请示汇报');
-  assert.equal(zhTW.sessionPullRequests.autoDrive.start, '統籌推進');
-  assert.equal(zhTW.sessionPullRequests.autoDrive.status.driving, '攻堅克難中…');
+  assert.equal(zhCN.sessionPullRequests.deploy.start, '深化落实');
+  assert.equal(zhTW.sessionPullRequests.autoDrive.start, '持續攻堅');
+  assert.equal(zhTW.sessionPullRequests.autoDrive.status.driving, '攻堅中…');
   assert.equal(zhTW.sessionPullRequests.autoDrive.status.watching, '有序推進');
-  assert.doesNotMatch(JSON.stringify([zhCN.deliveryMap, zhCN.sessionPullRequests]), /上岸|护送|清障/);
-  assert.doesNotMatch(JSON.stringify([zhTW.deliveryMap, zhTW.sessionPullRequests]), /上岸|護送|清障/);
+  assert.doesNotMatch(JSON.stringify([zhCN.deliveryMap, zhCN.sessionPullRequests]), /上岸|护送|清障|统筹推进|依赖图/);
+  assert.doesNotMatch(JSON.stringify([zhTW.deliveryMap, zhTW.sessionPullRequests]), /上岸|護送|清障|統籌推進|依賴圖/);
 
   // Every state has its text in each language: a missing one would show its key.
   const keys = (value: object, prefix = ''): string[] => Object.entries(value)

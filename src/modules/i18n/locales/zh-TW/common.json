@@ -281,9 +281,9 @@
   },
   "deliveryMap": {
     "title": "全面貫徹",
-    "subtitle": "本會話每個 PR 從提交到上線的推進圖。",
+    "subtitle": "執行流程圖：每個 PR 都持續攻堅到合併，再深化落實到上線。",
     "empty": "還沒有 PR",
-    "emptyHint": "會話一建立 PR，這裡就會畫出它的推進圖：檢查、討論、評審、合併、部署，每一步卡在哪、能做什麼都在圖上。",
+    "emptyHint": "會話一建立 PR，這裡就會畫出它從提交到上線走到哪了：檢查、討論、評審、合併、部署，每一步卡在哪、能做什麼都在圖上。",
     "link": "關聯其他 PR",
     "needsYou": "需要你",
     "working": "背景處理中…",
@@ -293,9 +293,9 @@
       "fresh": "有新 PR"
     },
     "graph": {
-      "label": "{{title}} 的依賴圖",
-      "loading": "正在讀取依賴關係…",
-      "failed": "依賴圖沒有讀到：{{reason}}",
+      "label": "{{title}} 的流程圖",
+      "loading": "正在讀取流程圖…",
+      "failed": "流程圖沒有讀到：{{reason}}",
       "status": {
         "done": "已完成",
         "active": "進行中",
@@ -314,8 +314,8 @@
       "otherSession": "在另一個會話裡",
       "noPullRequest": "還沒有關聯 PR。開 PR 時關聯這個工單，進展就會顯示在圖上。",
       "unknownPullRequest": "不是這個專案的會話開的",
-      "loose": "沒有排進依賴圖的 PR（{{count}}）",
-      "howTo": "想排出先後，在對話裡說「把這些 PR 拆成 work item」：會先列出要建的工單，你同意後才建立，然後畫在這裡。",
+      "loose": "沒有排進流程圖的 PR（{{count}}）",
+      "howTo": "想排出先後，在對話裡說「統籌規劃，把這些 PR 拆成 work item」：會先列出要建的工單，你同意後才建立，然後畫成流程圖。",
       "closed": "已關閉："
     },
     "project": {
@@ -332,7 +332,7 @@
       "loading": "正在讀取工單和各台機器上的 PR…",
       "noItems": "這個根工單下面還沒有子項。",
       "going": "進行中的 PR（{{count}}）",
-      "howTo": "想排出先後，在討論方案的會話裡說「拆成 work item」：它會先列出要建的樹，你同意後才建立。",
+      "howTo": "想排出先後，在討論方案的會話裡說「統籌規劃，拆成 work item」：它會先列出要建的樹，你同意後才建立，然後畫成流程圖。",
       "others": "你名下還有和這個專案的 PR 無關的根工單：",
       "unwatched": "已取消關注（{{count}}）",
       "unwatchedHint": "會話保留，不計入提醒；背景工作照常，不需要時可以停止。",
@@ -419,7 +419,7 @@
       }
     },
     "need": {
-      "driveStopped": "統籌推進停下了。",
+      "driveStopped": "持續攻堅停下了。",
       "rollout": "部署需要你決定。",
       "conflict": "和目標分支有衝突。",
       "checks": "檢查失敗，還沒有人處理。",
@@ -438,12 +438,12 @@
       "off": "關",
       "merge": "到合併",
       "rollout": "到上線",
-      "offHint": "新建的 PR 不會自動推進，要你點「統籌推進」。",
-      "mergeHint": "之後所有機器上的會話新建的 PR 都會自動推進：修 CI、回評論、解決衝突、請人評審，檢查通過且不缺批准時直接合併。",
-      "rolloutHint": "之後所有機器上的會話新建的 PR 都會自動推進到合併，再逐環追蹤部署、跑 E2E，直到上線。",
-      "projectHint": "這個會話所在的專案已開啟自動推進，新建的 PR 會推進到合併。",
-      "pending": "會話停下後自動開始推進。",
-      "failed": "沒有自動開始推進：{{detail}}",
+      "offHint": "新建的 PR 不會自動推進，要你點「持續攻堅」。",
+      "mergeHint": "之後所有機器上的會話新建的 PR 都會自動持續攻堅：修 CI、回評論、解決衝突、請人評審，檢查通過且不缺批准時直接合併。",
+      "rolloutHint": "之後所有機器上的會話新建的 PR 都會自動持續攻堅到合併，再深化落實：逐環追蹤部署、跑 E2E，直到上線。",
+      "projectHint": "這個會話所在的專案已開啟自動推進，新建的 PR 會自動持續攻堅到合併。",
+      "pending": "會話停下後自動開始持續攻堅。",
+      "failed": "沒有自動開始持續攻堅：{{detail}}",
       "saveFailed": "沒有儲存成功，請再試一次。"
     },
     "panel": {
@@ -464,8 +464,8 @@
       "autoMergeHint": "關掉後，就緒時等你來合併。",
       "platformAutoMerge": "PR 本身已開啟自動合入，要取消請到 PR 頁面。",
       "created": "建立於 {{time}}",
-      "lastWord": "統籌推進的最新情況",
-      "readyHint": "點「統籌推進」由 Codey 合併，或者到 PR 頁面自己合併。"
+      "lastWord": "持續攻堅的最新情況",
+      "readyHint": "點「持續攻堅」由 Codey 合併，或者到 PR 頁面自己合併。"
     }
   },
   "sessionPullRequests": {
@@ -479,15 +479,15 @@
     "ado": "ADO",
     "fallbackTitle": "Pull Request #{{number}}",
     "autoDrive": {
-      "start": "統籌推進",
-      "resume": "持續推進",
-      "stop": "停止推進",
+      "start": "持續攻堅",
+      "resume": "繼續攻堅",
+      "stop": "停止攻堅",
       "stopHint": "Codey 不再處理這個 PR，背景工作階段正在執行的回合和它掛著的任務也一起結束；以後可以重新開始",
       "checkNow": "核查進展",
       "rounds": "第 {{current}}/{{max}} 輪",
       "status": {
         "watching": "有序推進",
-        "driving": "攻堅克難中…",
+        "driving": "攻堅中…",
         "waitingApproval": "待批覆",
         "merged": "順利收官",
         "closed": "已關閉",
@@ -500,7 +500,7 @@
       "workerBusy": "背景處理中"
     },
     "deploy": {
-      "title": "部署落實",
+      "title": "深化落實",
       "start": "深化落實",
       "restart": "重新落實",
       "add": "＋深化落實",
@@ -572,7 +572,7 @@
       "save": "儲存",
       "pick": "有多個同名群組，請選擇：",
       "unavailable": "本機未安裝 Agency，無法發送 Teams 訊息。",
-      "hint": "統籌推進的 PR CI 通過、需要核准時會自動發到這個群組；有新提交需要重新核准時會再發。"
+      "hint": "持續攻堅的 PR CI 通過、需要核准時會自動發到這個群組；有新提交需要重新核准時會再發。"
     }
   },
   "workflow": {
@@ -622,7 +622,7 @@
     "scheduled": "排程任務",
     "once": "單次",
     "childSessions": "背景工作階段",
-    "drives": "PR 統籌推進",
+    "drives": "PR 持續攻堅",
     "finished": "最近結束",
     "view": "查看過程",
     "ended": "已結束",
@@ -630,7 +630,7 @@
     "openSession": "開啟這個工作階段",
     "driveServerOnly": "伺服器正在定時檢查 PR，有需要修正的問題時才會啟動 agent。",
     "empty": "目前沒有背景任務",
-    "emptyHint": "子 agent、背景指令、排程任務、從這個工作階段開出的工作階段和 PR 統籌推進都會列在這裡。",
+    "emptyHint": "子 agent、背景指令、排程任務、從這個工作階段開出的工作階段和 PR 持續攻堅都會列在這裡。",
     "sessionState": {
       "running": "執行中",
       "waiting": "等你回覆",
