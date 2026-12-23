@@ -40,7 +40,7 @@ const START_OPTIONS = {
   },
 };
 const item = (id: number, fields: Record<string, unknown>) => ({
-  id, title: `工单 ${id}`, url: `https://dev.azure.com/acme/voice/_workitems/edit/${id}`, status: 'proposed', receivedBy: 'manual', ...fields,
+  id, title: `工单 ${id}`, url: `https://dev.azure.com/acme/shop/_workitems/edit/${id}`, status: 'proposed', receivedBy: 'manual', ...fields,
 });
 
 function renderTab(routes: Record<string, unknown>) {
@@ -216,7 +216,7 @@ describe('ProjectAdoTab', () => {
 
   it('shows a diagnosis without a conclusion, the cross-check and how the item came', async () => {
     renderTab({
-      'GET /ado/links': { links: [{ id: 'l-1', name: '活跃 Bug', url: 'https://dev.azure.com/acme/voice/_queries/query/1', auto: {} }] },
+      'GET /ado/links': { links: [{ id: 'l-1', name: '活跃 Bug', url: 'https://dev.azure.com/acme/shop/_queries/query/1', auto: {} }] },
       'GET /ado/intake/items': {
         items: [
           item(11, { status: 'diagnosed', diagnosisSession: SESSION, diagnosis: { text: '只有一段话', latest: '后来又说了什么' }, receivedBy: 'auto', sourceLinkId: 'l-1' }),
@@ -261,10 +261,10 @@ describe('Work Items filters', () => {
 
 describe('ADO queries', () => {
   const LINKS = [
-    { id: 'l-1', name: '第一个', url: 'https://dev.azure.com/acme/voice/_queries/query/1', auto: null },
-    { id: 'l-2', name: '第二个', url: 'https://dev.azure.com/acme/voice/_queries/query/2', auto: null },
+    { id: 'l-1', name: '第一个', url: 'https://dev.azure.com/acme/shop/_queries/query/1', auto: null },
+    { id: 'l-2', name: '第二个', url: 'https://dev.azure.com/acme/shop/_queries/query/2', auto: null },
   ];
-  const result = (id: number) => ({ title: `结果 ${id}`, queryType: 'flat', items: [{ id, title: `查到 ${id}`, url: `https://dev.azure.com/acme/voice/_workitems/edit/${id}` }] });
+  const result = (id: number) => ({ title: `结果 ${id}`, queryType: 'flat', items: [{ id, title: `查到 ${id}`, url: `https://dev.azure.com/acme/shop/_workitems/edit/${id}` }] });
 
   it('never receives one query’s items in the name of another', async () => {
     const { sent } = renderTab({

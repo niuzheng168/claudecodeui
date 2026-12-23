@@ -97,7 +97,7 @@ It is also the record of what was created, so don't delete it.
 {
   "organization": "contoso",
   "project": "Platform",
-  "areaPath": "Platform\\Voice",
+  "areaPath": "Platform\\Checkout",
   "iterationPath": "Platform",
   "root": { "type": "Feature", "title": "…", "description": "Markdown" },
   "items": [

@@ -32,7 +32,7 @@ function fixture(content: ReactNode) {
 }
 
 const FILE_PATH = '/Users/operator/itx/ITX_2/FLEX_M/print-kit/FLEX_M_Trial_Print_Guide.pdf';
-const PROMPT = '我发五金链接给你，请核对是否符合FLEX M试打清单。';
+const PROMPT = '我发产品链接给你，请核对是否符合SIZE M试用清单。';
 const FOLLOWUP = `:codex-followup[核对购买链接]{prompt="${PROMPT}"}`;
 const CITATION = `:codex-file-citation{path="${FILE_PATH}" purpose="output"}`;
 
@@ -75,8 +75,8 @@ test('file citations with labels and attributes in any order use the existing fi
 });
 
 test.each([
-  [`:codex-followup[Next]{prompt='Check "FLEX M", then {continue}.'}`, 'Check "FLEX M", then {continue}.'],
-  [':codex-followup[Next]{prompt="Check &quot;FLEX M&quot; &amp; continue."}', 'Check "FLEX M" & continue.'],
+  [`:codex-followup[Next]{prompt='Check "SIZE M", then {continue}.'}`, 'Check "SIZE M", then {continue}.'],
+  [':codex-followup[Next]{prompt="Check &quot;SIZE M&quot; &amp; continue."}', 'Check "SIZE M" & continue.'],
   [':codex-followup[Next]{prompt="先检查\n然后继续"}', '先检查\n然后继续'],
   [':codex-followup{prompt="继续"}', '继续'],
 ])('decodes a quoted prompt without parsing it as Markdown: %s', (content, prompt) => {

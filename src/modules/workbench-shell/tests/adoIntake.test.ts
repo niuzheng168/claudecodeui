@@ -13,14 +13,14 @@ import { diagnosisDirectories, startWorkspaces } from '@/modules/workbench-shell
 import { NODE_A, NODE_B, PROJECT } from '@/modules/workbench-shell/tests/projectTabFixtures';
 
 const item = (fields: Partial<AdoIntakeItem>): AdoIntakeItem => ({
-  id: 42013,
+  id: 1234,
   title: '登录后循环跳转',
-  url: 'https://dev.azure.com/acme/voice/_workitems/edit/42013',
+  url: 'https://dev.azure.com/acme/shop/_workitems/edit/1234',
   status: 'proposed',
   ...fields,
 });
 
-const session = { nodeId: NODE_A, sessionId: 's-1', path: '/home/alex/checkout/tasks/codey-ado-42013', provider: 'codex' };
+const session = { nodeId: NODE_A, sessionId: 's-1', path: '/home/alex/checkout/tasks/codey-ado-1234', provider: 'codex' };
 const actions = (entry: AdoIntakeItem, now?: number) => {
   const { shown, more } = intakeActions(entry, now);
   return { shown: shown.map(({ action }) => action), more: more.map(({ action }) => action) };
@@ -97,7 +97,7 @@ describe('startWorkspaces', () => {
     );
     expect(preferred).toBe(`task\n${NODE_A}\n/home/alex/checkout`);
     expect(workspaces.map(({ mode }) => mode)).toEqual(['task', 'worktree', 'here']);
-    expect(workspaces[0].label).toContain('tasks/codey-ado-42013');
+    expect(workspaces[0].label).toContain('tasks/codey-ado-1234');
     expect(workspaces[0].label).toContain('（建议）');
   });
 
@@ -125,12 +125,12 @@ describe('startWorkspaces', () => {
 describe('itemPullRequests', () => {
   it('adds what the sessions created since, takes the newest status and leaves linked ones out', () => {
     const stored = {
-      url: 'https://acme.visualstudio.com/voice/_git/web/pullrequest/7',
+      url: 'https://acme.visualstudio.com/shop/_git/web/pullrequest/7',
       status: { state: 'open', checkedAt: '2026-12-22T08:00:00Z' },
     };
     const live = [
       {
-        url: 'https://dev.azure.com/acme/voice/_git/web/pullrequest/7',
+        url: 'https://dev.azure.com/acme/shop/_git/web/pullrequest/7',
         status: { state: 'merged', checkedAt: '2026-12-22T09:00:00Z' },
         sessions: [{ nodeId: NODE_A, sessionId: 's-1', role: 'created' }],
       },

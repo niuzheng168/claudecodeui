@@ -140,7 +140,7 @@ test('node routes require verified owner SSO and reject non-target input before 
 
 const scope = { organization: 'example-org', project: 'Example Project' };
 const intakeRaw = (id: number, extra: Record<string, unknown> = {}) => ({ id, rev: 3, fields: {
-  ...raw(id).fields, 'System.Tags': 'codey_A; SLA', 'System.AreaPath': 'Example\\Voice', 'System.CreatedBy': { displayName: 'Detector Bot' },
+  ...raw(id).fields, 'System.Tags': 'codey_A; SLA', 'System.AreaPath': 'Example\\Shop', 'System.CreatedBy': { displayName: 'Detector Bot' },
   'System.CreatedDate': '2026-11-05T01:00:00Z', 'System.ChangedDate': '2026-11-05T02:00:00Z', ...extra,
 } });
 

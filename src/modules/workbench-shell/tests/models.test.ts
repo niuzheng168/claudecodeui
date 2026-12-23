@@ -684,10 +684,10 @@ describe('projectHomeModel', () => {
 
     expect(taskName(42)).toBe('codey-task-0042');
     expect(autoTaskName(7)).toBe('codey-auto-0007');
-    expect(adoTaskName(42013)).toBe('codey-ado-42013');
+    expect(adoTaskName(1234)).toBe('codey-ado-1234');
     expect(taskBranch(project, 'codey-task-0042')).toBe('alex/task-0042');
     expect(taskBranch(project, 'codey-auto-0007')).toBe('alex/auto-0007');
-    expect(taskBranch(project, 'codey-ado-42013')).toBe('alex/wi-42013');
+    expect(taskBranch(project, 'codey-ado-1234')).toBe('alex/wi-1234');
     expect(() => taskBranch(project, 'invalid')).toThrow();
 
     expect(isTaskPath('/home/dev/checkout/tasks/codey-auto-0007')).toBe(true);
@@ -747,13 +747,13 @@ describe('adoModel', () => {
       url: `https://dev.azure.com/myorg/My%20Proj/_queries/query/${queryId}`,
     });
 
-    const legacyItem = readAdoTarget('https://MyOrg.visualstudio.com/DefaultCollection/Voice/_workitems/edit/42013');
+    const legacyItem = readAdoTarget('https://MyOrg.visualstudio.com/DefaultCollection/Shop/_workitems/edit/1234');
     expect(legacyItem).toEqual({
       organization: 'myorg',
-      project: 'Voice',
+      project: 'Shop',
       kind: 'item',
-      id: '42013',
-      url: 'https://dev.azure.com/myorg/Voice/_workitems/edit/42013',
+      id: '1234',
+      url: 'https://dev.azure.com/myorg/Shop/_workitems/edit/1234',
     });
 
     const numericWithScope = readAdoTarget('98765', legacyItem.url);
@@ -762,11 +762,11 @@ describe('adoModel', () => {
 
     expect(() => readAdoTarget('98765')).toThrow();
     expect(() =>
-      readAdoTarget(`https://dev.azure.com/MyOrg/Voice/_queries/query/${queryId}?tempQueryId=abc`),
+      readAdoTarget(`https://dev.azure.com/MyOrg/Shop/_queries/query/${queryId}?tempQueryId=abc`),
     ).toThrow('临时查询');
-    expect(() => readAdoTarget('http://dev.azure.com/MyOrg/Voice/_workitems/edit/123')).toThrow();
-    expect(() => readAdoTarget('https://evil.example.com/MyOrg/Voice/_workitems/edit/123')).toThrow();
-    expect(() => readAdoTarget('https://dev.azure.com/MyOrg/Voice/_workitems/edit/9999999999')).toThrow();
+    expect(() => readAdoTarget('http://dev.azure.com/MyOrg/Shop/_workitems/edit/123')).toThrow();
+    expect(() => readAdoTarget('https://evil.example.com/MyOrg/Shop/_workitems/edit/123')).toThrow();
+    expect(() => readAdoTarget('https://dev.azure.com/MyOrg/Shop/_workitems/edit/9999999999')).toThrow();
 
     expect(adoScopes([{ url: legacyItem.url }, { url: numericWithScope.url }, { url: q.url }])).toHaveLength(2);
   });

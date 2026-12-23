@@ -22,7 +22,7 @@ const LIST = {
       }],
     },
     {
-      url: 'https://dev.azure.com/acme/voice/_git/service/pullrequest/2', platform: 'ado', number: 2, title: '上线', repository: 'service',
+      url: 'https://dev.azure.com/acme/shop/_git/service/pullrequest/2', platform: 'ado', number: 2, title: '上线', repository: 'service',
       status: { state: 'merged' },
       sessions: [],
       drives: [{
@@ -117,7 +117,7 @@ describe('PR filters', () => {
   });
 
   it('names one Azure DevOps PR alike on both hosts', () => {
-    expect(pullRequestKey('https://acme.visualstudio.com/DefaultCollection/Voice/_git/Web/pullrequest/7?_a=files'))
-      .toBe(pullRequestKey('https://dev.azure.com/acme/voice/_git/web/pullrequest/7'));
+    expect(pullRequestKey('https://acme.visualstudio.com/DefaultCollection/Shop/_git/Web/pullrequest/7?_a=files'))
+      .toBe(pullRequestKey('https://dev.azure.com/acme/shop/_git/web/pullrequest/7'));
   });
 });

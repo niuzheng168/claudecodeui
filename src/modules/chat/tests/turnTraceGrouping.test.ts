@@ -27,40 +27,40 @@ function makeToolMessage(
 describe('turnTraceGrouping', () => {
   it('collapses a multi-step Claude turn with short transitional narration into one trace + final answer', () => {
     const messages: ChatMessage[] = [
-      { type: 'user', content: 'Update live avatar support and add tests', timestamp: '2026-12-07T14:00:00Z' },
+      { type: 'user', content: 'Update saved cart support and add tests', timestamp: '2026-12-07T14:00:00Z' },
       makeToolMessage('Bash', {
-        command: 'cd ~/g/voice-first-agent-dev.worktree/alex/gpt-live/web && grep -n "export function" src/lib/gptLive.mjs',
-        description: 'Inspect gptLive exports',
+        command: 'cd ~/work/shop.worktree/alex/live-cart/web && grep -n "export function" src/lib/liveCart.mjs',
+        description: 'Inspect liveCart exports',
       }),
       makeToolMessage('Read', {
-        file_path: '/home/alex/g/voice-first-agent-dev.worktree/alex/gpt-live/web/src/AgentConfig.jsx',
+        file_path: '/home/alex/work/shop.worktree/alex/live-cart/web/src/AgentConfig.jsx',
       }),
       { type: 'assistant', content: 'Now the edits. Library first:', timestamp: '2026-12-07T14:00:02Z' },
       makeToolMessage('Edit', {
-        file_path: '/home/alex/g/voice-first-agent-dev.worktree/alex/gpt-live/web/src/lib/gptLive.mjs',
+        file_path: '/home/alex/work/shop.worktree/alex/live-cart/web/src/lib/liveCart.mjs',
         old_string: 'const a = 1;\nconst b = 2;',
         new_string: 'const a = 1;\nconst b = 3;\nconst c = 4;',
       }),
       makeToolMessage('Edit', {
-        file_path: '/home/alex/g/voice-first-agent-dev.worktree/alex/gpt-live/web/src/lib/gptLive.mjs',
+        file_path: '/home/alex/work/shop.worktree/alex/live-cart/web/src/lib/liveCart.mjs',
         old_string: 'export const VERSION = 1;',
         new_string: 'export const VERSION = 2;',
       }),
       { type: 'assistant', content: 'Now the session controls.', timestamp: '2026-12-07T14:00:04Z' },
       makeToolMessage('Edit', {
-        file_path: '/home/alex/g/voice-first-agent-dev.worktree/alex/gpt-live/web/src/SessionControls.jsx',
+        file_path: '/home/alex/work/shop.worktree/alex/live-cart/web/src/SessionControls.jsx',
         old_string: '<button>Old</button>',
-        new_string: '<button>Managed Avatar</button>\n<span>Ready</span>',
+        new_string: '<button>Saved Cart</button>\n<span>Ready</span>',
       }),
       {
         type: 'assistant',
-        content: 'Updated `gptLive.mjs` and `SessionControls.jsx` to support managed avatar sessions. All tests pass.',
+        content: 'Updated `liveCart.mjs` and `SessionControls.jsx` to support saved carts. All tests pass.',
         timestamp: '2026-12-07T14:00:08Z',
       },
     ];
 
     const grouped = groupMessagesIntoTurnTraces(messages, {
-      workspacePath: '/home/alex/g/voice-first-agent-dev.worktree/alex/gpt-live',
+      workspacePath: '/home/alex/work/shop.worktree/alex/live-cart',
     });
 
     expect(grouped).toHaveLength(3);
@@ -79,7 +79,7 @@ describe('turnTraceGrouping', () => {
 
     // Deduplicated changed files with aggregated edit counts and diff stats
     expect(trace.changedFiles).toHaveLength(2);
-    expect(trace.changedFiles[0].displayPath).toBe('web/src/lib/gptLive.mjs');
+    expect(trace.changedFiles[0].displayPath).toBe('web/src/lib/liveCart.mjs');
     expect(trace.changedFiles[0].editCount).toBe(2);
     expect(trace.changedFiles[0].added).toBeGreaterThan(0);
     expect(trace.changedFiles[1].displayPath).toBe('web/src/SessionControls.jsx');

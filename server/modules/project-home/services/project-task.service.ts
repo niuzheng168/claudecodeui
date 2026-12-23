@@ -14,7 +14,7 @@ import { gitCredentials } from './project-home.service.js';
 /**
  * Task folders (codey/docs/codey-project-home.md §8): `<main folder>/tasks/<name>`,
  * one per task: `codey-task-0042` for a session started by hand (the number
- * is the project's, from the Portal), `codey-ado-42013` for a work item.
+ * is the project's, from the Portal), `codey-ado-1234` for a work item.
  * Sessions run there. The agent adds a worktree of each repository it changes
  * with the folder's `.codey/task.mjs`, on the task's branch, so what one task
  * changes across repositories sits side by side. The folder's AGENTS.md tells

@@ -29,12 +29,12 @@ afterEach(() => {
 
 test.each([
   [
-    '/Users/owner/itx/diy机箱全部资料合集_20241018_211646/解压记录.json',
-    '/Users/owner/itx/diy机箱全部资料合集_20241018_211646/解压记录.json',
+    '/Users/owner/files/示例资料合集_20250101_120000/解压记录.json',
+    '/Users/owner/files/示例资料合集_20250101_120000/解压记录.json',
   ],
   [
-    '/Users/owner/itx/diy%E6%9C%BA%E7%AE%B1%E5%85%A8%E9%83%A8%E8%B5%84%E6%96%99%E5%90%88%E9%9B%86_20241018_211646/%E8%A7%A3%E5%8E%8B%E8%AE%B0%E5%BD%95.json',
-    '/Users/owner/itx/diy机箱全部资料合集_20241018_211646/解压记录.json',
+    '/Users/owner/files/%E7%A4%BA%E4%BE%8B%E8%B5%84%E6%96%99%E5%90%88%E9%9B%86_20250101_120000/%E8%A7%A3%E5%8E%8B%E8%AE%B0%E5%BD%95.json',
+    '/Users/owner/files/示例资料合集_20250101_120000/解压记录.json',
   ],
   ['解压记录.json', '解压记录.json'],
   ['./资料/解压记录.json', './资料/解压记录.json'],
@@ -81,7 +81,7 @@ test.each([false, true])('historical and streaming replies decode both settled a
 });
 
 test('the file API receives a decoded path while the DOM retains a URL-encoded href', async () => {
-  const filePath = '/Users/owner/itx/diy机箱全部资料合集_20241018_211646/解压记录.json';
+  const filePath = '/Users/owner/files/示例资料合集_20250101_120000/解压记录.json';
   const fetchFile = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ content: '{"records":[]}' })));
   vi.stubGlobal('fetch', fetchFile);
   const onOpen = vi.fn(async (path: string) => {

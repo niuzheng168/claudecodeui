@@ -68,10 +68,10 @@ const GH_API_PULLS_PATH = /(?:^|[\s'"/])repos\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\
 const ADO_API_PULLS_PATH = /_apis\/git\/repositories\/[^/\s'"]+\/pullrequests(?![\w/])/i;
 const CUSTOM_PR_CREATE_CMD = /\b(?:create|open|new|submit)[_-]?pr\b|\bpr[_-]?create\b|createPullRequest|create_pull_request/i;
 // A PR helper script (`ado_pr.py`, `create-pr.sh`) run with a source and a target branch creates a PR,
-// unless it is told which existing PR to change (`--update-pr 47502`).
+// unless it is told which existing PR to change (`--update-pr 30107`).
 const PR_SCRIPT_NAME = /(?:^|[\s/'"=;&|(])(?:[\w.-]*[_-])?(?:pr|pull[_-]?request)(?:[_-][\w.-]*)?\.(?:py|sh|mjs|cjs|js|ts|ps1|rb)\b/i;
 const PR_SCRIPT_NAME_GLOBAL = new RegExp(PR_SCRIPT_NAME.source, 'gi');
-// A PR script named for creating one (`create_pr_42677.py`, `open_voicelive_pr.py`), not `reopen_pr.py`.
+// A PR script named for creating one (`create_pr_30104.py`, `open_cart_pr.py`), not `reopen_pr.py`.
 const CREATION_NAME_WORD = /(?:^|[^a-z])(?:create|open|new|submit)(?:[^a-z]|$)/i;
 // `ado_pr.py create <org> ...` or `pr-ado.py <repo> create`, including the closing quote of `bash -lc '...'`.
 const PR_SCRIPT_CREATE_SUBCOMMAND = new RegExp(
@@ -779,8 +779,8 @@ function extractTruncatedAdoJsonPr(
 /**
  * Reads the new PR's number from creation output without a URL or PR JSON:
  * a bare ID (`--query pullRequestId -o tsv`), the first value of a tsv projection that starts
- * with the ID (`--query "[pullRequestId,status,isDraft]"` prints `47976`, `active`, `false`),
- * or a line such as `PR 49418 created`.
+ * with the ID (`--query "[pullRequestId,status,isDraft]"` prints `30109`, `active`, `false`),
+ * or a line such as `PR 30122 created`.
  */
 function readCreatedPrNumber(texts: string[], idFirstTsv: boolean): { prId: number; bare: boolean } | null {
   const bareId = texts.map((text) => text.trim().match(idFirstTsv ? /^([1-9]\d*)(?:\s*\n|\t|$)/ : /^([1-9]\d*)$/)?.[1])
@@ -1380,7 +1380,7 @@ function hasPrCreateSubcommand(command: string): boolean {
   return false;
 }
 
-// `python3 scratch/create_pr_42677.py` creates a PR; `create_pr_comment.py` adds to an existing one.
+// `python3 scratch/create_pr_30104.py` creates a PR; `create_pr_comment.py` adds to an existing one.
 function hasPrCreationScriptName(command: string): boolean {
   for (const [name] of command.matchAll(PR_SCRIPT_NAME_GLOBAL)) {
     if (CREATION_NAME_WORD.test(name) && !NON_CREATION_PR_SEGMENTS.test(name)) {
@@ -1753,7 +1753,7 @@ function extractAssistantCreatedPrs(
       if (!ASSISTANT_CREATION_SIGNAL.test(surrounding)) {
         continue;
       }
-      // Pasted or printed only later: the claim must sit right next to the link (`PR 已发出：[PR 49327](…)`),
+      // Pasted or printed only later: the claim must sit right next to the link (`PR 已发出：[PR 30120](…)`),
       // not elsewhere in a long reply that also mentions another PR.
       if (excludedKeys.has(parsed.dedupeKey)) {
         const labelStart = text.lastIndexOf('[', index);
@@ -2119,7 +2119,7 @@ export async function extractSessionPullRequestsFromMessages(
       isDirectFirstStdoutTsv(command, createCall),
     );
     if (!created) {
-      // Several all-digit lines (`3582` from a length check, then `2488217` from the script)
+      // Several all-digit lines (`3582` from a length check, then `3000107` from the script)
       // or multiple labelled PR numbers: each is only a candidate, taken when the assistant
       // later cites a PR URL with that number.
       for (const text of [...unwrappedTexts, invocation.resultContent]) {
@@ -2148,7 +2148,7 @@ export async function extractSessionPullRequestsFromMessages(
       continue;
     }
     // A labelled number can come from a call that only updates a PR (a PATCH script printing
-    // `Merged PR 49392: ...`), and the git remote is the session's repository, not the PR's.
+    // `Merged PR 30121: ...`), and the git remote is the session's repository, not the PR's.
     // An explicit `az repos pr create` call always creates a PR in its flags/remote repository.
     if (creationKind === 'ado' && (created.bare || createCall.cli === 'az')) {
       const repoName = hint.adoRepo && !isGuid(hint.adoRepo)

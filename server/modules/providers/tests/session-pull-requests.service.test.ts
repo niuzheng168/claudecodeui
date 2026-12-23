@@ -63,9 +63,9 @@ test('does not take a title or repository the shell expands for the PR\'s own', 
       kind: 'tool_use',
       toolName: 'Bash',
       toolInput: {
-        command: 'for key in specs; do gh pr create --repo Azure/azure-rest-api-specs --title "$(head -1 $L/$key-PR.md)" --body-file $L/$key-PR.md; done',
+        command: 'for key in specs; do gh pr create --repo acme/api-specs --title "$(head -1 $L/$key-PR.md)" --body-file $L/$key-PR.md; done',
       },
-      toolResult: { content: 'https://github.com/Azure/azure-rest-api-specs/pull/48995\n', isError: false },
+      toolResult: { content: 'https://github.com/acme/api-specs/pull/30117\n', isError: false },
     }),
     makeMessage({
       id: 'm2',
@@ -87,7 +87,7 @@ test('does not take a title or repository the shell expands for the PR\'s own', 
 
   const prs = await extractSessionPullRequestsFromMessages(messages);
   const titles = Object.fromEntries(prs.map((pr) => [pr.number, pr.title]));
-  assert.equal(titles[48995], undefined, 'the unexpanded $(head …) is not the title');
+  assert.equal(titles[30117], undefined, 'the unexpanded $(head …) is not the title');
   assert.equal(titles[43], 'Costs $5 less', 'single quotes are literal');
   assert.equal(titles[44], 'Escaped $HOME stays', 'an escaped $ is literal');
 });
@@ -506,15 +506,15 @@ test('extracts ADO PR from --query "{id:pullRequestId,url:url}" projection with 
       kind: 'tool_use',
       toolName: 'Bash',
       toolInput: {
-        command: 'cd /workspace/repos/orchestrator-worktree && timeout 180 az repos pr create --org https://dev.azure.com/contoso --project Platform --repository d6992413-0c36-4a74-b711-2be5d8e97bce --source-branch feat/sideband-attach --target-branch main --title "Live sideband attach" --query "{id:pullRequestId,status:status,isDraft:isDraft,url:url}" -o json 2>&1 | tail -8',
+        command: 'cd /workspace/repos/orchestrator-worktree && timeout 180 az repos pr create --org https://dev.azure.com/contoso --project Platform --repository 00000000-0000-4000-8000-000000000002 --source-branch feat/export-orders --target-branch main --title "Export orders overnight" --query "{id:pullRequestId,status:status,isDraft:isDraft,url:url}" -o json 2>&1 | tail -8',
       },
       toolResult: {
         content: [
           '{',
-          '  "id": 48468,',
+          '  "id": 30113,',
           '  "isDraft": false,',
           '  "status": "active",',
-          '  "url": "https://dev.azure.com/contoso/572154e8-ff1c-44fb-8c60-84df4ad5399c/_apis/git/repositories/d6992413-0c36-4a74-b711-2be5d8e97bce/pullRequests/48468"',
+          '  "url": "https://dev.azure.com/contoso/00000000-0000-4000-8000-000000000001/_apis/git/repositories/00000000-0000-4000-8000-000000000002/pullRequests/30113"',
           '}',
           'Shell cwd was reset to /workspace/repos/other-worktree',
         ].join('\n'),
@@ -536,10 +536,10 @@ test('extracts ADO PR from --query "{id:pullRequestId,url:url}" projection with 
   assert.deepEqual(seenCwds, ['/workspace/repos/orchestrator-worktree']);
   assert.deepEqual(prs, [
     {
-      url: 'https://dev.azure.com/contoso/Platform/_git/orchestrator/pullrequest/48468',
+      url: 'https://dev.azure.com/contoso/Platform/_git/orchestrator/pullrequest/30113',
       platform: 'ado',
-      number: 48468,
-      title: 'Live sideband attach',
+      number: 30113,
+      title: 'Export orders overnight',
       repository: 'Platform/orchestrator',
       isDraft: false,
       createdAt: '2026-12-02T03:21:37.054Z',
@@ -556,16 +556,16 @@ test('reads az repos pr create flags from the create call, not from mkdir -p bef
       toolName: 'Bash',
       toolInput: {
         command: [
-          "mkdir -p /tmp/pr-live-usage && cat > /tmp/pr-live-usage/description.md <<'EOF'",
+          "mkdir -p /tmp/pr-order-totals && cat > /tmp/pr-order-totals/description.md <<'EOF'",
           '## Why',
           '',
           'Run it with -p 4 -r 2 --title Wrong.',
           'EOF',
-          'cd /work/harbor-worktree && az repos pr create --organization https://dev.azure.com/fabrikam --project Harbor --repository harbor --source-branch alex/live-usage --target-branch master --title "fix(voice): report GPT Live usage in whole seconds" --description "@/tmp/pr-live-usage/description.md" --query "{id:pullRequestId,status:status,isDraft:isDraft}" -o json 2>&1 | tail -15',
+          'cd /work/harbor-worktree && az repos pr create --organization https://dev.azure.com/fabrikam --project Harbor --repository harbor --source-branch alex/order-totals --target-branch master --title "fix(cart): report the order totals in whole cents" --description "@/tmp/pr-order-totals/description.md" --query "{id:pullRequestId,status:status,isDraft:isDraft}" -o json 2>&1 | tail -15',
         ].join('\n'),
       },
       toolResult: {
-        content: '{\n  "id": 2506352,\n  "isDraft": false,\n  "status": "active"\n}',
+        content: '{\n  "id": 3000109,\n  "isDraft": false,\n  "status": "active"\n}',
         isError: false,
       },
     }),
@@ -574,7 +574,7 @@ test('reads az repos pr create flags from the create call, not from mkdir -p bef
       timestamp: '2026-12-16T04:03:27.050Z',
       kind: 'text',
       role: 'assistant',
-      content: 'PR 已创建：[Harbor PR 2506352: fix(voice): report GPT Live usage in whole seconds](https://fabrikam.visualstudio.com/Harbor/_git/harbor/pullrequest/2506352)',
+      content: 'PR 已创建：[Harbor PR 3000109: fix(cart): report the order totals in whole cents](https://fabrikam.visualstudio.com/Harbor/_git/harbor/pullrequest/3000109)',
     }),
   ];
 
@@ -584,10 +584,10 @@ test('reads az repos pr create flags from the create call, not from mkdir -p bef
 
   assert.deepEqual(prs, [
     {
-      url: 'https://dev.azure.com/fabrikam/Harbor/_git/harbor/pullrequest/2506352',
+      url: 'https://dev.azure.com/fabrikam/Harbor/_git/harbor/pullrequest/3000109',
       platform: 'ado',
-      number: 2506352,
-      title: 'fix(voice): report GPT Live usage in whole seconds',
+      number: 3000109,
+      title: 'fix(cart): report the order totals in whole cents',
       repository: 'harbor',
       isDraft: false,
       createdAt: '2026-12-16T04:02:14.194Z',
@@ -603,9 +603,9 @@ test('reads az -t as the target branch and -d as the description, not as title a
       kind: 'tool_use',
       toolName: 'Bash',
       toolInput: {
-        command: 'az repos pr create --org https://dev.azure.com/contoso --project Speech --repository orchestrator -s alex/retry -t main --title "Retry the attach" -d "Short description" -o tsv --query "[pullRequestId]"',
+        command: 'az repos pr create --org https://dev.azure.com/contoso --project Catalog --repository orchestrator -s alex/retry -t main --title "Retry the export" -d "Short description" -o tsv --query "[pullRequestId]"',
       },
-      toolResult: { content: '49501', isError: false },
+      toolResult: { content: '30125', isError: false },
     }),
   ];
 
@@ -613,11 +613,11 @@ test('reads az -t as the target branch and -d as the description, not as title a
 
   assert.deepEqual(prs, [
     {
-      url: 'https://dev.azure.com/contoso/Speech/_git/orchestrator/pullrequest/49501',
+      url: 'https://dev.azure.com/contoso/Catalog/_git/orchestrator/pullrequest/30125',
       platform: 'ado',
-      number: 49501,
-      title: 'Retry the attach',
-      repository: 'Speech/orchestrator',
+      number: 30125,
+      title: 'Retry the export',
+      repository: 'Catalog/orchestrator',
       createdAt: '2026-12-16T05:00:00.000Z',
     },
   ]);
@@ -668,13 +668,13 @@ test('upgrades GUID-based ADO PR from Pass 1 when assistant cites the web URL wi
       kind: 'tool_use',
       toolName: 'Bash',
       toolInput: {
-        command: 'az repos pr create --org https://dev.azure.com/contoso --project Platform --repository d6992413-0c36-4a74-b711-2be5d8e97bce --title "Sideband attach" --query "{id:pullRequestId,isDraft:isDraft,url:url}" -o json',
+        command: 'az repos pr create --org https://dev.azure.com/contoso --project Platform --repository 00000000-0000-4000-8000-000000000002 --title "Export orders" --query "{id:pullRequestId,isDraft:isDraft,url:url}" -o json',
       },
       toolResult: {
         content: JSON.stringify({
-          id: 48468,
+          id: 30113,
           isDraft: false,
-          url: 'https://dev.azure.com/contoso/572154e8-ff1c-44fb-8c60-84df4ad5399c/_apis/git/repositories/d6992413-0c36-4a74-b711-2be5d8e97bce/pullRequests/48468',
+          url: 'https://dev.azure.com/contoso/00000000-0000-4000-8000-000000000001/_apis/git/repositories/00000000-0000-4000-8000-000000000002/pullRequests/30113',
         }),
         isError: false,
       },
@@ -684,7 +684,7 @@ test('upgrades GUID-based ADO PR from Pass 1 when assistant cites the web URL wi
       timestamp: '2026-12-02T03:22:32.948Z',
       kind: 'text',
       role: 'assistant',
-      content: 'PR 48468 已经开好了，跨 pod 的部署改动和 attach 功能在同一个 PR 里，测试集群复用现有的 Redis 实例。真正的跨 pod 转发和访问要等部署到测试环境之后才能验证，本地验证不到。\n\n- PR：https://dev.azure.com/contoso/Platform/_git/orchestrator/pullrequest/48468',
+      content: 'PR 30113 已经开好了，跨机器的部署改动和订单导出功能在同一个 PR 里，测试环境复用现有的缓存实例。真正的跨机器导出和下载要等部署到测试环境之后才能验证，本地验证不到。\n\n- PR：https://dev.azure.com/contoso/Platform/_git/orchestrator/pullrequest/30113',
     }),
   ];
 
@@ -696,10 +696,10 @@ test('upgrades GUID-based ADO PR from Pass 1 when assistant cites the web URL wi
 
   assert.deepEqual(prs, [
     {
-      url: 'https://dev.azure.com/contoso/Platform/_git/orchestrator/pullrequest/48468',
+      url: 'https://dev.azure.com/contoso/Platform/_git/orchestrator/pullrequest/30113',
       platform: 'ado',
-      number: 48468,
-      title: 'Sideband attach',
+      number: 30113,
+      title: 'Export orders',
       repository: 'Platform/orchestrator',
       isDraft: false,
       createdAt: '2026-12-02T03:21:37.054Z',
@@ -714,16 +714,16 @@ test('captures Chinese "开好了" PR announcement even after a long lead-in sen
       timestamp: '2026-12-02T03:22:32.948Z',
       kind: 'text',
       role: 'assistant',
-      content: 'PR 48468 已经开好了，跨 pod 的部署改动和 attach 功能在同一个 PR 里，测试集群复用现有的 Redis 实例。真正的跨 pod 转发和访问要等部署到测试环境之后才能验证，本地验证不到，这里补充一些背景说明以确保超过一百六十个字符窗口。\n\n- PR：https://dev.azure.com/contoso/Platform/_git/orchestrator/pullrequest/48468\n- Work item：新建了 #40603',
+      content: 'PR 30113 已经开好了，跨机器的部署改动和订单导出功能在同一个 PR 里，测试环境复用现有的缓存实例。真正的跨机器导出和下载要等部署到测试环境之后才能验证，本地验证不到，这里补充一些背景说明以确保超过一百六十个字符窗口。\n\n- PR：https://dev.azure.com/contoso/Platform/_git/orchestrator/pullrequest/30113\n- Work item：新建了 #30102',
     }),
   ];
 
   const prs = await extractSessionPullRequestsFromMessages(messages);
   assert.deepEqual(prs, [
     {
-      url: 'https://dev.azure.com/contoso/Platform/_git/orchestrator/pullrequest/48468',
+      url: 'https://dev.azure.com/contoso/Platform/_git/orchestrator/pullrequest/30113',
       platform: 'ado',
-      number: 48468,
+      number: 30113,
       repository: 'Platform/orchestrator',
       createdAt: '2026-12-02T03:22:32.948Z',
     },
@@ -749,8 +749,8 @@ test('extracts PRs from REST creation scripts that print only "PR <id>" and from
       timestamp: '2026-12-09T01:32:00.000Z',
       kind: 'tool_use',
       toolName: 'Bash',
-      toolInput: { command: adoScript('https://dev.azure.com/contoso/Speech/_apis/git/repositories/TtsServer/pullrequests') },
-      toolResult: { content: 'PR 49392 created: active | draft: False\nsource commit: 1a893ba39c48', isError: false },
+      toolInput: { command: adoScript('https://dev.azure.com/contoso/Catalog/_apis/git/repositories/search/pullrequests') },
+      toolResult: { content: 'PR 30121 created: active | draft: False\nsource commit: 1a893ba39c48', isError: false },
     }),
     makeMessage({
       id: 'm1b',
@@ -761,29 +761,29 @@ test('extracts PRs from REST creation scripts that print only "PR <id>" and from
       toolInput: {
         command: [
           'cat > "$TMPFILE" <<\'EOF\'',
-          'PR = 49392',
-          'URL = f"https://dev.azure.com/contoso/Speech/_apis/git/repositories/TtsServer/pullrequests/{PR}?api-version=7.1"',
+          'PR = 30121',
+          'URL = f"https://dev.azure.com/contoso/Catalog/_apis/git/repositories/search/pullrequests/{PR}?api-version=7.1"',
           'call(URL, "PATCH", {"completionOptions": {"mergeCommitMessage": f"Merged PR {PR}: Feature"}})',
           'EOF',
           'python3 -I "$TMPFILE"; rm -f "$TMPFILE"',
         ].join('\n'),
       },
-      toolResult: { content: "options: {'mergeCommitMessage': 'Merged PR 49392: Feature'}\nmergeStatus: succeeded", isError: false },
+      toolResult: { content: "options: {'mergeCommitMessage': 'Merged PR 30121: Feature'}\nmergeStatus: succeeded", isError: false },
     }),
     makeMessage({
       id: 'a1',
       timestamp: '2026-12-09T01:33:00.000Z',
       kind: 'text',
       role: 'assistant',
-      content: 'PR 已经发出：[PR 49392](https://dev.azure.com/contoso/Speech/_git/TtsServer/pullrequest/49392)，还在等 CI。',
+      content: 'PR 已经发出：[PR 30121](https://dev.azure.com/contoso/Catalog/_git/search/pullrequest/30121)，还在等 CI。',
     }),
     makeMessage({
       id: 'm2',
       timestamp: '2026-12-09T03:50:00.000Z',
       kind: 'tool_use',
       toolName: 'Bash',
-      toolInput: { command: adoScript('https://dev.azure.com/contoso/Speech/_apis/git/repositories/TtsServer/pullrequests') },
-      toolResult: { content: 'PR 49418 active draft: False\nreviewers: [\'Speech Reviewers\']', isError: false },
+      toolInput: { command: adoScript('https://dev.azure.com/contoso/Catalog/_apis/git/repositories/search/pullrequests') },
+      toolResult: { content: 'PR 30122 active draft: False\nreviewers: [\'Catalog Reviewers\']', isError: false },
     }),
     makeMessage({
       id: 'm3',
@@ -817,27 +817,27 @@ test('extracts PRs from REST creation scripts that print only "PR <id>" and from
       createdAt: '2026-12-09T04:00:00.000Z',
     },
     {
-      url: 'https://dev.azure.com/contoso/Speech/_git/TtsServer/pullrequest/49418',
+      url: 'https://dev.azure.com/contoso/Catalog/_git/search/pullrequest/30122',
       platform: 'ado',
-      number: 49418,
-      repository: 'Speech/TtsServer',
+      number: 30122,
+      repository: 'Catalog/search',
       createdAt: '2026-12-09T03:50:00.000Z',
     },
     {
-      url: 'https://dev.azure.com/contoso/Speech/_git/TtsServer/pullrequest/49392',
+      url: 'https://dev.azure.com/contoso/Catalog/_git/search/pullrequest/30121',
       platform: 'ado',
-      number: 49392,
-      repository: 'Speech/TtsServer',
+      number: 30121,
+      repository: 'Catalog/search',
       createdAt: '2026-12-09T01:32:00.000Z',
     },
   ]);
 });
 
 test('extracts PRs from a PR helper script run with source and target branches and from az tsv projections', async () => {
-  const helper = 'cd /tmp/work/scripts && python3 ado_pr.py --org contoso --project Speech --project-id 572154e8-ff1c-44fb-8c60-84df4ad5399c --repo-id d6992413-0c36-4a74-b711-2be5d8e97bce';
+  const helper = 'cd /tmp/work/scripts && python3 ado_pr.py --org contoso --project Catalog --project-id 00000000-0000-4000-8000-000000000001 --repo-id 00000000-0000-4000-8000-000000000002';
   const helperOutput = (id: number, repo: string, isDraft: boolean) => JSON.stringify({
     id,
-    url: `https://dev.azure.com/contoso/Speech/_git/${repo}/pullrequest/${id}`,
+    url: `https://dev.azure.com/contoso/Catalog/_git/${repo}/pullrequest/${id}`,
     status: 'active',
     isDraft,
     descriptionLength: 3102,
@@ -848,8 +848,8 @@ test('extracts PRs from a PR helper script run with source and target branches a
       timestamp: '2026-12-09T08:03:58.000Z',
       kind: 'tool_use',
       toolName: 'Bash',
-      toolInput: { command: `${helper} --source alex/allowlist --target main --title "Trust the hub identities" --description-file /tmp/work/pr.md --work-item 38442 2>&1 | grep -v -i token` },
-      toolResult: { content: `${helperOutput(49453, 'orchestrator', false)}\nShell cwd was reset to /home/user/repo`, isError: false },
+      toolInput: { command: `${helper} --source alex/allowlist --target main --title "Read the allow list" --description-file /tmp/work/pr.md --work-item 30101 2>&1 | grep -v -i token` },
+      toolResult: { content: `${helperOutput(30123, 'orchestrator', false)}\nShell cwd was reset to /home/user/repo`, isError: false },
     }),
     makeMessage({
       id: 'm2',
@@ -858,15 +858,15 @@ test('extracts PRs from a PR helper script run with source and target branches a
       toolName: 'Bash',
       // Edits the helper; its text mentions flags but the command does not run a creation.
       toolInput: { command: 'cd /tmp/work/scripts && python3 - <<\'EOF\'\nfrom pathlib import Path\np = Path("ado_pr.py")\ns = p.read_text().replace(\'--work-item\', \'--draft\')\nEOF\ngit log --oneline -1' },
-      toolResult: { content: '41:    parser.add_argument("--draft", action="store_true")\n2f9460c6f Enforce caller authentication', isError: false },
+      toolResult: { content: '41:    parser.add_argument("--draft", action="store_true")\n2f9460c6f Check the allow list', isError: false },
     }),
     makeMessage({
       id: 'm3',
       timestamp: '2026-12-09T08:07:01.000Z',
       kind: 'tool_use',
       toolName: 'Bash',
-      toolInput: { command: `wc -m /tmp/work/pr-enforce.md; ${helper} --source alex/euap-enforce --target main --title "Enforce caller authentication" --description-file /tmp/work/pr-enforce.md --work-item 38442 --draft 2>&1` },
-      toolResult: { content: `3125 /tmp/work/pr-enforce.md\n${helperOutput(49455, 'orchestrator', true)}`, isError: false },
+      toolInput: { command: `wc -m /tmp/work/pr-enforce.md; ${helper} --source alex/enforce --target main --title "Check the allow list" --description-file /tmp/work/pr-enforce.md --work-item 30101 --draft 2>&1` },
+      toolResult: { content: `3125 /tmp/work/pr-enforce.md\n${helperOutput(30124, 'orchestrator', true)}`, isError: false },
     }),
     makeMessage({
       id: 'm4',
@@ -874,8 +874,8 @@ test('extracts PRs from a PR helper script run with source and target branches a
       kind: 'tool_use',
       toolName: 'Bash',
       // Updates a PR this session did not create.
-      toolInput: { command: `${helper} --source alex/other --target main --title "Other" --description-file /tmp/work/other.md --update-pr 46000` },
-      toolResult: { content: helperOutput(46000, 'orchestrator', false), isError: false },
+      toolInput: { command: `${helper} --source alex/other --target main --title "Other" --description-file /tmp/work/other.md --update-pr 30105` },
+      toolResult: { content: helperOutput(30105, 'orchestrator', false), isError: false },
     }),
     makeMessage({
       id: 'm5',
@@ -883,9 +883,9 @@ test('extracts PRs from a PR helper script run with source and target branches a
       kind: 'tool_use',
       toolName: 'Bash',
       toolInput: {
-        command: 'az repos pr create --org https://dev.azure.com/contoso --project Speech --repository orchestrator --source-branch alex/design --target-branch main --title "Media Gateway design" --description "$(cat /tmp/work/design.md)" --work-items 38442 -o tsv --query "[pullRequestId,status,isDraft]" 2>&1',
+        command: 'az repos pr create --org https://dev.azure.com/contoso --project Catalog --repository orchestrator --source-branch alex/design --target-branch main --title "Import service design" --description "$(cat /tmp/work/design.md)" --work-items 30101 -o tsv --query "[pullRequestId,status,isDraft]" 2>&1',
       },
-      toolResult: { content: '47976\nactive\nfalse\nShell cwd was reset to /home/user/repo', isError: false },
+      toolResult: { content: '30109\nactive\nfalse\nShell cwd was reset to /home/user/repo', isError: false },
     }),
     makeMessage({
       id: 'm6',
@@ -894,9 +894,9 @@ test('extracts PRs from a PR helper script run with source and target branches a
       toolName: 'Bash',
       // The first line is the description length, not the PR number.
       toolInput: {
-        command: 'python3 - <<\'EOF\'\nprint(len(body))\nEOF\ncurl -s -X POST -H "Content-Type: application/json" -d @/tmp/work/pr3.json "https://dev.azure.com/contoso/Speech/_apis/git/repositories/orchestrator/pullrequests?api-version=7.1" | python3 -c "import json,sys;d=json.load(sys.stdin);print(d[\'pullRequestId\'], d[\'status\'])"',
+        command: 'python3 - <<\'EOF\'\nprint(len(body))\nEOF\ncurl -s -X POST -H "Content-Type: application/json" -d @/tmp/work/pr3.json "https://dev.azure.com/contoso/Catalog/_apis/git/repositories/orchestrator/pullrequests?api-version=7.1" | python3 -c "import json,sys;d=json.load(sys.stdin);print(d[\'pullRequestId\'], d[\'status\'])"',
       },
-      toolResult: { content: '1621\n47584 active', isError: false },
+      toolResult: { content: '1621\n30108 active', isError: false },
     }),
   ];
 
@@ -907,28 +907,28 @@ test('extracts PRs from a PR helper script run with source and target branches a
 
   assert.deepEqual(prs, [
     {
-      url: 'https://dev.azure.com/contoso/Speech/_git/orchestrator/pullrequest/47976',
+      url: 'https://dev.azure.com/contoso/Catalog/_git/orchestrator/pullrequest/30109',
       platform: 'ado',
-      number: 47976,
-      title: 'Media Gateway design',
-      repository: 'Speech/orchestrator',
+      number: 30109,
+      title: 'Import service design',
+      repository: 'Catalog/orchestrator',
       createdAt: '2026-11-26T05:44:12.000Z',
     },
     {
-      url: 'https://dev.azure.com/contoso/Speech/_git/orchestrator/pullrequest/49455',
+      url: 'https://dev.azure.com/contoso/Catalog/_git/orchestrator/pullrequest/30124',
       platform: 'ado',
-      number: 49455,
-      title: 'Enforce caller authentication',
-      repository: 'Speech/orchestrator',
+      number: 30124,
+      title: 'Check the allow list',
+      repository: 'Catalog/orchestrator',
       isDraft: true,
       createdAt: '2026-12-09T08:07:01.000Z',
     },
     {
-      url: 'https://dev.azure.com/contoso/Speech/_git/orchestrator/pullrequest/49453',
+      url: 'https://dev.azure.com/contoso/Catalog/_git/orchestrator/pullrequest/30123',
       platform: 'ado',
-      number: 49453,
-      title: 'Trust the hub identities',
-      repository: 'Speech/orchestrator',
+      number: 30123,
+      title: 'Read the allow list',
+      repository: 'Catalog/orchestrator',
       isDraft: false,
       createdAt: '2026-12-09T08:03:58.000Z',
     },
@@ -943,8 +943,8 @@ test('links PR numbers printed among other numbers by a creation script to the U
       timestamp: '2026-12-09T13:32:34.000Z',
       kind: 'tool_use',
       toolName: 'Bash',
-      toolInput: { command: create('alex/attach-infra master "feat: attach infrastructure" /tmp/work/pr/pr-a.md') },
-      toolResult: { content: '2488202', isError: false },
+      toolInput: { command: create('alex/export-infra master "feat: export infrastructure" /tmp/work/pr/pr-a.md') },
+      toolResult: { content: '3000106', isError: false },
     }),
     makeMessage({
       id: 'm2',
@@ -952,8 +952,8 @@ test('links PR numbers printed among other numbers by a creation script to the U
       kind: 'tool_use',
       toolName: 'Bash',
       // The description length is printed before the new PR's number.
-      toolInput: { command: `python3 - <<'EOF'\nprint(len(open('/tmp/work/pr/pr-b.md').read()))\nEOF\n${create('alex/reattach alex/attach-infra "feat: re-attach by call_id" /tmp/work/pr/pr-b.md')}` },
-      toolResult: { content: '3582\n2488217', isError: false },
+      toolInput: { command: `python3 - <<'EOF'\nprint(len(open('/tmp/work/pr/pr-b.md').read()))\nEOF\n${create('alex/resume-export alex/export-infra "feat: resume an export by its ID" /tmp/work/pr/pr-b.md')}` },
+      toolResult: { content: '3582\n3000107', isError: false },
     }),
     makeMessage({
       id: 'a1',
@@ -965,8 +965,8 @@ test('links PR numbers printed among other numbers by a creation script to the U
         '',
         '| PR | 分支 → 目标 | 内容 |',
         '|---|---|---|',
-        '| [!2488202](https://dev.azure.com/contoso/Platform/_git/platform/pullrequest/2488202) | attach-infra → master | 注册表与跨 pod 转发 |',
-        '| [!2488217](https://dev.azure.com/contoso/Platform/_git/platform/pullrequest/2488217) | reattach → attach-infra | 按 call_id 重新挂载 |',
+        '| [!3000106](https://dev.azure.com/contoso/Platform/_git/platform/pullrequest/3000106) | export-infra → master | 导出任务表和跨机器下载 |',
+        '| [!3000107](https://dev.azure.com/contoso/Platform/_git/platform/pullrequest/3000107) | resume-export → export-infra | 按编号继续导出 |',
         '',
         '另见 [!3582](https://dev.azure.com/contoso/Platform/_git/platform/pullrequest/3581)。',
       ].join('\n'),
@@ -976,16 +976,16 @@ test('links PR numbers printed among other numbers by a creation script to the U
   const prs = await extractSessionPullRequestsFromMessages(messages);
   assert.deepEqual(prs, [
     {
-      url: 'https://dev.azure.com/contoso/Platform/_git/platform/pullrequest/2488217',
+      url: 'https://dev.azure.com/contoso/Platform/_git/platform/pullrequest/3000107',
       platform: 'ado',
-      number: 2488217,
+      number: 3000107,
       repository: 'platform',
       createdAt: '2026-12-09T13:38:57.000Z',
     },
     {
-      url: 'https://dev.azure.com/contoso/Platform/_git/platform/pullrequest/2488202',
+      url: 'https://dev.azure.com/contoso/Platform/_git/platform/pullrequest/3000106',
       platform: 'ado',
-      number: 2488202,
+      number: 3000106,
       repository: 'platform',
       createdAt: '2026-12-09T13:32:34.000Z',
     },
@@ -999,19 +999,19 @@ test('captures Chinese "已经发出" PR announcements but not 发出 meaning "e
       timestamp: '2026-12-09T01:33:00.000Z',
       kind: 'text',
       role: 'assistant',
-      content: 'PR 已经发出：[PR 49392](https://dev.azure.com/contoso/Speech/_git/TtsServer/pullrequest/49392)，还在等 CI。',
+      content: 'PR 已经发出：[PR 30121](https://dev.azure.com/contoso/Catalog/_git/search/pullrequest/30121)，还在等 CI。',
     }),
     makeMessage({
       id: 'a2',
       timestamp: '2026-12-09T02:00:00.000Z',
       kind: 'text',
       role: 'assistant',
-      content: '失败的测试收到了别的测试发出的指标，和这次改动无关，PR 描述里已写明。\n- **PR：** https://dev.azure.com/contoso/Speech/_git/TtsServer/pullrequest/50001',
+      content: '失败的测试收到了别的测试发出的指标，和这次改动无关，PR 描述里已写明。\n- **PR：** https://dev.azure.com/contoso/Catalog/_git/search/pullrequest/30126',
     }),
   ];
 
   const prs = await extractSessionPullRequestsFromMessages(messages);
-  assert.deepEqual(prs.map((pr) => pr.url), ['https://dev.azure.com/contoso/Speech/_git/TtsServer/pullrequest/49392']);
+  assert.deepEqual(prs.map((pr) => pr.url), ['https://dev.azure.com/contoso/Catalog/_git/search/pullrequest/30121']);
 });
 
 test('lists PRs from a PR script "create" subcommand with positional arguments', async () => {
@@ -1022,10 +1022,10 @@ test('lists PRs from a PR script "create" subcommand with positional arguments',
       kind: 'tool_use',
       toolName: 'Bash',
       toolInput: {
-        command: 'wc -c harbor-description.md; python3 ~/g/tools/ado_pr.py create fabrikam Harbor harbor alex/greeting master "feat(voice): greeting" harbor-description.md',
+        command: 'wc -c harbor-description.md; python3 ~/tools/ado_pr.py create fabrikam Harbor harbor alex/greeting master "feat(cart): greeting" harbor-description.md',
       },
       toolResult: {
-        content: '3185 harbor-description.md\n2410154 https://dev.azure.com/fabrikam/Harbor/_git/harbor/pullrequest/2410154',
+        content: '3185 harbor-description.md\n3000101 https://dev.azure.com/fabrikam/Harbor/_git/harbor/pullrequest/3000101',
         isError: false,
       },
     }),
@@ -1034,13 +1034,13 @@ test('lists PRs from a PR script "create" subcommand with positional arguments',
       timestamp: '2026-11-05T09:10:00.000Z',
       kind: 'tool_use',
       toolName: 'Bash',
-      toolInput: { command: 'python3 ~/g/tools/ado_pr.py create-thread 2410160 "Addressed"' },
-      toolResult: { content: 'thread 7 on https://dev.azure.com/fabrikam/Harbor/_git/harbor/pullrequest/2410160', isError: false },
+      toolInput: { command: 'python3 ~/tools/ado_pr.py create-thread 3000102 "Addressed"' },
+      toolResult: { content: 'thread 7 on https://dev.azure.com/fabrikam/Harbor/_git/harbor/pullrequest/3000102', isError: false },
     }),
   ];
 
   const prs = await extractSessionPullRequestsFromMessages(messages);
-  assert.deepEqual(prs.map((pr) => pr.url), ['https://dev.azure.com/fabrikam/Harbor/_git/harbor/pullrequest/2410154']);
+  assert.deepEqual(prs.map((pr) => pr.url), ['https://dev.azure.com/fabrikam/Harbor/_git/harbor/pullrequest/3000101']);
 });
 
 test('lists PRs created with a repository selector before the subcommand, not checks or comments', async () => {
@@ -1048,7 +1048,7 @@ test('lists PRs created with a repository selector before the subcommand, not ch
     provider: 'codex',
     toolName: 'Bash',
     toolInput: { command: `/bin/bash -lc 'set -e; python3 $L/pr-ado.py ${args}'` },
-    toolResult: { content: `https://dev.azure.com/acme/Voice/_git/api/pullrequest/${id}\n`, isError: false },
+    toolResult: { content: `https://dev.azure.com/acme/Shop/_git/api/pullrequest/${id}\n`, isError: false },
   });
 
   const prs = await extractSessionPullRequestsFromMessages([
@@ -1103,7 +1103,7 @@ test('attributes a creation only to the helper whose own script contains the cre
   const run = (command: string, id?: number) => makeMessage({
     toolName: 'Bash',
     toolInput: { command },
-    toolResult: { content: id ? `https://dev.azure.com/acme/Voice/_git/api/pullrequest/${id}` : '', isError: false },
+    toolResult: { content: id ? `https://dev.azure.com/acme/Shop/_git/api/pullrequest/${id}` : '', isError: false },
   });
   const prs = await extractSessionPullRequestsFromMessages([
     run([
@@ -1123,7 +1123,7 @@ test('attributes a creation only to the helper whose own script contains the cre
 
 test('backs up unknown helpers with an explicit, counted PR list and matching successful output', async () => {
   const github = 'https://github.com/acme/sdk/pull/34';
-  const ado = 'https://dev.azure.com/acme/Voice/_git/api/pullrequest/35';
+  const ado = 'https://dev.azure.com/acme/Shop/_git/api/pullrequest/35';
   const old = 'https://github.com/acme/design/pull/34';
   const run = (output: string, command = 'python3 release.py', isError = false) => makeMessage({
     toolName: 'Bash', toolInput: { command }, toolResult: { content: output, isError },
@@ -1172,30 +1172,30 @@ test('keeps an announced PR whose link the user pastes or a read-only command pr
       timestamp: '2026-12-08T08:33:24.000Z',
       kind: 'text',
       role: 'assistant',
-      content: 'PR 已发出：[PR 49327](https://speedme.visualstudio.com/TextToSpeech/_git/checkout-orchestrator/pullrequest/49327)，merge 检查已通过。',
+      content: 'PR 已发出：[PR 30120](https://northwind.visualstudio.com/Storefront/_git/checkout-orchestrator/pullrequest/30120)，merge 检查已通过。',
     }),
     makeMessage({
       id: 'u1',
       timestamp: '2026-12-08T09:47:45.000Z',
       kind: 'text',
       role: 'user',
-      content: '看下这个comment https://speedme.visualstudio.com/TextToSpeech/_git/checkout-orchestrator/pullRequest/49327?discussionId=477842',
+      content: '看下这个comment https://northwind.visualstudio.com/Storefront/_git/checkout-orchestrator/pullRequest/30120?discussionId=7001',
     }),
     makeMessage({
       id: 'a2',
       timestamp: '2026-12-08T10:00:00.000Z',
       kind: 'text',
       role: 'assistant',
-      content: 'SkymanDocker 的 PR 已经建好了：[PR 2440358](https://dev.azure.com/fabrikam/Harbor/_git/SkymanDocker/pullrequest/2440358)。',
+      content: 'harbor-images 的 PR 已经建好了：[PR 3000103](https://dev.azure.com/fabrikam/Harbor/_git/harbor-images/pullrequest/3000103)。',
     }),
     makeMessage({
       id: 'm1',
       timestamp: '2026-12-08T11:00:00.000Z',
       kind: 'tool_use',
       toolName: 'Bash',
-      toolInput: { command: 'az repos pr show --id 46358 --org https://dev.azure.com/speedme --query description -o tsv' },
+      toolInput: { command: 'az repos pr show --id 30106 --org https://dev.azure.com/northwind --query description -o tsv' },
       toolResult: {
-        content: 'Depends on [PR 2440358](https://dev.azure.com/fabrikam/Harbor/_git/SkymanDocker/pullrequest/2440358).',
+        content: 'Depends on [PR 3000103](https://dev.azure.com/fabrikam/Harbor/_git/harbor-images/pullrequest/3000103).',
         isError: false,
       },
     }),
@@ -1205,14 +1205,14 @@ test('keeps an announced PR whose link the user pastes or a read-only command pr
       timestamp: '2026-12-08T12:00:00.000Z',
       kind: 'text',
       role: 'user',
-      content: 'Please fix https://github.com/acme/specs/pull/48100',
+      content: 'Please fix https://github.com/acme/specs/pull/30111',
     }),
     makeMessage({
       id: 'a3',
       timestamp: '2026-12-08T12:30:00.000Z',
       kind: 'text',
       role: 'assistant',
-      content: '已创建 PR 的修复：[acme/specs#48100](https://github.com/acme/specs/pull/48100)',
+      content: '已创建 PR 的修复：[acme/specs#30111](https://github.com/acme/specs/pull/30111)',
     }),
     // Pasted afterwards, but the claim in the reply is about another PR.
     makeMessage({
@@ -1220,22 +1220,22 @@ test('keeps an announced PR whose link the user pastes or a read-only command pr
       timestamp: '2026-12-08T13:00:00.000Z',
       kind: 'text',
       role: 'assistant',
-      content: '三件事都处理了：PR 48213 已更新，Harbor 的 PR 已开出来，demo portal 也能测 WebRTC，只是本地的 checkout 需要先 pull。\n\n'
-        + '## 1. acme/specs#48213\n已用 `niuzheng168` 更新了 [PR 48213](https://github.com/acme/specs/pull/48213)：标题和描述都改了。',
+      content: '三件事都处理了：PR 30112 已更新，Harbor 的 PR 已开出来，demo 页面也能测新流程，只是本地的 checkout 需要先 pull。\n\n'
+        + '## 1. acme/specs#30112\n已用 `alex` 更新了 [PR 30112](https://github.com/acme/specs/pull/30112)：标题和描述都改了。',
     }),
     makeMessage({
       id: 'u3',
       timestamp: '2026-12-08T13:30:00.000Z',
       kind: 'text',
       role: 'user',
-      content: 'https://github.com/acme/specs/pull/48213 的描述再改一下',
+      content: 'https://github.com/acme/specs/pull/30112 的描述再改一下',
     }),
   ];
 
   const prs = await extractSessionPullRequestsFromMessages(messages);
   assert.deepEqual(prs.map((pr) => pr.url), [
-    'https://dev.azure.com/fabrikam/Harbor/_git/SkymanDocker/pullrequest/2440358',
-    'https://speedme.visualstudio.com/TextToSpeech/_git/checkout-orchestrator/pullrequest/49327',
+    'https://dev.azure.com/fabrikam/Harbor/_git/harbor-images/pullrequest/3000103',
+    'https://northwind.visualstudio.com/Storefront/_git/checkout-orchestrator/pullrequest/30120',
   ]);
 });
 
@@ -1439,9 +1439,9 @@ test('extracts PRs from Antigravity JSON-wrapped run_command output, trailing st
       toolName: 'run_command',
       content: JSON.stringify({
         output: `${JSON.stringify({
-          pullRequestId: 2483870,
-          url: 'https://dev.azure.com/contoso/ProjectA/_git/web-app/pullrequest/2483870',
-          title: 'feat: add delegation drawer behind flight',
+          pullRequestId: 3000104,
+          url: 'https://dev.azure.com/contoso/ProjectA/_git/web-app/pullrequest/3000104',
+          title: 'feat: add cart drawer behind a flag',
         })}\r\n M app/src/auth.ts\r\n`,
       }),
       isError: false,
@@ -1462,7 +1462,7 @@ test('extracts PRs from Antigravity JSON-wrapped run_command output, trailing st
         isError: false,
       },
     }),
-    // 3. `az repos pr create --query pullRequestId -o tsv` using Antigravity `Cwd` and `{"output":"48469\r\n"}`.
+    // 3. `az repos pr create --query pullRequestId -o tsv` using Antigravity `Cwd` and `{"output":"30114\r\n"}`.
     makeMessage({
       id: 'ag-3',
       provider: 'antigravity',
@@ -1475,7 +1475,7 @@ test('extracts PRs from Antigravity JSON-wrapped run_command output, trailing st
         Cwd: '/workspace/repos/other-repo',
       },
       toolResult: {
-        content: JSON.stringify({ output: '48469\r\n' }),
+        content: JSON.stringify({ output: '30114\r\n' }),
         isError: false,
       },
     }),
@@ -1491,7 +1491,7 @@ test('extracts PRs from Antigravity JSON-wrapped run_command output, trailing st
         CommandLine: 'python3 /tmp/create_pr.py',
       },
       toolResult: {
-        content: '{"output":"{\\"url\\":\\"https://dev.azure.com/contoso/ProjectA/_git/web-app/pullrequest/2483871\\",\\"truncated',
+        content: '{"output":"{\\"url\\":\\"https://dev.azure.com/contoso/ProjectA/_git/web-app/pullrequest/3000105\\",\\"truncated',
         isError: false,
       },
     }),
@@ -1510,16 +1510,16 @@ test('extracts PRs from Antigravity JSON-wrapped run_command output, trailing st
   assert.deepEqual(seenCwds, ['/workspace/repos/other-repo']);
   assert.deepEqual(prs, [
     {
-      url: 'https://dev.azure.com/contoso/ProjectA/_git/web-app/pullrequest/2483871',
+      url: 'https://dev.azure.com/contoso/ProjectA/_git/web-app/pullrequest/3000105',
       platform: 'ado',
-      number: 2483871,
+      number: 3000105,
       repository: 'ProjectA/web-app',
       createdAt: '2026-12-08T07:09:00.000Z',
     },
     {
-      url: 'https://dev.azure.com/contoso/Core/_git/backend/pullrequest/48469',
+      url: 'https://dev.azure.com/contoso/Core/_git/backend/pullrequest/30114',
       platform: 'ado',
-      number: 48469,
+      number: 30114,
       title: 'Cwd remote PR',
       repository: 'Core/backend',
       createdAt: '2026-12-08T07:08:00.000Z',
@@ -1533,10 +1533,10 @@ test('extracts PRs from Antigravity JSON-wrapped run_command output, trailing st
       createdAt: '2026-12-08T07:07:00.000Z',
     },
     {
-      url: 'https://dev.azure.com/contoso/ProjectA/_git/web-app/pullrequest/2483870',
+      url: 'https://dev.azure.com/contoso/ProjectA/_git/web-app/pullrequest/3000104',
       platform: 'ado',
-      number: 2483870,
-      title: 'feat: add delegation drawer behind flight',
+      number: 3000104,
+      title: 'feat: add cart drawer behind a flag',
       repository: 'ProjectA/web-app',
       createdAt: '2026-12-08T07:06:41.960Z',
     },
@@ -1599,12 +1599,12 @@ test('handles actionable .url.json PR artifacts while excluding read-only and pa
       kind: 'tool_use',
       toolName: 'create_file',
       toolInput: {
-        TargetFile: '/brain/PR 2483870.url.json',
-        Description: 'Bookmark ADO PR #2483870 for review',
-        ArtifactMetadata: { UserFacing: true, Summary: 'ADO PR #2483870' },
+        TargetFile: '/brain/PR 3000104.url.json',
+        Description: 'Bookmark ADO PR #3000104 for review',
+        ArtifactMetadata: { UserFacing: true, Summary: 'ADO PR #3000104' },
         CodeContent: JSON.stringify({
-          url: 'https://dev.azure.com/contoso/ProjectA/_git/web-app/pullrequest/2483870',
-          title: 'PR #2483870: feat(demo-feature): add delegation drawer',
+          url: 'https://dev.azure.com/contoso/ProjectA/_git/web-app/pullrequest/3000104',
+          title: 'PR #3000104: feat(demo-feature): add cart drawer',
         }),
       },
       toolResult: { content: 'Create PR URL artifact', isError: false },
@@ -1615,17 +1615,17 @@ test('handles actionable .url.json PR artifacts while excluding read-only and pa
       timestamp: '2026-12-08T07:07:25.620Z',
       kind: 'text',
       role: 'assistant',
-      content: '已经全部完成，并已 commit、push 且创建好 PR **#2483870**（已通过上方卡片附带 PR 链接）。',
+      content: '已经全部完成，并已 commit、push 且创建好 PR **#3000104**（已通过上方卡片附带 PR 链接）。',
     }),
   ];
 
   const prs = await extractSessionPullRequestsFromMessages(messages);
   assert.deepEqual(prs, [
     {
-      url: 'https://dev.azure.com/contoso/ProjectA/_git/web-app/pullrequest/2483870',
+      url: 'https://dev.azure.com/contoso/ProjectA/_git/web-app/pullrequest/3000104',
       platform: 'ado',
-      number: 2483870,
-      title: 'feat(demo-feature): add delegation drawer',
+      number: 3000104,
+      title: 'feat(demo-feature): add cart drawer',
       repository: 'ProjectA/web-app',
       createdAt: '2026-12-08T07:06:59.247Z',
     },
@@ -1640,50 +1640,50 @@ test('reads PRs created by Antigravity scratch scripts named for it or posting t
     timestamp: `2026-12-22T01:58:${id.padStart(2, '0')}.000Z`,
     kind: 'tool_use',
     toolName: 'run_command',
-    toolInput: { CommandLine: command, Cwd: '/home/alex/checkout/tasks/codey-ado-42677/checkout-orchestrator' },
+    toolInput: { CommandLine: command, Cwd: '/home/alex/checkout/tasks/codey-ado-30104/checkout-orchestrator' },
     toolResult: { content: JSON.stringify({ output }), isError: false },
   });
   const messages = [
     // A script whose name carries a suffix after `pr`.
-    run('1', `python3 ${scratch}/create_pr_42677.py`, [
-      'Created PR #51074',
-      'Linked work items: [42677]',
-      '{"pullRequestId": 51074, "url": "https://dev.azure.com/speedme/TextToSpeech/_git/checkout-orchestrator/pullrequest/51074", "mergeStatus": "succeeded"}',
+    run('1', `python3 ${scratch}/create_pr_30104.py`, [
+      'Created PR #30130',
+      'Linked work items: [30104]',
+      '{"pullRequestId": 30130, "url": "https://dev.azure.com/northwind/Storefront/_git/checkout-orchestrator/pullrequest/30130", "mergeStatus": "succeeded"}',
       '',
     ].join('\r\n')),
     // The creation verb is not next to `pr`.
-    run('2', `python3 ${scratch}/open_voicelive_pr.py`, [
-      'Created Task #41952',
-      'Created PR #50273: https://dev.azure.com/speedme/TextToSpeech/_git/checkout-orchestrator/pullrequest/50273',
+    run('2', `python3 ${scratch}/open_cart_pr.py`, [
+      'Created Task #30103',
+      'Created PR #30127: https://dev.azure.com/northwind/Storefront/_git/checkout-orchestrator/pullrequest/30127',
       '',
     ].join('\r\n')),
     // An inline script that POSTs with `az rest` through subprocess argv.
     run('3', [
       "python3 - <<'PY'",
       'import json, subprocess',
-      'uri = f"https://dev.azure.com/speedme/{PROJECT_ID}/_apis/git/repositories/{REPO_ID}/pullrequests?api-version=7.1"',
+      'uri = f"https://dev.azure.com/northwind/{PROJECT_ID}/_apis/git/repositories/{REPO_ID}/pullrequests?api-version=7.1"',
       'res = subprocess.run(["az", "rest", "--method", "post", "--resource", ADO_RESOURCE, "--uri", uri, "--body", f"@{body_path}"], capture_output=True, text=True)',
       'PY',
     ].join('\n'), [
       'Description length: 3898',
-      '{"pullRequestId": 50567, "status": "active", "url": "https://dev.azure.com/speedme/TextToSpeech/_git/checkout-orchestrator/pullrequest/50567"}',
+      '{"pullRequestId": 30128, "status": "active", "url": "https://dev.azure.com/northwind/Storefront/_git/checkout-orchestrator/pullrequest/30128"}',
       '',
     ].join('\r\n')),
     // Named for an existing PR's comments, or reading with GET: not creations.
-    run('4', `python3 ${scratch}/create_pr_comment.py`, 'Posted to https://dev.azure.com/speedme/TextToSpeech/_git/checkout-orchestrator/pullrequest/49001\r\n'),
+    run('4', `python3 ${scratch}/create_pr_comment.py`, 'Posted to https://dev.azure.com/northwind/Storefront/_git/checkout-orchestrator/pullrequest/30118\r\n'),
     run('5', [
       "python3 - <<'PY'",
-      'uri = f"https://dev.azure.com/speedme/{PROJECT_ID}/_apis/git/repositories/{REPO_ID}/pullrequests?api-version=7.1"',
+      'uri = f"https://dev.azure.com/northwind/{PROJECT_ID}/_apis/git/repositories/{REPO_ID}/pullrequests?api-version=7.1"',
       'subprocess.run(["az", "rest", "--method", "get", "--uri", uri])',
       'PY',
-    ].join('\n'), '{"pullRequestId": 49002, "url": "https://dev.azure.com/speedme/TextToSpeech/_git/checkout-orchestrator/pullrequest/49002"}\r\n'),
+    ].join('\n'), '{"pullRequestId": 30119, "url": "https://dev.azure.com/northwind/Storefront/_git/checkout-orchestrator/pullrequest/30119"}\r\n'),
   ];
 
   const prs = await extractSessionPullRequestsFromMessages(messages);
   assert.deepEqual(prs.map((pr) => pr.url), [
-    'https://dev.azure.com/speedme/TextToSpeech/_git/checkout-orchestrator/pullrequest/50567',
-    'https://dev.azure.com/speedme/TextToSpeech/_git/checkout-orchestrator/pullrequest/50273',
-    'https://dev.azure.com/speedme/TextToSpeech/_git/checkout-orchestrator/pullrequest/51074',
+    'https://dev.azure.com/northwind/Storefront/_git/checkout-orchestrator/pullrequest/30128',
+    'https://dev.azure.com/northwind/Storefront/_git/checkout-orchestrator/pullrequest/30127',
+    'https://dev.azure.com/northwind/Storefront/_git/checkout-orchestrator/pullrequest/30130',
   ]);
 });
 
@@ -1726,13 +1726,13 @@ test('does not misread preceding stdout numbers as PR IDs when az repos pr creat
       toolInput: {
         command: [
           'python3 -c "print(len(open(\'/tmp/desc.md\',encoding=\'utf-8\').read()))";',
-          'pr=$(az repos pr create --org https://fabrikam.visualstudio.com --project Harbor --repository harbor --source-branch feat/metrics --target-branch master --title "feat(voice): wire metrics" --description "$(cat /tmp/desc.md)" --query pullRequestId -o tsv)',
+          'pr=$(az repos pr create --org https://fabrikam.visualstudio.com --project Harbor --repository harbor --source-branch feat/metrics --target-branch master --title "feat(cart): wire metrics" --description "$(cat /tmp/desc.md)" --query pullRequestId -o tsv)',
           '&& echo "PR $pr";',
           'az repos pr show --id "$pr" --org https://fabrikam.visualstudio.com --query "{status:status,source:sourceRefName}" -o json',
         ].join(' '),
       },
       toolResult: {
-        content: '2655\nPR 2519444\n{\n  "source": "refs/heads/feat/metrics",\n  "status": "active"\n}',
+        content: '2655\nPR 3000110\n{\n  "source": "refs/heads/feat/metrics",\n  "status": "active"\n}',
         isError: false,
       },
     }),
@@ -1746,7 +1746,7 @@ test('does not misread preceding stdout numbers as PR IDs when az repos pr creat
         command: 'pr=$(az repos pr create --org https://fabrikam.visualstudio.com --project Harbor --title "Captured az PR" --query pullRequestId -o tsv --repository harbor) && echo "PR $pr"',
       },
       toolResult: {
-        content: 'PR 2519445',
+        content: 'PR 3000111',
         isError: false,
       },
     }),
@@ -1760,7 +1760,7 @@ test('does not misread preceding stdout numbers as PR IDs when az repos pr creat
         command: 'python3 -c "print(2655)"; az repos pr create --org https://fabrikam.visualstudio.com --project Harbor --repository harbor --title "Bare after python" --query pullRequestId -o tsv',
       },
       toolResult: {
-        content: '2655\n2519446',
+        content: '2655\n3000112',
         isError: false,
       },
     }),
@@ -1774,7 +1774,7 @@ test('does not misread preceding stdout numbers as PR IDs when az repos pr creat
         command: 'echo "Follows PR 100"; pr=$(az repos pr create --org https://fabrikam.visualstudio.com --project Harbor --repository harbor --title "Follow-up PR" --query pullRequestId -o tsv) && echo "PR $pr"',
       },
       toolResult: {
-        content: 'Follows PR 100\nPR 2519447',
+        content: 'Follows PR 100\nPR 3000113',
         isError: false,
       },
     }),
@@ -1789,11 +1789,11 @@ test('does not misread preceding stdout numbers as PR IDs when az repos pr creat
           "mkdir -p /tmp/pr && cat > /tmp/pr/desc.md <<'EOF'",
           'PR body',
           'EOF',
-          'cd /work/repo && timeout 180 az repos pr create --org https://dev.azure.com/contoso --project Speech --repository orchestrator --title "Silent setup TSV" -o tsv --query "[pullRequestId,status,isDraft]" 2>&1',
+          'cd /work/repo && timeout 180 az repos pr create --org https://dev.azure.com/contoso --project Catalog --repository orchestrator --title "Silent setup TSV" -o tsv --query "[pullRequestId,status,isDraft]" 2>&1',
         ].join('\n'),
       },
       toolResult: {
-        content: '47977\nactive\nfalse\nShell cwd was reset to /work/repo',
+        content: '30110\nactive\nfalse\nShell cwd was reset to /work/repo',
         isError: false,
       },
     }),
@@ -1803,9 +1803,9 @@ test('does not misread preceding stdout numbers as PR IDs when az repos pr creat
       kind: 'text',
       role: 'assistant',
       content: [
-        '- [Harbor PR 2519444](https://fabrikam.visualstudio.com/Harbor/_git/harbor/pullrequest/2519444)',
-        '- [Harbor PR 2519446](https://fabrikam.visualstudio.com/Harbor/_git/harbor/pullrequest/2519446)',
-        '- [Harbor PR 2519447](https://fabrikam.visualstudio.com/Harbor/_git/harbor/pullrequest/2519447)',
+        '- [Harbor PR 3000110](https://fabrikam.visualstudio.com/Harbor/_git/harbor/pullrequest/3000110)',
+        '- [Harbor PR 3000112](https://fabrikam.visualstudio.com/Harbor/_git/harbor/pullrequest/3000112)',
+        '- [Harbor PR 3000113](https://fabrikam.visualstudio.com/Harbor/_git/harbor/pullrequest/3000113)',
       ].join('\n'),
     }),
   ];
@@ -1815,33 +1815,33 @@ test('does not misread preceding stdout numbers as PR IDs when az repos pr creat
     prs.map((pr) => ({ number: pr.number, url: pr.url, title: pr.title, createdAt: pr.createdAt })),
     [
       {
-        number: 2519447,
-        url: 'https://fabrikam.visualstudio.com/Harbor/_git/harbor/pullrequest/2519447',
-        title: 'Harbor PR 2519447',
+        number: 3000113,
+        url: 'https://fabrikam.visualstudio.com/Harbor/_git/harbor/pullrequest/3000113',
+        title: 'Harbor PR 3000113',
         createdAt: '2026-12-21T05:22:00.000Z',
       },
       {
-        number: 2519446,
-        url: 'https://fabrikam.visualstudio.com/Harbor/_git/harbor/pullrequest/2519446',
-        title: 'Harbor PR 2519446',
+        number: 3000112,
+        url: 'https://fabrikam.visualstudio.com/Harbor/_git/harbor/pullrequest/3000112',
+        title: 'Harbor PR 3000112',
         createdAt: '2026-12-21T05:21:00.000Z',
       },
       {
-        number: 47977,
-        url: 'https://dev.azure.com/contoso/Speech/_git/orchestrator/pullrequest/47977',
+        number: 30110,
+        url: 'https://dev.azure.com/contoso/Catalog/_git/orchestrator/pullrequest/30110',
         title: 'Silent setup TSV',
         createdAt: '2026-12-21T05:23:00.000Z',
       },
       {
-        number: 2519445,
-        url: 'https://dev.azure.com/fabrikam/Harbor/_git/harbor/pullrequest/2519445',
+        number: 3000111,
+        url: 'https://dev.azure.com/fabrikam/Harbor/_git/harbor/pullrequest/3000111',
         title: 'Captured az PR',
         createdAt: '2026-12-21T05:20:00.000Z',
       },
       {
-        number: 2519444,
-        url: 'https://dev.azure.com/fabrikam/Harbor/_git/harbor/pullrequest/2519444',
-        title: 'feat(voice): wire metrics',
+        number: 3000110,
+        url: 'https://dev.azure.com/fabrikam/Harbor/_git/harbor/pullrequest/3000110',
+        title: 'feat(cart): wire metrics',
         createdAt: '2026-12-21T05:19:27.663Z',
       },
     ],

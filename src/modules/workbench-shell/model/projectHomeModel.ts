@@ -2,7 +2,7 @@ import { isPathWithin, normalizePath, pathKey } from '@/modules/workbench-shell/
 
 /**
  * Pure helpers for a project's main folder (`主目录`), repositories, branch
- * prefixes, and task folders (`codey-task-0042`, `codey-auto-0042`, `codey-ado-42013`).
+ * prefixes, and task folders (`codey-task-0042`, `codey-auto-0042`, `codey-ado-1234`).
  */
 
 export const MAX_HOME_REPOS = 32;
@@ -292,19 +292,19 @@ export function autoTaskName(number: number): string {
   return taskName(number, 'auto');
 }
 
-/** A work item's task: `codey-ado-42013`. */
+/** A work item's task: `codey-ado-1234`. */
 export function adoTaskName(itemId: string | number): string {
   return `codey-ado-${itemId}`;
 }
 
-/** A task's branch: `<prefix>task-0042`, `<prefix>auto-0042`, or `<prefix>wi-42013`. */
+/** A task's branch: `<prefix>task-0042`, `<prefix>auto-0042`, or `<prefix>wi-1234`. */
 export function taskBranch(project: { branchPrefix?: string | null } | null | undefined, name: string): string {
   const match = /^codey-(task|ado|auto)-([0-9]+)$/.exec(name);
   if (!match) throw new Error(`不是任务名：${name}`);
   return `${branchPrefix(project)}${match[1] === 'ado' ? 'wi' : match[1]}-${match[2]}`;
 }
 
-/** Whether a path is a task folder (`…/tasks/codey-task-0042`, `codey-auto-0042`, `codey-ado-42013`). */
+/** Whether a path is a task folder (`…/tasks/codey-task-0042`, `codey-auto-0042`, `codey-ado-1234`). */
 export function isTaskPath(path: unknown): boolean {
   return /[\\/]tasks[\\/]codey-(?:task|ado|auto)-[0-9]+[\\/]?$/.test(String(path ?? ''));
 }

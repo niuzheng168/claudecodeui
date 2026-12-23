@@ -157,7 +157,7 @@ test('session PR list returns all seven newly opened PRs across repositories, no
     const id = 'mixed-pr-session';
     const transcript = path.join(path.dirname(workspacePath), `${id}.jsonl`);
     const github = (repo: string) => `https://github.com/acme/${repo}/pull/42`;
-    const ado = (repo: string, number: number) => `https://dev.azure.com/acme/Voice/_git/${repo}/pullrequest/${number}`;
+    const ado = (repo: string, number: number) => `https://dev.azure.com/acme/Shop/_git/${repo}/pullrequest/${number}`;
     const design = ado('backend', 99);
     const creations = [
       ['cat >$L/gh-open.sh <<SH\ngh pr create --repo "$1"\nSH\nbash $L/gh-open.sh acme/specs', github('specs')],

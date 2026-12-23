@@ -26,7 +26,7 @@ const OWNER = 'acct-1';
 const SOURCE = 'n-0123456789abcdef01234567';
 const MAIN = 'n-fedcba9876543210fedcba98';
 const GITHUB_URL = 'https://github.com/acme/codey/pull/12';
-const ADO_URL = 'https://dev.azure.com/fabrikam/Harbor/_git/harbor/pullrequest/2500423';
+const ADO_URL = 'https://dev.azure.com/fabrikam/Harbor/_git/harbor/pullrequest/3000108';
 
 async function withIsolatedDatabase(runTest: (directory: string) => Promise<void>): Promise<void> {
   const previousDatabasePath = process.env.DATABASE_PATH;
@@ -159,7 +159,7 @@ test('a node reports sessions with PRs once they are quiet, then says it is comp
     assert.equal(portal.reports.length, 2);
 
     // The session's PR list changed after activity: it is sent once it has been quiet.
-    prs['with-pr'] = [...prs['with-pr']!, { url: ADO_URL, platform: 'ado', number: 2500423, source: 'linked' }];
+    prs['with-pr'] = [...prs['with-pr']!, { url: ADO_URL, platform: 'ado', number: 3000108, source: 'linked' }];
     getConnection().prepare("UPDATE sessions SET updated_at = '2026-12-15 09:00:00' WHERE session_id = 'with-pr'").run();
     now += 61_000;
     await reporter.tick();
@@ -168,7 +168,7 @@ test('a node reports sessions with PRs once they are quiet, then says it is comp
     await reporter.tick();
     assert.equal(portal.reports.length, 3);
     assert.equal(portal.reports[2]!.reset, false);
-    assert.deepEqual(portal.reports[2]!.sessions[0]!.pullRequests.map((pr) => pr.number), [12, 2500423]);
+    assert.deepEqual(portal.reports[2]!.sessions[0]!.pullRequests.map((pr) => pr.number), [12, 3000108]);
 
     // A deleted session is sent empty, so the main node forgets it.
     getConnection().prepare("DELETE FROM sessions WHERE session_id = 'with-pr'").run();
@@ -222,7 +222,7 @@ test('lists reported before PRs were read differently are read again, and sent w
     sessionsDb.createAppSession('same', 'claude', directory, 'Unchanged');
     let now = Date.parse('2026-12-16T08:00:00Z');
     const prs: Record<string, SessionPullRequest[]> = {
-      fixed: [{ url: 'https://dev.azure.com/fabrikam/%2Ftmp%2Fpr/_git/harbor/pullrequest/2500423', platform: 'ado', number: 2500423 }],
+      fixed: [{ url: 'https://dev.azure.com/fabrikam/%2Ftmp%2Fpr/_git/harbor/pullrequest/3000108', platform: 'ado', number: 3000108 }],
       same: [{ url: GITHUB_URL, platform: 'github', number: 12 }],
     };
     const { calls, lookup } = lookupOf(prs);
@@ -236,7 +236,7 @@ test('lists reported before PRs were read differently are read again, and sent w
 
     // Upgraded from code that read the transcripts differently.
     appConfigDb.set('pr_reports_index_version', 'v1');
-    prs.fixed = [{ url: ADO_URL, platform: 'ado', number: 2500423 }];
+    prs.fixed = [{ url: ADO_URL, platform: 'ado', number: 3000108 }];
     now += 61_000;
     await reporter.tick();
     assert.equal(calls.length, 1, 'waits for a quiet minute');
@@ -300,7 +300,7 @@ test('the registry answers with the freshest status it knows or can check, for a
         projectPath: '/repo',
         pullRequests: [
           { url: GITHUB_URL, platform: 'github', number: 12, title: 'From the transcript', status: status('open', '2026-12-15T07:00:00.000Z') },
-          { url: ADO_URL, platform: 'ado', number: 2500423, source: 'linked', status: status('merged', '2026-12-15T06:00:00.000Z') },
+          { url: ADO_URL, platform: 'ado', number: 3000108, source: 'linked', status: status('merged', '2026-12-15T06:00:00.000Z') },
         ],
         drives: [{ prUrl: GITHUB_URL, status: 'watching', workerSessionId: 'worker-1' }],
       },

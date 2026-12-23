@@ -47,7 +47,7 @@ it and only confirm it still holds. Otherwise build one, in this order:
    `*-deployment-inventory`) and for E2E (`*-e2e`, `run-*-tests`, `probe-*`,
    `*-smoke`): read their `SKILL.md` and follow them.
 2. Pipeline definitions: `azure-pipelines*.yml`, `.pipelines/`, `ci/`,
-   `.github/workflows/`, EV2 `ServiceGroupRoot` / rollout specs, gitops repos
+   `.github/workflows/`, rollout specs, gitops repos
    the build writes to.
 3. Codey project memory, when the `memory_search` tool is available (search
    "deployment", "release", "rollout", the repository name).

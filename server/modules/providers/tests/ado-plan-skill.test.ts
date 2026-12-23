@@ -71,8 +71,8 @@ function fakeAdo(seed: Item[] = []) {
 }
 
 const plan = () => ({
-  organization: 'contoso', project: 'Platform', areaPath: 'Platform\\Voice',
-  root: { title: 'Live translation', description: '## Goal\nTranslate calls.' } as Record<string, any>,
+  organization: 'contoso', project: 'Platform', areaPath: 'Platform\\Checkout',
+  root: { title: 'Order export', description: '## Goal\nExport orders.' } as Record<string, any>,
   items: [
     { key: 'rollout', title: 'Rollout · all regions', after: ['service'] },
     { key: 'api', parent: 'service', title: 'API', assignedTo: '' },
@@ -91,14 +91,14 @@ test('creates a plan parents and predecessors first, with links, assignees and t
   const file = plan();
   const saves: number[] = [];
   const result = await skill.createPlan(file, ado, { save: (next: any) => saves.push(next.items.filter((item: any) => item.id).length) });
-  assert.deepEqual(writes, ['create Live translation', 'create Design · pipeline', 'create Service · orchestrator', 'create Rollout · all regions', 'create API']);
+  assert.deepEqual(writes, ['create Order export', 'create Design · pipeline', 'create Service · orchestrator', 'create Rollout · all regions', 'create API']);
   assert.deepEqual(saves, [0, 1, 2, 3, 4], 'saved after every item');
   assert.equal(result.rootUrl, 'https://dev.azure.com/contoso/Platform/_workitems/edit/100');
 
   const [root, design, service, rollout, api] = [100, 101, 102, 103, 104].map((id) => items.get(id)!);
   assert.equal(root.fields['System.WorkItemType'], 'Feature');
   assert.equal(root.fields['System.Tags'], 'autopilot');
-  assert.equal(root.fields['System.AreaPath'], 'Platform\\Voice');
+  assert.equal(root.fields['System.AreaPath'], 'Platform\\Checkout');
   assert.equal(root.fields['System.AssignedTo'], 'me@contoso.com');
   assert.deepEqual([design, service, rollout, api].map((item) => links(item, PARENT)), [[100], [100], [100], [102]]);
   assert.deepEqual([design, service, rollout, api].map((item) => links(item, PREDECESSOR)), [[], [101], [102], []]);
@@ -127,7 +127,7 @@ test('an item that may exist after all is never created blindly again', async ()
   await assert.rejects(skill.createPlan(file, ado, { save: () => {} }), /design was not created: Azure DevOps did not answer/);
   failWith(null);
   await assert.rejects(skill.createPlan(file, ado, { save: () => {} }), /Look for it in Azure DevOps/);
-  assert.deepEqual(writes, ['create Live translation']);
+  assert.deepEqual(writes, ['create Order export']);
 });
 
 test('builds on an existing root: reads its tree, adds to it, and touches only links and tags', async () => {

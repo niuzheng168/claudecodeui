@@ -65,8 +65,8 @@ const task = (name: string, extra: Partial<ReturnType<typeof readTaskInput>> = {
 });
 
 test('a task is read strictly: its name, branch and what it is about', () => {
-  assert.deepEqual(readTaskInput({ name: 'codey-ado-42013', branch: 'alex/wi-42013', title: 'Trace staging', link: 'https://dev.azure.com/o/p/_workitems/edit/42013' }),
-    { name: 'codey-ado-42013', branch: 'alex/wi-42013', title: 'Trace staging', link: 'https://dev.azure.com/o/p/_workitems/edit/42013', project: null });
+  assert.deepEqual(readTaskInput({ name: 'codey-ado-1234', branch: 'alex/wi-1234', title: 'Trace staging', link: 'https://dev.azure.com/o/p/_workitems/edit/1234' }),
+    { name: 'codey-ado-1234', branch: 'alex/wi-1234', title: 'Trace staging', link: 'https://dev.azure.com/o/p/_workitems/edit/1234', project: null });
   for (const value of [{ name: 'codey-task-1' }, { name: 'task-1', branch: 'b' }, { name: 'codey-task-x', branch: 'b' },
     { name: 'codey-task-1', branch: 'a b' }, { name: 'codey-task-1', branch: 'b', link: 'javascript:x' }, { name: 'codey-task-1', branch: 'b', title: 'a\nb' },
     { name: 'codey-task-1', branch: 'b', other: 1 }, null, 'codey-task-1']) {
@@ -76,29 +76,29 @@ test('a task is read strictly: its name, branch and what it is about', () => {
 
 test('a task folder is made once, with its helper and the instructions every harness reads', async (t) => {
   const { home, service, refreshed } = await fixture(t);
-  const opened = await service.open(home, task('codey-ado-42013', { title: 'Trace staging', link: 'https://dev.azure.com/o/p/_workitems/edit/42013', project: 'Checkout' }));
-  const folder = path.join(home, 'tasks', 'codey-ado-42013');
-  assert.deepEqual(opened, { path: folder, name: 'codey-ado-42013', branch: 'codey/wi-42013', created: true, projectId: 'cli-codey-ado-42013' });
+  const opened = await service.open(home, task('codey-ado-1234', { title: 'Trace staging', link: 'https://dev.azure.com/o/p/_workitems/edit/1234', project: 'Checkout' }));
+  const folder = path.join(home, 'tasks', 'codey-ado-1234');
+  assert.deepEqual(opened, { path: folder, name: 'codey-ado-1234', branch: 'codey/wi-1234', created: true, projectId: 'cli-codey-ado-1234' });
   assert.deepEqual((await readdir(folder)).sort(), ['.codey', 'AGENTS.md', 'CLAUDE.md']);
   assert.equal(await readFile(path.join(folder, 'CLAUDE.md'), 'utf8'), '@AGENTS.md\n', 'Claude Code reads CLAUDE.md, which imports AGENTS.md');
   const agents = await readFile(path.join(folder, 'AGENTS.md'), 'utf8');
-  assert.match(agents, /^# codey-ado-42013\n/);
+  assert.match(agents, /^# codey-ado-1234\n/);
   assert.match(agents, /项目「Checkout」/);
-  assert.match(agents, /工单：\[Trace staging\]\(https:\/\/dev\.azure\.com\/o\/p\/_workitems\/edit\/42013\)/);
+  assert.match(agents, /工单：\[Trace staging\]\(https:\/\/dev\.azure\.com\/o\/p\/_workitems\/edit\/1234\)/);
   assert.match(agents, /（harbor、spec）/, 'the main folder\'s repositories, not the notes folder');
   assert.ok(agents.includes(`node "${path.join(folder, '.codey', 'task.mjs')}" worktree harbor`));
-  assert.match(agents, /codey\/wi-42013/);
+  assert.match(agents, /codey\/wi-1234/);
   assert.match(agents, /不会自动加载/);
   assert.deepEqual(JSON.parse(await readFile(path.join(folder, '.codey', 'task.json'), 'utf8')), {
-    schema: 1, name: 'codey-ado-42013', branch: 'codey/wi-42013', home, title: 'Trace staging',
-    link: 'https://dev.azure.com/o/p/_workitems/edit/42013', project: 'Checkout', createdAt: '2026-12-17T12:00:00.000Z',
+    schema: 1, name: 'codey-ado-1234', branch: 'codey/wi-1234', home, title: 'Trace staging',
+    link: 'https://dev.azure.com/o/p/_workitems/edit/1234', project: 'Checkout', createdAt: '2026-12-17T12:00:00.000Z',
   });
   assert.deepEqual(refreshed, [home], 'the main folder\'s checkouts are brought up to date');
 
   // Opened again (a cross-check, an execution): the same folder, branch and instructions.
   await writeFile(path.join(folder, 'AGENTS.md'), 'edited\n');
-  const again = await service.open(home, task('codey-ado-42013', { branch: 'other/branch' }));
-  assert.deepEqual([again.created, again.branch], [false, 'codey/wi-42013']);
+  const again = await service.open(home, task('codey-ado-1234', { branch: 'other/branch' }));
+  assert.deepEqual([again.created, again.branch], [false, 'codey/wi-1234']);
   assert.equal(await readFile(path.join(folder, 'AGENTS.md'), 'utf8'), 'edited\n');
   assert.deepEqual(refreshed, [home]);
 

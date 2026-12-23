@@ -219,7 +219,7 @@ function isInformationalAdoThread(content: string, authorName: string): boolean 
     return true;
   }
   const trimmed = content.trim();
-  if (/^<!--\s*voice-live-ci-build:/i.test(trimmed)) {
+  if (/^<!--\s*[\w-]*ci-build:/i.test(trimmed)) {
     return true;
   }
   if (/diff coverage check succeeded/i.test(trimmed) || /^#\s*pr summary\b/i.test(trimmed)) {

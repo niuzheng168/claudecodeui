@@ -20,7 +20,7 @@ import {
 import type { PullRequestLiveStatus } from '@/shared/index.js';
 
 const SESSION_ID = 'pr-links-session';
-const ADO_URL = 'https://dev.azure.com/fabrikam/Harbor/_git/harbor/pullrequest/2500423';
+const ADO_URL = 'https://dev.azure.com/fabrikam/Harbor/_git/harbor/pullrequest/3000108';
 const GITHUB_URL = 'https://github.com/acme/codey/pull/12';
 
 async function withIsolatedDatabase(runTest: (userId: number, directory: string) => Promise<void>): Promise<void> {
@@ -61,7 +61,7 @@ test('mergeLinkedPullRequests appends hand-made links the transcript did not sho
   const merged = mergeLinkedPullRequests(
     [{ url: GITHUB_URL, platform: 'github', number: 12, createdAt: '2026-12-15T01:00:00.000Z' }],
     [
-      { session_id: SESSION_ID, pr_url: ADO_URL, platform: 'ado', pr_number: 2500423, repository: 'Harbor/harbor', title: 'MCP tools', user_id: 1, created_at: '2026-12-15 02:00:00' },
+      { session_id: SESSION_ID, pr_url: ADO_URL, platform: 'ado', pr_number: 3000108, repository: 'Harbor/harbor', title: 'MCP tools', user_id: 1, created_at: '2026-12-15 02:00:00' },
       { session_id: SESSION_ID, pr_url: GITHUB_URL.toUpperCase().replace('HTTPS', 'https'), platform: 'github', pr_number: 12, repository: null, title: null, user_id: 1, created_at: '2026-12-15 03:00:00' },
     ],
   );
@@ -70,7 +70,7 @@ test('mergeLinkedPullRequests appends hand-made links the transcript did not sho
     {
       url: ADO_URL,
       platform: 'ado',
-      number: 2500423,
+      number: 3000108,
       title: 'MCP tools',
       repository: 'Harbor/harbor',
       createdAt: '2026-12-15T02:00:00Z',
@@ -85,7 +85,7 @@ test('linkPullRequests links valid PR URLs with their titles and reports the res
     const result = await sessionPullRequestsService.linkPullRequests(
       SESSION_ID,
       [
-        'https://fabrikam.visualstudio.com/Harbor/_git/harbor/pullrequest/2500423?_a=files',
+        'https://fabrikam.visualstudio.com/Harbor/_git/harbor/pullrequest/3000108?_a=files',
         `${GITHUB_URL}/files`,
         'not a link',
         GITHUB_URL,
@@ -123,7 +123,7 @@ test('linkPullRequests links valid PR URLs with their titles and reports the res
 
 test('lookupSessions lists each session\'s PRs from the index, with stored statuses and drives', async () => {
   await withIsolatedDatabase(async (userId) => {
-    sessionPrLinksDb.add(SESSION_ID, [{ prUrl: ADO_URL, platform: 'ado', prNumber: 2500423, repository: 'Harbor/harbor' }], userId);
+    sessionPrLinksDb.add(SESSION_ID, [{ prUrl: ADO_URL, platform: 'ado', prNumber: 3000108, repository: 'Harbor/harbor' }], userId);
     // A merged PR's stored status is final: no live check is needed for it.
     sessionPrIndexDb.putState(ADO_URL.toLowerCase(), { title: 'MCP tools', status: status('merged', '2026-12-15T05:00:00.000Z') });
 
@@ -182,7 +182,7 @@ test('lookupSessions answers within its time budget and indexes slow transcripts
     const extract = async (sessionId: string) => {
       if (sessionId === slowId) await gate;
       return sessionId === slowId
-        ? [{ url: ADO_URL, platform: 'ado' as const, number: 2500423, createdAt: '2026-12-15T01:00:00.000Z' }]
+        ? [{ url: ADO_URL, platform: 'ado' as const, number: 3000108, createdAt: '2026-12-15T01:00:00.000Z' }]
         : [];
     };
 
@@ -204,12 +204,12 @@ test('lookupSessions answers within its time budget and indexes slow transcripts
 
 test('lookupSessions shows the platform\'s title over the one read from the transcript', async () => {
   await withIsolatedDatabase(async () => {
-    const url = 'https://github.com/Azure/azure-rest-api-specs/pull/48995';
-    sessionPrIndexDb.putState(url.toLowerCase(), { title: 'Add the 2026-12-01 voice API version', status: status('open', '2026-12-15T05:00:00.000Z') });
+    const url = 'https://github.com/acme/api-specs/pull/30117';
+    sessionPrIndexDb.putState(url.toLowerCase(), { title: 'Add the 2026-12-01 API version', status: status('open', '2026-12-15T05:00:00.000Z') });
     const [found] = await sessionPullRequestsService.lookupSessions([SESSION_ID], {
-      extract: async () => [{ url, platform: 'github', number: 48995, title: 'A stale title' }],
+      extract: async () => [{ url, platform: 'github', number: 30117, title: 'A stale title' }],
     });
-    assert.equal(found!.pullRequests[0]!.title, 'Add the 2026-12-01 voice API version');
+    assert.equal(found!.pullRequests[0]!.title, 'Add the 2026-12-01 API version');
     assert.equal(found!.pullRequests[0]!.status?.state, 'open');
   });
 });

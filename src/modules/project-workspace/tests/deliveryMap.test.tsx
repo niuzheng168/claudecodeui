@@ -319,15 +319,15 @@ test('treats older-node 404 responses as an empty map without showing an error',
 });
 
 test('starts and stops a drive from its lane', async () => {
-  const prUrl = 'https://dev.azure.com/contoso/Platform/_git/orchestrator/pullrequest/48468';
+  const prUrl = 'https://dev.azure.com/contoso/Platform/_git/orchestrator/pullrequest/30113';
   sessionPullRequestsMock.mockImplementation(async () =>
     jsonResponse({
       success: true,
-      data: { pullRequests: [{ url: prUrl, platform: 'ado', number: 48468, title: 'Sideband attach', repository: 'Platform/orchestrator' }], drives: [] },
+      data: { pullRequests: [{ url: prUrl, platform: 'ado', number: 30113, title: 'Export orders', repository: 'Platform/orchestrator' }], drives: [] },
     }),
   );
   const drive = driveFixture({
-    id: 'drive-1', prUrl, prNumber: 48468, status: 'watching', deploy: null, config: DRIVE_CONFIG,
+    id: 'drive-1', prUrl, prNumber: 30113, status: 'watching', deploy: null, config: DRIVE_CONFIG,
     lastSummary: {
       prState: 'open', isDraft: false, hasConflicts: false, ciPending: 1, ciFailed: 0, ciPassed: 2, unresolvedComments: 3,
       approvalSatisfied: false, autoMergeEnabled: false, failingChecks: [], pendingChecks: ['Build'], detail: 'Waiting on 1 CI check(s)…',
@@ -339,14 +339,14 @@ test('starts and stops a drive from its lane', async () => {
   renderWorkspace(SESSION);
   await openMap(1);
   fireEvent.click(await screen.findByRole('button', { name: /^Auto-Land$/ }));
-  await lane(48468).findByText('Watching');
-  lane(48468).getByRole('button', { name: '#48468 Checks: 2 of 3 passed, running' });
-  lane(48468).getByRole('button', { name: '#48468 Discussion & conflicts: 3 open' });
-  lane(48468).getByRole('button', { name: '#48468 Merge: Merges by itself once ready' });
+  await lane(30113).findByText('Watching');
+  lane(30113).getByRole('button', { name: '#30113 Checks: 2 of 3 passed, running' });
+  lane(30113).getByRole('button', { name: '#30113 Discussion & conflicts: 3 open' });
+  lane(30113).getByRole('button', { name: '#30113 Merge: Merges by itself once ready' });
   assert.equal(startPrAutoDriveMock.mock.calls.length, 1);
 
   fireEvent.click(screen.getByRole('button', { name: /Stop Auto-Land/ }));
-  await lane(48468).findByText('Stopped');
+  await lane(30113).findByText('Stopped');
   assert.equal(stopPrAutoDriveMock.mock.calls.length, 1);
   screen.getByRole('button', { name: /Resume Auto-Land/ });
 });
@@ -667,14 +667,14 @@ test('the user marks a rollout done although a ring failed; it says so, and the 
 });
 
 test('links PRs to the session by hand, reports what was not a PR link, and unlinks them', async () => {
-  const linkedUrl = 'https://dev.azure.com/fabrikam/Harbor/_git/harbor/pullrequest/2500423';
+  const linkedUrl = 'https://dev.azure.com/fabrikam/Harbor/_git/harbor/pullrequest/3000108';
   let linked = false;
   sessionPullRequestsMock.mockImplementation(async () =>
     jsonResponse({
       success: true,
       data: {
         pullRequests: linked
-          ? [{ url: linkedUrl, platform: 'ado', number: 2500423, title: 'MCP tools in delegation', repository: 'harbor', source: 'linked' }]
+          ? [{ url: linkedUrl, platform: 'ado', number: 3000108, title: 'MCP tools in the cart', repository: 'harbor', source: 'linked' }]
           : [],
         drives: [],
         driveFeatures: ['background-worker', 'deploy-tracking', 'review-request', 'pr-links'],
@@ -698,11 +698,11 @@ test('links PRs to the session by hand, reports what was not a PR link, and unli
 
   await screen.findByText(/Not PR links: nope/);
   assert.deepEqual(linkPullRequestsMock.mock.calls[0], [SESSION.id, [linkedUrl, 'nope']]);
-  await screen.findByRole('article', { name: /#2500423 MCP tools in delegation/ });
+  await screen.findByRole('article', { name: /#3000108 MCP tools in the cart/ });
   assert.ok(screen.getByText('Linked'));
   assert.equal((input as HTMLInputElement).value, '');
 
-  fireEvent.click(lane(2500423).getByRole('button', { name: /^#2500423 Submit: / }));
+  fireEvent.click(lane(3000108).getByRole('button', { name: /^#3000108 Submit: / }));
   fireEvent.click(screen.getByRole('button', { name: /Unlink from this session/i }));
   // Compare booleans: a failed assert.equal on a jsdom element inspects the whole window and runs out of memory.
   await waitFor(() => {
@@ -753,7 +753,7 @@ test('shows each drive\'s Teams review request and lets the user turn it off or 
       success: true,
       data: {
         pullRequests: [
-          { url: pendingUrl, platform: 'ado', number: 77, title: 'Attach calls' },
+          { url: pendingUrl, platform: 'ado', number: 77, title: 'Export orders' },
           { url: sentUrl, platform: 'ado', number: 78, title: 'Detach calls' },
         ],
         drives: [
@@ -886,15 +886,15 @@ test('has no 自动推进 outside the Portal, or on one too old to have it', asy
 });
 
 test('matches ADO *.visualstudio.com PRs against canonical dev.azure.com Auto-Drive records', async () => {
-  const viennaVstsUrl = 'https://fabrikam.visualstudio.com/Harbor/_git/harbor/pullrequest/2519444';
-  const viennaCanonicalUrl = 'https://dev.azure.com/fabrikam/Harbor/_git/harbor/pullrequest/2519444';
-  const speedmeVstsUrl = 'https://speedme.visualstudio.com/DefaultCollection/VoiceAgent/_git/orchestrator/pullrequest/50892';
-  const speedmeCanonicalUrl = 'https://dev.azure.com/speedme/VoiceAgent/_git/orchestrator/pullrequest/50892';
+  const harborVstsUrl = 'https://fabrikam.visualstudio.com/Harbor/_git/harbor/pullrequest/3000110';
+  const harborCanonicalUrl = 'https://dev.azure.com/fabrikam/Harbor/_git/harbor/pullrequest/3000110';
+  const northwindVstsUrl = 'https://northwind.visualstudio.com/DefaultCollection/Storefront/_git/orchestrator/pullrequest/30129';
+  const northwindCanonicalUrl = 'https://dev.azure.com/northwind/Storefront/_git/orchestrator/pullrequest/30129';
 
-  const viennaDrive = driveFixture({
+  const harborDrive = driveFixture({
     id: 'drive-harbor',
-    prUrl: viennaCanonicalUrl,
-    prNumber: 2519444,
+    prUrl: harborCanonicalUrl,
+    prNumber: 3000110,
     status: 'watching',
     workerSessionId: 'worker-harbor',
     deploy: null,
@@ -913,12 +913,12 @@ test('matches ADO *.visualstudio.com PRs against canonical dev.azure.com Auto-Dr
       detail: 'Waiting on 1 CI check(s)…',
     },
   });
-  const speedmeDrive = driveFixture({
-    id: 'drive-speedme',
-    prUrl: speedmeCanonicalUrl,
-    prNumber: 50892,
+  const northwindDrive = driveFixture({
+    id: 'drive-northwind',
+    prUrl: northwindCanonicalUrl,
+    prNumber: 30129,
     status: 'driving',
-    workerSessionId: 'worker-speedme',
+    workerSessionId: 'worker-northwind',
     deploy: null,
     lastSummary: null,
   });
@@ -928,10 +928,10 @@ test('matches ADO *.visualstudio.com PRs against canonical dev.azure.com Auto-Dr
       success: true,
       data: {
         pullRequests: [
-          { url: viennaVstsUrl, platform: 'ado', number: 2519444, title: 'Harbor PR', repository: 'harbor' },
-          { url: speedmeVstsUrl, platform: 'ado', number: 50892, title: 'Orchestrator PR', repository: 'VoiceAgent/orchestrator' },
+          { url: harborVstsUrl, platform: 'ado', number: 3000110, title: 'Harbor PR', repository: 'harbor' },
+          { url: northwindVstsUrl, platform: 'ado', number: 30129, title: 'Orchestrator PR', repository: 'Storefront/orchestrator' },
         ],
-        drives: [viennaDrive, speedmeDrive],
+        drives: [harborDrive, northwindDrive],
         driveFeatures: ['background-worker', 'deploy-tracking'],
       },
     }),
@@ -941,8 +941,8 @@ test('matches ADO *.visualstudio.com PRs against canonical dev.azure.com Auto-Dr
       success: true,
       data: {
         drives: [
-          { ...viennaDrive, status: 'stopped' },
-          speedmeDrive,
+          { ...harborDrive, status: 'stopped' },
+          northwindDrive,
         ],
       },
     }),
@@ -978,7 +978,7 @@ function planFixture() {
   });
   return {
     organization: 'contoso', truncated: false, counts: { total: 4, done: 1, ready: 0, needsYou: 0 },
-    root: { ...item(1, 'MCP tools in delegation', 'active'), pullRequests: [] },
+    root: { ...item(1, 'MCP tools in the cart', 'active'), pullRequests: [] },
     nodes: [
       item(10, 'Service', 'active', { pullRequests: ['https://dev.azure.com/contoso/Platform/_git/svc/pullrequest/950'] }),
       item(11, 'TypeSpec', 'active', { after: [10], pullRequests: ['https://github.com/acme/specs/pull/42'] }),
@@ -1025,7 +1025,7 @@ test('draws the work the session is part of as one graph, with the lane of the i
   }));
   renderWorkspace(SESSION);
   await openMap(4);
-  const graph = within(await screen.findByRole('group', { name: 'What waits for what in MCP tools in delegation' }));
+  const graph = within(await screen.findByRole('group', { name: 'What waits for what in MCP tools in the cart' }));
   assert.deepEqual(deliveryPlansMock.mock.calls[0], [NODE_ID, SESSION.id, false, []]);
   assert.equal(screen.queryByText('Somebody else\'s plan') === null, true, 'a plan without a PR of this session is not its work');
   graph.getByRole('button', { name: '#10 Service, In progress, Rollout · 1 of 3 rings done' });
@@ -1075,7 +1075,7 @@ test('a session a plan\'s run opened shows the plan before it has a PR, with who
   deliveryPlansMock.mockImplementation(async () => jsonResponse({ projectId: 'p-1', plans: [{ ...planFixture(), run }], pullRequests: [] }));
   renderWorkspace(SESSION);
   await openMap(0);
-  const graph = within(await screen.findByRole('group', { name: 'What waits for what in MCP tools in delegation' }));
+  const graph = within(await screen.findByRole('group', { name: 'What waits for what in MCP tools in the cart' }));
   screen.getByText('1/3 items done · 1 session(s) at work · 1 waiting for others');
   screen.getByText('Needs you 1');
   fireEvent.click(graph.getByRole('button', { name: '#12 SDK, Not started, The cloud is on it' }));
@@ -1128,7 +1128,7 @@ async function openNotice() {
     return <PlanRunNotice sessionId={PLANNER} state={useSessionPullRequests(PLANNER)} onOpenMap={openMapMock} />;
   }
   const view = render(<Chat />);
-  const notice = within(await screen.findByRole('region', { name: 'MCP tools in delegation' }));
+  const notice = within(await screen.findByRole('region', { name: 'MCP tools in the cart' }));
   return { notice, openMapMock, view };
 }
 
@@ -1146,7 +1146,7 @@ test('the chat of the session that made a plan carries it out, with settings the
   assert.equal(openMapMock.mock.calls.length, 1);
 
   fireEvent.click(notice.getByRole('button', { name: 'Carry out the plan…' }));
-  const dialog = within(await screen.findByRole('dialog', { name: 'Carry out: MCP tools in delegation' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Carry out: MCP tools in the cart' }));
   await dialog.findByText('Items to do (3 chosen)');
   assert.deepEqual(planRunsMock.options.mock.calls[0], ['p-1', { organization: 'contoso', root: 1, node: NODE_ID, session: PLANNER }]);
   // Nothing about a machine or a folder: it is this session's.
@@ -1203,7 +1203,7 @@ test('a run that is not through keeps its settings, and a closed notice stays cl
   planRunsMock.machine.mockImplementation(async () => jsonResponse(machineFixture));
   const { notice, view } = await openNotice();
   fireEvent.click(notice.getByRole('button', { name: 'Go on…' }));
-  const dialog = within(await screen.findByRole('dialog', { name: 'Go on with: MCP tools in delegation' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Go on with: MCP tools in the cart' }));
   assert.equal((await dialog.findByLabelText('Notes') as HTMLTextAreaElement).value, 'As agreed.');
   assert.equal((dialog.getByLabelText('How #10 is done') as HTMLSelectElement).value, 'cloud');
   assert.equal(planRunsMock.startDraft.mock.calls.length, 0);
@@ -1215,7 +1215,7 @@ test('a run that is not through keeps its settings, and a closed notice stays cl
   fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
 
   fireEvent.click(notice.getByRole('button', { name: 'Don\'t show this for the plan again' }));
-  assert.equal(screen.queryByRole('region', { name: 'MCP tools in delegation' }) === null, true);
+  assert.equal(screen.queryByRole('region', { name: 'MCP tools in the cart' }) === null, true);
   view.unmount();
   deliveryPlansMock.mockImplementation(async () => jsonResponse({ projectId: 'p-1', plans: [{ ...stopped, run: { ...stopped.run, status: 'running', counts: { total: 3, done: 1, needsUser: 1 } } }], pullRequests: [] }));
   const again = await openNotice();
@@ -1252,7 +1252,7 @@ test('the session that made a plan shows it before anything of it has a PR', () 
   const planner = { ...SESSION, id: 'session-planner' };
   renderWorkspace(planner);
   await openMap(0);
-  const graph = within(await screen.findByRole('group', { name: 'What waits for what in MCP tools in delegation' }));
+  const graph = within(await screen.findByRole('group', { name: 'What waits for what in MCP tools in the cart' }));
   graph.getByRole('button', { name: '#12 SDK, Not started' });
   assert.equal(screen.queryByText('Another new plan') === null, true, 'a plan of another session is not its work');
   await waitFor(() => assert.deepEqual(deliveryPlansMock.mock.calls.at(-1), [NODE_ID, planner.id, false, ['contoso/1']]));
@@ -1301,7 +1301,7 @@ test('a background session shows the graph of the PR it drives', () => throughPo
   }));
   renderWorkspace({ ...SESSION, id: 'session-worker' });
   await openMap(0);
-  await screen.findByRole('group', { name: 'What waits for what in MCP tools in delegation' });
+  await screen.findByRole('group', { name: 'What waits for what in MCP tools in the cart' });
   within(screen.getByRole('region', { name: 'TypeSpec' })).getByText('In another session');
   assert.equal(screen.queryByRole('article') === null, true);
 }));

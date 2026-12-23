@@ -207,7 +207,7 @@ function HomeEditorForm({
 
           <div className="space-y-1.5">
             <label className="block text-xs font-medium text-foreground" htmlFor="project-branch-prefix">
-              任务分支前缀（留空使用 codey/；例如 alex/ 时分支为 alex/task-0042、alex/wi-42013）
+              任务分支前缀（留空使用 codey/；例如 alex/ 时分支为 alex/task-0042、alex/wi-1234）
             </label>
             <Input
               id="project-branch-prefix"
