@@ -561,10 +561,12 @@
         "howOf": "#{{id}} 怎么做",
         "how": {
           "local": "改代码 · 本地",
-          "agent_space": "改代码 · Agent Space",
           "operate": "执行操作 · 本地"
         },
-        "howHint": "本地：子会话在本机写代码。Agent Space：子会话给工单打标签放行，盯进度、验证，再用你的账号开 PR。执行操作：子会话在本机按工单执行，不改代码。",
+        "howHint": {
+          "local": "本地：子会话在本机写代码。",
+          "operate": "执行操作：子会话在本机按工单执行，不改代码。"
+        },
         "noteLabel": "补充说明",
         "drafting": "正在根据这个会话生成设置和说明，大约一分钟…",
         "draftingElsewhere": "正在让定方案的会话生成设置和说明，大约一分钟…",
@@ -577,7 +579,7 @@
         "notePending": "生成后显示在这里，可以再改",
         "notePlaceholder": "可选：每个子会话都会看到的补充说明",
         "parallel": "同时做几个会话",
-        "parallelHere": "本地同时做几个会话（交给 Agent Space 的不占名额）",
+        "parallelHere": "本地同时做几个会话（交给别处做的不占名额）",
         "parallelCount": "{{count}} 个",
         "updateItems": "更新工单状态：开始时改成进行中，做完后关闭并写一条评论（根工单不关）",
         "place": "在哪里做",
@@ -616,7 +618,6 @@
         "queued": "排队中，等空位",
         "starting": "正在开会话",
         "working": "会话在做",
-        "working_agent_space": "Agent Space 在做",
         "working_operate": "会话在执行",
         "pr": "PR 推进中",
         "closing": "正在关闭工单",
@@ -882,7 +883,7 @@
       "placeholder": "群聊名称",
       "save": "保存",
       "pick": "有多个同名群聊，请选择：",
-      "unavailable": "本机未安装 Agency，无法发送 Teams 消息。",
+      "unavailable": "本机无法发送 Teams 消息。",
       "hint": "持续攻坚的 PR CI 通过、需要审批时会自动发到这个群；有新提交需要重新审批时会再发。"
     }
   },

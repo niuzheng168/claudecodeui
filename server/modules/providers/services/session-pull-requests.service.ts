@@ -935,7 +935,7 @@ function simpleCommandEnd(command: string, start: number): number {
 type PrCreateInvocation = { cli?: 'az' | 'gh'; text: string; start?: number; end?: number };
 
 // The `az repos pr create` / `gh pr create` call itself, without the commands around it:
-// `mkdir -p /tmp/pr && az repos pr create --project Vienna` has project Vienna, not /tmp/pr.
+// `mkdir -p /tmp/pr && az repos pr create --project Harbor` has project Harbor, not /tmp/pr.
 function readPrCreateInvocation(command: string): PrCreateInvocation {
   for (const [cli, pattern] of [['gh', GH_PR_CREATE_CMD], ['az', AZ_PR_CREATE_CMD]] as const) {
     const match = pattern.exec(command);

@@ -1,3 +1,5 @@
+import type { TFunction } from 'i18next';
+
 import { normalizePrUrlKey } from '@/modules/delivery-map/hooks/useSessionPullRequests';
 import { buildDeliveryLanes, orderLanes, type DeliveryLane } from '@/modules/delivery-map/utils/deliveryLanes';
 import type { PrAutoDriveState, PrDeployState, SessionPullRequest } from '@/shared/types';
@@ -18,12 +20,17 @@ export type PlanNode = PlanItem & {
   pullRequests: string[];
 };
 
+/** What the Portal says itself, in the languages it has. */
+export type PortalWords = { zh: string; en: string };
+
 /** What a run of 全面贯彻 does with an item now (codey's src/plan-run-steps.mjs); the words are `deliveryMap.run.step.*`. */
 export type PlanRunStep = {
   id: number;
   step: string;
-  /** Who does it when its session does not itself: `agent_space`, or `operate` for carrying something out. */
+  /** How it is done when its session does not change code here: `operate` for carrying something out, or a way the Portal adds. */
   how: string;
+  /** The Portal's words for an added way at work. */
+  atWork: PortalWords | null;
   /** It waits for the user, who can answer with one of `actions`. */
   needsUser: boolean;
   waitsFor: number[];
@@ -98,6 +105,14 @@ function readItem(value: Json): PlanItem | null {
 const RUN_STATUSES = new Set<unknown>(['running', 'stopped', 'done']);
 const RUN_COUNTS = ['total', 'done', 'working', 'pullRequests', 'queued', 'waiting', 'needsUser'] as const;
 
+/** Used by the readers of the Portal's answers. */
+export function readWords(value: unknown): PortalWords | null {
+  return isRecord(value) && text(value.zh) && text(value.en) ? { zh: text(value.zh), en: text(value.en) } : null;
+}
+
+/** Used where the Portal's own words are shown: those of the interface's language. */
+export const portalWords = (words: PortalWords, language: string): string => (language.startsWith('zh') ? words.zh : words.en);
+
 function readRun(value: unknown): PlanRun | null {
   if (!isRecord(value) || !text(value.id) || !RUN_STATUSES.has(value.status)) return null;
   const counts = isRecord(value.counts) ? value.counts : {};
@@ -107,7 +122,7 @@ function readRun(value: unknown): PlanRun | null {
     steps: new Map(records(value.steps).filter((step) => Number.isSafeInteger(step.id)).map((step) => {
       const session = isRecord(step.session) ? step.session : {};
       return [step.id as number, {
-        id: step.id as number, step: text(step.step), how: text(step.how), needsUser: step.needsUser === true, waitsFor: numbers(step.waitsFor), detail: text(step.detail),
+        id: step.id as number, step: text(step.step), how: text(step.how), atWork: readWords(step.atWork), needsUser: step.needsUser === true, waitsFor: numbers(step.waitsFor), detail: text(step.detail),
         session: text(session.nodeId) && text(session.sessionId) ? { nodeId: text(session.nodeId), sessionId: text(session.sessionId) } : null,
         actions: (Array.isArray(step.actions) ? step.actions : []).filter((action): action is PlanRunAction => action === 'retry' || action === 'confirm'),
       }];
@@ -246,8 +261,11 @@ export function plansOf(plans: DeliveryPlan[], keys: Set<string>, sessionId = ''
     || (sessionId !== '' && [...plan.run?.steps.values() ?? []].some((step) => step.session?.sessionId === sessionId)));
 }
 
-/** The words of a step, under `deliveryMap.run.step`: who is at work says it better than that a session is. */
-export const stepWord = ({ step, how }: PlanRunStep): string => (step === 'working' && how ? `working_${how}` : step);
+/** Used by the graph and an item's details: a step in words; who is at work says it better than that a session is. */
+export function stepText({ step, how, atWork }: PlanRunStep, t: TFunction, language: string): string {
+  if (step === 'working' && atWork) return portalWords(atWork, language);
+  return t(`deliveryMap.run.step.${step === 'working' && how === 'operate' ? 'working_operate' : step}`, { defaultValue: step });
+}
 
 /** Steps an item's box has no line for: its status or its PR says it already, as the Portal's `RUN_STEPS` have it. */
 const QUIET_STEPS = new Set(['done', 'skipped', 'excluded', 'waiting', 'pr', 'closing', 'reached']);

@@ -7,10 +7,10 @@ import {
 import type { TriageContext, TriageWorkItem } from '../services/work-item-triage.service.js';
 
 const context: TriageContext = readTriageContext({
-  project: { name: 'Voice Agent', description: 'Realtime voice agent service' },
+  project: { name: 'Checkout', description: 'Realtime checkout service' },
   directories: [
     { machine: 'a100', path: '/repo/voice', online: true, recentSessions: [{ summary: '修复 ICM 启动重试', lastActivity: '2026-11-04T00:00:00Z' }], handledWorkItems: ['Startup retries'] },
-    { machine: 'jpe-2', path: '/repo/portal', online: false, recentSessions: [], handledWorkItems: [] },
+    { machine: 'east-2', path: '/repo/portal', online: false, recentSessions: [], handledWorkItems: [] },
   ],
   otherProjects: [{ tag: 'codey_B', name: 'Billing', description: 'Billing service' }],
   openWorkItems: [{ id: 5, title: 'Startup timeout', status: 'proposed' }],

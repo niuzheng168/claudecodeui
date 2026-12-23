@@ -17,11 +17,11 @@ const SETTINGS = {
   autoExecute: false, crossCheck: null,
 };
 const SESSION = {
-  nodeId: NODE_A, sessionId: 'diag-1', provider: 'codex', path: '/home/zhn/voice-agent/tasks/codey-ado-1', branch: 'codey/wi-1',
-  directory: '/home/zhn/voice-agent', model: 'gpt-6.3-astra', effort: 'xhigh',
+  nodeId: NODE_A, sessionId: 'diag-1', provider: 'codex', path: '/home/alex/checkout/tasks/codey-ado-1', branch: 'codey/wi-1',
+  directory: '/home/alex/checkout', model: 'gpt-6.3-astra', effort: 'xhigh',
 };
 const START_OPTIONS = {
-  machine: 'usw2',
+  machine: 'west2',
   startable: true,
   tasks: true,
   agents: {
@@ -118,12 +118,12 @@ describe('ProjectAdoTab', () => {
   it('does not start on a machine that cannot, and says why', async () => {
     const { sent } = renderTab({
       'GET /ado/intake/items': { items: [item(3, {})], settings: SETTINGS },
-      'GET /ado/intake/start-options': { machine: 'usw2', startable: false, error: 'usw2 的 Codey 版本太旧', agents: null },
+      'GET /ado/intake/start-options': { machine: 'west2', startable: false, error: 'west2 的 Codey 版本太旧', agents: null },
     });
     fireEvent.click((await card(3)).getByRole('button', { name: '直接开工…' }));
-    await screen.findByText('usw2 的 Codey 版本太旧');
+    await screen.findByText('west2 的 Codey 版本太旧');
     submit('开工');
-    await waitFor(() => expect(screen.getAllByText('usw2 的 Codey 版本太旧')).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByText('west2 的 Codey 版本太旧')).toHaveLength(2));
     expect(sent('POST', '/ado/intake/items/3/start')).toHaveLength(0);
   });
 
@@ -232,7 +232,7 @@ describe('ProjectAdoTab', () => {
     first.getByText('诊断回复（没有诊断块）');
     first.getByText('后来又说了什么');
     await waitFor(() => first.getByText(/由 Query「活跃 Bug」自动接收/));
-    first.getByText(/诊断会话在 usw2/);
+    first.getByText(/诊断会话在 west2/);
     const second = await card(12);
     second.getByText(/结论一致但置信度非高，由你决定/);
     second.getByText('根因：空指针');

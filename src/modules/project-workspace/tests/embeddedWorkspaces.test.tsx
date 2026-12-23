@@ -81,7 +81,7 @@ function bridge() {
   return { value, newSession: (request: WorkbenchNewSession) => ask?.(request), settings: (tab: string) => openSettings?.(tab) };
 }
 
-const PRINCIPAL = { id: 'u1', username: 'zhn', role: 'user' as const };
+const PRINCIPAL = { id: 'u1', username: 'alex', role: 'user' as const };
 const DRAFT = { projectId: 'dir-1', path: '/work/codey', name: 'codey' };
 
 const workspace = (nodeId: string, props: Partial<EmbeddedWorkspaceProps> & Pick<EmbeddedWorkspaceProps, 'hostBridge'>) => (

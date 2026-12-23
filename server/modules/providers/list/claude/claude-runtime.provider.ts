@@ -233,7 +233,7 @@ function readNonNegativeInteger(value: string | undefined, fallback: number) {
 
 // A session's Claude Code process stays resident between its turns, so the
 // next turn skips the CLI start, the transcript reload and the MCP server
-// connections (about 1-1.5 s per turn on a node with Agency's MCP servers,
+// connections (about 1-1.5 s per turn on a node with a few MCP servers,
 // measured with short replies). An idle process holds roughly 200 MB plus its
 // MCP servers, so idle ones are bounded in time and number.
 // CLAUDE_MAX_IDLE_PROCESSES=0 restores one process per turn.

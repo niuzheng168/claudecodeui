@@ -21,7 +21,7 @@ const SETTINGS = {
   autoDiagnose: true, maxDiagnoses: 2, provider: 'codex', model: 'gpt-6.3-astra', effort: 'xhigh', permission: 'bypassPermissions',
   autoExecute: false, crossCheck: null,
 };
-const HOME_STATUS = { path: '/home/zhn/voice-agent', exists: true, repos: [{ name: 'web', state: 'ready' }, { name: 'service', state: 'ready' }], tasks: true };
+const HOME_STATUS = { path: '/home/alex/checkout', exists: true, repos: [{ name: 'web', state: 'ready' }, { name: 'service', state: 'ready' }], tasks: true };
 
 const repository = (nodeId: string, name: string): WorkbenchRepository => ({
   key: `g:${nodeId}:${name}`, nodeId, groupKey: name, name, path: `/root/${name}`, isStarred: false, mainEntry: 0, sessionKeys: [],
@@ -105,14 +105,14 @@ describe('ProjectSettingsTab', () => {
     };
     const { sent } = renderTab({
       routes: {
-        'GET /ado/intake/start-options': { machine: 'usw2', startable: true, agents },
+        'GET /ado/intake/start-options': { machine: 'west2', startable: true, agents },
         'PUT /ado/intake/settings': { settings: { ...SETTINGS, maxDiagnoses: 3 } },
       },
     });
     const section = within(screen.getByTestId('project-ado-settings'));
     await section.findByText('2 个，多的排队');
     fireEvent.click(section.getByRole('button', { name: '修改…' }));
-    await screen.findByText(/模型和 effort 按 usw2 列出/);
+    await screen.findByText(/模型和 effort 按 west2 列出/);
     fireEvent.change(screen.getByLabelText('自动执行'), { target: { value: 'checked' } });
     expect((screen.getByLabelText('交叉验证 Agent') as HTMLSelectElement).value).toBe('claude');
     fireEvent.change(screen.getByLabelText('同时诊断上限'), { target: { value: '3' } });
@@ -138,9 +138,9 @@ describe('ProjectSettingsTab', () => {
 
   it('saves the name and description, and deletes the project after asking', async () => {
     const { sent, onProjectUpdated, onProjectDeleted } = renderTab({ routes: { 'DELETE ': { deleted: true } } });
-    fireEvent.change(screen.getByLabelText('项目名称'), { target: { value: ' Voice Agent 2 ' } });
+    fireEvent.change(screen.getByLabelText('项目名称'), { target: { value: ' Checkout 2 ' } });
     fireEvent.click(screen.getByTestId('project-settings-save-btn'));
-    await waitFor(() => expect(sent('PATCH', '')[0]?.body).toEqual({ name: 'Voice Agent 2', description: '' }));
+    await waitFor(() => expect(sent('PATCH', '')[0]?.body).toEqual({ name: 'Checkout 2', description: '' }));
     await waitFor(() => expect(onProjectUpdated).toHaveBeenCalled());
 
     fireEvent.click(screen.getByTestId('project-delete-btn'));
@@ -169,7 +169,7 @@ describe('ProjectSettingsTab', () => {
 describe('toAutomationProjectSummary', () => {
   it('offers the repositories of a main folder instead of the folder, starting from its machine', () => {
     const summary = toAutomationProjectSummary({ ...PROJECT, directories: [...PROJECT.directories].reverse() });
-    expect(summary.directories.map(({ path }) => path)).toEqual(['/root/tools', '/home/zhn/voice-agent/web', '/home/zhn/voice-agent/service']);
+    expect(summary.directories.map(({ path }) => path)).toEqual(['/root/tools', '/home/alex/checkout/web', '/home/alex/checkout/service']);
     expect(summary.homeNodeId).toBe(NODE_A);
   });
 });

@@ -54,12 +54,12 @@ const DESKTOP_ACTIVITY = Date.parse('2026-10-23T10:51:19.345Z');
 const LAST_MESSAGE = '2026-10-23T10:51:18.940Z';
 
 const record = (cliSessionId: string, isArchived: boolean, extra: Record<string, unknown> = {}) => ({
-  sessionId: `local_${cliSessionId}`, cliSessionId, isArchived, cwd: '/home/operator/g/vienna', lastActivityAt: DESKTOP_ACTIVITY, ...extra,
+  sessionId: `local_${cliSessionId}`, cliSessionId, isArchived, cwd: '/home/operator/g/harbor', lastActivityAt: DESKTOP_ACTIVITY, ...extra,
 });
-const overSsh = { sshConfig: { sshHost: 'jpe3' } };
+const overSsh = { sshConfig: { sshHost: 'east3' } };
 const isArchived = (sessionId: string) => sessionsDb.getSessionById(sessionId)?.isArchived;
 const indexSession = (id: string, updatedAt = LAST_MESSAGE) => {
-  sessionsDb.createSession(id, 'claude', '/home/operator/g/vienna', id, '2026-10-23T10:00:00.000Z', updatedAt);
+  sessionsDb.createSession(id, 'claude', '/home/operator/g/harbor', id, '2026-10-23T10:00:00.000Z', updatedAt);
 };
 
 test('sessions Claude Desktop has archived are archived in Codey, and the ones it runs elsewhere wait to be passed on', { concurrency: false }, async () => {
@@ -70,10 +70,10 @@ test('sessions Claude Desktop has archived are archived in Codey, and the ones i
       indexSession('local-1');
       indexSession('remote-1');
       indexSession('open-1');
-      sessionsDb.createAppSession('app-1', 'claude', '/home/operator/g/vienna', 'Started in Codey');
+      sessionsDb.createAppSession('app-1', 'claude', '/home/operator/g/harbor', 'Started in Codey');
       sessionsDb.assignProviderSessionId('app-1', 'claude-1');
       // Indexing its transcript dates it by its last message.
-      sessionsDb.createSession('claude-1', 'claude', '/home/operator/g/vienna', 'Started in Codey', undefined, LAST_MESSAGE);
+      sessionsDb.createSession('claude-1', 'claude', '/home/operator/g/harbor', 'Started in Codey', undefined, LAST_MESSAGE);
       await write('local_a.json', record('local-1', true));
       await write('local_b.json', record('remote-1', true, overSsh));
       await write('local_c.json', record('open-1', false, overSsh));
@@ -131,7 +131,7 @@ test('a session continued in Codey after Desktop last used it is not archived wi
         type: 'assistant', uuid: 'm-2', sessionId: 'continued-1', timestamp: '2026-10-23T11:51:19.000Z',
         message: { role: 'assistant', content: [{ type: 'text', text: 'Done here.' }] },
       })}\n`, 'utf8');
-      sessionsDb.createSession('continued-1', 'claude', '/home/operator/g/vienna', 'Continued', undefined, LAST_MESSAGE, transcript);
+      sessionsDb.createSession('continued-1', 'claude', '/home/operator/g/harbor', 'Continued', undefined, LAST_MESSAGE, transcript);
       // Clocks a little apart do not count.
       indexSession('close-1', '2026-10-23T10:52:19.000Z');
       await write('local_a.json', record('continued-1', true));
@@ -178,7 +178,7 @@ test('a record caught while Desktop rewrites it keeps the state read before', { 
 test('changes to sessions Desktop runs elsewhere are passed on until a machine lists them or every machine answered', { concurrency: false }, async () => {
   await withDesktopFolder(async (folder, write) => {
     await withIsolatedDatabase(async () => {
-      await write('local_a.json', record('on-jpe3', true, overSsh));
+      await write('local_a.json', record('on-east3', true, overSsh));
       await write('local_b.json', record('on-offline', true, overSsh));
       await write('local_c.json', record('on-other-host', true, { sshConfig: { sshHost: 'homedev' } }));
       await synchronizeClaudeDesktopArchive([folder]);
@@ -191,18 +191,18 @@ test('changes to sessions Desktop runs elsewhere are passed on until a machine l
         sent.push(body);
         const sessions = (body as { sessions: Array<{ sessionId: string; archived: boolean }> }).sessions;
         return {
-          sessions: sessions.map((session) => ({ ...session, provider: 'claude', machines: session.sessionId === 'on-jpe3' ? ['n-jpe3'] : [] })),
+          sessions: sessions.map((session) => ({ ...session, provider: 'claude', machines: session.sessionId === 'on-east3' ? ['n-east3'] : [] })),
           unreachable,
         };
       };
       const now = Date.parse('2026-10-27T10:00:00Z');
       await passOnClaudeDesktopArchive({ immediately: true, request, now });
       assert.deepEqual(sent[0], {
-        sessions: ['on-jpe3', 'on-offline', 'on-other-host'].map((sessionId) => ({
+        sessions: ['on-east3', 'on-offline', 'on-other-host'].map((sessionId) => ({
           provider: 'claude', sessionId, archived: true, lastActivityAt: '2026-10-23T10:51:19.345Z',
         })),
       });
-      // on-jpe3 reached its machine; the others may be on the machine that did not answer.
+      // on-east3 reached its machine; the others may be on the machine that did not answer.
       assert.deepEqual(claudeDesktopArchiveDb.listPending().map((change) => change.providerSessionId), ['on-offline', 'on-other-host']);
 
       // Not again until the retry is due, unless Desktop changes something.
@@ -214,10 +214,10 @@ test('changes to sessions Desktop runs elsewhere are passed on until a machine l
       assert.deepEqual(claudeDesktopArchiveDb.listPending(), []);
 
       // Outside a Codey node there is no Portal to ask, and changes wait.
-      await write('local_a.json', record('on-jpe3', false, overSsh));
+      await write('local_a.json', record('on-east3', false, overSsh));
       assert.equal((await synchronizeClaudeDesktopArchive([folder])).passOn, true);
       await passOnClaudeDesktopArchive({ immediately: true, request: null, now: now + 7 * 60_000 });
-      assert.deepEqual(claudeDesktopArchiveDb.listPending(), [{ providerSessionId: 'on-jpe3', archived: false, desktopActivityAt: DESKTOP_ACTIVITY }]);
+      assert.deepEqual(claudeDesktopArchiveDb.listPending(), [{ providerSessionId: 'on-east3', archived: false, desktopActivityAt: DESKTOP_ACTIVITY }]);
     });
   });
 });
@@ -229,12 +229,12 @@ test('on a Codey node the codey package\'s Portal client carries the changes', {
       const client = path.join(folder, 'portal-client.mjs');
       await writeFile(client, `export async function portalRequest(method, pathname, { body }) {
         (globalThis.portalCalls ??= []).push({ method, pathname, body });
-        return { sessions: body.sessions.map((session) => ({ ...session, machines: ['n-jpe3'] })), unreachable: [] };
+        return { sessions: body.sessions.map((session) => ({ ...session, machines: ['n-east3'] })), unreachable: [] };
       }\n`, 'utf8');
       const previous = process.env.CODEY_PORTAL_CLIENT_MODULE;
       process.env.CODEY_PORTAL_CLIENT_MODULE = client;
       try {
-        await write('local_a.json', record('on-jpe3', true, overSsh));
+        await write('local_a.json', record('on-east3', true, overSsh));
         await synchronizeClaudeDesktopArchive([folder]);
         await passOnClaudeDesktopArchive({ immediately: true });
       } finally {

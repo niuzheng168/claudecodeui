@@ -99,7 +99,7 @@ export function QueryDialog({
           id="ado-query-name"
           value={name}
           maxLength={120}
-          placeholder="例如 Voice Agent（可选）"
+          placeholder="例如 Checkout（可选）"
           onChange={(event) => setName(event.target.value)}
         />
       </Field>

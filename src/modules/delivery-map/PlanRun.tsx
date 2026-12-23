@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 
 import { ActionButton } from '@/modules/delivery-map/DeliveryActions';
 import { ToneChip } from '@/modules/delivery-map/DeliveryStatus';
-import { stepWord, type DeliveryPlan, type PlanNode, type PlanRunAction } from '@/modules/delivery-map/utils/deliveryPlans';
+import { stepText, type DeliveryPlan, type PlanNode, type PlanRunAction } from '@/modules/delivery-map/utils/deliveryPlans';
 import { cn } from '@/shared/utils';
 
 const LINK = 'inline-flex items-center gap-1 rounded-sm outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-primary/60';
@@ -78,7 +78,7 @@ type PlanRunItemProps = {
 
 /** Rendered in an item's details: what the plan's run does with it, its session, and the answers the user can give. */
 export function PlanRunItem({ plan, item, controls, openerOf }: PlanRunItemProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const step = plan.run?.steps.get(item.id);
   const running = plan.run?.status === 'running';
   if (!step || (!running && !step.session) || (!step.session && ['done', 'skipped', 'excluded'].includes(step.step))) return null;
@@ -88,7 +88,7 @@ export function PlanRunItem({ plan, item, controls, openerOf }: PlanRunItemProps
     <div className={cn('flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg px-3 py-2 text-xs', step.needsUser ? 'bg-amber-500/10' : 'bg-primary/5')}>
       <p className="min-w-0 flex-1 basis-60 break-words">
         <strong className="font-semibold">{t(step.needsUser ? 'deliveryMap.needsYou' : 'deliveryMap.title')}</strong>
-        {' '}{t(`deliveryMap.run.step.${stepWord(step)}`, { defaultValue: step.step })}
+        {' '}{stepText(step, t, i18n.language)}
         {step.waitsFor.length > 0 && ` ${step.waitsFor.map((id) => `#${id}`).join(', ')}`}
         {step.detail && <span className="block text-muted-foreground">{step.detail}</span>}
       </p>

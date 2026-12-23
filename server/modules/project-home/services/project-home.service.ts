@@ -69,12 +69,12 @@ function invalid(message: string): AppError {
   return new AppError(message, { code: 'INVALID_PROJECT_HOME', statusCode: 400 });
 }
 
-/** The main folder, relative to the workspace root: `voice-agent` or `g/voice-agent`, as path segments. */
+/** The main folder, relative to the workspace root: `checkout` or `g/checkout`, as path segments. */
 export function readHome(value: unknown): string[] {
   const text = typeof value === 'string' ? value.trim().replace(/\\/g, '/').replace(/^~(?:\/+|$)/, '').replace(/\/+$/, '') : '';
   const segments = text.split('/');
   if (!text || segments.length > MAX_HOME_DEPTH || segments.some((segment) => !SEGMENT.test(segment))) {
-    throw invalid('home must be a folder under the home directory, such as voice-agent');
+    throw invalid('home must be a folder under the home directory, such as checkout');
   }
   return segments;
 }

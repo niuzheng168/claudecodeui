@@ -110,7 +110,7 @@ describe('workbench-shell routing URL parsing & normalization', () => {
 
 describe('workbench-shell route serialization & structural equality', () => {
   it('serializes routes cleanly while preserving non-route params like shell=react', () => {
-    const base = 'https://codey.win/workbench?shell=react&tab=usage&period=week&nodes=n1';
+    const base = 'https://codey.example.com/workbench?shell=react&tab=usage&period=week&nodes=n1';
 
     expect(serializeWorkbenchRoute({ kind: 'overview', tab: 'usage' }, base)).toBe(
       '/workbench?shell=react&period=week&nodes=n1&tab=usage',

@@ -61,7 +61,7 @@ export function readProjectHome(value: unknown): string | null {
   const text = value.trim().replace(/\\/g, '/').replace(/^~(?:\/+|$)/, '').replace(/\/+$/, '');
   const segments = text.split('/');
   if (!text || segments.length > MAX_HOME_DEPTH || segments.some((segment) => !SEGMENT.test(segment))) {
-    throw new Error('主目录需为 ~ 下的相对路径，例如 voice-agent；每级只用字母、数字、. _ -，不以 . 开头');
+    throw new Error('主目录需为 ~ 下的相对路径，例如 checkout；每级只用字母、数字、. _ -，不以 . 开头');
   }
   return segments.join('/');
 }
@@ -259,10 +259,10 @@ export function intakeDirectories(project?: ProjectHomeLike | null): ProjectHome
 export const DEFAULT_BRANCH_PREFIX = 'codey/';
 const PREFIX_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;
 
-/** The project's branch prefix as stored: `zhn/`, `users/zhn/`. Empty means null. */
+/** The project's branch prefix as stored: `alex/`, `users/alex/`. Empty means null. */
 export function readBranchPrefix(value: unknown): string | null {
   if (value === null || value === undefined) return null;
-  if (typeof value !== 'string') throw new Error('分支前缀需为文本，例如 zhn/');
+  if (typeof value !== 'string') throw new Error('分支前缀需为文本，例如 alex/');
   const text = value.trim().replace(/\/+$/, '');
   if (!text) return null;
   const segments = text.split('/');
@@ -272,7 +272,7 @@ export function readBranchPrefix(value: unknown): string | null {
       (segment) => !PREFIX_SEGMENT.test(segment) || segment.toLowerCase().endsWith('.lock') || segment.includes('..'),
     )
   ) {
-    throw new Error('分支前缀只用字母、数字、. _ -，用 / 分级，例如 zhn/');
+    throw new Error('分支前缀只用字母、数字、. _ -，用 / 分级，例如 alex/');
   }
   return `${text}/`;
 }

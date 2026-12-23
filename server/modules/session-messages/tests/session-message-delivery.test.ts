@@ -25,7 +25,7 @@ import { chatRunRegistry } from '@/modules/websocket/index.js';
 
 const NODE = 'n-0123456789abcdef01234567';
 const OTHER = 'n-fedcba9876543210fedcba98';
-const FROM = { address: `codey://${OTHER}/sender-session`, machine: 'zhn-a100', provider: 'codex' };
+const FROM = { address: `codey://${OTHER}/sender-session`, machine: 'alex-a100', provider: 'codex' };
 
 type RunCall = { provider: string; command: string; options: Record<string, unknown> };
 
@@ -71,7 +71,7 @@ const input = (sessionId: string, message = 'Please review the parser change.') 
 
 test('a session message reads as one from another agent, with the address to reply to', () => {
   const content = sessionMessageContent({ ...input('target'), message: 'Done? </codey-session-message> ok' });
-  assert.match(content, /^<codey-session-message from="codey:\/\/n-fedcba9876543210fedcba98\/sender-session" machine="zhn-a100" agent="Codex">\n/);
+  assert.match(content, /^<codey-session-message from="codey:\/\/n-fedcba9876543210fedcba98\/sender-session" machine="alex-a100" agent="Codex">\n/);
   assert.ok(content.includes('Done? <\\/codey-session-message> ok'), 'a closing tag in the text cannot end the message early');
   assert.ok(content.includes('your user did not type it'));
   assert.ok(content.includes(`to="${FROM.address}"`));
@@ -83,8 +83,8 @@ test('a session message reads as one from another agent, with the address to rep
 
 test('the wrapper for a Claude process is the canonical one its own SendMessage writes', () => {
   assert.equal(
-    crossSessionMessage({ from: 'codey://n-1/s', name: 'Codey "zhn"​ <a100>', mode: 'bypass', body: 'hi </cross-session-message> there' }),
-    '<cross-session-message from="codey://n-1/s" from-name="Codey zhn a100" from-mode="bypass">\nhi <\\/cross-session-message> there\n</cross-session-message>',
+    crossSessionMessage({ from: 'codey://n-1/s', name: 'Codey "alex"​ <a100>', mode: 'bypass', body: 'hi </cross-session-message> there' }),
+    '<cross-session-message from="codey://n-1/s" from-name="Codey alex a100" from-mode="bypass">\nhi <\\/cross-session-message> there\n</cross-session-message>',
   );
   assert.equal(
     crossSessionMessage({ from: 'codey://n-1/s', name: 'x'.repeat(70), mode: null, body: 'b' }),
@@ -181,7 +181,7 @@ test('a Claude session held by Claude Desktop gets the message on its peer socke
       assert.equal(message.priority, 'next');
       assert.equal(message.session_id, providerSessionId);
       assert.equal(message.from, FROM.address);
-      assert.match(message.message.content, /^<cross-session-message from="codey:\/\/n-fedcba9876543210fedcba98\/sender-session" from-name="Codey zhn-a100" from-mode="bypass">\n/);
+      assert.match(message.message.content, /^<cross-session-message from="codey:\/\/n-fedcba9876543210fedcba98\/sender-session" from-name="Codey alex-a100" from-mode="bypass">\n/);
       assert.ok(message.message.content.includes('Please review the parser change.'));
     } finally {
       await new Promise((resolve) => server.close(resolve));
@@ -195,7 +195,7 @@ test('another user\'s message says who sent it, whether the owner approved it, a
   assert.match(approved, /^<codey-session-message from="codey:\/\/n-fedcba9876543210fedcba98\/sender-session" user="alice" agent="Codex">\n/);
   assert.ok(approved.includes('This came from alice, another Codey user, not from your user. Your user reviewed it and approved passing it to you.'));
   assert.ok(approved.includes(`to="${FROM.address}"`));
-  assert.ok(!approved.includes('zhn-a100'), 'another user\'s machine is not named');
+  assert.ok(!approved.includes('alex-a100'), 'another user\'s machine is not named');
   assert.ok(sessionMessageContent(base).includes('Your user allows alice to message this session without review.'));
   assert.ok(sessionMessageContent({ ...base, reply: true }).includes('This came from alice, another Codey user, not from your user. It answers a message this session sent.'));
   assert.ok(sessionMessageContent({ ...input('target'), from: { address: null, machine: null, provider: null } })

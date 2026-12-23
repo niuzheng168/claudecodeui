@@ -21,8 +21,8 @@ import {
 } from '@/modules/providers/services/pr-inspector.service.js';
 import type { PrDriveWorkerContext, PrInspectionSnapshot, PrInspectorDeps } from '@/modules/providers/services/pr-inspector.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
-import { teamsReviewService } from '@/modules/providers/services/teams-review.service.js';
-import type { ReviewRequestPr, ReviewRequestResult } from '@/modules/providers/services/teams-review.service.js';
+import { reviewNotifierService } from '@/modules/providers/services/review-notifier.service.js';
+import type { ReviewRequestPr, ReviewRequestResult } from '@/modules/providers/services/review-notifier.service.js';
 import {
   CODEY_DEPLOY_VERIFY_SKILL,
   CODEY_PR_SHEPHERD_SKILL,
@@ -87,15 +87,17 @@ export const DEFAULT_PR_AUTO_DRIVE_CONFIG: PrAutoDriveConfig = {
 
 /**
  * What the drive monitor offers on this node; the UI shows 深化落实 only when
- * `deploy-tracking` is listed, the Teams review request with `review-request`,
+ * `deploy-tracking` is listed, the review request with `review-request` (when
+ * the node has a review notifier),
  * linking PRs by hand with `pr-links`, a PR's checks and threads one by one
  * with `pr-detail`, changes a running drive in place with `drive-config`, and
  * stops one that got stuck or waits for the user with `stop-stuck`, and takes
  * the user's word that a rollout is done with `mark-done`.
  */
-export const PR_AUTO_DRIVE_FEATURES = [
-  'background-worker', 'deploy-tracking', 'review-request', 'pr-links', 'pr-detail', 'drive-config', 'stop-stuck', 'mark-done',
-] as const;
+export const prAutoDriveFeatures = () => [
+  'background-worker', 'deploy-tracking', ...(reviewNotifierService.isConfigured() ? ['review-request'] : []),
+  'pr-links', 'pr-detail', 'drive-config', 'stop-stuck', 'mark-done',
+];
 
 type PrAutoDriveDeps = {
   runtime?: ProviderRuntimeGateway;
@@ -108,7 +110,7 @@ type PrAutoDriveDeps = {
   readReply?: (workerSessionId: string) => Promise<WorkerReply>;
   /** Tests turn off reading the reply right after a turn ends and poll themselves. */
   settleWhenTurnEnds?: boolean;
-  /** The user's Teams review chat; tests set one without user preferences. */
+  /** The user's review chat, null where no notifier can reach it; tests set one without user preferences. */
   reviewChatFor?: (userId: number) => PrReviewChat | null;
   requestReview?: (chat: PrReviewChat, pr: ReviewRequestPr) => Promise<ReviewRequestResult>;
   now?: () => number;
@@ -930,7 +932,7 @@ type ReviewRequestPatch = {
 /**
  * Whenever the PR needs a reviewer's approval — open, not a draft, approval
  * missing, CI passed, and nothing the worker has to fix first (conflicts,
- * open threads) — posts it to the user's Teams review chat, so reviewers are
+ * open threads) — posts it to the user's review chat, so reviewers are
  * asked about a commit that builds. Once per head commit: a new commit that leaves the PR without
  * approval (votes reset on push) asks again, saying so. The first request of
  * a PR is skipped when the chat already links it (posted by hand); a commit
@@ -972,7 +974,8 @@ async function requestReviewWhenReady(
     if (Number.isFinite(lastAt) && nowMs - lastAt < REVIEW_REQUEST_RETRY_MS) return {};
   }
 
-  const chat = (deps.reviewChatFor ?? teamsReviewService.getReviewChat)(row.user_id);
+  const chat = deps.reviewChatFor ? deps.reviewChatFor(row.user_id)
+    : reviewNotifierService.isConfigured() ? reviewNotifierService.getReviewChat(row.user_id) : null;
   if (!chat) return {};
   const at = new Date(nowMs).toISOString();
 
@@ -995,7 +998,7 @@ async function requestReviewWhenReady(
   // Asked before, here or in another session: this is a new commit that needs approval again.
   const again = askedBefore || Boolean(earlier);
   try {
-    const result = await (deps.requestReview ?? teamsReviewService.requestReview)(chat, {
+    const result = await (deps.requestReview ?? reviewNotifierService.requestReview)(chat, {
       url: row.pr_url,
       platform: row.platform,
       number: row.pr_number,
@@ -1017,7 +1020,7 @@ async function requestReviewWhenReady(
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    console.error('[PrAutoDrive] Teams review request failed:', message);
+    console.error('[PrAutoDrive] Review request failed:', message);
     return {
       reviewRequestState: 'failed',
       reviewRequestAt: at,

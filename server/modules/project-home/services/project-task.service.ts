@@ -104,7 +104,7 @@ export async function homeRepositories(homePath: string): Promise<string[]> {
 export function taskInstructions(record: TaskRecord, taskPath: string, repos: string[]): string {
   const script = path.join(taskPath, '.codey', 'task.mjs');
   const quoted = `node "${script}"`;
-  const example = repos.includes('vienna') ? 'vienna' : repos[0] ?? '<仓库>';
+  const example = repos[0] ?? '<仓库>';
   const about = record.title ? `\n\n${record.link ? `工单：[${record.title}](${record.link})` : `任务：${record.title}`}` : '';
   return `# ${record.name}
 

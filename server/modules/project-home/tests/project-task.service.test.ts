@@ -23,16 +23,16 @@ async function commit(checkout: string, file: string, text: string): Promise<str
 }
 
 /**
- * A main folder with two checkouts cloned from bare repositories (vienna on
- * master, spec on main), and `upstream`, another clone of vienna, to change
+ * A main folder with two checkouts cloned from bare repositories (harbor on
+ * master, spec on main), and `upstream`, another clone of harbor, to change
  * the remote with as someone else would.
  */
 async function fixture(t: test.TestContext) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'codey-project-task-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const home = path.join(root, 'voice-agent');
+  const home = path.join(root, 'checkout');
   await mkdir(home);
-  for (const [name, branch] of [['vienna', 'master'], ['spec', 'main']]) {
+  for (const [name, branch] of [['harbor', 'master'], ['spec', 'main']]) {
     const source = path.join(root, `${name}-source`);
     await mkdir(source);
     git(source, 'init', '-q', '-b', branch);
@@ -43,7 +43,7 @@ async function fixture(t: test.TestContext) {
   // Not a repository: a notes folder, and the folders Codey makes.
   await mkdir(path.join(home, 'notes'));
   const upstream = path.join(root, 'upstream');
-  git(root, 'clone', '-q', path.join(root, 'vienna.git'), upstream);
+  git(root, 'clone', '-q', path.join(root, 'harbor.git'), upstream);
   const sessions = new Map<string, number>();
   const refreshed: string[] = [];
   const service = new ProjectTaskService({
@@ -65,8 +65,8 @@ const task = (name: string, extra: Partial<ReturnType<typeof readTaskInput>> = {
 });
 
 test('a task is read strictly: its name, branch and what it is about', () => {
-  assert.deepEqual(readTaskInput({ name: 'codey-ado-42013', branch: 'zhn/wi-42013', title: 'Trace staging', link: 'https://dev.azure.com/o/p/_workitems/edit/42013' }),
-    { name: 'codey-ado-42013', branch: 'zhn/wi-42013', title: 'Trace staging', link: 'https://dev.azure.com/o/p/_workitems/edit/42013', project: null });
+  assert.deepEqual(readTaskInput({ name: 'codey-ado-42013', branch: 'alex/wi-42013', title: 'Trace staging', link: 'https://dev.azure.com/o/p/_workitems/edit/42013' }),
+    { name: 'codey-ado-42013', branch: 'alex/wi-42013', title: 'Trace staging', link: 'https://dev.azure.com/o/p/_workitems/edit/42013', project: null });
   for (const value of [{ name: 'codey-task-1' }, { name: 'task-1', branch: 'b' }, { name: 'codey-task-x', branch: 'b' },
     { name: 'codey-task-1', branch: 'a b' }, { name: 'codey-task-1', branch: 'b', link: 'javascript:x' }, { name: 'codey-task-1', branch: 'b', title: 'a\nb' },
     { name: 'codey-task-1', branch: 'b', other: 1 }, null, 'codey-task-1']) {
@@ -76,22 +76,22 @@ test('a task is read strictly: its name, branch and what it is about', () => {
 
 test('a task folder is made once, with its helper and the instructions every harness reads', async (t) => {
   const { home, service, refreshed } = await fixture(t);
-  const opened = await service.open(home, task('codey-ado-42013', { title: 'Trace staging', link: 'https://dev.azure.com/o/p/_workitems/edit/42013', project: 'Voice Agent' }));
+  const opened = await service.open(home, task('codey-ado-42013', { title: 'Trace staging', link: 'https://dev.azure.com/o/p/_workitems/edit/42013', project: 'Checkout' }));
   const folder = path.join(home, 'tasks', 'codey-ado-42013');
   assert.deepEqual(opened, { path: folder, name: 'codey-ado-42013', branch: 'codey/wi-42013', created: true, projectId: 'cli-codey-ado-42013' });
   assert.deepEqual((await readdir(folder)).sort(), ['.codey', 'AGENTS.md', 'CLAUDE.md']);
   assert.equal(await readFile(path.join(folder, 'CLAUDE.md'), 'utf8'), '@AGENTS.md\n', 'Claude Code reads CLAUDE.md, which imports AGENTS.md');
   const agents = await readFile(path.join(folder, 'AGENTS.md'), 'utf8');
   assert.match(agents, /^# codey-ado-42013\n/);
-  assert.match(agents, /项目「Voice Agent」/);
+  assert.match(agents, /项目「Checkout」/);
   assert.match(agents, /工单：\[Trace staging\]\(https:\/\/dev\.azure\.com\/o\/p\/_workitems\/edit\/42013\)/);
-  assert.match(agents, /（spec、vienna）/, 'the main folder\'s repositories, not the notes folder');
-  assert.ok(agents.includes(`node "${path.join(folder, '.codey', 'task.mjs')}" worktree vienna`));
+  assert.match(agents, /（harbor、spec）/, 'the main folder\'s repositories, not the notes folder');
+  assert.ok(agents.includes(`node "${path.join(folder, '.codey', 'task.mjs')}" worktree harbor`));
   assert.match(agents, /codey\/wi-42013/);
   assert.match(agents, /不会自动加载/);
   assert.deepEqual(JSON.parse(await readFile(path.join(folder, '.codey', 'task.json'), 'utf8')), {
     schema: 1, name: 'codey-ado-42013', branch: 'codey/wi-42013', home, title: 'Trace staging',
-    link: 'https://dev.azure.com/o/p/_workitems/edit/42013', project: 'Voice Agent', createdAt: '2026-12-17T12:00:00.000Z',
+    link: 'https://dev.azure.com/o/p/_workitems/edit/42013', project: 'Checkout', createdAt: '2026-12-17T12:00:00.000Z',
   });
   assert.deepEqual(refreshed, [home], 'the main folder\'s checkouts are brought up to date');
 
@@ -112,48 +112,48 @@ test('the helper adds a worktree of a repository on the task branch from the fre
   const latest = await commit(upstream, 'fix.txt', 'fix\n');
   git(upstream, 'push', '-q', 'origin', 'master');
 
-  const added = run(folder, 'worktree', 'vienna');
+  const added = run(folder, 'worktree', 'harbor');
   assert.equal(added.code, 0, added.err);
-  const worktree = path.join(folder, 'vienna');
+  const worktree = path.join(folder, 'harbor');
   assert.match(added.out, new RegExp(`worktree：${worktree.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
   assert.match(added.out, /分支：codey\/task-0001（从 origin\/master 开始）/);
   assert.equal(git(worktree, 'branch', '--show-current'), 'codey/task-0001');
   assert.equal(git(worktree, 'rev-parse', 'HEAD'), latest);
   assert.equal(spawnSync('git', ['rev-parse', '--abbrev-ref', '@{upstream}'], { cwd: worktree }).status, 128, 'no upstream until pushed: a plain push cannot land on master');
-  assert.equal(git(path.join(home, 'vienna'), 'branch', '--show-current'), 'master', 'the main checkout stays on its branch');
+  assert.equal(git(path.join(home, 'harbor'), 'branch', '--show-current'), 'master', 'the main checkout stays on its branch');
 
-  const repeated = run(folder, 'worktree', 'vienna');
+  const repeated = run(folder, 'worktree', 'harbor');
   assert.equal(repeated.code, 0);
   assert.match(repeated.out, /已经有了：.*\n分支：codey\/task-0001/);
 
   const unknown = run(folder, 'worktree', 'notes');
   assert.equal(unknown.code, 1);
-  assert.match(unknown.err, /没有仓库 notes；有：spec、vienna/);
-  assert.equal(run(folder, 'worktree', '../vienna').code, 1);
+  assert.match(unknown.err, /没有仓库 notes；有：harbor、spec/);
+  assert.equal(run(folder, 'worktree', '../harbor').code, 1);
   await mkdir(path.join(folder, 'spec'));
   assert.match(run(folder, 'worktree', 'spec').err, /已存在，但不是 spec 的 worktree/);
 
   await writeFile(path.join(worktree, 'change.txt'), 'x\n');
   const status = run(folder, 'status');
   assert.equal(status.code, 0);
-  assert.match(status.out, /- vienna：分支 codey\/task-0001，1 个文件没提交，还没推送/);
-  assert.match(status.out, /主目录里的仓库：spec、vienna/);
+  assert.match(status.out, /- harbor：分支 codey\/task-0001，1 个文件没提交，还没推送/);
+  assert.match(status.out, /主目录里的仓库：harbor、spec/);
 });
 
 test('a task branch already on the remote is continued, not started over', async (t) => {
   const { root, home, service, run } = await fixture(t);
   // Another machine worked on the item and pushed its branch.
   const elsewhere = path.join(root, 'elsewhere');
-  git(root, 'clone', '-q', path.join(root, 'vienna.git'), elsewhere);
+  git(root, 'clone', '-q', path.join(root, 'harbor.git'), elsewhere);
   git(elsewhere, 'checkout', '-q', '-b', 'codey/wi-7');
   const pushed = await commit(elsewhere, 'work.txt', 'work\n');
   git(elsewhere, 'push', '-q', 'origin', 'codey/wi-7');
 
   const { path: folder } = await service.open(home, task('codey-ado-7'));
-  const added = run(folder, 'worktree', 'vienna');
+  const added = run(folder, 'worktree', 'harbor');
   assert.equal(added.code, 0, added.err);
   assert.match(added.out, /从 远端已有的 origin\/codey\/wi-7 开始/);
-  const worktree = path.join(folder, 'vienna');
+  const worktree = path.join(folder, 'harbor');
   assert.equal(git(worktree, 'rev-parse', 'HEAD'), pushed);
   assert.equal(git(worktree, 'rev-parse', '--abbrev-ref', '@{upstream}'), 'origin/codey/wi-7');
 });
@@ -188,7 +188,7 @@ test('the main folder\'s clean checkouts on their default branch are fast-forwar
   await writeFile(path.join(home, 'spec', 'README.md'), 'edited\n');
 
   await refreshHomeCheckouts(home);
-  assert.equal(git(path.join(home, 'vienna'), 'rev-parse', 'HEAD'), latest);
+  assert.equal(git(path.join(home, 'harbor'), 'rev-parse', 'HEAD'), latest);
   assert.equal(git(path.join(home, 'spec'), 'rev-parse', 'HEAD'), specBefore);
   assert.equal(await readFile(path.join(home, 'spec', 'README.md'), 'utf8'), 'edited\n');
 });

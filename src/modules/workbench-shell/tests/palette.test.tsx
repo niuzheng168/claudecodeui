@@ -215,7 +215,7 @@ describe('UnifiedCommandPalette in a workspace', () => {
       const url = String(input);
       requests.push(url);
       if (url.includes('/files')) return json([{ type: 'file', name: 'palette.ts', path: 'src/palette.ts' }]);
-      if (url.includes('/commits')) return json({ commits: [{ hash: 'abcdef123456', message: 'Add palette', author: 'zhn' }] });
+      if (url.includes('/commits')) return json({ commits: [{ hash: 'abcdef123456', message: 'Add palette', author: 'alex' }] });
       if (url.includes('/branches')) return json({ localBranches: ['feature/palette'] });
       return json({});
     });

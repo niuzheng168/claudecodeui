@@ -78,7 +78,7 @@ node <this skill's directory>/plan.mjs read <work item URL> <new plan file>
   or stage. Most plans need two levels; six is the limit.
 - Use `Task` below the root unless the project does it differently.
 - **Title**: area or repository first, then ` · `, then the result:
-  `Voice Agent · vienna: relay GPT Live sessions`.
+  `Checkout · api: retry failed payments`.
 - **Description** of a leaf: what to do, where (repository, component), how
   to tell it is done, and decisions from the conversation it depends on. A
   session may start on it later with nothing but this text and the root's.
@@ -150,8 +150,8 @@ this chat, also on this session's and the project's 全面贯彻 page, carries t
 plan out: a child session per item in order, its PRs merged and rolled out
 where that applies. That is for the user to press; don't start on the items
 yourself unless they ask. When it is pressed, Codey asks this session, on the
-side, how each item is best done — by a session here, by Agent Space, or as an
-operation — and what the child sessions have to know, which see nothing of
+side, how each item is best done — by a session here, as an operation, or in
+another way the question lists — and what the child sessions have to know, which see nothing of
 this conversation. So settle with the user here who does what and what must be
 asked first; there is no need to write that note out for them to paste. When the `memory_note` tool is
 available, propose the root's link and what it covers as project memory, so

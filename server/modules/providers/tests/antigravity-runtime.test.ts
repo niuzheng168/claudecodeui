@@ -340,9 +340,9 @@ test('Google runtime wires hooks, MCP tool filters, CODEY_ANTIGRAVITY_SESSION_ID
     await mkdir(path.join(cwd, '.antigravity'), { recursive: true });
     await writeFile(path.join(cwd, '.antigravity', 'mcp.json'), JSON.stringify({
       mcpServers: {
-        agency_teams: {
+        other_teams: {
           command: 'codey',
-          args: ['agency', 'mcp', 'teams'],
+          args: ['other', 'mcp', 'teams'],
           enabled_tools: ['ListChats'],
           timeout_seconds: 120,
         },
@@ -362,7 +362,7 @@ test('Google runtime wires hooks, MCP tool filters, CODEY_ANTIGRAVITY_SESSION_ID
     assert.equal(request.context, 'brief:launch-ticket-42');
     assert.equal(request.envSessionId, request.conversationId);
     assert.deepEqual(request.hookEvents, ['PreToolUse', 'Stop']);
-    const teamsServer = request.mcpServers.find((entry: AnyRecord) => entry.name === 'agency_teams');
+    const teamsServer = request.mcpServers.find((entry: AnyRecord) => entry.name === 'other_teams');
     assert.deepEqual(teamsServer?.enabled_tools, ['ListChats']);
     assert.equal(teamsServer?.timeout_seconds, 120);
 

@@ -101,7 +101,7 @@ function ProjectIdentityForm({
               setName(event.target.value);
               setError('');
             }}
-            placeholder="例如：Voice Agent"
+            placeholder="例如：Checkout"
             className="text-sm"
           />
         </div>

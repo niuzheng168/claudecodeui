@@ -70,7 +70,7 @@ describe('ProjectPrsTab', () => {
     screen.getByText('有冲突');
     screen.getByText('CI 失败 2');
     expect(screen.getByText('测试一直失败').className).toContain('text-destructive');
-    screen.getByText('持续攻坚：请示汇报 · 第 3/12 轮 · usw2');
+    screen.getByText('持续攻坚：请示汇报 · 第 3/12 轮 · west2');
 
     fireEvent.click(screen.getByRole('button', { name: /上线/ }));
     screen.getByText('深化落实 · 已标记完成 0/1');
@@ -83,7 +83,7 @@ describe('ProjectPrsTab', () => {
   it('names the machines that answered in part or not at all', async () => {
     renderTab();
     await screen.findByText(/这些机器上的 PR 没有读到：.*pve（超时）/);
-    screen.getByText('usw2：会话太多，只读了最近的一部分，还有 3 个会话第一次读取没读完，稍后刷新');
+    screen.getByText('west2：会话太多，只读了最近的一部分，还有 3 个会话第一次读取没读完，稍后刷新');
   });
 
   it('asks the machines again only for 刷新, and keeps the filters for the next visit', async () => {

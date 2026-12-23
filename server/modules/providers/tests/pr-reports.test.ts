@@ -26,7 +26,7 @@ const OWNER = 'acct-1';
 const SOURCE = 'n-0123456789abcdef01234567';
 const MAIN = 'n-fedcba9876543210fedcba98';
 const GITHUB_URL = 'https://github.com/acme/codey/pull/12';
-const ADO_URL = 'https://dev.azure.com/msdata/Vienna/_git/vienna/pullrequest/2500423';
+const ADO_URL = 'https://dev.azure.com/fabrikam/Harbor/_git/harbor/pullrequest/2500423';
 
 async function withIsolatedDatabase(runTest: (directory: string) => Promise<void>): Promise<void> {
   const previousDatabasePath = process.env.DATABASE_PATH;
@@ -222,7 +222,7 @@ test('lists reported before PRs were read differently are read again, and sent w
     sessionsDb.createAppSession('same', 'claude', directory, 'Unchanged');
     let now = Date.parse('2026-12-16T08:00:00Z');
     const prs: Record<string, SessionPullRequest[]> = {
-      fixed: [{ url: 'https://dev.azure.com/msdata/%2Ftmp%2Fpr/_git/vienna/pullrequest/2500423', platform: 'ado', number: 2500423 }],
+      fixed: [{ url: 'https://dev.azure.com/fabrikam/%2Ftmp%2Fpr/_git/harbor/pullrequest/2500423', platform: 'ado', number: 2500423 }],
       same: [{ url: GITHUB_URL, platform: 'github', number: 12 }],
     };
     const { calls, lookup } = lookupOf(prs);

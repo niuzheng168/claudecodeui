@@ -202,17 +202,17 @@ test('AntigravityMcpProvider.listRuntimeServers preserves enabled_tools and time
   await mkdir(path.join(workspace, '.antigravity'), { recursive: true });
   await writeFile(path.join(workspace, '.antigravity', 'mcp.json'), JSON.stringify({
     mcpServers: {
-      agency_teams: {
-        command: '/usr/bin/agency',
+      other_teams: {
+        command: '/usr/bin/other',
         args: ['mcp', 'teams'],
-        env: { AGENCY_AEC_ENABLED: '0' },
+        env: { OTHER_FLAG: '0' },
         enabled_tools: ['ListTeams', 'SearchTeamsMessages'],
         timeout_seconds: 120,
       },
     },
   }));
   const servers = await new AntigravityMcpProvider().listRuntimeServers(workspace);
-  const teams = servers.find(server => server.name === 'agency_teams');
+  const teams = servers.find(server => server.name === 'other_teams');
   assert.ok(teams);
   assert.deepEqual(teams.enabled_tools, ['ListTeams', 'SearchTeamsMessages']);
   assert.equal(teams.timeout_seconds, 120);

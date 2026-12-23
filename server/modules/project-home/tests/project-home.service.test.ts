@@ -12,8 +12,8 @@ import express from 'express';
 import { createProjectHomeRoutes } from '@/modules/project-home/project-home.routes.js';
 import { ProjectHomeService, displayRemote, readHome, readRepos } from '@/modules/project-home/services/project-home.service.js';
 
-const GITHUB = 'https://github.com/contoso/vienna';
-const ADO = 'https://msazure@dev.azure.com/msazure/One/_git/spec';
+const GITHUB = 'https://github.com/contoso/harbor';
+const ADO = 'https://northwind@dev.azure.com/northwind/One/_git/spec';
 
 async function fixture(t: test.TestContext) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'codey-project-home-'));
@@ -29,7 +29,7 @@ async function fixture(t: test.TestContext) {
   await writeFile(path.join(source, 'README.md'), 'hello\n');
   git(source, 'add', '.');
   git(source, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'init');
-  git(root, 'clone', '-q', '--bare', source, path.join(remotes, 'vienna.git'));
+  git(root, 'clone', '-q', '--bare', source, path.join(remotes, 'harbor.git'));
   git(root, 'clone', '-q', '--bare', source, path.join(remotes, 'spec.git'));
   const clones: Array<{ url: string; env: NodeJS.ProcessEnv }> = [];
   const service = new ProjectHomeService({
@@ -57,12 +57,12 @@ async function settled(service: ProjectHomeService, home: string[], repos: Retur
 }
 
 test('the main folder and repositories are read strictly', () => {
-  assert.deepEqual(readHome('~/voice-agent'), ['voice-agent']);
-  assert.deepEqual(readHome('g\\voice-agent/'), ['g', 'voice-agent']);
+  assert.deepEqual(readHome('~/checkout'), ['checkout']);
+  assert.deepEqual(readHome('g\\checkout/'), ['g', 'checkout']);
   for (const value of ['', '~', '/home/me/x', '../x', 'a/../b', '.hidden', 'a/b/c/d/e', 7, null]) {
     assert.throws(() => readHome(value), /home must be/, String(value));
   }
-  assert.deepEqual(readRepos([{ name: 'spec', url: ADO }, { name: 'v', url: 'git@ssh.dev.azure.com:v3/msazure/One/v' }]).map((repo) => repo.name), ['spec', 'v']);
+  assert.deepEqual(readRepos([{ name: 'spec', url: ADO }, { name: 'v', url: 'git@ssh.dev.azure.com:v3/northwind/One/v' }]).map((repo) => repo.name), ['spec', 'v']);
   for (const repos of [
     [{ name: 'x', url: 'https://me:secret@github.com/a/x' }], [{ name: 'x', url: '--upload-pack=touch /tmp/x' }],
     [{ name: 'x', url: 'file:///tmp/x' }], [{ name: '.git', url: GITHUB }], [{ name: 'x', url: GITHUB }, { name: 'X', url: ADO }],
@@ -76,9 +76,9 @@ test('the main folder and repositories are read strictly', () => {
 
 test('prepare creates the main folder, clones what is missing and leaves what is there', async (t) => {
   const { workspace, service, clones } = await fixture(t);
-  const home = ['voice-agent'];
-  const repos = readRepos([{ name: 'vienna', url: GITHUB }, { name: 'spec', url: ADO }, { name: 'notes', url: 'https://github.com/contoso/notes' }]);
-  const homePath = path.join(workspace, 'voice-agent');
+  const home = ['checkout'];
+  const repos = readRepos([{ name: 'harbor', url: GITHUB }, { name: 'spec', url: ADO }, { name: 'notes', url: 'https://github.com/contoso/notes' }]);
+  const homePath = path.join(workspace, 'checkout');
 
   const before = await service.status(home, repos);
   assert.deepEqual([before.path, before.exists, before.repos.map((repo) => repo.state)], [homePath, false, ['missing', 'missing', 'missing']]);
@@ -90,12 +90,12 @@ test('prepare creates the main folder, clones what is missing and leaves what is
   assert.deepEqual(started.repos.map((repo) => repo.state), ['cloning', 'cloning', 'not-git']);
   const done = await settled(service, home, repos);
   assert.deepEqual(done.repos.map((repo) => [repo.name, repo.state, repo.branch]), [
-    ['vienna', 'ready', 'main'], ['spec', 'ready', 'main'], ['notes', 'not-git', undefined],
+    ['harbor', 'ready', 'main'], ['spec', 'ready', 'main'], ['notes', 'not-git', undefined],
   ]);
-  assert.ok(done.repos[0].remote?.endsWith('vienna.git'));
+  assert.ok(done.repos[0].remote?.endsWith('harbor.git'));
   assert.equal(clones.find((clone) => clone.url === ADO)?.env.CODEY_TEST_CREDENTIAL, 'ado');
   assert.equal(clones[0].env.GIT_TERMINAL_PROMPT, '0');
-  assert.deepEqual((await readdir(homePath)).sort(), ['notes', 'spec', 'vienna'], 'no staging folder is left behind');
+  assert.deepEqual((await readdir(homePath)).sort(), ['harbor', 'notes', 'spec'], 'no staging folder is left behind');
 
   // Preparing again clones nothing.
   await service.prepare(home, repos);
@@ -114,14 +114,14 @@ test('a failed or stalled clone leaves no folder, reports why, and is tried agai
       const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), kill: () => child.emit('close', null) });
       void mkdir(target, { recursive: true }).then(() => {
         if (mode === 'fail') {
-          child.stderr.write("Cloning into 'x'...\nfatal: Authentication failed for 'https://github.com/contoso/vienna/'\n");
+          child.stderr.write("Cloning into 'x'...\nfatal: Authentication failed for 'https://github.com/contoso/harbor/'\n");
           setTimeout(() => child.emit('close', 128), 5);
         }
       });
       return child;
     },
   });
-  const repos = readRepos([{ name: 'vienna', url: GITHUB }]);
+  const repos = readRepos([{ name: 'harbor', url: GITHUB }]);
   await service.prepare(['va'], repos);
   const failed = await settled(service, ['va'], repos);
   assert.equal(failed.repos[0].state, 'failed');
@@ -156,10 +156,10 @@ test('the routes take only { home, repos } or a task, and answer with the status
   const post = (route: string, body: unknown) => fetch(`http://127.0.0.1:${port}/api/project-home/${route}`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
   });
-  const status = await post('status', { home: 'va', repos: [{ name: 'vienna', url: GITHUB }] });
+  const status = await post('status', { home: 'va', repos: [{ name: 'harbor', url: GITHUB }] });
   assert.deepEqual(await status.json(), { success: true, data: { path: '/h/va', exists: false, repos: [], tasks: true } });
   assert.equal((await post('prepare', { home: 'va' })).status, 200);
-  assert.deepEqual(calls.splice(0), [['status', ['va'], [{ name: 'vienna', url: GITHUB }]], ['prepare', ['va'], []]]);
+  assert.deepEqual(calls.splice(0), [['status', ['va'], [{ name: 'harbor', url: GITHUB }]], ['prepare', ['va'], []]]);
   assert.equal((await post('prepare', { home: 'va', path: '/etc' })).status, 400);
   assert.equal((await post('prepare', { home: '/etc' })).status, 400);
 

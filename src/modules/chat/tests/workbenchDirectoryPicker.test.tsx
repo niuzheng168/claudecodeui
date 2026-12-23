@@ -17,9 +17,9 @@ import {
  */
 
 const DIRECTORIES = [
-  { machine: 'zhn-jpe-2', name: 'codey', path: '/home/zhn/g/codey', worktree: '', available: true },
-  { machine: 'zhn-jpe-2', name: 'codey-ui', path: '/home/zhn/g/codey/.claude/worktrees/ui', worktree: 'ui', available: true },
-  { machine: 'zhn-usw2-1', name: 'codey', path: '/home/zhn/g/codey', worktree: '', available: false },
+  { machine: 'alex-east-2', name: 'codey', path: '/home/alex/g/codey', worktree: '', available: true },
+  { machine: 'alex-east-2', name: 'codey-ui', path: '/home/alex/g/codey/.claude/worktrees/ui', worktree: 'ui', available: true },
+  { machine: 'alex-west-1', name: 'codey', path: '/home/alex/g/codey', worktree: '', available: false },
 ];
 
 const offer = (data: Record<string, unknown>, origin = window.location.origin) => {
@@ -58,7 +58,7 @@ test('the card appears once the Workbench offers several directories', () => {
 
   offer({ directories: DIRECTORIES, selected: 1 });
   const card = screen.getByRole('button');
-  assert.match(card.textContent ?? '', /zhn-jpe-2·ui\/home\/zhn\/g\/codey\/\.claude\/worktrees\/ui/);
+  assert.match(card.textContent ?? '', /alex-east-2·ui\/home\/alex\/g\/codey\/\.claude\/worktrees\/ui/);
 
   offer({ directories: null });
   assert.equal(screen.queryByRole('button'), null);
@@ -81,7 +81,7 @@ test('picking another directory hands it back to the Workbench', () => {
   fireEvent.click(screen.getByRole('button'));
   screen.getByText('Choose a directory');
   // Grouped by machine; the unreachable machine's directory is listed but not offered.
-  assert.ok(isShown('zhn-usw2-1'));
+  assert.ok(isShown('alex-west-1'));
   const unavailable = screen.getByText('Unavailable').closest('[cmdk-item]');
   assert.equal(unavailable?.getAttribute('aria-disabled'), 'true');
 
@@ -109,21 +109,21 @@ test('a project whose machines only offer task folders picks machines without sh
   render(<WorkbenchDirectoryPicker />);
   offer({
     directories: [
-      { machine: 'zhn-jpe-2', name: '新任务', path: '/home/zhn/voice-agent/tasks', worktree: '', available: true, task: true },
-      { machine: 'zhn-jpe-3', name: '新任务 codey-task-0002', path: '/home/zhn/voice-agent/tasks/codey-task-0002', worktree: '', available: true, task: true },
+      { machine: 'alex-east-2', name: '新任务', path: '/home/alex/checkout/tasks', worktree: '', available: true, task: true },
+      { machine: 'alex-east-3', name: '新任务 codey-task-0002', path: '/home/alex/checkout/tasks/codey-task-0002', worktree: '', available: true, task: true },
     ],
     selected: 1,
   });
   const card = screen.getByRole('button');
-  assert.match(card.textContent ?? '', /zhn-jpe-3新任务 codey-task-0002/);
-  assert.equal(card.textContent?.includes('/home/zhn/voice-agent/tasks'), false, 'task card hides folder paths');
+  assert.match(card.textContent ?? '', /alex-east-3新任务 codey-task-0002/);
+  assert.equal(card.textContent?.includes('/home/alex/checkout/tasks'), false, 'task card hides folder paths');
 
   fireEvent.click(card);
   screen.getByText('Choose a machine');
   const dialog = screen.getByRole('dialog');
   assert.equal(dialog.querySelectorAll('[cmdk-group-heading]').length, 0, 'one entry per machine needs no machine headings');
-  assert.equal(dialog.textContent?.includes('/home/zhn/voice-agent/tasks'), false, 'machine picker hides folder paths');
-  fireEvent.click(within(dialog).getByText('zhn-jpe-2'));
+  assert.equal(dialog.textContent?.includes('/home/alex/checkout/tasks'), false, 'machine picker hides folder paths');
+  fireEvent.click(within(dialog).getByText('alex-east-2'));
   assert.deepEqual(postMessage.mock.calls, [[
     { type: WORKBENCH_CHOOSE_DIRECTORY_MESSAGE, index: 0 },
     window.location.origin,
@@ -133,11 +133,11 @@ test('a project whose machines only offer task folders picks machines without sh
 test('when both new tasks and existing folders are offered, the card first asks whether it is a new task', () => {
   const postMessage = vi.spyOn(window, 'postMessage').mockImplementation(() => {});
   const MIXED = [
-    { machine: 'zhn-jpe-2', name: '新任务 codey-task-0001', path: '/home/zhn/voice-agent/tasks', worktree: '', available: true, task: true },
-    { machine: 'zhn-jpe-3', name: '新任务', path: '/home/zhn/voice-agent/tasks', worktree: '', available: true, task: true },
-    { machine: 'zhn-jpe-2', name: 'voice-agent', path: '/home/zhn/voice-agent', worktree: '', available: true, task: false },
-    { machine: 'zhn-jpe-2', name: 'vienna', path: '/home/zhn/voice-agent/vienna', worktree: '', available: true, task: false },
-    { machine: 'zhn-jpe-3', name: 'vienna', path: '/home/zhn/voice-agent/vienna', worktree: '', available: true, task: false },
+    { machine: 'alex-east-2', name: '新任务 codey-task-0001', path: '/home/alex/checkout/tasks', worktree: '', available: true, task: true },
+    { machine: 'alex-east-3', name: '新任务', path: '/home/alex/checkout/tasks', worktree: '', available: true, task: true },
+    { machine: 'alex-east-2', name: 'checkout', path: '/home/alex/checkout', worktree: '', available: true, task: false },
+    { machine: 'alex-east-2', name: 'harbor', path: '/home/alex/checkout/harbor', worktree: '', available: true, task: false },
+    { machine: 'alex-east-3', name: 'harbor', path: '/home/alex/checkout/harbor', worktree: '', available: true, task: false },
   ];
   render(<WorkbenchDirectoryPicker />);
   offer({ directories: MIXED, selected: 0 });
@@ -148,14 +148,14 @@ test('when both new tasks and existing folders are offered, the card first asks 
   assert.equal(folderPill.getAttribute('aria-pressed'), 'false');
 
   // In new-task mode, clicking the machine row opens a pure machine list with no paths.
-  const machineRow = screen.getByRole('button', { name: /zhn-jpe-2/ });
-  assert.equal(machineRow.textContent?.includes('/home/zhn/voice-agent/tasks'), false);
+  const machineRow = screen.getByRole('button', { name: /alex-east-2/ });
+  assert.equal(machineRow.textContent?.includes('/home/alex/checkout/tasks'), false);
   fireEvent.click(machineRow);
   screen.getByText('Choose a machine');
   let dialog = screen.getByRole('dialog');
   assert.equal(dialog.querySelectorAll('[cmdk-group-heading]').length, 0);
-  assert.equal(dialog.textContent?.includes('/home/zhn/voice-agent/tasks'), false);
-  fireEvent.click(within(dialog).getByText('zhn-jpe-3'));
+  assert.equal(dialog.textContent?.includes('/home/alex/checkout/tasks'), false);
+  fireEvent.click(within(dialog).getByText('alex-east-3'));
   assert.deepEqual(postMessage.mock.calls.at(-1), [
     { type: WORKBENCH_CHOOSE_DIRECTORY_MESSAGE, index: 1 },
     window.location.origin,
@@ -166,7 +166,7 @@ test('when both new tasks and existing folders are offered, the card first asks 
   screen.getByText('Choose a directory');
   dialog = screen.getByRole('dialog');
   assert.equal(dialog.querySelectorAll('[cmdk-group-heading]').length, 2);
-  fireEvent.click(within(dialog).getAllByText('vienna')[0]);
+  fireEvent.click(within(dialog).getAllByText('harbor')[0]);
   assert.deepEqual(postMessage.mock.calls.at(-1), [
     { type: WORKBENCH_CHOOSE_DIRECTORY_MESSAGE, index: 3 },
     window.location.origin,
@@ -176,14 +176,14 @@ test('when both new tasks and existing folders are offered, the card first asks 
   offer({ directories: MIXED, selected: 3 });
   assert.equal(screen.getByRole('button', { name: 'New task' }).getAttribute('aria-pressed'), 'false');
   assert.equal(screen.getByRole('button', { name: 'Existing folder' }).getAttribute('aria-pressed'), 'true');
-  const folderRow = screen.getByRole('button', { name: /zhn-jpe-2.*vienna/ });
-  assert.match(folderRow.textContent ?? '', /\/home\/zhn\/voice-agent\/vienna/);
+  const folderRow = screen.getByRole('button', { name: /alex-east-2.*harbor/ });
+  assert.match(folderRow.textContent ?? '', /\/home\/alex\/checkout\/harbor/);
 
   fireEvent.click(screen.getByRole('button', { name: 'New task' }));
   screen.getByText('Choose a machine');
   dialog = screen.getByRole('dialog');
-  assert.equal(dialog.textContent?.includes('/home/zhn/voice-agent/tasks'), false);
-  fireEvent.click(within(dialog).getByText('zhn-jpe-2'));
+  assert.equal(dialog.textContent?.includes('/home/alex/checkout/tasks'), false);
+  fireEvent.click(within(dialog).getByText('alex-east-2'));
   assert.deepEqual(postMessage.mock.calls.at(-1), [
     { type: WORKBENCH_CHOOSE_DIRECTORY_MESSAGE, index: 0 },
     window.location.origin,
@@ -193,21 +193,21 @@ test('when both new tasks and existing folders are offered, the card first asks 
 test('a single machine for new tasks hides the machine picker button and switches back in one click', () => {
   const postMessage = vi.spyOn(window, 'postMessage').mockImplementation(() => {});
   const SINGLE_TASK = [
-    { machine: 'zhn-jpe-2', name: '新任务 codey-task-0001', path: '/home/zhn/voice-agent/tasks', worktree: '', available: true, task: true },
-    { machine: 'zhn-jpe-2', name: 'voice-agent', path: '/home/zhn/voice-agent', worktree: '', available: true, task: false },
-    { machine: 'zhn-jpe-2', name: 'vienna', path: '/home/zhn/voice-agent/vienna', worktree: '', available: true, task: false },
+    { machine: 'alex-east-2', name: '新任务 codey-task-0001', path: '/home/alex/checkout/tasks', worktree: '', available: true, task: true },
+    { machine: 'alex-east-2', name: 'checkout', path: '/home/alex/checkout', worktree: '', available: true, task: false },
+    { machine: 'alex-east-2', name: 'harbor', path: '/home/alex/checkout/harbor', worktree: '', available: true, task: false },
   ];
   render(<WorkbenchDirectoryPicker />);
   offer({ directories: SINGLE_TASK, selected: 0 });
 
   // Only the two mode pills are buttons; the single task machine is displayed statically.
   assert.equal(screen.getAllByRole('button').length, 2);
-  assert.ok(isShown('zhn-jpe-2'));
+  assert.ok(isShown('alex-east-2'));
 
   // Clicking "Existing folder" opens the folder picker.
   fireEvent.click(screen.getByRole('button', { name: 'Existing folder' }));
   screen.getByText('Choose a directory');
-  fireEvent.click(within(screen.getByRole('dialog')).getByText('vienna'));
+  fireEvent.click(within(screen.getByRole('dialog')).getByText('harbor'));
   assert.deepEqual(postMessage.mock.calls.at(-1), [
     { type: WORKBENCH_CHOOSE_DIRECTORY_MESSAGE, index: 2 },
     window.location.origin,
@@ -228,8 +228,8 @@ test('a single existing folder switches to it in one click from new-task mode', 
   render(<WorkbenchDirectoryPicker />);
   offer({
     directories: [
-      { machine: 'zhn-jpe-2', name: '新任务', path: '/home/zhn/voice-agent/tasks', worktree: '', available: true, task: true },
-      { machine: 'zhn-jpe-3', name: '新任务', path: '/home/zhn/voice-agent/tasks', worktree: '', available: true, task: true },
+      { machine: 'alex-east-2', name: '新任务', path: '/home/alex/checkout/tasks', worktree: '', available: true, task: true },
+      { machine: 'alex-east-3', name: '新任务', path: '/home/alex/checkout/tasks', worktree: '', available: true, task: true },
       DIRECTORIES[0],
     ],
     selected: 0,

@@ -16,11 +16,11 @@ import { providerSkillsService } from '@/modules/providers/services/skills.servi
 import { sessionConversationsSearchService } from '@/modules/providers/services/session-conversations-search.service.js';
 import { sessionPullRequestsService } from '@/modules/providers/services/session-pull-requests.service.js';
 import {
-  PR_AUTO_DRIVE_FEATURES,
   announcePrAutoDriveChanged,
+  prAutoDriveFeatures,
   prAutoDriveService,
 } from '@/modules/providers/services/pr-auto-drive.service.js';
-import { teamsReviewService } from '@/modules/providers/services/teams-review.service.js';
+import { reviewNotifierService } from '@/modules/providers/services/review-notifier.service.js';
 import { sideQuestionsService } from '@/modules/providers/services/side-questions.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import type {
@@ -1156,7 +1156,7 @@ router.get(
       forceRefresh,
       drives,
     });
-    res.json(createApiSuccessResponse({ ...result, drives, driveFeatures: PR_AUTO_DRIVE_FEATURES }));
+    res.json(createApiSuccessResponse({ ...result, drives, driveFeatures: prAutoDriveFeatures() }));
   }),
 );
 
@@ -1339,14 +1339,14 @@ router.post(
   }),
 );
 
-/** The Teams group chat ready PRs are posted to for review, and whether this node can post. */
+/** The group chat ready PRs are posted to for review, and whether this node can post. */
 router.get(
   '/pull-requests/review-chat',
   asyncHandler(async (req: Request, res: Response) => {
     const userId = readPinUserId(req);
     res.json(createApiSuccessResponse({
-      chat: teamsReviewService.getReviewChat(userId),
-      available: await teamsReviewService.isAvailable(),
+      chat: reviewNotifierService.getReviewChat(userId),
+      available: await reviewNotifierService.isAvailable(),
     }));
   }),
 );
@@ -1362,16 +1362,16 @@ router.put(
     if (!topic || topic.length > 200) {
       throw new AppError('The chat name is required.', { code: 'INVALID_REQUEST_BODY', statusCode: 400 });
     }
-    const chats = await teamsReviewService.findChats(topic);
+    const chats = await reviewNotifierService.findChats(topic);
     const chosen = chatId ? chats.filter((chat) => chat.chatId === chatId) : chats;
     if (chosen.length === 0) {
-      throw new AppError(`No Teams group chat named "${topic}" was found.`, { code: 'TEAMS_CHAT_NOT_FOUND', statusCode: 404 });
+      throw new AppError(`No group chat named "${topic}" was found.`, { code: 'REVIEW_CHAT_NOT_FOUND', statusCode: 404 });
     }
     if (chosen.length > 1) {
       res.json(createApiSuccessResponse({ chat: null, candidates: chosen }));
       return;
     }
-    teamsReviewService.setReviewChat(userId, chosen[0]!);
+    reviewNotifierService.setReviewChat(userId, chosen[0]!);
     res.json(createApiSuccessResponse({ chat: chosen[0] }));
   }),
 );
@@ -1380,7 +1380,7 @@ router.delete(
   '/pull-requests/review-chat',
   asyncHandler(async (req: Request, res: Response) => {
     const userId = readPinUserId(req);
-    teamsReviewService.setReviewChat(userId, null);
+    reviewNotifierService.setReviewChat(userId, null);
     res.json(createApiSuccessResponse({ chat: null }));
   }),
 );

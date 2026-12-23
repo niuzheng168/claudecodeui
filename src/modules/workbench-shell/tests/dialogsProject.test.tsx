@@ -149,11 +149,11 @@ describe('新建项目', () => {
 
   it('prepares the main folder on the picked machines and adds it to the directories', async () => {
     const nodeFetch = vi.fn(async (nodeId: string) => (nodeId === 'gpu'
-      ? json({ success: true, data: { path: '/home/me/voice-agent', repos: [] } })
+      ? json({ success: true, data: { path: '/home/me/checkout', repos: [] } })
       : new Response('<!doctype html>', { status: 200, headers: { 'Content-Type': 'text/html' } })));
     const { actions } = setup({ kind: 'project', projectId: null }, { nodeFetch });
-    fireEvent.change(screen.getByLabelText('名称'), { target: { value: 'Voice Agent' } });
-    fireEvent.change(screen.getByLabelText('主目录'), { target: { value: '~/voice-agent/' } });
+    fireEvent.change(screen.getByLabelText('名称'), { target: { value: 'Checkout' } });
+    fireEvent.change(screen.getByLabelText('主目录'), { target: { value: '~/checkout/' } });
     fireEvent.change(screen.getByLabelText('仓库：每行一个 clone 地址，后面可加目录名'), { target: { value: 'https://github.com/me/app.git' } });
     expect((screen.getByRole('checkbox', { name: /^Mac/ }) as HTMLInputElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole('checkbox', { name: 'GPU Box' }));
@@ -161,14 +161,14 @@ describe('新建项目', () => {
     await press('创建');
 
     const repos = [{ name: 'app', url: 'https://github.com/me/app.git' }];
-    expect(actions.saveProject).toHaveBeenNthCalledWith(1, null, { name: 'Voice Agent', directories: [], home: 'voice-agent', repos });
+    expect(actions.saveProject).toHaveBeenNthCalledWith(1, null, { name: 'Checkout', directories: [], home: 'checkout', repos });
     expect(actions.openProject).toHaveBeenCalledWith('p-new', 'settings');
     await waitFor(() => expect(actions.saveProject).toHaveBeenCalledTimes(2));
     expect(nodeFetch.mock.calls.map((call) => call.slice(0, 2))).toEqual([['gpu', '/api/project-home/prepare'], ['vm', '/api/project-home/prepare']]);
     const [, , request] = nodeFetch.mock.calls[0] as unknown as [string, string, RequestInit];
-    expect([request.method, JSON.parse(String(request.body))]).toEqual(['POST', { home: 'voice-agent', repos }]);
+    expect([request.method, JSON.parse(String(request.body))]).toEqual(['POST', { home: 'checkout', repos }]);
     expect(actions.notify).toHaveBeenCalledWith('Build VM：Workspace 版本太旧', 'error');
-    expect(actions.saveProject).toHaveBeenNthCalledWith(2, 'p-new', { directories: [{ nodeId: 'gpu', path: '/home/me/voice-agent' }] });
+    expect(actions.saveProject).toHaveBeenNthCalledWith(2, 'p-new', { directories: [{ nodeId: 'gpu', path: '/home/me/checkout' }] });
   });
 
   it('says what is wrong with the main folder before creating anything', async () => {

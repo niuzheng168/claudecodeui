@@ -70,7 +70,7 @@ async function withAutomationsServer(
           stderrTruncated: false,
           truncated: false,
           error: null,
-          resolvedCwd: req.cwd ?? '/ws/home/voice-agent',
+          resolvedCwd: req.cwd ?? '/ws/home/checkout',
         };
       },
       executor: async (req) => {
@@ -79,10 +79,10 @@ async function withAutomationsServer(
           sessionId: 'sess-auto-1',
           reusedSession: req.mode === 'reuse_session' && Boolean(req.reuseSessionId),
           provider: req.provider,
-          path: req.path ?? '/ws/home/voice-agent/tasks/codey-auto-0007',
+          path: req.path ?? '/ws/home/checkout/tasks/codey-auto-0007',
           branch: req.branch ?? req.task?.branch ?? null,
           worktreePath: req.mode === 'new_worktree' ? '/ws/repo-worktrees/auto' : null,
-          taskFolderPath: req.mode === 'new_task_folder' ? '/ws/home/voice-agent/tasks/codey-auto-0007' : null,
+          taskFolderPath: req.mode === 'new_task_folder' ? '/ws/home/checkout/tasks/codey-auto-0007' : null,
           model: req.model ?? null,
           effort: req.effort ?? null,
         };
@@ -203,13 +203,13 @@ test('POST /api/automations/execute validates all three modes, ACP provider IDs,
     const taskRun = await post('/api/automations/execute', {
       startId: 'arun-1123456789abcdef',
       mode: 'new_task_folder',
-      home: 'voice-agent',
+      home: 'checkout',
       task: { name: 'codey-auto-0007', branch: 'codey/auto-0007', title: 'Audit logs' },
       provider: 'acp-custom',
       text: 'Run nightly audit',
     });
     assert.equal(taskRun.status, 200);
-    assert.equal(taskRun.body.data.taskFolderPath, '/ws/home/voice-agent/tasks/codey-auto-0007');
+    assert.equal(taskRun.body.data.taskFolderPath, '/ws/home/checkout/tasks/codey-auto-0007');
     assert.equal(seen[1].task?.name, 'codey-auto-0007');
 
     const reuse = await post('/api/automations/execute', {

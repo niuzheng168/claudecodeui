@@ -20,7 +20,7 @@ const raw = (id: number) => ({ id, fields: {
 test('tree queries use relation IDs even if workItems is empty, preserve columns/order and hydrate asOf', async () => {
   const calls: { url: string; options: RequestInit }[] = [];
   const responses = [
-    { name: 'Voice Agent' },
+    { name: 'Checkout' },
     { queryType: 'tree', asOf: '2026-10-31T12:00:00Z', workItems: [], columns: [{ referenceName: 'System.Title', name: 'Title' }],
       workItemRelations: [{ source: null, target: { id: 10 } }, { source: { id: 10 }, target: { id: 11 }, rel: 'System.LinkTypes.Hierarchy-Forward' }] },
     { value: [raw(11), raw(10)] },
@@ -31,7 +31,7 @@ test('tree queries use relation IDs even if workItems is empty, preserve columns
   }) as typeof fetch });
   const result = await service.read(target);
   assert.deepEqual(result.items.map(item => item.id), [10, 11]);
-  assert.equal(result.title, 'Voice Agent');
+  assert.equal(result.title, 'Checkout');
   assert.equal(result.relations[1].sourceId, 10);
   assert.equal(result.items[0].assignedTo, 'Example User');
   assert.equal(result.items[0].values['System.Title'], 'Item 10');

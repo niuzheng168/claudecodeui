@@ -337,8 +337,8 @@ test('describePullRequest lists checks (failed first), open threads and reviewer
 });
 
 test('inspectAdoPr counts a code-review compliance status as waiting for approval, not CI, and names status checks', async () => {
-  // The policies of a real Vienna PR that sat "waiting on 1 CI check" while it only waited for reviewers.
-  const target = parsePullRequestTargetUrl('https://dev.azure.com/msdata/Vienna/_git/vienna/pullrequest/2488202');
+  // The policies of a real Harbor PR that sat "waiting on 1 CI check" while it only waited for reviewers.
+  const target = parsePullRequestTargetUrl('https://dev.azure.com/fabrikam/Harbor/_git/harbor/pullrequest/2488202');
   assert.ok(target && target.platform === 'ado');
   const status = (evalStatus: string, settings: Record<string, unknown>) => ({
     status: evalStatus,
@@ -359,7 +359,7 @@ test('inspectAdoPr counts a code-review compliance status as waiting for approva
               { status: 'rejected', configuration: { isEnabled: true, isBlocking: true, type: { displayName: 'Require a merge strategy' }, settings: {} } },
               { status: 'rejected', configuration: { isEnabled: true, isBlocking: true, type: { displayName: 'Proof Of Presence' }, settings: {} } },
               { status: 'queued', configuration: { isEnabled: true, isBlocking: true, type: { displayName: 'Required reviewers' }, settings: {} } },
-              { status: 'approved', configuration: { isEnabled: true, isBlocking: true, type: { displayName: 'Build' }, settings: { displayName: 'Vienna-API-Agents-PR-Gate' } }, context: { buildId: 251665688 } },
+              { status: 'approved', configuration: { isEnabled: true, isBlocking: true, type: { displayName: 'Build' }, settings: { displayName: 'Harbor-API-Agents-PR-Gate' } }, context: { buildId: 251665688 } },
               status('approved', { defaultDisplayName: 'FCIB Governance', statusGenre: 'MerlinBot-FileAffordance', statusName: 'FCIB Governance' }),
               status('approved', { defaultDisplayName: null, statusGenre: 'cg', statusName: 'ComponentGovernance' }),
               status('running', { defaultDisplayName: 'Code Review Compliance Policy', statusGenre: 'microsoft-policy-service-CodeReviewCompliancePolicy', statusName: 'Code Review Compliance Policy' }),
@@ -384,7 +384,7 @@ test('inspectAdoPr counts a code-review compliance status as waiting for approva
   });
 
   assert.deepEqual(snapshot.checks.map((check) => [check.name, check.state]), [
-    ['Vienna-API-Agents-PR-Gate', 'passed'],
+    ['Harbor-API-Agents-PR-Gate', 'passed'],
     ['FCIB Governance', 'passed'],
     ['ComponentGovernance', 'passed'],
   ]);
@@ -448,7 +448,7 @@ test('prAutoDriveService sets Azure DevOps auto-complete while checks still run,
 });
 
 test('triggerPrAutoMerge uses a merge method the GitHub repository allows, and merges itself where auto-merge is off', async () => {
-  const githubUrl = 'https://github.com/microsoft/voice-agent/pull/173';
+  const githubUrl = 'https://github.com/microsoft/checkout/pull/173';
   const snapshot = (overrides: Partial<PrInspectionSnapshot>): PrInspectionSnapshot => ({
     target: parsePullRequestTargetUrl(githubUrl)!,
     prState: 'open',
@@ -502,7 +502,7 @@ test('triggerPrAutoMerge uses a merge method the GitHub repository allows, and m
 });
 
 test('inspectGitHubPr reads whether the repository allows auto-merge and which merge methods', async () => {
-  const target = parsePullRequestTargetUrl('https://github.com/microsoft/voice-agent/pull/173');
+  const target = parsePullRequestTargetUrl('https://github.com/microsoft/checkout/pull/173');
   assert.ok(target && target.platform === 'github');
   const repository = (settings: Record<string, unknown>) => ({
     ...settings,
@@ -584,7 +584,7 @@ test('a drive\'s progress for the project PR list: rounds, its latest word, the 
 
 test('a GitHub drive in a repository without auto-merge waits for approval without an error', async () => {
   await withIsolatedDatabase(async (userId) => {
-    const githubUrl = 'https://github.com/microsoft/voice-agent/pull/173';
+    const githubUrl = 'https://github.com/microsoft/checkout/pull/173';
     const calls: string[][] = [];
     const deps = {
       runtime: makeFakeRuntime(false),
@@ -911,7 +911,7 @@ test('prAutoDriveService runs Antigravity drives in an Antigravity worker with b
 test('prAutoDriveService asks the Teams review chat whenever a commit needs approval, once per commit', async () => {
   await withIsolatedDatabase(async (userId) => {
     const url = 'https://dev.azure.com/contoso/Platform/_git/orchestrator/pullrequest/88';
-    const chat = { chatId: '19:review@thread.v2', topic: 'Voice agent automated PR review' };
+    const chat = { chatId: '19:review@thread.v2', topic: 'Checkout automated PR review' };
     const posts: Array<{ url: string; title?: string | null; again?: boolean; headSha?: string | null }> = [];
     let nowMs = Date.parse('2026-12-15T08:00:00.000Z');
     let snapshot: PrInspectionSnapshot = {
@@ -1023,7 +1023,7 @@ test('prAutoDriveService skips the review request when it is off, unset, or the 
         calls += 1;
         if (failures > 0) {
           failures -= 1;
-          throw new Error('Agency exited (1). Check its Teams sign-in on this machine.');
+          throw new Error('The notifier exited (1). Check its Teams sign-in on this machine.');
         }
         return { state: 'sent' as const, messageId: null, messageUrl: null };
       },

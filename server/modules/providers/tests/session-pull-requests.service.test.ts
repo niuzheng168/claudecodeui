@@ -561,7 +561,7 @@ test('reads az repos pr create flags from the create call, not from mkdir -p bef
           '',
           'Run it with -p 4 -r 2 --title Wrong.',
           'EOF',
-          'cd /work/vienna-worktree && az repos pr create --organization https://dev.azure.com/msdata --project Vienna --repository vienna --source-branch zhn/live-usage --target-branch master --title "fix(voice): report GPT Live usage in whole seconds" --description "@/tmp/pr-live-usage/description.md" --query "{id:pullRequestId,status:status,isDraft:isDraft}" -o json 2>&1 | tail -15',
+          'cd /work/harbor-worktree && az repos pr create --organization https://dev.azure.com/fabrikam --project Harbor --repository harbor --source-branch alex/live-usage --target-branch master --title "fix(voice): report GPT Live usage in whole seconds" --description "@/tmp/pr-live-usage/description.md" --query "{id:pullRequestId,status:status,isDraft:isDraft}" -o json 2>&1 | tail -15',
         ].join('\n'),
       },
       toolResult: {
@@ -574,21 +574,21 @@ test('reads az repos pr create flags from the create call, not from mkdir -p bef
       timestamp: '2026-12-16T04:03:27.050Z',
       kind: 'text',
       role: 'assistant',
-      content: 'PR 已创建：[Vienna PR 2506352: fix(voice): report GPT Live usage in whole seconds](https://msdata.visualstudio.com/Vienna/_git/vienna/pullrequest/2506352)',
+      content: 'PR 已创建：[Harbor PR 2506352: fix(voice): report GPT Live usage in whole seconds](https://fabrikam.visualstudio.com/Harbor/_git/harbor/pullrequest/2506352)',
     }),
   ];
 
   const prs = await extractSessionPullRequestsFromMessages(messages, {
-    getGitRemoteUrl: () => 'https://msdata@dev.azure.com/msdata/Vienna/_git/vienna',
+    getGitRemoteUrl: () => 'https://fabrikam@dev.azure.com/fabrikam/Harbor/_git/harbor',
   });
 
   assert.deepEqual(prs, [
     {
-      url: 'https://dev.azure.com/msdata/Vienna/_git/vienna/pullrequest/2506352',
+      url: 'https://dev.azure.com/fabrikam/Harbor/_git/harbor/pullrequest/2506352',
       platform: 'ado',
       number: 2506352,
       title: 'fix(voice): report GPT Live usage in whole seconds',
-      repository: 'vienna',
+      repository: 'harbor',
       isDraft: false,
       createdAt: '2026-12-16T04:02:14.194Z',
     },
@@ -603,7 +603,7 @@ test('reads az -t as the target branch and -d as the description, not as title a
       kind: 'tool_use',
       toolName: 'Bash',
       toolInput: {
-        command: 'az repos pr create --org https://dev.azure.com/contoso --project Speech --repository orchestrator -s zhn/retry -t main --title "Retry the attach" -d "Short description" -o tsv --query "[pullRequestId]"',
+        command: 'az repos pr create --org https://dev.azure.com/contoso --project Speech --repository orchestrator -s alex/retry -t main --title "Retry the attach" -d "Short description" -o tsv --query "[pullRequestId]"',
       },
       toolResult: { content: '49501', isError: false },
     }),
@@ -632,7 +632,7 @@ test('keeps a gh pr create heredoc body and the flags after it in the create cal
       toolName: 'Bash',
       toolInput: {
         command: [
-          'git push -u origin zhn/retry && gh pr create --base main --title "Add retries" --body "$(cat <<\'EOF\'',
+          'git push -u origin alex/retry && gh pr create --base main --title "Add retries" --body "$(cat <<\'EOF\'',
           '## Why',
           "It's flaky; retries help | a lot",
           '',
@@ -848,7 +848,7 @@ test('extracts PRs from a PR helper script run with source and target branches a
       timestamp: '2026-12-09T08:03:58.000Z',
       kind: 'tool_use',
       toolName: 'Bash',
-      toolInput: { command: `${helper} --source zhn/allowlist --target main --title "Trust the hub identities" --description-file /tmp/work/pr.md --work-item 38442 2>&1 | grep -v -i token` },
+      toolInput: { command: `${helper} --source alex/allowlist --target main --title "Trust the hub identities" --description-file /tmp/work/pr.md --work-item 38442 2>&1 | grep -v -i token` },
       toolResult: { content: `${helperOutput(49453, 'orchestrator', false)}\nShell cwd was reset to /home/user/repo`, isError: false },
     }),
     makeMessage({
@@ -865,7 +865,7 @@ test('extracts PRs from a PR helper script run with source and target branches a
       timestamp: '2026-12-09T08:07:01.000Z',
       kind: 'tool_use',
       toolName: 'Bash',
-      toolInput: { command: `wc -m /tmp/work/pr-enforce.md; ${helper} --source zhn/euap-enforce --target main --title "Enforce caller authentication" --description-file /tmp/work/pr-enforce.md --work-item 38442 --draft 2>&1` },
+      toolInput: { command: `wc -m /tmp/work/pr-enforce.md; ${helper} --source alex/euap-enforce --target main --title "Enforce caller authentication" --description-file /tmp/work/pr-enforce.md --work-item 38442 --draft 2>&1` },
       toolResult: { content: `3125 /tmp/work/pr-enforce.md\n${helperOutput(49455, 'orchestrator', true)}`, isError: false },
     }),
     makeMessage({
@@ -874,7 +874,7 @@ test('extracts PRs from a PR helper script run with source and target branches a
       kind: 'tool_use',
       toolName: 'Bash',
       // Updates a PR this session did not create.
-      toolInput: { command: `${helper} --source zhn/other --target main --title "Other" --description-file /tmp/work/other.md --update-pr 46000` },
+      toolInput: { command: `${helper} --source alex/other --target main --title "Other" --description-file /tmp/work/other.md --update-pr 46000` },
       toolResult: { content: helperOutput(46000, 'orchestrator', false), isError: false },
     }),
     makeMessage({
@@ -883,7 +883,7 @@ test('extracts PRs from a PR helper script run with source and target branches a
       kind: 'tool_use',
       toolName: 'Bash',
       toolInput: {
-        command: 'az repos pr create --org https://dev.azure.com/contoso --project Speech --repository orchestrator --source-branch zhn/design --target-branch main --title "Media Gateway design" --description "$(cat /tmp/work/design.md)" --work-items 38442 -o tsv --query "[pullRequestId,status,isDraft]" 2>&1',
+        command: 'az repos pr create --org https://dev.azure.com/contoso --project Speech --repository orchestrator --source-branch alex/design --target-branch main --title "Media Gateway design" --description "$(cat /tmp/work/design.md)" --work-items 38442 -o tsv --query "[pullRequestId,status,isDraft]" 2>&1',
       },
       toolResult: { content: '47976\nactive\nfalse\nShell cwd was reset to /home/user/repo', isError: false },
     }),
@@ -943,7 +943,7 @@ test('links PR numbers printed among other numbers by a creation script to the U
       timestamp: '2026-12-09T13:32:34.000Z',
       kind: 'tool_use',
       toolName: 'Bash',
-      toolInput: { command: create('zhn/attach-infra master "feat: attach infrastructure" /tmp/work/pr/pr-a.md') },
+      toolInput: { command: create('alex/attach-infra master "feat: attach infrastructure" /tmp/work/pr/pr-a.md') },
       toolResult: { content: '2488202', isError: false },
     }),
     makeMessage({
@@ -952,7 +952,7 @@ test('links PR numbers printed among other numbers by a creation script to the U
       kind: 'tool_use',
       toolName: 'Bash',
       // The description length is printed before the new PR's number.
-      toolInput: { command: `python3 - <<'EOF'\nprint(len(open('/tmp/work/pr/pr-b.md').read()))\nEOF\n${create('zhn/reattach zhn/attach-infra "feat: re-attach by call_id" /tmp/work/pr/pr-b.md')}` },
+      toolInput: { command: `python3 - <<'EOF'\nprint(len(open('/tmp/work/pr/pr-b.md').read()))\nEOF\n${create('alex/reattach alex/attach-infra "feat: re-attach by call_id" /tmp/work/pr/pr-b.md')}` },
       toolResult: { content: '3582\n2488217', isError: false },
     }),
     makeMessage({
@@ -1022,10 +1022,10 @@ test('lists PRs from a PR script "create" subcommand with positional arguments',
       kind: 'tool_use',
       toolName: 'Bash',
       toolInput: {
-        command: 'wc -c vienna-description.md; python3 ~/g/tools/ado_pr.py create msdata Vienna vienna zhn/greeting master "feat(voice): greeting" vienna-description.md',
+        command: 'wc -c harbor-description.md; python3 ~/g/tools/ado_pr.py create fabrikam Harbor harbor alex/greeting master "feat(voice): greeting" harbor-description.md',
       },
       toolResult: {
-        content: '3185 vienna-description.md\n2410154 https://dev.azure.com/msdata/Vienna/_git/vienna/pullrequest/2410154',
+        content: '3185 harbor-description.md\n2410154 https://dev.azure.com/fabrikam/Harbor/_git/harbor/pullrequest/2410154',
         isError: false,
       },
     }),
@@ -1035,12 +1035,12 @@ test('lists PRs from a PR script "create" subcommand with positional arguments',
       kind: 'tool_use',
       toolName: 'Bash',
       toolInput: { command: 'python3 ~/g/tools/ado_pr.py create-thread 2410160 "Addressed"' },
-      toolResult: { content: 'thread 7 on https://dev.azure.com/msdata/Vienna/_git/vienna/pullrequest/2410160', isError: false },
+      toolResult: { content: 'thread 7 on https://dev.azure.com/fabrikam/Harbor/_git/harbor/pullrequest/2410160', isError: false },
     }),
   ];
 
   const prs = await extractSessionPullRequestsFromMessages(messages);
-  assert.deepEqual(prs.map((pr) => pr.url), ['https://dev.azure.com/msdata/Vienna/_git/vienna/pullrequest/2410154']);
+  assert.deepEqual(prs.map((pr) => pr.url), ['https://dev.azure.com/fabrikam/Harbor/_git/harbor/pullrequest/2410154']);
 });
 
 test('lists PRs created with a repository selector before the subcommand, not checks or comments', async () => {
@@ -1172,21 +1172,21 @@ test('keeps an announced PR whose link the user pastes or a read-only command pr
       timestamp: '2026-12-08T08:33:24.000Z',
       kind: 'text',
       role: 'assistant',
-      content: 'PR 已发出：[PR 49327](https://speedme.visualstudio.com/TextToSpeech/_git/voice-agent-orchestrator/pullrequest/49327)，merge 检查已通过。',
+      content: 'PR 已发出：[PR 49327](https://speedme.visualstudio.com/TextToSpeech/_git/checkout-orchestrator/pullrequest/49327)，merge 检查已通过。',
     }),
     makeMessage({
       id: 'u1',
       timestamp: '2026-12-08T09:47:45.000Z',
       kind: 'text',
       role: 'user',
-      content: '看下这个comment https://speedme.visualstudio.com/TextToSpeech/_git/voice-agent-orchestrator/pullRequest/49327?discussionId=477842',
+      content: '看下这个comment https://speedme.visualstudio.com/TextToSpeech/_git/checkout-orchestrator/pullRequest/49327?discussionId=477842',
     }),
     makeMessage({
       id: 'a2',
       timestamp: '2026-12-08T10:00:00.000Z',
       kind: 'text',
       role: 'assistant',
-      content: 'SkymanDocker 的 PR 已经建好了：[PR 2440358](https://dev.azure.com/msdata/Vienna/_git/SkymanDocker/pullrequest/2440358)。',
+      content: 'SkymanDocker 的 PR 已经建好了：[PR 2440358](https://dev.azure.com/fabrikam/Harbor/_git/SkymanDocker/pullrequest/2440358)。',
     }),
     makeMessage({
       id: 'm1',
@@ -1195,7 +1195,7 @@ test('keeps an announced PR whose link the user pastes or a read-only command pr
       toolName: 'Bash',
       toolInput: { command: 'az repos pr show --id 46358 --org https://dev.azure.com/speedme --query description -o tsv' },
       toolResult: {
-        content: 'Depends on [PR 2440358](https://dev.azure.com/msdata/Vienna/_git/SkymanDocker/pullrequest/2440358).',
+        content: 'Depends on [PR 2440358](https://dev.azure.com/fabrikam/Harbor/_git/SkymanDocker/pullrequest/2440358).',
         isError: false,
       },
     }),
@@ -1220,7 +1220,7 @@ test('keeps an announced PR whose link the user pastes or a read-only command pr
       timestamp: '2026-12-08T13:00:00.000Z',
       kind: 'text',
       role: 'assistant',
-      content: '三件事都处理了：PR 48213 已更新，Vienna 的 PR 已开出来，demo portal 也能测 WebRTC，只是本地的 checkout 需要先 pull。\n\n'
+      content: '三件事都处理了：PR 48213 已更新，Harbor 的 PR 已开出来，demo portal 也能测 WebRTC，只是本地的 checkout 需要先 pull。\n\n'
         + '## 1. acme/specs#48213\n已用 `niuzheng168` 更新了 [PR 48213](https://github.com/acme/specs/pull/48213)：标题和描述都改了。',
     }),
     makeMessage({
@@ -1234,8 +1234,8 @@ test('keeps an announced PR whose link the user pastes or a read-only command pr
 
   const prs = await extractSessionPullRequestsFromMessages(messages);
   assert.deepEqual(prs.map((pr) => pr.url), [
-    'https://dev.azure.com/msdata/Vienna/_git/SkymanDocker/pullrequest/2440358',
-    'https://speedme.visualstudio.com/TextToSpeech/_git/voice-agent-orchestrator/pullrequest/49327',
+    'https://dev.azure.com/fabrikam/Harbor/_git/SkymanDocker/pullrequest/2440358',
+    'https://speedme.visualstudio.com/TextToSpeech/_git/checkout-orchestrator/pullrequest/49327',
   ]);
 });
 
@@ -1245,7 +1245,7 @@ test('does not take 还没提交 ("not committed yet") as a PR announcement', as
       id: 'a1',
       kind: 'text',
       role: 'assistant',
-      content: 'Vienna 的改动在这个 worktree 里，测试都通过了，还没提交。\n\n## PR [acme/app#901](https://github.com/acme/app/pull/901)',
+      content: 'Harbor 的改动在这个 worktree 里，测试都通过了，还没提交。\n\n## PR [acme/app#901](https://github.com/acme/app/pull/901)',
     }),
   ];
 
@@ -1640,7 +1640,7 @@ test('reads PRs created by Antigravity scratch scripts named for it or posting t
     timestamp: `2026-12-22T01:58:${id.padStart(2, '0')}.000Z`,
     kind: 'tool_use',
     toolName: 'run_command',
-    toolInput: { CommandLine: command, Cwd: '/home/zhn/voice-agent/tasks/codey-ado-42677/voice-agent-orchestrator' },
+    toolInput: { CommandLine: command, Cwd: '/home/alex/checkout/tasks/codey-ado-42677/checkout-orchestrator' },
     toolResult: { content: JSON.stringify({ output }), isError: false },
   });
   const messages = [
@@ -1648,13 +1648,13 @@ test('reads PRs created by Antigravity scratch scripts named for it or posting t
     run('1', `python3 ${scratch}/create_pr_42677.py`, [
       'Created PR #51074',
       'Linked work items: [42677]',
-      '{"pullRequestId": 51074, "url": "https://dev.azure.com/speedme/TextToSpeech/_git/voice-agent-orchestrator/pullrequest/51074", "mergeStatus": "succeeded"}',
+      '{"pullRequestId": 51074, "url": "https://dev.azure.com/speedme/TextToSpeech/_git/checkout-orchestrator/pullrequest/51074", "mergeStatus": "succeeded"}',
       '',
     ].join('\r\n')),
     // The creation verb is not next to `pr`.
     run('2', `python3 ${scratch}/open_voicelive_pr.py`, [
       'Created Task #41952',
-      'Created PR #50273: https://dev.azure.com/speedme/TextToSpeech/_git/voice-agent-orchestrator/pullrequest/50273',
+      'Created PR #50273: https://dev.azure.com/speedme/TextToSpeech/_git/checkout-orchestrator/pullrequest/50273',
       '',
     ].join('\r\n')),
     // An inline script that POSTs with `az rest` through subprocess argv.
@@ -1666,24 +1666,24 @@ test('reads PRs created by Antigravity scratch scripts named for it or posting t
       'PY',
     ].join('\n'), [
       'Description length: 3898',
-      '{"pullRequestId": 50567, "status": "active", "url": "https://dev.azure.com/speedme/TextToSpeech/_git/voice-agent-orchestrator/pullrequest/50567"}',
+      '{"pullRequestId": 50567, "status": "active", "url": "https://dev.azure.com/speedme/TextToSpeech/_git/checkout-orchestrator/pullrequest/50567"}',
       '',
     ].join('\r\n')),
     // Named for an existing PR's comments, or reading with GET: not creations.
-    run('4', `python3 ${scratch}/create_pr_comment.py`, 'Posted to https://dev.azure.com/speedme/TextToSpeech/_git/voice-agent-orchestrator/pullrequest/49001\r\n'),
+    run('4', `python3 ${scratch}/create_pr_comment.py`, 'Posted to https://dev.azure.com/speedme/TextToSpeech/_git/checkout-orchestrator/pullrequest/49001\r\n'),
     run('5', [
       "python3 - <<'PY'",
       'uri = f"https://dev.azure.com/speedme/{PROJECT_ID}/_apis/git/repositories/{REPO_ID}/pullrequests?api-version=7.1"',
       'subprocess.run(["az", "rest", "--method", "get", "--uri", uri])',
       'PY',
-    ].join('\n'), '{"pullRequestId": 49002, "url": "https://dev.azure.com/speedme/TextToSpeech/_git/voice-agent-orchestrator/pullrequest/49002"}\r\n'),
+    ].join('\n'), '{"pullRequestId": 49002, "url": "https://dev.azure.com/speedme/TextToSpeech/_git/checkout-orchestrator/pullrequest/49002"}\r\n'),
   ];
 
   const prs = await extractSessionPullRequestsFromMessages(messages);
   assert.deepEqual(prs.map((pr) => pr.url), [
-    'https://dev.azure.com/speedme/TextToSpeech/_git/voice-agent-orchestrator/pullrequest/50567',
-    'https://dev.azure.com/speedme/TextToSpeech/_git/voice-agent-orchestrator/pullrequest/50273',
-    'https://dev.azure.com/speedme/TextToSpeech/_git/voice-agent-orchestrator/pullrequest/51074',
+    'https://dev.azure.com/speedme/TextToSpeech/_git/checkout-orchestrator/pullrequest/50567',
+    'https://dev.azure.com/speedme/TextToSpeech/_git/checkout-orchestrator/pullrequest/50273',
+    'https://dev.azure.com/speedme/TextToSpeech/_git/checkout-orchestrator/pullrequest/51074',
   ]);
 });
 
@@ -1726,9 +1726,9 @@ test('does not misread preceding stdout numbers as PR IDs when az repos pr creat
       toolInput: {
         command: [
           'python3 -c "print(len(open(\'/tmp/desc.md\',encoding=\'utf-8\').read()))";',
-          'pr=$(az repos pr create --org https://msdata.visualstudio.com --project Vienna --repository vienna --source-branch feat/metrics --target-branch master --title "feat(voice): wire metrics" --description "$(cat /tmp/desc.md)" --query pullRequestId -o tsv)',
+          'pr=$(az repos pr create --org https://fabrikam.visualstudio.com --project Harbor --repository harbor --source-branch feat/metrics --target-branch master --title "feat(voice): wire metrics" --description "$(cat /tmp/desc.md)" --query pullRequestId -o tsv)',
           '&& echo "PR $pr";',
-          'az repos pr show --id "$pr" --org https://msdata.visualstudio.com --query "{status:status,source:sourceRefName}" -o json',
+          'az repos pr show --id "$pr" --org https://fabrikam.visualstudio.com --query "{status:status,source:sourceRefName}" -o json',
         ].join(' '),
       },
       toolResult: {
@@ -1736,14 +1736,14 @@ test('does not misread preceding stdout numbers as PR IDs when az repos pr creat
         isError: false,
       },
     }),
-    // 2. Captured `pr=$(az ... --repository vienna)` with no later assistant URL mention still builds the PR from CLI flags.
+    // 2. Captured `pr=$(az ... --repository harbor)` with no later assistant URL mention still builds the PR from CLI flags.
     makeMessage({
       id: 'tsv-2',
       timestamp: '2026-12-21T05:20:00.000Z',
       kind: 'tool_use',
       toolName: 'Bash',
       toolInput: {
-        command: 'pr=$(az repos pr create --org https://msdata.visualstudio.com --project Vienna --title "Captured az PR" --query pullRequestId -o tsv --repository vienna) && echo "PR $pr"',
+        command: 'pr=$(az repos pr create --org https://fabrikam.visualstudio.com --project Harbor --title "Captured az PR" --query pullRequestId -o tsv --repository harbor) && echo "PR $pr"',
       },
       toolResult: {
         content: 'PR 2519445',
@@ -1757,7 +1757,7 @@ test('does not misread preceding stdout numbers as PR IDs when az repos pr creat
       kind: 'tool_use',
       toolName: 'Bash',
       toolInput: {
-        command: 'python3 -c "print(2655)"; az repos pr create --org https://msdata.visualstudio.com --project Vienna --repository vienna --title "Bare after python" --query pullRequestId -o tsv',
+        command: 'python3 -c "print(2655)"; az repos pr create --org https://fabrikam.visualstudio.com --project Harbor --repository harbor --title "Bare after python" --query pullRequestId -o tsv',
       },
       toolResult: {
         content: '2655\n2519446',
@@ -1771,7 +1771,7 @@ test('does not misread preceding stdout numbers as PR IDs when az repos pr creat
       kind: 'tool_use',
       toolName: 'Bash',
       toolInput: {
-        command: 'echo "Follows PR 100"; pr=$(az repos pr create --org https://msdata.visualstudio.com --project Vienna --repository vienna --title "Follow-up PR" --query pullRequestId -o tsv) && echo "PR $pr"',
+        command: 'echo "Follows PR 100"; pr=$(az repos pr create --org https://fabrikam.visualstudio.com --project Harbor --repository harbor --title "Follow-up PR" --query pullRequestId -o tsv) && echo "PR $pr"',
       },
       toolResult: {
         content: 'Follows PR 100\nPR 2519447',
@@ -1803,9 +1803,9 @@ test('does not misread preceding stdout numbers as PR IDs when az repos pr creat
       kind: 'text',
       role: 'assistant',
       content: [
-        '- [Vienna PR 2519444](https://msdata.visualstudio.com/Vienna/_git/vienna/pullrequest/2519444)',
-        '- [Vienna PR 2519446](https://msdata.visualstudio.com/Vienna/_git/vienna/pullrequest/2519446)',
-        '- [Vienna PR 2519447](https://msdata.visualstudio.com/Vienna/_git/vienna/pullrequest/2519447)',
+        '- [Harbor PR 2519444](https://fabrikam.visualstudio.com/Harbor/_git/harbor/pullrequest/2519444)',
+        '- [Harbor PR 2519446](https://fabrikam.visualstudio.com/Harbor/_git/harbor/pullrequest/2519446)',
+        '- [Harbor PR 2519447](https://fabrikam.visualstudio.com/Harbor/_git/harbor/pullrequest/2519447)',
       ].join('\n'),
     }),
   ];
@@ -1816,14 +1816,14 @@ test('does not misread preceding stdout numbers as PR IDs when az repos pr creat
     [
       {
         number: 2519447,
-        url: 'https://msdata.visualstudio.com/Vienna/_git/vienna/pullrequest/2519447',
-        title: 'Vienna PR 2519447',
+        url: 'https://fabrikam.visualstudio.com/Harbor/_git/harbor/pullrequest/2519447',
+        title: 'Harbor PR 2519447',
         createdAt: '2026-12-21T05:22:00.000Z',
       },
       {
         number: 2519446,
-        url: 'https://msdata.visualstudio.com/Vienna/_git/vienna/pullrequest/2519446',
-        title: 'Vienna PR 2519446',
+        url: 'https://fabrikam.visualstudio.com/Harbor/_git/harbor/pullrequest/2519446',
+        title: 'Harbor PR 2519446',
         createdAt: '2026-12-21T05:21:00.000Z',
       },
       {
@@ -1834,13 +1834,13 @@ test('does not misread preceding stdout numbers as PR IDs when az repos pr creat
       },
       {
         number: 2519445,
-        url: 'https://dev.azure.com/msdata/Vienna/_git/vienna/pullrequest/2519445',
+        url: 'https://dev.azure.com/fabrikam/Harbor/_git/harbor/pullrequest/2519445',
         title: 'Captured az PR',
         createdAt: '2026-12-21T05:20:00.000Z',
       },
       {
         number: 2519444,
-        url: 'https://dev.azure.com/msdata/Vienna/_git/vienna/pullrequest/2519444',
+        url: 'https://dev.azure.com/fabrikam/Harbor/_git/harbor/pullrequest/2519444',
         title: 'feat(voice): wire metrics',
         createdAt: '2026-12-21T05:19:27.663Z',
       },

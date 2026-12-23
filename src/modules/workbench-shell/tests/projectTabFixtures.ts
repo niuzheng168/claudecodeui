@@ -11,20 +11,20 @@ export const NODE_A = 'n-aaaaaaaaaaaa';
 export const NODE_B = 'n-bbbbbbbbbbbb';
 
 export const MACHINES: readonly WorkbenchMachineSummary[] = [
-  { id: NODE_A, name: 'usw2', online: true, status: 'online' },
+  { id: NODE_A, name: 'west2', online: true, status: 'online' },
   { id: NODE_B, name: 'pve', online: true, status: 'online' },
 ];
 
 export const PROJECT: WorkbenchProject = {
   id: 'p-0123456789abcdef',
-  name: 'Voice Agent',
-  home: 'voice-agent',
+  name: 'Checkout',
+  home: 'checkout',
   repos: [
     { name: 'web', url: 'https://github.com/acme/web.git' },
     { name: 'service', url: 'https://github.com/acme/service.git' },
   ],
   directories: [
-    { nodeId: NODE_A, path: '/home/zhn/voice-agent' },
+    { nodeId: NODE_A, path: '/home/alex/checkout' },
     { nodeId: NODE_B, path: '/root/tools' },
   ],
 };

@@ -1,12 +1,15 @@
+import { readWords, type PortalWords } from '@/modules/delivery-map/utils/deliveryPlans';
+
 /**
  * What the dialog of 一键全面贯彻 works with: the Portal's offer for a plan
  * (codey's src/workbench-plan-runs.mjs), the settings a session filled in for
  * it, and the agents its machine has.
  */
 
-/** How an item is done: its session changes the code here, has Agent Space change it, or carries out what the item says. */
-export const PLAN_HOWS = ['local', 'agent_space', 'operate'] as const;
-export type PlanHow = typeof PLAN_HOWS[number];
+/** How an item is done: its session changes the code here (`local`), carries out what the item says (`operate`), or a way the Portal adds. */
+export type PlanHow = string;
+/** A way of doing items the Portal adds to those of its own (codey's src/plan-run-hows.mjs), in its words; an `away` one takes no place here. */
+export type AddedPlanHow = { id: string; label: PortalWords; hint: PortalWords; away: boolean };
 /** How far an item's PRs go, which its session or the plan's judges: to the merge, through the rollout, or through it before the next items start. */
 export type PlanUntil = 'merge' | 'rollout' | 'deployed';
 export type PlanSession = { nodeId: string; sessionId: string };
@@ -47,6 +50,7 @@ export type PlanRunOffer = {
   items: OfferedPlanItem[];
   places: Array<{ nodeId: string; path: string; task: boolean }>;
   choice: PlanRunChoice;
+  addedHows: AddedPlanHow[];
   run: { id: string; status: string } | null;
   /** Why it cannot start at all, such as no directory of the project on the session's machine. */
   problem: string;
@@ -77,6 +81,10 @@ const byItem = <Value extends string>(value: unknown, values: readonly Value[]):
   Object.entries(isRecord(value) ? value : {}).filter((entry): entry is [string, Value] => (values as readonly unknown[]).includes(entry[1])),
 );
 
+const textByItem = (value: unknown): Record<number, string> => Object.fromEntries(
+  Object.entries(isRecord(value) ? value : {}).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
+);
+
 /** Used by the dialog: the Portal's answer to `plan-runs/options`. */
 export function readPlanRunOffer(value: unknown): PlanRunOffer {
   const offer = isRecord(value) ? value : {};
@@ -92,10 +100,13 @@ export function readPlanRunOffer(value: unknown): PlanRunOffer {
     })),
     places: records(offer.places).map((place) => ({ nodeId: text(place.nodeId), path: text(place.path), task: place.task === true })),
     choice: {
-      how: byItem(choice.how, PLAN_HOWS), until: byItem(choice.until, UNTILS), session,
+      how: textByItem(choice.how), until: byItem(choice.until, UNTILS), session,
       maxParallel: Number(choice.maxParallel) || 2, updateItems: choice.updateItems !== false, nodeId: text(choice.nodeId), path: text(choice.path),
       provider: text(choice.provider), model: text(choice.model), effort: text(choice.effort), permission: text(choice.permission), note: text(choice.note),
     },
+    addedHows: records(offer.addedHows).filter((how) => text(how.id)).map((how) => ({
+      id: text(how.id), label: readWords(how.label) ?? { zh: text(how.id), en: text(how.id) }, hint: readWords(how.hint) ?? { zh: '', en: '' }, away: how.away === true,
+    })),
     run, problem: text(offer.problem),
   };
 }
@@ -105,7 +116,7 @@ export function readPlanDraft(value: unknown): PlanDraft {
   const draft = isRecord(value) && isRecord(value.draft) ? value.draft : {};
   if (draft.state === 'running') return { state: 'running' };
   if (draft.state !== 'done') return { state: 'failed', error: text(draft.error) };
-  return { state: 'done', note: text(draft.note), how: byItem(draft.how, PLAN_HOWS), until: byItem(draft.until, UNTILS) };
+  return { state: 'done', note: text(draft.note), how: textByItem(draft.how), until: byItem(draft.until, UNTILS) };
 }
 
 /** Used by the dialog: a machine's start options. */

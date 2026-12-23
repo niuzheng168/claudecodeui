@@ -76,7 +76,7 @@ test('a preview request reaches the loopback server as its own host and comes ba
     method: 'POST', body: 'user=a', redirect: 'manual',
     headers: {
       cookie: 'sid=0', 'x-codey-workspace-assertion': 'signed', 'x-forwarded-prefix': '/cloudcli/n',
-      'x-forwarded-host': 'p5173-n-0123456789abcdef01234567.codey.win',
+      'x-forwarded-host': 'p5173-n-0123456789abcdef01234567.codey.example.com',
     },
   });
   assert.equal(response.status, 302);
@@ -86,7 +86,7 @@ test('a preview request reaches the loopback server as its own host and comes ba
   assert.equal(await response.text(), 'moved');
   assert.deepEqual(observed, {
     method: 'POST', url: '/login?next=%2F', host: `localhost:${upstreamPort}`, cookie: 'sid=0',
-    assertion: undefined, prefix: undefined, forwardedHost: 'p5173-n-0123456789abcdef01234567.codey.win', body: 'user=a',
+    assertion: undefined, prefix: undefined, forwardedHost: 'p5173-n-0123456789abcdef01234567.codey.example.com', body: 'user=a',
   });
 });
 
@@ -138,7 +138,7 @@ test('an upgrade is spliced to the loopback server with its own host and origin'
   t.after(() => upstream.close());
   const port = await proxyServer(t);
 
-  const host = 'p5173-n-0123456789abcdef01234567.codey.win';
+  const host = 'p5173-n-0123456789abcdef01234567.codey.example.com';
   const socket = net.connect(port, '127.0.0.1');
   t.after(() => socket.destroy());
   socket.write(`GET /codey-preview/http/${upstreamPort}/?token=abc HTTP/1.1\r\nHost: node.internal\r\n` +

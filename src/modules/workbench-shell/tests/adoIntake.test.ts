@@ -20,7 +20,7 @@ const item = (fields: Partial<AdoIntakeItem>): AdoIntakeItem => ({
   ...fields,
 });
 
-const session = { nodeId: NODE_A, sessionId: 's-1', path: '/home/zhn/voice-agent/tasks/codey-ado-42013', provider: 'codex' };
+const session = { nodeId: NODE_A, sessionId: 's-1', path: '/home/alex/checkout/tasks/codey-ado-42013', provider: 'codex' };
 const actions = (entry: AdoIntakeItem, now?: number) => {
   const { shown, more } = intakeActions(entry, now);
   return { shown: shown.map(({ action }) => action), more: more.map(({ action }) => action) };
@@ -87,15 +87,15 @@ describe('intakePollDelay', () => {
 });
 
 describe('startWorkspaces', () => {
-  const name = (nodeId: string) => (nodeId === NODE_A ? 'usw2' : 'pve');
+  const name = (nodeId: string) => (nodeId === NODE_A ? 'west2' : 'pve');
 
   it('starts in the task folder of the main folder the triage chose, and marks it', () => {
     const { workspaces, preferred } = startWorkspaces(
       PROJECT,
-      item({ triage: { directory: { nodeId: NODE_A, path: '/home/zhn/voice-agent/service' } } }),
+      item({ triage: { directory: { nodeId: NODE_A, path: '/home/alex/checkout/service' } } }),
       name,
     );
-    expect(preferred).toBe(`task\n${NODE_A}\n/home/zhn/voice-agent`);
+    expect(preferred).toBe(`task\n${NODE_A}\n/home/alex/checkout`);
     expect(workspaces.map(({ mode }) => mode)).toEqual(['task', 'worktree', 'here']);
     expect(workspaces[0].label).toContain('tasks/codey-ado-42013');
     expect(workspaces[0].label).toContain('（建议）');
@@ -107,7 +107,7 @@ describe('startWorkspaces', () => {
   });
 
   it('carries on in the diagnosis session, unless a start elsewhere is being retried', () => {
-    const diagnosed = item({ status: 'diagnosed', diagnosisSession: { ...session, directory: '/home/zhn/voice-agent' } });
+    const diagnosed = item({ status: 'diagnosed', diagnosisSession: { ...session, directory: '/home/alex/checkout' } });
     expect(startWorkspaces(PROJECT, diagnosed, name).preferred).toBe(`diagnosis\n${NODE_A}\n${session.path}`);
     const elsewhere = { ...diagnosed, status: 'starting', directory: { nodeId: NODE_B, path: '/root/tools' } };
     expect(startWorkspaces(PROJECT, elsewhere, name).preferred).toBe(`worktree\n${NODE_B}\n/root/tools`);
@@ -115,8 +115,8 @@ describe('startWorkspaces', () => {
 
   it('diagnoses in repositories, never in the main folder that holds them', () => {
     expect(diagnosisDirectories(PROJECT).map(({ path }) => path)).toEqual([
-      '/home/zhn/voice-agent/web',
-      '/home/zhn/voice-agent/service',
+      '/home/alex/checkout/web',
+      '/home/alex/checkout/service',
       '/root/tools',
     ]);
   });

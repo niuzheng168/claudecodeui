@@ -85,7 +85,7 @@ function createStore(values: Partial<WorkbenchStoreState> = {}): WorkbenchStore 
     projectsSupported: true,
     activitySupported: true,
     nodeIds: ['gpu', 'mac'],
-    nodesById: { gpu: machine('gpu', 'GPU 机器', { region: 'usw2' }), mac: machine('mac', 'MacBook') },
+    nodesById: { gpu: machine('gpu', 'GPU 机器', { region: 'west2' }), mac: machine('mac', 'MacBook') },
     projectIds: ['codey', 'empty'],
     projectsById: {
       codey: { id: 'codey', name: 'Codey', directories: [{ nodeId: 'gpu', path: '/work/codey' }] },

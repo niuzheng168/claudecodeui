@@ -564,10 +564,12 @@
         "howOf": "How #{{id}} is done",
         "how": {
           "local": "Code · here",
-          "agent_space": "Code · Agent Space",
           "operate": "Operation · here"
         },
-        "howHint": "Here: the session writes the code on this machine. Agent Space: the session labels the item for it, follows and checks the work, then opens the PR from your account. Operation: the session carries out what the item says, without changing code.",
+        "howHint": {
+          "local": "Here: the session writes the code on this machine.",
+          "operate": "Operation: the session carries out what the item says, without changing code."
+        },
         "noteLabel": "Notes",
         "drafting": "This session is filling in the settings and the notes, about a minute…",
         "draftingElsewhere": "The session that made the plan is filling in the settings and the notes, about a minute…",
@@ -580,7 +582,7 @@
         "notePending": "Shown here once written, for you to edit",
         "notePlaceholder": "Optional: what every session should know besides its item",
         "parallel": "Sessions at a time",
-        "parallelHere": "Sessions at a time here (Agent Space's items don't count)",
+        "parallelHere": "Sessions at a time here (items done elsewhere don't count)",
         "parallelCount": "{{count}}",
         "updateItems": "Update the work items: active when started, closed with a comment when done (the root stays open)",
         "place": "Where",
@@ -619,7 +621,6 @@
         "queued": "Queued for a free place",
         "starting": "Opening a session",
         "working": "A session is on it",
-        "working_agent_space": "Agent Space is on it",
         "working_operate": "A session is carrying it out",
         "pr": "Its PR is on its way",
         "closing": "Closing the work item",
@@ -885,7 +886,7 @@
       "placeholder": "Group chat name",
       "save": "Save",
       "pick": "Several chats have that name; pick one:",
-      "unavailable": "Agency is not installed on this machine, so it cannot post to Teams.",
+      "unavailable": "This machine cannot post to Teams.",
       "hint": "Auto-Land posts a PR there once its CI passes and it needs approval, and again when new commits need a fresh approval."
     }
   },

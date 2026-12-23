@@ -170,16 +170,16 @@ describe('workbenchModel', () => {
       repoName: 'app',
       label: 'win-wt',
     });
-    expect(worktreeFromPath('/home/dev/.codex/worktrees/abcd/voice-agent')).toEqual({
+    expect(worktreeFromPath('/home/dev/.codex/worktrees/abcd/checkout')).toEqual({
       kind: 'codex',
       root: null,
-      repoName: 'voice-agent',
+      repoName: 'checkout',
       label: 'abcd',
     });
-    expect(worktreeFromPath('/home/dev/.cursor/worktrees/voice-agent/w1')).toEqual({
+    expect(worktreeFromPath('/home/dev/.cursor/worktrees/checkout/w1')).toEqual({
       kind: 'cursor',
       root: null,
-      repoName: 'voice-agent',
+      repoName: 'checkout',
       label: 'w1',
     });
     expect(worktreeFromPath('/home/dev/codey-worktrees/feat-x')).toEqual({
@@ -604,7 +604,7 @@ describe('projectModel', () => {
 
 describe('projectHomeModel', () => {
   it('validates project homes, canonicalizes repo URLs across providers, and parses repo lines', () => {
-    expect(readProjectHome('~/voice-agent/')).toBe('voice-agent');
+    expect(readProjectHome('~/checkout/')).toBe('checkout');
     expect(readProjectHome('  work\\team\\proj  ')).toBe('work/team/proj');
     expect(readProjectHome('   ')).toBeNull();
     expect(() => readProjectHome('.hidden')).toThrow();
@@ -646,38 +646,38 @@ describe('projectHomeModel', () => {
   });
 
   it('resolves work/intake directories, branch prefixes, task names/branches, and machine status summaries', () => {
-    expect(isHomeDirectory('voice-agent', '/home/dev/voice-agent')).toBe(true);
-    expect(isHomeDirectory('voice-agent', '/voice-agent')).toBe(false);
-    expect(homeRepoPath('C:\\Users\\dev\\voice-agent\\', 'api')).toBe('C:\\Users\\dev\\voice-agent\\api');
+    expect(isHomeDirectory('checkout', '/home/dev/checkout')).toBe(true);
+    expect(isHomeDirectory('checkout', '/checkout')).toBe(false);
+    expect(homeRepoPath('C:\\Users\\dev\\checkout\\', 'api')).toBe('C:\\Users\\dev\\checkout\\api');
 
     const project: ProjectHomeLike = {
-      home: 'voice-agent',
-      branchPrefix: 'zhn/',
+      home: 'checkout',
+      branchPrefix: 'alex/',
       repos: [{ name: 'api', url: 'https://github.com/org/api.git' }],
       directories: [
-        { nodeId: 'n1', path: '/home/dev/voice-agent', addedAt: '2026-01-01T00:00:00Z' },
+        { nodeId: 'n1', path: '/home/dev/checkout', addedAt: '2026-01-01T00:00:00Z' },
         { nodeId: 'n1', path: '/home/dev/legacy/api', addedAt: '2025-12-01T00:00:00Z' },
         { nodeId: 'n2', path: '/srv/other' },
       ],
     };
 
-    expect(homeDirectories(project).get('n1')?.path).toBe('/home/dev/voice-agent');
+    expect(homeDirectories(project).get('n1')?.path).toBe('/home/dev/checkout');
     expect(projectMachineIds(project, ['n3'])).toEqual(['n1', 'n2', 'n3']);
-    expect(isRepoHome(project, '/home/dev/voice-agent')).toBe(true);
+    expect(isRepoHome(project, '/home/dev/checkout')).toBe(true);
 
     const workDirs = workDirectories(project);
     expect(workDirs.map((d) => `${d.nodeId}:${d.path}`)).toEqual([
-      'n1:/home/dev/voice-agent',
-      'n1:/home/dev/voice-agent/api',
+      'n1:/home/dev/checkout',
+      'n1:/home/dev/checkout/api',
       'n1:/home/dev/legacy/api',
       'n2:/srv/other',
     ]);
 
     const intake = intakeDirectories(project);
-    expect(intake.map((d) => `${d.nodeId}:${d.path}`)).toEqual(['n1:/home/dev/voice-agent/api', 'n2:/srv/other']);
+    expect(intake.map((d) => `${d.nodeId}:${d.path}`)).toEqual(['n1:/home/dev/checkout/api', 'n2:/srv/other']);
     expect(intake[0].formerly?.map((d) => d.path)).toEqual(['/home/dev/legacy/api']);
 
-    expect(readBranchPrefix('users/zhn')).toBe('users/zhn/');
+    expect(readBranchPrefix('users/alex')).toBe('users/alex/');
     expect(readBranchPrefix('  ')).toBeNull();
     expect(() => readBranchPrefix('bad.lock/x')).toThrow();
     expect(branchPrefix(null)).toBe(DEFAULT_BRANCH_PREFIX);
@@ -685,25 +685,25 @@ describe('projectHomeModel', () => {
     expect(taskName(42)).toBe('codey-task-0042');
     expect(autoTaskName(7)).toBe('codey-auto-0007');
     expect(adoTaskName(42013)).toBe('codey-ado-42013');
-    expect(taskBranch(project, 'codey-task-0042')).toBe('zhn/task-0042');
-    expect(taskBranch(project, 'codey-auto-0007')).toBe('zhn/auto-0007');
-    expect(taskBranch(project, 'codey-ado-42013')).toBe('zhn/wi-42013');
+    expect(taskBranch(project, 'codey-task-0042')).toBe('alex/task-0042');
+    expect(taskBranch(project, 'codey-auto-0007')).toBe('alex/auto-0007');
+    expect(taskBranch(project, 'codey-ado-42013')).toBe('alex/wi-42013');
     expect(() => taskBranch(project, 'invalid')).toThrow();
 
-    expect(isTaskPath('/home/dev/voice-agent/tasks/codey-auto-0007')).toBe(true);
-    expect(isTaskPath('/home/dev/voice-agent/api')).toBe(false);
-    expect(taskHome(project, { nodeId: 'n1', path: '/home/dev/voice-agent/api' })?.path).toBe('/home/dev/voice-agent');
+    expect(isTaskPath('/home/dev/checkout/tasks/codey-auto-0007')).toBe(true);
+    expect(isTaskPath('/home/dev/checkout/api')).toBe(false);
+    expect(taskHome(project, { nodeId: 'n1', path: '/home/dev/checkout/api' })?.path).toBe('/home/dev/checkout');
     expect(taskHome(project, { nodeId: 'n2', path: '/srv/other' })).toBeNull();
 
     expect(
       deepestChoice(
         [
-          { nodeId: 'n1', path: '/home/dev/voice-agent' },
-          { nodeId: 'n1', path: '/home/dev/voice-agent/api' },
-          { nodeId: 'n1', path: '/home/dev/voice-agent/api', task: true },
+          { nodeId: 'n1', path: '/home/dev/checkout' },
+          { nodeId: 'n1', path: '/home/dev/checkout/api' },
+          { nodeId: 'n1', path: '/home/dev/checkout/api', task: true },
         ],
         'n1',
-        ['/home/dev/voice-agent/api/src'],
+        ['/home/dev/checkout/api/src'],
       ),
     ).toBe(1);
 

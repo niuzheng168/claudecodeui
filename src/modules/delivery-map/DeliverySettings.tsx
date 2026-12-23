@@ -171,7 +171,7 @@ export function ReviewChatSetting({ reviewChat, focus }: { reviewChat: ReturnTyp
       )}
       {reviewChat.error && <p className="text-red-700 dark:text-red-300">{reviewChat.error}</p>}
       {reviewChat.loaded && !reviewChat.available && (
-        <p>{t('sessionPullRequests.reviewChat.unavailable', { defaultValue: 'Agency is not installed on this machine, so it cannot post to Teams.' })}</p>
+        <p>{t('sessionPullRequests.reviewChat.unavailable', { defaultValue: 'This machine cannot post to Teams.' })}</p>
       )}
     </div>
   );

@@ -215,6 +215,7 @@ describe('a project\'s page', () => {
         ],
         places: [{ nodeId: NODE_A, path: '/x', task: true }, { nodeId: NODE_B, path: '/y', task: false }], run: null,
         choice: { how: {}, until: {}, session: null, goal: 'rollout', advance: 'merge', maxParallel: 2, updateItems: true, nodeId: NODE_A, path: '/x', provider: 'claude', model: '', effort: 'xhigh', permission: 'bypassPermissions', note: '' },
+        addedHows: [{ id: 'cloud', label: { zh: '改代码 · 云端', en: 'Code · Cloud' }, hint: { zh: '云端：云端的 agent 写代码。', en: 'Cloud: an agent in the cloud writes the code.' }, away: true }],
       },
       'GET PROJECT/ado/intake/start-options': machine,
       'PUT PROJECT/plan-runs': { run: { id: 'r-1', status: 'running' } },
@@ -230,7 +231,7 @@ describe('a project\'s page', () => {
     // Nobody is asked how far a PR goes; without a session that knows the plan, the rest is the user's.
     expect(dialog.queryByLabelText('每个 PR 做到哪一步')).toBeNull();
     expect((dialog.getByLabelText('补充说明') as HTMLTextAreaElement).value).toBe('');
-    fireEvent.change(dialog.getByLabelText('#4 怎么做'), { target: { value: 'agent_space' } });
+    fireEvent.change(dialog.getByLabelText('#4 怎么做'), { target: { value: 'cloud' } });
     expect(dialog.queryByLabelText(/同时做几个会话/)).toBeNull();
     fireEvent.change(dialog.getByLabelText('#4 怎么做'), { target: { value: 'operate' } });
     dialog.getByLabelText('同时做几个会话');

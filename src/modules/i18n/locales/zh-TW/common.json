@@ -383,10 +383,12 @@
         "howOf": "#{{id}} 怎麼做",
         "how": {
           "local": "改程式碼 · 本機",
-          "agent_space": "改程式碼 · Agent Space",
           "operate": "執行操作 · 本機"
         },
-        "howHint": "本機：子會話在本機寫程式碼。Agent Space：子會話給工單打標籤放行，盯進度、驗證，再用你的帳號開 PR。執行操作：子會話在本機按工單執行，不改程式碼。",
+        "howHint": {
+          "local": "本機：子會話在本機寫程式碼。",
+          "operate": "執行操作：子會話在本機按工單執行，不改程式碼。"
+        },
         "noteLabel": "補充說明",
         "drafting": "正在根據這個會話產生設定和說明，大約一分鐘…",
         "draftingElsewhere": "正在讓定方案的會話產生設定和說明，大約一分鐘…",
@@ -399,7 +401,7 @@
         "notePending": "產生後顯示在這裡，可以再改",
         "notePlaceholder": "可選：每個子會話都會看到的補充說明",
         "parallel": "同時做幾個會話",
-        "parallelHere": "本機同時做幾個會話（交給 Agent Space 的不佔名額）",
+        "parallelHere": "本機同時做幾個會話（交給別處做的不佔名額）",
         "parallelCount": "{{count}} 個",
         "updateItems": "更新工單狀態：開始時改成進行中，做完後關閉並寫一則評論（根工單不關）",
         "place": "在哪裡做",
@@ -438,7 +440,6 @@
         "queued": "排隊中，等空位",
         "starting": "正在開會話",
         "working": "會話在做",
-        "working_agent_space": "Agent Space 在做",
         "working_operate": "會話在執行",
         "pr": "PR 推進中",
         "closing": "正在關閉工單",
@@ -704,7 +705,7 @@
       "placeholder": "群組聊天名稱",
       "save": "儲存",
       "pick": "有多個同名群組，請選擇：",
-      "unavailable": "本機未安裝 Agency，無法發送 Teams 訊息。",
+      "unavailable": "本機無法發送 Teams 訊息。",
       "hint": "持續攻堅的 PR CI 通過、需要核准時會自動發到這個群組；有新提交需要重新核准時會再發。"
     }
   },

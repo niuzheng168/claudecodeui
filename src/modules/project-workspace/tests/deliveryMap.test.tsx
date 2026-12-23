@@ -667,14 +667,14 @@ test('the user marks a rollout done although a ring failed; it says so, and the 
 });
 
 test('links PRs to the session by hand, reports what was not a PR link, and unlinks them', async () => {
-  const linkedUrl = 'https://dev.azure.com/msdata/Vienna/_git/vienna/pullrequest/2500423';
+  const linkedUrl = 'https://dev.azure.com/fabrikam/Harbor/_git/harbor/pullrequest/2500423';
   let linked = false;
   sessionPullRequestsMock.mockImplementation(async () =>
     jsonResponse({
       success: true,
       data: {
         pullRequests: linked
-          ? [{ url: linkedUrl, platform: 'ado', number: 2500423, title: 'MCP tools in delegation', repository: 'vienna', source: 'linked' }]
+          ? [{ url: linkedUrl, platform: 'ado', number: 2500423, title: 'MCP tools in delegation', repository: 'harbor', source: 'linked' }]
           : [],
         drives: [],
         driveFeatures: ['background-worker', 'deploy-tracking', 'review-request', 'pr-links'],
@@ -762,7 +762,7 @@ test('shows each drive\'s Teams review request and lets the user turn it off or 
             reviewRequest: {
               state: 'sent',
               at: '2026-12-15T08:05:00.000Z',
-              chatTopic: 'Voice agent automated PR review',
+              chatTopic: 'Checkout automated PR review',
               messageUrl: 'https://teams.microsoft.com/l/message/19%3Areview%40thread.v2/1797',
             },
           }),
@@ -772,7 +772,7 @@ test('shows each drive\'s Teams review request and lets the user turn it off or 
     }),
   );
   reviewChatMock.mockImplementation(async () =>
-    jsonResponse({ success: true, data: { chat: { chatId: '19:review@thread.v2', topic: 'Voice agent automated PR review' }, available: true } }),
+    jsonResponse({ success: true, data: { chat: { chatId: '19:review@thread.v2', topic: 'Checkout automated PR review' }, available: true } }),
   );
   updateDriveMock.mockImplementation(async () =>
     jsonResponse({ success: true, data: { drive: drive(pendingUrl, 77, { config: { fixCi: true, addressComments: true, resolveConflicts: true, autoMerge: true, trackDeployment: false, requestReview: false } }) } }),
@@ -785,13 +785,13 @@ test('shows each drive\'s Teams review request and lets the user turn it off or 
   await openMap(2);
 
   fireEvent.click(await lane(77).findByRole('button', { name: /^#77 Review: / }));
-  await screen.findByText(/Once CI passes and it needs approval, ask for review in Teams "Voice agent automated PR review"/);
+  await screen.findByText(/Once CI passes and it needs approval, ask for review in Teams "Checkout automated PR review"/);
   fireEvent.click(screen.getByRole('button', { name: /Don't post/i }));
   await screen.findByText(/Not asking for review in Teams/);
   assert.deepEqual(updateDriveMock.mock.calls[0], [SESSION.id, pendingUrl, { requestReview: false }]);
 
   fireEvent.click(lane(78).getByRole('button', { name: /^#78 Review: / }));
-  const sent = screen.getByText(/Review requested in Teams "Voice agent automated PR review"/);
+  const sent = screen.getByText(/Review requested in Teams "Checkout automated PR review"/);
   assert.ok(sent);
   assert.equal(
     screen.getByRole('link', { name: /Open message/i }).getAttribute('href'),
@@ -886,17 +886,17 @@ test('has no 自动推进 outside the Portal, or on one too old to have it', asy
 });
 
 test('matches ADO *.visualstudio.com PRs against canonical dev.azure.com Auto-Drive records', async () => {
-  const viennaVstsUrl = 'https://msdata.visualstudio.com/Vienna/_git/vienna/pullrequest/2519444';
-  const viennaCanonicalUrl = 'https://dev.azure.com/msdata/Vienna/_git/vienna/pullrequest/2519444';
+  const viennaVstsUrl = 'https://fabrikam.visualstudio.com/Harbor/_git/harbor/pullrequest/2519444';
+  const viennaCanonicalUrl = 'https://dev.azure.com/fabrikam/Harbor/_git/harbor/pullrequest/2519444';
   const speedmeVstsUrl = 'https://speedme.visualstudio.com/DefaultCollection/VoiceAgent/_git/orchestrator/pullrequest/50892';
   const speedmeCanonicalUrl = 'https://dev.azure.com/speedme/VoiceAgent/_git/orchestrator/pullrequest/50892';
 
   const viennaDrive = driveFixture({
-    id: 'drive-vienna',
+    id: 'drive-harbor',
     prUrl: viennaCanonicalUrl,
     prNumber: 2519444,
     status: 'watching',
-    workerSessionId: 'worker-vienna',
+    workerSessionId: 'worker-harbor',
     deploy: null,
     lastSummary: {
       prState: 'open',
@@ -928,7 +928,7 @@ test('matches ADO *.visualstudio.com PRs against canonical dev.azure.com Auto-Dr
       success: true,
       data: {
         pullRequests: [
-          { url: viennaVstsUrl, platform: 'ado', number: 2519444, title: 'Vienna PR', repository: 'vienna' },
+          { url: viennaVstsUrl, platform: 'ado', number: 2519444, title: 'Harbor PR', repository: 'harbor' },
           { url: speedmeVstsUrl, platform: 'ado', number: 50892, title: 'Orchestrator PR', repository: 'VoiceAgent/orchestrator' },
         ],
         drives: [viennaDrive, speedmeDrive],
@@ -966,7 +966,7 @@ test('matches ADO *.visualstudio.com PRs against canonical dev.azure.com Auto-Dr
   const workerButtons = screen.getAllByRole('button', { name: /Background session/i });
   assert.equal(workerButtons.length, 2);
   fireEvent.click(workerButtons[0]);
-  assert.deepEqual(opened, ['worker-vienna']);
+  assert.deepEqual(opened, ['worker-harbor']);
 });
 
 const NODE_ID = 'n-0123456789abcdef01234567';
@@ -1068,7 +1068,7 @@ test('a session a plan\'s run opened shows the plan before it has a PR, with who
   const run = {
     id: 'r-1', status: 'running', counts: { total: 3, done: 1, working: 1, waiting: 1, needsUser: 1 },
     steps: [
-      { id: 12, step: 'working', how: 'agent_space', session: { nodeId: NODE_ID, sessionId: SESSION.id } },
+      { id: 12, step: 'working', how: 'cloud', atWork: { zh: '云端在做', en: 'The cloud is on it' }, session: { nodeId: NODE_ID, sessionId: SESSION.id } },
       { id: 10, step: 'no_pr', needsUser: true, actions: ['confirm'], session: { nodeId: NODE_ID, sessionId: 'session-other' } },
     ],
   };
@@ -1078,8 +1078,8 @@ test('a session a plan\'s run opened shows the plan before it has a PR, with who
   const graph = within(await screen.findByRole('group', { name: 'What waits for what in MCP tools in delegation' }));
   screen.getByText('1/3 items done · 1 session(s) at work · 1 waiting for others');
   screen.getByText('Needs you 1');
-  fireEvent.click(graph.getByRole('button', { name: '#12 SDK, Not started, Agent Space is on it' }));
-  within(screen.getByRole('region', { name: 'SDK' })).getByText(/Agent Space is on it/);
+  fireEvent.click(graph.getByRole('button', { name: '#12 SDK, Not started, The cloud is on it' }));
+  within(screen.getByRole('region', { name: 'SDK' })).getByText(/The cloud is on it/);
 
   // The user's answer, refused and then taken; and stopping it all.
   planRunsMock.act.mockImplementationOnce(async () => jsonResponse({ error: 'It changed meanwhile' }, 409)).mockImplementation(async () => jsonResponse({ ok: true }));
@@ -1112,6 +1112,7 @@ const offerFixture = (choice: Record<string, unknown> = {}, extra: Record<string
     how: {}, until: {}, session: { nodeId: NODE_ID, sessionId: PLANNER }, maxParallel: 2, updateItems: true, nodeId: NODE_ID, path: '/work/app',
     provider: 'claude', model: 'opus', effort: 'xhigh', permission: 'bypassPermissions', note: '', ...choice,
   },
+  addedHows: [{ id: 'cloud', label: { zh: '改代码 · 云端', en: 'Code · Cloud' }, hint: { zh: '云端：云端的 agent 写代码。', en: 'Cloud: an agent in the cloud writes the code.' }, away: true }],
   run: null, ...extra,
 });
 const machineFixture = {
@@ -1157,10 +1158,12 @@ test('the chat of the session that made a plan carries it out, with settings the
   const { id } = planRunsMock.startDraft.mock.calls[0]![1] as { id: string };
   assert.deepEqual(planRunsMock.startDraft.mock.calls[0], ['p-1', { organization: 'contoso', root: 1, session: { nodeId: NODE_ID, sessionId: PLANNER }, id }]);
   assert.deepEqual(planRunsMock.readDraft.mock.calls[0], ['p-1', { node: NODE_ID, session: PLANNER, id }]);
-  await act(async () => answer(jsonResponse({ draft: { state: 'done', note: 'Ask before merging.', how: { 10: 'agent_space', 11: 'agent_space', 12: 'operate' }, until: { 10: 'deployed', 11: 'merge' } } })));
+  await act(async () => answer(jsonResponse({ draft: { state: 'done', note: 'Ask before merging.', how: { 10: 'cloud', 11: 'cloud', 12: 'operate' }, until: { 10: 'deployed', 11: 'merge' } } })));
 
   assert.equal((dialog.getByLabelText('Notes') as HTMLTextAreaElement).value, 'Ask before merging.');
-  assert.deepEqual([10, 11, 12].map((item) => (dialog.getByLabelText(`How #${item} is done`) as HTMLSelectElement).value), ['agent_space', 'agent_space', 'operate']);
+  assert.deepEqual([10, 11, 12].map((item) => (dialog.getByLabelText(`How #${item} is done`) as HTMLSelectElement).value), ['cloud', 'cloud', 'operate']);
+  assert.deepEqual([...(dialog.getByLabelText('How #10 is done') as HTMLSelectElement).options].map((option) => option.text), ['Code · here', 'Code · Cloud', 'Operation · here']);
+  dialog.getByText(/^Here: .* Cloud: an agent in the cloud writes the code\. Operation: /);
   dialog.getByText('Can start · the next items wait for its rollout');
   // How many at a time is asked for what is done here only.
   dialog.getByLabelText(/Sessions at a time here/);
@@ -1172,7 +1175,7 @@ test('the chat of the session that made a plan carries it out, with settings the
   fireEvent.click(dialog.getByRole('button', { name: 'Carry it out' }));
   await waitFor(() => assert.equal(screen.queryByRole('dialog') === null, true));
   assert.deepEqual(planRunsMock.save.mock.calls[0], ['p-1', {
-    organization: 'contoso', root: 1, items: [10, 11, 12], how: { 10: 'agent_space', 11: 'local', 12: 'operate' }, until: { 10: 'deployed', 11: 'merge' },
+    organization: 'contoso', root: 1, items: [10, 11, 12], how: { 10: 'cloud', 11: 'local', 12: 'operate' }, until: { 10: 'deployed', 11: 'merge' },
     session: { nodeId: NODE_ID, sessionId: PLANNER }, maxParallel: 2, updateItems: true, nodeId: NODE_ID, path: '/work/app',
     provider: 'claude', model: 'opus', effort: 'xhigh', permission: 'bypassPermissions', note: 'Ask before merging. And be quick.',
   }]);
@@ -1196,13 +1199,13 @@ test('the chat of the session that made a plan carries it out, with settings the
 test('a run that is not through keeps its settings, and a closed notice stays closed until the plan runs', () => throughPortal(async () => {
   const stopped = { ...madePlan(), run: { id: 'r-1', status: 'stopped', counts: { total: 3, done: 1 }, steps: [] } };
   deliveryPlansMock.mockImplementation(async () => jsonResponse({ projectId: 'p-1', plans: [stopped], pullRequests: [] }));
-  planRunsMock.options.mockImplementation(async () => jsonResponse(offerFixture({ note: 'As agreed.', how: { 10: 'agent_space' }, model: 'gone' }, { run: { id: 'r-1', status: 'stopped' } })));
+  planRunsMock.options.mockImplementation(async () => jsonResponse(offerFixture({ note: 'As agreed.', how: { 10: 'cloud' }, model: 'gone' }, { run: { id: 'r-1', status: 'stopped' } })));
   planRunsMock.machine.mockImplementation(async () => jsonResponse(machineFixture));
   const { notice, view } = await openNotice();
   fireEvent.click(notice.getByRole('button', { name: 'Go on…' }));
   const dialog = within(await screen.findByRole('dialog', { name: 'Go on with: MCP tools in delegation' }));
   assert.equal((await dialog.findByLabelText('Notes') as HTMLTextAreaElement).value, 'As agreed.');
-  assert.equal((dialog.getByLabelText('How #10 is done') as HTMLSelectElement).value, 'agent_space');
+  assert.equal((dialog.getByLabelText('How #10 is done') as HTMLSelectElement).value, 'cloud');
   assert.equal(planRunsMock.startDraft.mock.calls.length, 0);
   await dialog.findByText('Claude · Opus · xhigh · Full access');
   fireEvent.click(dialog.getByRole('button', { name: 'Change' }));

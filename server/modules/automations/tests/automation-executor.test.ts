@@ -200,13 +200,13 @@ test('new_worktree and new_task_folder modes pass branch/task to startSession an
     name: 'codey-auto-0042',
     branch: 'codey/auto-0042',
     title: 'Nightly dependency check',
-    project: 'Voice Agent',
+    project: 'Checkout',
   });
   const taskResult = await executeAutomationRun(
     {
       startId: 'arun-0000000000000021',
       mode: 'new_task_folder',
-      home: 'voice-agent',
+      home: 'checkout',
       task,
       workbenchProjectId: 'p-0123456789abcdef',
       provider: 'acp-custom',
@@ -217,13 +217,13 @@ test('new_worktree and new_task_folder modes pass branch/task to startSession an
       inboundDb: createMemoryInboundDb(),
       resolveHome: async (segments) => path.join('/ws/home', ...segments),
       startSession: async (input) => {
-        assert.equal(input.path, '/ws/home/voice-agent');
+        assert.equal(input.path, '/ws/home/checkout');
         assert.equal(input.task?.name, 'codey-auto-0042');
         assert.equal(input.branch, null);
         return {
           sessionId: 'sess-task-42',
           provider: input.provider,
-          path: '/ws/home/voice-agent/tasks/codey-auto-0042',
+          path: '/ws/home/checkout/tasks/codey-auto-0042',
           branch: 'codey/auto-0042',
           model: null,
           effort: null,
@@ -235,10 +235,10 @@ test('new_worktree and new_task_folder modes pass branch/task to startSession an
     sessionId: 'sess-task-42',
     reusedSession: false,
     provider: 'acp-custom',
-    path: '/ws/home/voice-agent/tasks/codey-auto-0042',
+    path: '/ws/home/checkout/tasks/codey-auto-0042',
     branch: 'codey/auto-0042',
     worktreePath: null,
-    taskFolderPath: '/ws/home/voice-agent/tasks/codey-auto-0042',
+    taskFolderPath: '/ws/home/checkout/tasks/codey-auto-0042',
     model: null,
     effort: null,
   });

@@ -711,7 +711,7 @@ export type SessionPullRequestsState = ReturnType<typeof useSessionPullRequests>
 
 type ReviewChatSnapshot = {
   chat: PrReviewChat | null;
-  /** Whether this node can post to Teams (Agency is installed). */
+  /** Whether this node can post to it. */
   available: boolean;
   loaded: boolean;
 };

@@ -20,7 +20,7 @@ import {
 import type { PullRequestLiveStatus } from '@/shared/index.js';
 
 const SESSION_ID = 'pr-links-session';
-const ADO_URL = 'https://dev.azure.com/msdata/Vienna/_git/vienna/pullrequest/2500423';
+const ADO_URL = 'https://dev.azure.com/fabrikam/Harbor/_git/harbor/pullrequest/2500423';
 const GITHUB_URL = 'https://github.com/acme/codey/pull/12';
 
 async function withIsolatedDatabase(runTest: (userId: number, directory: string) => Promise<void>): Promise<void> {
@@ -61,7 +61,7 @@ test('mergeLinkedPullRequests appends hand-made links the transcript did not sho
   const merged = mergeLinkedPullRequests(
     [{ url: GITHUB_URL, platform: 'github', number: 12, createdAt: '2026-12-15T01:00:00.000Z' }],
     [
-      { session_id: SESSION_ID, pr_url: ADO_URL, platform: 'ado', pr_number: 2500423, repository: 'Vienna/vienna', title: 'MCP tools', user_id: 1, created_at: '2026-12-15 02:00:00' },
+      { session_id: SESSION_ID, pr_url: ADO_URL, platform: 'ado', pr_number: 2500423, repository: 'Harbor/harbor', title: 'MCP tools', user_id: 1, created_at: '2026-12-15 02:00:00' },
       { session_id: SESSION_ID, pr_url: GITHUB_URL.toUpperCase().replace('HTTPS', 'https'), platform: 'github', pr_number: 12, repository: null, title: null, user_id: 1, created_at: '2026-12-15 03:00:00' },
     ],
   );
@@ -72,7 +72,7 @@ test('mergeLinkedPullRequests appends hand-made links the transcript did not sho
       platform: 'ado',
       number: 2500423,
       title: 'MCP tools',
-      repository: 'Vienna/vienna',
+      repository: 'Harbor/harbor',
       createdAt: '2026-12-15T02:00:00Z',
       source: 'linked',
     },
@@ -85,7 +85,7 @@ test('linkPullRequests links valid PR URLs with their titles and reports the res
     const result = await sessionPullRequestsService.linkPullRequests(
       SESSION_ID,
       [
-        'https://msdata.visualstudio.com/Vienna/_git/vienna/pullrequest/2500423?_a=files',
+        'https://fabrikam.visualstudio.com/Harbor/_git/harbor/pullrequest/2500423?_a=files',
         `${GITHUB_URL}/files`,
         'not a link',
         GITHUB_URL,
@@ -104,7 +104,7 @@ test('linkPullRequests links valid PR URLs with their titles and reports the res
     const rows = sessionPrLinksDb.listForSession(SESSION_ID);
     assert.equal(rows.length, 2);
     assert.equal(rows.find((row) => row.pr_url === ADO_URL)?.title, 'feat(agents): support MCP tools');
-    assert.equal(rows.find((row) => row.pr_url === ADO_URL)?.repository, 'vienna', 'project and repo share the name');
+    assert.equal(rows.find((row) => row.pr_url === ADO_URL)?.repository, 'harbor', 'project and repo share the name');
 
     await assert.rejects(
       sessionPullRequestsService.linkPullRequests(SESSION_ID, ['nothing here'], userId),
@@ -123,7 +123,7 @@ test('linkPullRequests links valid PR URLs with their titles and reports the res
 
 test('lookupSessions lists each session\'s PRs from the index, with stored statuses and drives', async () => {
   await withIsolatedDatabase(async (userId) => {
-    sessionPrLinksDb.add(SESSION_ID, [{ prUrl: ADO_URL, platform: 'ado', prNumber: 2500423, repository: 'Vienna/vienna' }], userId);
+    sessionPrLinksDb.add(SESSION_ID, [{ prUrl: ADO_URL, platform: 'ado', prNumber: 2500423, repository: 'Harbor/harbor' }], userId);
     // A merged PR's stored status is final: no live check is needed for it.
     sessionPrIndexDb.putState(ADO_URL.toLowerCase(), { title: 'MCP tools', status: status('merged', '2026-12-15T05:00:00.000Z') });
 

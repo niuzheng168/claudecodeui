@@ -181,7 +181,7 @@ function HomeEditorForm({
                 value={homeValue}
                 maxLength={200}
                 spellCheck={false}
-                placeholder="voice-agent"
+                placeholder="checkout"
                 onChange={(event) => setHomeValue(event.target.value)}
                 className="font-mono text-xs"
               />
@@ -207,7 +207,7 @@ function HomeEditorForm({
 
           <div className="space-y-1.5">
             <label className="block text-xs font-medium text-foreground" htmlFor="project-branch-prefix">
-              任务分支前缀（留空使用 codey/；例如 zhn/ 时分支为 zhn/task-0042、zhn/wi-42013）
+              任务分支前缀（留空使用 codey/；例如 alex/ 时分支为 alex/task-0042、alex/wi-42013）
             </label>
             <Input
               id="project-branch-prefix"
@@ -636,7 +636,7 @@ export function ProjectHomeSettings({
 
       {!project.home ? (
         <p className="text-xs leading-relaxed text-muted-foreground">
-          项目横跨多个仓库时，可以给它一个主目录（例如 <code className="font-mono">~/voice-agent</code>
+          项目横跨多个仓库时，可以给它一个主目录（例如 <code className="font-mono">~/checkout</code>
           ）并列出仓库（GitHub 或 Azure DevOps）。每台机器使用相同结构，一键就能在新机器上准备好全部仓库与任务目录（
           <code className="font-mono">tasks/codey-task-0001</code>）。没有主目录的项目照旧按目录工作。
         </p>

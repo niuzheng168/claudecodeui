@@ -33,7 +33,7 @@ export function ProjectHomeFields({ value, isDisabled, onChange }: ProjectHomeFi
               aria-label="主目录"
               maxLength={200}
               spellCheck={false}
-              placeholder="voice-agent"
+              placeholder="checkout"
               disabled={isDisabled}
               value={value.home}
               onChange={(event) => onChange({ ...value, home: event.target.value })}

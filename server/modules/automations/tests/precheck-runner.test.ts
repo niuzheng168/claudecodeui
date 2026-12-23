@@ -176,7 +176,7 @@ test('precheck redacts known credentials, tokens, PEM keys, auth headers, and UR
 
 test('precheck rejects paths outside workspace or missing directories, and supports home + repoSubdir', async (t) => {
   const { dir, validatePath } = await withTempWorkspace(t);
-  const repoDir = path.join(dir, 'vienna');
+  const repoDir = path.join(dir, 'harbor');
   await mkdir(repoDir);
 
   await assert.rejects(
@@ -191,14 +191,14 @@ test('precheck rejects paths outside workspace or missing directories, and suppo
 
   await assert.rejects(
     runAutomationPrecheck(
-      { home: 'voice-agent', repoSubdir: '../escape', command: 'echo nope' },
+      { home: 'checkout', repoSubdir: '../escape', command: 'echo nope' },
       { validatePath, resolveHome: async () => dir },
     ),
     { code: 'AUTOMATION_PRECHECK_INVALID', statusCode: 400 },
   );
 
   const ok = await runAutomationPrecheck(
-    { home: 'voice-agent', repoSubdir: 'vienna', command: 'pwd' },
+    { home: 'checkout', repoSubdir: 'harbor', command: 'pwd' },
     { validatePath, resolveHome: async () => dir },
   );
   assert.equal(ok.passed, true);

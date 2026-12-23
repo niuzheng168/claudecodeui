@@ -1,0 +1,3 @@
+# Whoever pushes may have a check of their own.
+gate="$HOME/.config/codey-push-gate/pre-push"
+[ ! -x "$gate" ] || "$gate" "$@"

@@ -29,26 +29,26 @@ describe('turnTraceGrouping', () => {
     const messages: ChatMessage[] = [
       { type: 'user', content: 'Update live avatar support and add tests', timestamp: '2026-12-07T14:00:00Z' },
       makeToolMessage('Bash', {
-        command: 'cd ~/g/voice-first-agent-dev.worktree/zhn/gpt-live/web && grep -n "export function" src/lib/gptLive.mjs',
+        command: 'cd ~/g/voice-first-agent-dev.worktree/alex/gpt-live/web && grep -n "export function" src/lib/gptLive.mjs',
         description: 'Inspect gptLive exports',
       }),
       makeToolMessage('Read', {
-        file_path: '/home/zhn/g/voice-first-agent-dev.worktree/zhn/gpt-live/web/src/AgentConfig.jsx',
+        file_path: '/home/alex/g/voice-first-agent-dev.worktree/alex/gpt-live/web/src/AgentConfig.jsx',
       }),
       { type: 'assistant', content: 'Now the edits. Library first:', timestamp: '2026-12-07T14:00:02Z' },
       makeToolMessage('Edit', {
-        file_path: '/home/zhn/g/voice-first-agent-dev.worktree/zhn/gpt-live/web/src/lib/gptLive.mjs',
+        file_path: '/home/alex/g/voice-first-agent-dev.worktree/alex/gpt-live/web/src/lib/gptLive.mjs',
         old_string: 'const a = 1;\nconst b = 2;',
         new_string: 'const a = 1;\nconst b = 3;\nconst c = 4;',
       }),
       makeToolMessage('Edit', {
-        file_path: '/home/zhn/g/voice-first-agent-dev.worktree/zhn/gpt-live/web/src/lib/gptLive.mjs',
+        file_path: '/home/alex/g/voice-first-agent-dev.worktree/alex/gpt-live/web/src/lib/gptLive.mjs',
         old_string: 'export const VERSION = 1;',
         new_string: 'export const VERSION = 2;',
       }),
       { type: 'assistant', content: 'Now the session controls.', timestamp: '2026-12-07T14:00:04Z' },
       makeToolMessage('Edit', {
-        file_path: '/home/zhn/g/voice-first-agent-dev.worktree/zhn/gpt-live/web/src/SessionControls.jsx',
+        file_path: '/home/alex/g/voice-first-agent-dev.worktree/alex/gpt-live/web/src/SessionControls.jsx',
         old_string: '<button>Old</button>',
         new_string: '<button>Managed Avatar</button>\n<span>Ready</span>',
       }),
@@ -60,7 +60,7 @@ describe('turnTraceGrouping', () => {
     ];
 
     const grouped = groupMessagesIntoTurnTraces(messages, {
-      workspacePath: '/home/zhn/g/voice-first-agent-dev.worktree/zhn/gpt-live',
+      workspacePath: '/home/alex/g/voice-first-agent-dev.worktree/alex/gpt-live',
     });
 
     expect(grouped).toHaveLength(3);
@@ -91,17 +91,17 @@ describe('turnTraceGrouping', () => {
       { type: 'user', content: 'Check the tunnel health check', timestamp: '2026-12-07T14:01:00Z' },
       { type: 'assistant', isThinking: true, content: 'Let me inspect the daemon logs and health script first.', timestamp: '2026-12-07T14:01:01Z' },
       makeToolMessage('run_command', {
-        CommandLine: 'cd /home/zhn/g/codey && npm test -- test/tunnel.test.mjs',
-        Cwd: '/home/zhn/g/codey',
+        CommandLine: 'cd /home/alex/g/codey && npm test -- test/tunnel.test.mjs',
+        Cwd: '/home/alex/g/codey',
         WaitMsBeforeAsync: 5000,
       }),
       makeToolMessage('view_file', {
-        AbsolutePath: '/home/zhn/g/codey/src/tunnel/health.mjs',
+        AbsolutePath: '/home/alex/g/codey/src/tunnel/health.mjs',
         StartLine: 1,
         EndLine: 120,
       }),
       makeToolMessage('replace_file_content', {
-        TargetFile: '/home/zhn/g/codey/src/tunnel/health.mjs',
+        TargetFile: '/home/alex/g/codey/src/tunnel/health.mjs',
         TargetContent: 'const RETRY_MS = 1000;',
         ReplacementContent: 'const RETRY_MS = 2500;\nconst MAX_RETRIES = 5;',
       }),
@@ -110,7 +110,7 @@ describe('turnTraceGrouping', () => {
 
     const grouped = groupMessagesIntoTurnTraces(messages, {
       showThinking: true,
-      workspacePath: '/home/zhn/g/codey',
+      workspacePath: '/home/alex/g/codey',
     });
 
     expect(grouped).toHaveLength(3);
@@ -208,8 +208,8 @@ describe('turnTraceGrouping', () => {
   });
 
   it('shortens long workspace paths and strips leading cd prefixes from shell commands', () => {
-    expect(shortenFilePath('/home/zhn/g/codey/src/server.mjs', '/home/zhn/g/codey')).toBe('src/server.mjs');
+    expect(shortenFilePath('/home/alex/g/codey/src/server.mjs', '/home/alex/g/codey')).toBe('src/server.mjs');
     expect(shortenFilePath('/a/b/c/d/e/file.tsx')).toBe('d/e/file.tsx');
-    expect(shortenCommandLine('cd /home/zhn/g/codey && npm run check')).toBe('npm run check');
+    expect(shortenCommandLine('cd /home/alex/g/codey && npm run check')).toBe('npm run check');
   });
 });

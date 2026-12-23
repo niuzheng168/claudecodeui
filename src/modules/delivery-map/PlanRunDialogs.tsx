@@ -4,9 +4,9 @@ import { useTranslation } from 'react-i18next';
 
 import { usePlanDraft } from '@/modules/delivery-map/hooks/usePlanDraft';
 import type { PlanRunApi } from '@/modules/delivery-map/hooks/usePlanRunApi';
-import type { DeliveryPlan } from '@/modules/delivery-map/utils/deliveryPlans';
+import { portalWords, type DeliveryPlan } from '@/modules/delivery-map/utils/deliveryPlans';
 import {
-  PLAN_HOWS, readPlanRunMachine, readPlanRunOffer,
+  readPlanRunMachine, readPlanRunOffer,
   type OfferedPlanItem, type PlanHow, type PlanRunMachine, type PlanRunOffer, type PlanSession, type PlanUntil,
 } from '@/modules/delivery-map/utils/planRunOffer';
 import { Button, Dialog, DialogContent, DialogTitle } from '@/shared/ui';
@@ -117,8 +117,7 @@ const reasonOf = (reason: unknown): string => (reason instanceof Error ? reason.
 /**
  * 一键全面贯彻 (codey/docs/codey-delivery-map.md §7), opened from a plan on a
  * session's page, in its chat and, by workbench-shell, on the project page:
- * which work items to carry out, and who changes the code of each — a session
- * here, or Agent Space. The session the plan was made in fills the rest in:
+ * which work items to carry out, and how each is done. The session the plan was made in fills the rest in:
  * how each item is best done, how far its PRs go and the note for the sessions
  * that do them; they run beside it, with its agent. The classic project page
  * has the same dialog (codey's public/workbench-plan-runs.js): change both.
@@ -175,8 +174,8 @@ type FieldsProps = Pick<PlanRunDialogProps, 'projectId' | 'plan' | 'session' | '
 };
 
 function PlanRunFields({ projectId, plan, session, api, machineName, offer, read, onWaiting }: FieldsProps) {
-  const { t } = useTranslation();
-  const { choice, items, places } = offer;
+  const { t, i18n } = useTranslation();
+  const { choice, items, places, addedHows } = offer;
   // The ticked items.
   const [chosen, setChosen] = useState<ReadonlySet<number>>(() => new Set(items.filter((item) => item.checked && item.selectable).map((item) => item.id)));
   // How the user has an item done, over what the session filled in.
@@ -237,8 +236,16 @@ function PlanRunFields({ projectId, plan, session, api, machineName, offer, read
   const change = (fields: Partial<NonNullable<typeof agentChoice>>) => setAgentChoice((current) => ({ ...(current ?? { provider }), ...fields }));
   const problem = offer.problem || (known && !known.startable ? known.error || t('deliveryMap.run.dialog.notStartable') : '');
 
+  const hows = [
+    { id: 'local', label: t('deliveryMap.run.dialog.how.local') },
+    ...addedHows.map(({ id, label }) => ({ id, label: portalWords(label, i18n.language) })),
+    { id: 'operate', label: t('deliveryMap.run.dialog.how.operate') },
+  ];
+  const howHint = [t('deliveryMap.run.dialog.howHint.local'), ...addedHows.map(({ hint }) => portalWords(hint, i18n.language)), t('deliveryMap.run.dialog.howHint.operate')]
+    .filter(Boolean).join(i18n.language.startsWith('zh') ? '' : ' ');
+
   const starts = items.filter((item) => chosen.has(item.id) && (item.open || item.paused));
-  const here = starts.filter((item) => howOf(item.id) !== 'agent_space').length;
+  const here = starts.filter((item) => !addedHows.some((how) => how.away && how.id === howOf(item.id))).length;
 
   useEffect(() => {
     read.current = () => {
@@ -302,14 +309,14 @@ function PlanRunFields({ projectId, plan, session, api, machineName, offer, read
                     onChange={(event) => setPicked((current) => ({ ...current, [item.id]: event.target.value as PlanHow }))}
                     className={cn(FIELD, 'ml-6 h-8 w-auto shrink-0 pl-2 pr-8 text-xs sm:ml-0')}
                   >
-                    {PLAN_HOWS.map((how) => <option key={how} value={how}>{t(`deliveryMap.run.dialog.how.${how}`)}</option>)}
+                    {hows.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
                   </select>
                 )}
               </li>
             );
           })}
         </ul>
-        <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">{t('deliveryMap.run.dialog.howHint')}</p>
+        <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">{howHint}</p>
       </fieldset>
 
       <div className="space-y-1">

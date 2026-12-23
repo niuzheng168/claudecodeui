@@ -16,7 +16,7 @@ const NEW_API_URL = 'http://127.0.0.1:4321/api/browser-use-mcp';
 const unrelatedServer = {
   type: 'stdio',
   command: '/usr/bin/node',
-  args: ['/opt/agency/codey.mjs', 'agency', 'mcp', 'teams'],
+  args: ['/opt/other/server.mjs', 'other', 'mcp', 'teams'],
   env: {},
 };
 
@@ -107,7 +107,7 @@ test('enabled Browser rewrites a stale registration once and leaves other server
       mcpServers: {
         'cloudcli-browser': codeyEntry(staleScript),
         'cloudcli-browser-use': codeyEntry(staleScript),
-        agency_teams: unrelatedServer,
+        other_teams: unrelatedServer,
       },
       projects: {
         '/work/app': { mcpServers: { 'cloudcli-browser': codeyEntry(staleScript) } },
@@ -135,7 +135,7 @@ test('enabled Browser rewrites a stale registration once and leaves other server
       env: { CLOUDCLI_BROWSER_USE_MCP_TOKEN: NEW_TOKEN, CLOUDCLI_BROWSER_USE_API_URL: NEW_API_URL },
     });
     assert.equal(claudeConfig.mcpServers['cloudcli-browser-use'], undefined);
-    assert.deepEqual(claudeConfig.mcpServers.agency_teams, unrelatedServer);
+    assert.deepEqual(claudeConfig.mcpServers.other_teams, unrelatedServer);
     assert.equal(claudeConfig.numStartups, 7);
     // Local (per-project) scope shares the file but is not ours to rewrite.
     assert.deepEqual(claudeConfig.projects['/work/app'].mcpServers['cloudcli-browser'], codeyEntry(staleScript));
@@ -167,7 +167,7 @@ test('disabled Browser removes Codey registrations whose script is gone from eve
       mcpServers: {
         'cloudcli-browser': codeyEntry(staleScript),
         'cloudcli-browser-use': codeyEntry(staleScript),
-        agency_teams: unrelatedServer,
+        other_teams: unrelatedServer,
       },
       projects: {
         '/work/app': { mcpServers: { 'cloudcli-browser': codeyEntry(staleScript) } },
@@ -203,7 +203,7 @@ test('disabled Browser removes Codey registrations whose script is gone from eve
     });
 
     const claudeConfig = await readJson(claudeConfigPath);
-    assert.deepEqual(claudeConfig.mcpServers, { agency_teams: unrelatedServer });
+    assert.deepEqual(claudeConfig.mcpServers, { other_teams: unrelatedServer });
     assert.deepEqual(claudeConfig.projects['/work/app'].mcpServers['cloudcli-browser'], codeyEntry(staleScript));
     assert.deepEqual((await readJson(path.join(home, '.cursor', 'mcp.json'))).mcpServers, { other: unrelatedServer });
     assert.deepEqual((await readJson(path.join(home, '.config', 'opencode', 'opencode.json'))).mcp, {});
