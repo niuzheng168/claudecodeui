@@ -721,7 +721,9 @@ test('the owner\'s Portal ends a session\'s turn and what it left in the backgro
     assert.deepEqual((await stop()).body.data, { stopped: true });
     assert.equal(run.outcome, 'interrupted');
 
+    // Claude's runtime closes the process that holds it, and answers false: no turn was running.
     state.background = true;
+    state.abortConfirms = false;
     const before = state.aborts.length;
     assert.deepEqual((await stop()).body.data, { stopped: true }, 'a background task between turns');
     assert.equal(state.aborts.length, before + 1);

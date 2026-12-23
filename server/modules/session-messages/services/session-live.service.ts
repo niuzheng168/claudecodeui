@@ -184,17 +184,15 @@ export async function stopSessionWork(sessionId: string, runtime: ProviderRuntim
   const session = findSession(sessionId);
   const provider = session.provider as LLMProvider;
   const run = chatRunRegistry.getRun(session.session_id);
-  const running = run?.status === 'running';
-  if (!running && runtime.hasBackgroundWork?.(session.session_id) !== true) return { stopped: false };
-  const ended = await runtime.abort(running ? run.provider : provider, session.session_id);
-  if (!ended) {
-    throw new AppError('The provider has not confirmed stopping this session.', { code: 'SESSION_TURN_STOP_UNCONFIRMED', statusCode: 409 });
-  }
-  if (running) {
+  if (run?.status === 'running') {
+    if (!await runtime.abort(run.provider, session.session_id)) {
+      throw new AppError('The provider has not confirmed stopping this session.', { code: 'SESSION_TURN_STOP_UNCONFIRMED', statusCode: 409 });
+    }
     chatRunRegistry.completeRunIfCurrent(run, { exitCode: 0, aborted: true });
-    // Between turns this closes a process that still holds such work; without one it does nothing.
-    await runtime.abort(provider, session.session_id);
-  }
+  } else if (runtime.hasBackgroundWork?.(session.session_id) !== true) return { stopped: false };
+  // Between turns this closes a process that still holds such work, and
+  // answers false as there was no turn to stop; without one it does nothing.
+  await runtime.abort(provider, session.session_id);
   return { stopped: true };
 }
 
