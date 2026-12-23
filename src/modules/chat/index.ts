@@ -10,16 +10,10 @@ export { useLazyRowObserver } from '@/modules/chat/hooks/useLazyRowObserver';
 export { default as TranscriptRows } from '@/modules/chat/transcript/TranscriptRows';
 export { TranscriptViewerContext } from '@/modules/chat/context/TranscriptViewerContext';
 export { default as PermissionContext } from '@/modules/chat/context/PermissionContext';
-export { default as PermissionRequestsBanner } from '@/modules/chat/composer/PermissionRequestsBanner';
-export { default as ActivityIndicator } from '@/modules/chat/composer/ActivityIndicator';
-export {
-  PromptInput,
-  PromptInputBody,
-  PromptInputFooter,
-  PromptInputSubmit,
-  PromptInputTextarea,
-  PromptInputTools,
-} from '@/modules/chat/composer/PromptInput';
+export { default as ChatComposer } from '@/modules/chat/composer/ChatComposer';
+export { useComposerAttachments } from '@/modules/chat/hooks/useComposerAttachments';
+export { useImeComposition } from '@/modules/chat/hooks/useImeComposition';
+export { useInputHistory } from '@/modules/chat/hooks/useInputHistory';
 
 // The workspace header lists what the open chat's session runs in the background.
 export { useSessionBackgroundWork, type BackgroundWorkItem, type SessionBackgroundWork } from '@/modules/chat/utils/backgroundWork';

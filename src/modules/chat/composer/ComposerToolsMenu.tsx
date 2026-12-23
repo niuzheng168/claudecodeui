@@ -11,11 +11,13 @@ import { useLayerContainer } from '@/shared/context/WorkspaceHostContext';
 
 type Props = {
   commandsCount: number;
-  onShowCommands: () => void;
+  /** Absent where the session takes no slash commands. */
+  onShowCommands?: () => void;
   hasInput: boolean;
   onClearInput: () => void;
   canSchedule: boolean;
-  onSchedule: (date: Date) => void;
+  /** Absent where a message cannot be sent later. */
+  onSchedule?: (date: Date) => void;
   /** Present while sending would add the draft to the running turn: keeps it for after that turn instead. */
   onQueueUntilTurnEnds?: () => void;
 };
@@ -54,10 +56,12 @@ export function ComposerToolsMenu({
           {view === 'tools' ? (
             <>
               <ComposerMenuHeading>{label}</ComposerMenuHeading>
-              <ComposerMenuItem role="menuitem" label={t('input.showAllCommands')} isSelected={false}
-                icon={<span aria-hidden="true" className="font-mono font-medium">/</span>}
-                trailing={commandsCount > 0 ? <span className="text-xs text-muted-foreground">{commandsCount}</span> : undefined}
-                onSelect={() => select(onShowCommands)} />
+              {onShowCommands && (
+                <ComposerMenuItem role="menuitem" label={t('input.showAllCommands')} isSelected={false}
+                  icon={<span aria-hidden="true" className="font-mono font-medium">/</span>}
+                  trailing={commandsCount > 0 ? <span className="text-xs text-muted-foreground">{commandsCount}</span> : undefined}
+                  onSelect={() => select(onShowCommands)} />
+              )}
               {onQueueUntilTurnEnds && (
                 <ComposerMenuItem role="menuitem" isSelected={false}
                   label={t('input.queue.untilTurnEnds', { defaultValue: 'Queue for after this turn' })}
@@ -65,11 +69,13 @@ export function ComposerToolsMenu({
                   icon={<ListEnd className="h-4 w-4" />}
                   onSelect={() => select(onQueueUntilTurnEnds)} />
               )}
-              <ComposerMenuItem role="menuitem" label={t('schedule.trigger')} isSelected={false}
-                icon={<Clock className="h-4 w-4" />} trailing={<ChevronRight className="h-3 w-3" />}
-                disabled={!canSchedule} description={!canSchedule ? t('composer.writeFirst') : undefined}
-                onSelect={() => setView('schedule')} />
-              <ComposerMenuSeparator />
+              {onSchedule && (
+                <ComposerMenuItem role="menuitem" label={t('schedule.trigger')} isSelected={false}
+                  icon={<Clock className="h-4 w-4" />} trailing={<ChevronRight className="h-3 w-3" />}
+                  disabled={!canSchedule} description={!canSchedule ? t('composer.writeFirst') : undefined}
+                  onSelect={() => setView('schedule')} />
+              )}
+              {(onShowCommands || onSchedule || onQueueUntilTurnEnds) && <ComposerMenuSeparator />}
               <ComposerMenuItem role="menuitem" label={t('input.clearInput')} isSelected={false}
                 icon={<Trash2 className="h-4 w-4" />} disabled={!hasInput}
                 onSelect={() => select(onClearInput)} />
@@ -80,7 +86,7 @@ export function ComposerToolsMenu({
                 onClick={() => setView('tools')}>
                 <ArrowLeft className="h-3.5 w-3.5" />{t('composer.backToTools')}
               </button>
-              <ScheduleMessagePicker disabled={!canSchedule} onSchedule={(date) => select(() => onSchedule(date))} />
+              <ScheduleMessagePicker disabled={!canSchedule} onSchedule={(date) => select(() => onSchedule?.(date))} />
             </>
           )}
         </ComposerMenuSurface>, layerContainer,

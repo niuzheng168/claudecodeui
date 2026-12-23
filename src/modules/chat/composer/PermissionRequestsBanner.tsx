@@ -53,9 +53,8 @@ const PatternList = ({ patterns }: { patterns: string[] }) => (
 
 /**
  * Rendered by chat's ChatComposer above the input to surface pending tool
- * permission requests and their allow/deny/remember actions, and by the
- * shared-session module (through the chat barrel) for the approvals a shared
- * session's owner lets the reader answer.
+ * permission requests and their allow/deny/remember actions; on a shared
+ * session's page, the approvals its owner lets the reader answer.
  * OpenCode remembers its own always-allow patterns; Claude stores local tool rules.
  */
 export default function PermissionRequestsBanner({

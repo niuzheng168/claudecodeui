@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, it, vi } from 'vitest';
 
 import '@/modules/i18n';
@@ -26,15 +26,20 @@ const RUNTIME = {
   mode: 'confirm',
   approvals: 'user',
   expiresAt: null,
+  attachments: true,
 };
 
-type FetchCall = { url: string; method: string; body: unknown; headers: Record<string, string> };
+type FetchCall = { url: string; method: string; body: unknown; headers: Record<string, string>; files?: string[] };
 
 let calls: FetchCall[] = [];
 let historyPages: NormalizedMessage[][] = [];
 let livePages: Array<Partial<SharedSessionLive> | { status: number; error: { code: string; message: string } }> = [];
 let infoResponse: unknown = null;
 let actionStatus = 204;
+// What the next uploads and sends are answered with, instead of being accepted.
+let uploadFailures = 0;
+let sendFailures = 0;
+let tokenUsage: unknown = undefined;
 
 const row = (id: string, overrides: Partial<NormalizedMessage> = {}): NormalizedMessage => ({
   id,
@@ -100,12 +105,13 @@ function mockFetch() {
       method,
       body: typeof init.body === 'string' ? JSON.parse(init.body) : undefined,
       headers: readHeaders(init.headers),
+      ...(init.body instanceof FormData ? { files: init.body.getAll('files').map((file) => (file as File).name) } : {}),
     });
     const path = url.split('?')[0];
 
     if (path === HISTORY_PATH) {
       const messages = historyPages.length > 1 ? historyPages.shift()! : historyPages[0] ?? [];
-      return jsonResponse(200, { success: true, data: { messages, total: messages.length, hasMore: false } });
+      return jsonResponse(200, { success: true, data: { messages, total: messages.length, hasMore: false, ...(tokenUsage ? { tokenUsage } : {}) } });
     }
     if (path === `${API_ROOT}/live`) {
       const page = livePages.length > 1 ? livePages.shift()! : livePages[0] ?? live();
@@ -115,6 +121,20 @@ function mockFetch() {
     }
     if (path === API_ROOT) {
       return infoResponse ? jsonResponse(200, infoResponse) : jsonResponse(500, { error: { code: 'X', message: 'no info' } });
+    }
+    if (path === `${API_ROOT}/attachments` && init.body instanceof FormData) {
+      if (uploadFailures > 0) {
+        uploadFailures -= 1;
+        return jsonResponse(503, { error: { code: 'NODE_UNAVAILABLE', message: 'machine offline' } });
+      }
+      return jsonResponse(201, { attachments: init.body.getAll('files').map((value, index) => {
+        const file = value as File;
+        return { id: `att_${index}`, name: file.name, mimeType: file.type, size: file.size };
+      }) });
+    }
+    if (path === '/api/v1/messages' && method === 'POST' && sendFailures > 0) {
+      sendFailures -= 1;
+      return jsonResponse(503, { error: { code: 'NODE_UNAVAILABLE', message: 'busy' } });
     }
     if (path === '/api/v1/messages' && method === 'POST') {
       const body = JSON.parse(String(init.body));
@@ -159,6 +179,12 @@ beforeEach(() => {
   livePages = [];
   infoResponse = null;
   actionStatus = 204;
+  uploadFailures = 0;
+  sendFailures = 0;
+  tokenUsage = undefined;
+  localStorage.clear();
+  URL.createObjectURL = () => 'blob:preview';
+  URL.revokeObjectURL = () => {};
   mockFetch();
 });
 
@@ -186,7 +212,7 @@ describe('the shared session page', () => {
     const badges = screen.getAllByTestId('message-sender').map((badge) => badge.textContent);
     assert.deepEqual(badges, ['bob', 'Me', 'From carol']);
     assert.ok(screen.getByText('I ask'));
-    assert.equal(screen.queryByText(/another Codey user/), null);
+    assert.equal(screen.queryByText(/another Codey user/) === null, true);
   });
 
   it('merges live events into the transcript, follows the run by seq, and re-reads history on complete', async () => {
@@ -234,7 +260,7 @@ describe('the shared session page', () => {
     ];
     await openPage();
 
-    assert.equal(screen.queryByText('Stale live copy'), null);
+    assert.equal(screen.queryByText('Stale live copy') === null, true);
     assert.ok(screen.getByText('Persisted answer'));
     await settle(5000);
     assert.equal(liveCalls()[1].url, `${API_ROOT}/live?afterSeq=1&runId=${run.id}`);
@@ -245,11 +271,13 @@ describe('the shared session page', () => {
     livePages = [live({ run: running({ canStop: false }) })];
     await openPage();
     assert.ok(screen.getByText(/…/), 'the activity tab shows the turn running');
-    assert.equal(screen.queryByRole('button', { name: 'Stop' }), null);
+    assert.equal(screen.queryByRole('button', { name: 'Stop' }) === null, true);
 
     livePages = [live({ run: running({ canStop: true, startedBy: { user: 'alice', mine: true } }) })];
     await settle(1000);
-    const stop = screen.getByRole('button', { name: 'Stop' });
+    // On the activity tab, and in place of Send while nothing is written.
+    const [stop, stopInPlaceOfSend] = screen.getAllByRole('button', { name: 'Stop' });
+    assert.equal((stopInPlaceOfSend as HTMLButtonElement).disabled, false);
 
     fireEvent.click(stop);
     await settle();
@@ -264,7 +292,7 @@ describe('the shared session page', () => {
     livePages = [live({ run: running({ canStop: true }) })];
     actionStatus = 403;
     await openPage();
-    fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Stop' })[0]);
     await settle();
     assert.ok(screen.getByText('Could not stop the turn: Not your turn'));
   });
@@ -277,20 +305,20 @@ describe('the shared session page', () => {
       { kind: 'permission_request', requestId: 'req-from-events', toolName: 'Bash', input: { command: 'rm -rf /tmp/x' }, seq: 1, runId: run.id },
     ] })];
     await openPage();
-    assert.equal(screen.queryByText('Permission required'), null);
+    assert.equal(screen.queryByText('Permission required') === null, true);
 
     livePages = [live({ run, permissions: [{ requestId: 'req-1', toolName: 'Bash', input: { command: 'npm test' }, receivedAt: Date.now() }] })];
     await settle(1000);
     assert.ok(screen.getByText('Permission required'));
     // No remembered rules: the owner's settings are not the reader's.
-    assert.equal(screen.queryByText('Allow & remember'), null);
+    assert.equal(screen.queryByText('Allow & remember') === null, true);
 
     fireEvent.click(screen.getByText('Allow once'));
     await settle();
     const answer = calls.find((call) => call.url === `${API_ROOT}/permissions/req-1`);
     assert.ok(answer);
     assert.deepEqual(answer.body, { runId: run.id, allow: true });
-    assert.equal(screen.queryByText('Permission required'), null, 'an answered request is hidden at once');
+    assert.equal(screen.queryByText('Permission required') === null, true, 'an answered request is hidden at once');
   });
 
   it('says when a turn waits for the owner\'s approval', async () => {
@@ -344,6 +372,125 @@ describe('the shared session page', () => {
     assert.ok(liveCalls().length >= 2, 'a send polls at once');
   });
 
+  it('sends files along, uploading them once however often the send is retried', async () => {
+    historyPages = [[]];
+    await openPage();
+    const textbox = screen.getByRole('textbox') as HTMLTextAreaElement;
+    const shot = new File(['png'], 'shot.png', { type: 'image/png' });
+    fireEvent.paste(textbox, {
+      clipboardData: { items: [{ type: 'image/png', getAsFile: () => shot }], files: [shot] },
+    });
+    await settle();
+    const uploads = () => calls.filter((call) => call.url === `${API_ROOT}/attachments`);
+    const sends = () => calls.filter((call) => call.url === '/api/v1/messages');
+
+    // The file alone is a message; what fails to go stays in the box.
+    uploadFailures = 1;
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await settle();
+    assert.ok(screen.getByText('Not sent: machine offline'));
+    assert.equal(sends().length, 0);
+
+    fireEvent.change(textbox, { target: { value: 'See the picture' } });
+    sendFailures = 1;
+    fireEvent.keyDown(textbox, { key: 'Enter' });
+    await settle();
+    assert.ok(screen.getByText('Not sent: busy'));
+    assert.equal(textbox.value, 'See the picture');
+    fireEvent.keyDown(textbox, { key: 'Enter' });
+    await settle();
+
+    assert.deepEqual(uploads().map((call) => call.files), [['shot.png'], ['shot.png']], 'the retried send did not upload again');
+    assert.deepEqual(sends().map((call) => call.body), [
+      { to: ADDRESS, text: 'See the picture', attachments: ['att_0'] }, { to: ADDRESS, text: 'See the picture', attachments: ['att_0'] },
+    ]);
+    assert.equal(sends()[0].headers['idempotency-key'], sends()[1].headers['idempotency-key']);
+    assert.equal(textbox.value, '');
+    assert.ok(screen.getByTestId('shared-session-outbox').textContent?.includes('shot.png'));
+
+    fireEvent.change(textbox, { target: { value: 'And now without' } });
+    fireEvent.keyDown(textbox, { key: 'Enter' });
+    await settle();
+    assert.deepEqual(sends()[2].body, { to: ADDRESS, text: 'And now without' }, 'sent files left the box');
+  });
+
+  it('offers what a message can carry and leaves out what the owner decides', async () => {
+    historyPages = [[]];
+    tokenUsage = { used: 12_000, total: 200_000, sessionTokens: 34_000 };
+    await openPage();
+    assert.ok(screen.getByRole('button', { name: 'Attach files' }));
+    assert.ok(screen.getByText(/34K.*12K \/ 200K/));
+    assert.equal(document.querySelector('[data-slot="composer-model"]') === null, true, 'no model of the owner\'s machine');
+    fireEvent.click(screen.getByRole('button', { name: 'More tools' }));
+    assert.deepEqual(screen.getAllByRole('menuitem').map((item) => item.textContent), ['Clear input']);
+  });
+
+  it('counts the tokens a live run reports when the history has none, and shows no count before that', async () => {
+    historyPages = [[]];
+    const run = running({ lastSeq: 1 });
+    livePages = [live({ run }), live({ run, events: [
+      { kind: 'status', text: 'token_budget', tokenBudget: { used: 9_000, total: 100_000, sessionTokens: 21_000 }, seq: 1, runId: run.id },
+    ] })];
+    await openPage();
+    assert.equal(screen.queryByText(/Total 0|Context 0/) === null, true);
+    await settle(1000);
+    assert.ok(screen.getByText(/21K.*9K \/ 100K/));
+  });
+
+  it('offers no files through a Portal that does not take them', async () => {
+    historyPages = [[]];
+    await openPage({ ...RUNTIME, attachments: undefined });
+    assert.equal(screen.queryByRole('button', { name: 'Attach files' }) === null, true);
+    assert.equal(document.querySelector('input[type="file"]') === null, true);
+  });
+
+  it('keeps a half-written message across a reload, and recalls sent ones with the arrow keys', async () => {
+    historyPages = [[]];
+    await openPage();
+    const textbox = () => screen.getByRole('textbox') as HTMLTextAreaElement;
+    fireEvent.change(textbox(), { target: { value: 'Sent earlier' } });
+    fireEvent.keyDown(textbox(), { key: 'Enter' });
+    await settle();
+    fireEvent.change(textbox(), { target: { value: 'Half written' } });
+    await settle();
+    cleanup();
+    await openPage();
+    assert.equal(textbox().value, 'Half written');
+    fireEvent.change(textbox(), { target: { value: '' } });
+    fireEvent.keyDown(textbox(), { key: 'ArrowUp' });
+    assert.equal(textbox().value, 'Sent earlier');
+  });
+
+  it('sends while a turn runs instead of stopping it, whoever\'s turn it is', async () => {
+    historyPages = [[]];
+    const sent = () => calls.filter((call) => call.url === '/api/v1/messages').map((call) => (call.body as { text: string }).text);
+    livePages = [live({ run: running({ canStop: false }) })];
+    await openPage();
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'After theirs' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await settle();
+    livePages = [live({ run: running({ canStop: true }) })];
+    await settle(1000);
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'After mine' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Queue next message' }));
+    await settle();
+    assert.deepEqual(sent(), ['After theirs', 'After mine']);
+    assert.equal(calls.some((call) => call.url === `${API_ROOT}/stop`), false);
+  });
+
+  it('copies the session\'s Codey ID, for an agent in one of the reader\'s own sessions', async () => {
+    historyPages = [[]];
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+    await openPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Copy Codey session ID' }));
+    await settle();
+    assert.deepEqual(writeText.mock.calls, [[ADDRESS]]);
+    assert.ok(screen.getByRole('button', { name: 'Copied' }));
+    await settle(2000);
+    assert.ok(screen.getByRole('button', { name: 'Copy Codey session ID' }));
+  });
+
   it('re-reads history every few seconds when the owner\'s machine has no live support', async () => {
     historyPages = [[]];
     livePages = [live({ supported: false })];
@@ -352,7 +499,7 @@ describe('the shared session page', () => {
     const readsAfterOpen = historyCalls().length;
     await settle(5000);
     assert.ok(historyCalls().length > readsAfterOpen);
-    assert.equal(screen.queryByRole('button', { name: 'Stop' }), null);
+    assert.equal(screen.queryByRole('button', { name: 'Stop' }) === null, true);
   });
 
   it('stops polling while the tab is hidden and catches up when it is shown again', async () => {

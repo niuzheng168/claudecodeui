@@ -48,6 +48,7 @@ export type {
   WorkbenchDraft,
   WorkbenchDraftChoice,
   WorkbenchInboxMessage,
+  WorkbenchMessageAttachment,
   WorkbenchMachineSummary,
   WorkbenchMessageParty,
   WorkbenchOverviewData,

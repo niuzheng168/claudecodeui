@@ -1,7 +1,7 @@
 import { useState } from 'react';
 
 import { useWorkbenchActions } from '@/modules/workbench-shell/actions';
-import { parseSessionAddress } from '@/modules/workbench-shell/model/sharedModel';
+import { messagePreview, parseSessionAddress } from '@/modules/workbench-shell/model/sharedModel';
 import type { WorkbenchInboxMessage } from '@/modules/workbench-shell/store';
 
 /** Another user's message to one of the user's sessions, to pass on or decline. Used by the overview's 待处理. */
@@ -11,7 +11,7 @@ export function OverviewInboxRow({ message }: { message: WorkbenchInboxMessage }
   const [isAnswering, setIsAnswering] = useState(false);
   const target = parseSessionAddress(message.to?.address);
   const heading = `${message.from?.user ?? '未知用户'} · ${message.to?.title || '会话'}`;
-  const preview = (message.text ?? '').replace(/\s+/g, ' ').trim();
+  const preview = messagePreview(message);
 
   const respond = async (accept: boolean) => {
     setIsAnswering(true);

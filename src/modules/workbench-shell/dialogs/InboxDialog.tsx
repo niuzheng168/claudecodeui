@@ -2,7 +2,7 @@ import { useState } from 'react';
 
 import { useWorkbenchActions } from '@/modules/workbench-shell/actions';
 import { DialogFrame, DialogHint } from '@/modules/workbench-shell/dialogs/DialogFrame';
-import { parseSessionAddress } from '@/modules/workbench-shell/model/sharedModel';
+import { attachmentHref, parseSessionAddress } from '@/modules/workbench-shell/model/sharedModel';
 import { useNowMs } from '@/modules/workbench-shell/panels/project/projectPanelUtils';
 import { relativeTime } from '@/modules/workbench-shell/panels/project/projectTabHelpers';
 import { useWorkbenchKey } from '@/modules/workbench-shell/store';
@@ -45,7 +45,25 @@ function InboxCard({ message, onAnswered }: InboxCardProps) {
           ].filter(Boolean).join(' · ')}
         </span>
       </div>
-      <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-2 font-mono text-xs">{message.text}</pre>
+      {message.text && (
+        <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-2 font-mono text-xs">{message.text}</pre>
+      )}
+      {Boolean(message.attachments?.length) && (
+        <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
+          <span className="text-muted-foreground">附件</span>
+          {message.attachments?.map((attachment, index) => (
+            <a
+              key={attachment.file ?? index}
+              className="break-all text-primary underline underline-offset-4"
+              href={attachmentHref(message.to?.address, attachment) ?? undefined}
+              target="_blank"
+              rel="noopener"
+            >
+              {attachment.name}
+            </a>
+          ))}
+        </p>
+      )}
       <div className="flex flex-wrap items-center justify-end gap-2">
         {target && (
           <Button

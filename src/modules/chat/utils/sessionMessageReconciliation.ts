@@ -1,4 +1,5 @@
 import type { NormalizedMessage } from '@/shared/types';
+import { splitSessionMessageFiles } from '@/modules/chat/utils/sessionMessageFiles';
 
 const LOCAL_USER_DEDUPE_WINDOW_MS = 5 * 60 * 1000;
 const LOCAL_USER_DEDUPE_CLOCK_SKEW_MS = 10_000;
@@ -13,9 +14,11 @@ type UserTurnFingerprint = {
 function userTurnFingerprint(message: NormalizedMessage): UserTurnFingerprint | null {
   if (message.kind !== 'text' || message.role !== 'user') return null;
 
-  const text = (message.content || '').trim();
+  // A live message from a shared session still names its files in its text; the stored one may not.
+  const { text: content, files } = splitSessionMessageFiles(message.content || '');
+  const text = content.trim();
   const imageCount = Array.isArray(message.images) ? message.images.length : 0;
-  const fileCount = Array.isArray(message.files) ? message.files.length : 0;
+  const fileCount = (Array.isArray(message.files) ? message.files.length : 0) + files.length;
   if (!text && imageCount === 0 && fileCount === 0) return null;
 
   return { text, imageCount, fileCount };

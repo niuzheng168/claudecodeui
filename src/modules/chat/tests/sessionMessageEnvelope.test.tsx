@@ -44,6 +44,28 @@ describe('a <codey-session-message> envelope on a user turn', () => {
     assert.deepEqual(message.sender, { address: SENDER, user: 'alice', machine: null, agent: 'Codex' });
   });
 
+  it('shows the files the Portal names in the message as its attachments, pictures as pictures', () => {
+    const files = ['', '<files_input>', 'The sender attached 2 file(s) to this message. Read each file.',
+      '1. /home/bob/.cloudcli/assets/1-2-shot.png (original name: 截图.png)', '2. /home/bob/.cloudcli/assets/1-3-notes.md', '</files_input>'].join('\n');
+    const message = convertOne(envelope(`from="unknown" user="alice"`, `Look at these\n${files}`));
+    assert.equal(message.content, 'Look at these');
+    assert.deepEqual(message.images, [{ path: '/home/bob/.cloudcli/assets/1-2-shot.png', name: '截图.png' }]);
+    assert.deepEqual(message.files, [{ path: '/home/bob/.cloudcli/assets/1-3-notes.md' }]);
+
+    // Files alone, and a history that has read the block already.
+    assert.equal(convertOne(envelope(`from="unknown" user="alice"`, files)).content, '');
+    const [stored] = normalizedToChatMessages([userRow(envelope(`from="unknown" user="alice"`, 'Look at these'), {
+      files: [{ path: '/home/bob/.cloudcli/assets/1-2-shot.png', name: '截图.png' }],
+    })]);
+    assert.equal(stored.images?.length, 1);
+    assert.equal(stored.files, undefined);
+  });
+
+  it('leaves such a block in any other message alone', () => {
+    const typed = 'What does <files_input>\n1. /etc/hosts\n</files_input> mean?';
+    assert.equal(convertOne(typed).content, typed);
+  });
+
   it('names the machine for a message from another of the owner\'s sessions', () => {
     const message = convertOne(envelope(`from="${SENDER}" machine="build-box" agent="Claude"`, 'Done.', 'The agent in another Codey session sent this.'));
 

@@ -288,6 +288,15 @@ describe('其他用户的消息', () => {
     screen.getByText('没有等待确认的消息');
   });
 
+  it('links the files sent along on the machine they are on, to look at before passing them on', () => {
+    setup({ kind: 'inbox' }, { state: { inbox: [{ ...MESSAGE, attachments: [
+      { name: '截图.png', mimeType: 'image/png', size: 3, file: '1-2-__.png' }, { name: 'page.html', mimeType: 'text/html', size: 3, file: '1-3-page.html' },
+    ] }] } });
+    expect(screen.getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
+      ['截图.png', '/cloudcli/gpu/api/assets/images/1-2-__.png'], ['page.html', '/cloudcli/gpu/api/assets/files/1-3-page.html'],
+    ]);
+  });
+
   it('opens the session a message is for', async () => {
     const { actions } = setup({ kind: 'inbox' }, { state: { inbox: [MESSAGE] } });
     await press('打开会话');

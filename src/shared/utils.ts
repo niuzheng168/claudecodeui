@@ -63,6 +63,21 @@ export function isComposerModeShortcut(event: {
     !event.metaKey && !event.shiftKey && !event.getModifierState?.('AltGraph');
 }
 
+/**
+ * Whether the user types on an on-screen keyboard, which the composers of the
+ * chat and shared-session modules check before Enter sends. A phone or tablet's
+ * return key is labelled "new line", and Shift+Enter — the desktop combination
+ * for a newline in Enter-to-send mode — cannot be typed on it at all.
+ * `(pointer: coarse)` marks exactly those primary inputs; a touch laptop keeps
+ * its fine primary pointer and with it the desktop Enter behaviour.
+ */
+export function isSoftKeyboardEnvironment(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return window.matchMedia('(pointer: coarse)').matches;
+}
+
 function boundedComposerReference(text: string, maxBytes: number): string {
   const encoder = new TextEncoder();
   let size = 0;

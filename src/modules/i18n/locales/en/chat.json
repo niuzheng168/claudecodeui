@@ -329,6 +329,8 @@
     "send": "Send",
     "stop": "Stop",
     "hintText": {
+      "enterOnly": "Enter to send • Shift+Enter for new line",
+      "ctrlEnterOnly": "Ctrl+Enter to send • Enter for new line",
       "ctrlEnter": "Ctrl+Enter to send • Shift+Enter for new line • Ctrl+Alt+M to change modes • / for slash commands",
       "enter": "Enter to send • Shift+Enter for new line • Ctrl+Alt+M to change modes • / for slash commands",
       "queue": "Enter to queue your next message",
@@ -775,6 +777,10 @@
   },
   "sharedSession": {
     "header": {
+      "copyId": "Copy Codey session ID",
+      "copyIdHint": "An agent in a session of your own can message this one by it, with send_message, and get the reply",
+      "idCopied": "Copied",
+      "idCopyFailed": "Copy failed, try again",
       "untitled": "Shared session",
       "sharedBy": "{{owner}} shared this with you",
       "previews": "Pages {{owner}} shared",
@@ -804,7 +810,7 @@
     },
     "composer": {
       "placeholder": "Message {{owner}}'s agent…",
-      "send": "Send",
+      "uploadIncomplete": "The attachments did not all arrive. Please try again.",
       "sendFailed": "Not sent: {{error}}",
       "noAddress": "Messages cannot be sent to this session yet."
     },

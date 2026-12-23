@@ -10,7 +10,6 @@ import { SESSION_MESSAGES_PAGE_SIZE } from '@/modules/chat/utils/sessionMessageP
 /** Approvals come from the caller, never from the event stream, so the realtime handler is given nowhere to put them. */
 const NO_PERMISSION_REQUESTS: PendingPermissionRequest[] = [];
 const ignorePermissionRequests = () => {};
-const ignoreTokenBudget = () => {};
 
 type UseRemoteSessionTranscriptArgs = {
   /** The CloudCLI session id the history endpoint and the live events are keyed by. */
@@ -31,6 +30,8 @@ type RemoteSessionTranscript = {
   isLoadingEarlier: boolean;
   hasEarlier: boolean;
   historyError: string | null;
+  /** The session's token usage: its newest history page's, or the live run's for a provider whose history has none (Codex). */
+  tokenUsage: Record<string, unknown> | null;
   loadEarlier: () => Promise<void>;
   /** Re-reads the newest history, merging it under the live rows. */
   refreshLatest: () => Promise<void>;
@@ -64,6 +65,8 @@ export function useRemoteSessionTranscript({
   const createDiff = useMemo(() => createCachedDiffCalculator(), []);
   // Whether an older page is being read, for the "load earlier" control; the store keeps no such flag.
   const [isLoadingEarlier, setIsLoadingEarlier] = useState(false);
+  // The usage the live events last reported, for the composer's token count when the history carries none.
+  const [liveTokenUsage, setLiveTokenUsage] = useState<Record<string, unknown> | null>(null);
 
   const reload = useCallback(async () => {
     await sessionStore.fetchFromServer(sessionId, { limit: SESSION_MESSAGES_PAGE_SIZE, offset: 0 });
@@ -100,7 +103,7 @@ export function useRemoteSessionTranscript({
     provider,
     selectedSession: null,
     currentSessionId: sessionId,
-    setTokenBudget: ignoreTokenBudget,
+    setTokenBudget: setLiveTokenUsage,
     pendingPermissionRequests: NO_PERMISSION_REQUESTS,
     setPendingPermissionRequests: ignorePermissionRequests,
     streamTimerRef,
@@ -138,6 +141,7 @@ export function useRemoteSessionTranscript({
     isLoadingEarlier,
     hasEarlier: Boolean(slot?.hasMore),
     historyError: slot?.historyError ?? null,
+    tokenUsage: slot?.tokenUsage && typeof slot.tokenUsage === 'object' ? slot.tokenUsage as Record<string, unknown> : liveTokenUsage,
     loadEarlier,
     refreshLatest,
     reload,

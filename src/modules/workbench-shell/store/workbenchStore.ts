@@ -176,12 +176,16 @@ export type WorkbenchMessageParty = {
   title?: string;
 };
 
+/** A file sent with a message; `file`, its name on the machine it was sent to, is only given to that machine's owner. */
+export type WorkbenchMessageAttachment = { name: string; mimeType?: string | null; size?: number; file?: string };
+
 /** Another user's message to one of the user's sessions, waiting for the user to pass it on. */
 export type WorkbenchInboxMessage = {
   id: string;
   from?: WorkbenchMessageParty;
   to?: WorkbenchMessageParty;
   text?: string;
+  attachments?: readonly WorkbenchMessageAttachment[];
   status?: string;
   error?: { message?: string } | null;
   createdAt?: string;

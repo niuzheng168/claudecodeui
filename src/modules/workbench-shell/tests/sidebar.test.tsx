@@ -378,7 +378,7 @@ describe('shared sessions', () => {
     const { actions } = renderSidebar(createStore({ sharedWithMe: [grant], sharedByMe: [mine, { ...mine, id: 'g3', user: 'carol' }] }));
     const others = section('他人共享');
     expect(others.querySelector('.wb-session-meta')?.textContent).toBe('alice · 可看历史 · 对方确认后交给 agent · 不过期');
-    fireEvent.click(within(others).getByRole('button', { name: /别人的会话/ }));
+    fireEvent.click(others.querySelector('.wb-session')!);
     expect(actions.openShared).toHaveBeenCalledWith(grant);
     const own = section('我共享的');
     // One row for the session, with its name of today.
@@ -386,6 +386,34 @@ describe('shared sessions', () => {
     expect(own.querySelector('.wb-session-meta')?.textContent).toBe('共享给 bob、carol');
     fireEvent.click(within(own).getByRole('button', { name: '重写侧栏：管理共享' }));
     expect(actions.openDialog).toHaveBeenCalledWith({ kind: 'share', nodeId: 'gpu', sessionId: 'a1', title: '重写侧栏' });
+  });
+});
+
+describe('the menu of a session another user shared', () => {
+  const session = { address: `codey://n-${'a'.repeat(24)}/s9`, provider: 'codex', title: '别人的会话' };
+  const grant = { id: 'g1', session, owner: 'alice', mode: 'confirm' as const, access: 'chat' as const, expiresAt: null };
+  const items = () => screen.getAllByRole('menuitem').map((item) => item.querySelector('.wb-menu-label, span')?.textContent ?? item.textContent);
+
+  it('opens it and copies its Codey ID, from ⋯ or a right-click', async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+    const { actions } = renderSidebar(createStore({ sharedWithMe: [grant] }));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '别人的会话：会话操作' })));
+    expect(items()).toEqual(['打开', '新标签页打开', '复制 Codey 会话 ID']);
+    await act(async () => fireEvent.click(screen.getByRole('menuitem', { name: /复制 Codey 会话 ID/ })));
+    expect(writeText).toHaveBeenCalledWith(session.address);
+    expect(screen.getByRole('menuitem', { name: /已复制 Codey 会话 ID/ }).textContent).toContain(session.address);
+    vi.unstubAllGlobals();
+
+    await act(async () => fireEvent.contextMenu(section('他人共享').querySelector('.wb-session')!));
+    await act(async () => fireEvent.click(screen.getByRole('menuitem', { name: '打开' })));
+    expect(actions.openShared).toHaveBeenCalledWith(grant);
+  });
+
+  it('of one that only takes messages, writes to it', async () => {
+    renderSidebar(createStore({ sharedWithMe: [{ ...grant, access: 'message' as const }] }));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '别人的会话：会话操作' })));
+    expect(items()).toEqual(['发消息…', '复制 Codey 会话 ID']);
   });
 });
 

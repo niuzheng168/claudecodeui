@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlertCircleIcon, CheckIcon, ClockIcon, XIcon } from 'lucide-react';
+import { AlertCircleIcon, CheckIcon, ClockIcon, PaperclipIcon, XIcon } from 'lucide-react';
 
 import type { ChatMessage, SharedSessionOutgoingMessage } from '@/shared/types';
 
@@ -173,6 +173,16 @@ export default function SharedSessionOutbox({
             <div className="flex max-w-full flex-col items-end gap-1 sm:max-w-[85%] md:max-w-md lg:max-w-lg xl:max-w-xl">
               <div className="max-w-full whitespace-pre-wrap break-words rounded-2xl rounded-br-md border border-dashed border-border bg-muted/30 px-3 py-2 font-serif text-sm text-foreground/70 sm:px-4">
                 {message.text}
+                {Boolean(message.attachments?.length) && (
+                  <ul className={`space-y-0.5 text-xs text-muted-foreground ${message.text ? 'mt-1.5' : ''}`}>
+                    {message.attachments?.map((attachment, index) => (
+                      <li key={`${attachment.name}-${index}`} className="flex items-center gap-1">
+                        <PaperclipIcon className="h-3 w-3 shrink-0" aria-hidden />
+                        <span className="min-w-0 truncate">{attachment.name}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
               <div className={`flex items-center gap-1 text-xs ${failed ? 'text-destructive' : 'text-muted-foreground'}`}>
                 <StatusIcon className="h-3 w-3 shrink-0" aria-hidden />

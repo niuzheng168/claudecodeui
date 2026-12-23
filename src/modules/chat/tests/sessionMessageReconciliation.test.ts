@@ -187,3 +187,16 @@ test('Claude prompts retire their echoes by the transcript uuid they were sent w
   const commandEcho = createUserMessage('local_compact', '2026-10-20T17:20:58.000Z', { content: '/compact' });
   assert.deepEqual(removeOptimisticUserEchoes([first, second, command], [commandEcho]), []);
 });
+
+test('retires a shared session\'s live message that names its files by the stored copy that lists them', () => {
+  const envelope = (body: string) => `<codey-session-message from="unknown" user="alice">\n${body}\n</codey-session-message>\nThis came from alice.`;
+  const block = '<files_input>\nRead each file.\n1. /home/bob/.cloudcli/assets/1-2-a.png (original name: a.png)\n</files_input>';
+  const live = createUserMessage('local_server_1', '2026-12-23T04:00:00.000Z', { content: envelope(`Look\n\n${block}`) });
+  const stored = createUserMessage('claude_1', '2026-12-23T04:00:01.000Z', {
+    content: envelope('Look'), files: [{ path: '/home/bob/.cloudcli/assets/1-2-a.png', name: 'a.png' }],
+  });
+
+  assert.deepEqual(removeOptimisticUserEchoes([stored], [live]), []);
+  // Antigravity's history keeps the block.
+  assert.deepEqual(removeOptimisticUserEchoes([{ ...live, id: 'stored' }], [live]), []);
+});

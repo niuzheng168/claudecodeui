@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type {
   ChangeEvent,
-  ClipboardEvent,
   Dispatch,
   FormEvent,
   KeyboardEvent,
@@ -9,24 +8,21 @@ import type {
   SetStateAction,
   TouchEvent,
 } from 'react';
-import { useDropzone } from 'react-dropzone';
 import { useTranslation } from 'react-i18next';
 
 import { ApiRequestError } from '@/shared/api';
 import { useNodeTransport } from '@/shared/transport';
-import {
-  MAX_CHAT_ATTACHMENT_COUNT,
-  MAX_CHAT_ATTACHMENT_SIZE_BYTES,
-  PROVIDER_PERMISSION_PREFERENCE_KEYS,
-} from '@/shared/constants';
-import type { AttachmentRejection, BackgroundSendChoice, BackgroundSendPrompt, SessionOpenElsewhere, SessionTakeOverPrompt, StoredQueuedMessage, SteerChatMessage, CommandModalPayload, CostCommandData, HelpCommandData, MarkSessionProcessing, ModelCommandData, PendingSteer, QueuedDraft, SessionActivityMap, StatusCommandData, SteerOutcome, QueuedSendOptions, ChatAttachment, ChatMessage, PendingPermissionRequest, PermissionMode, SessionEstablishedContext, Project, ProjectSession, LLMProvider, SlashCommand } from '@/shared/types';
+import { PROVIDER_PERMISSION_PREFERENCE_KEYS } from '@/shared/constants';
+import type { BackgroundSendChoice, BackgroundSendPrompt, SessionOpenElsewhere, SessionTakeOverPrompt, StoredQueuedMessage, SteerChatMessage, CommandModalPayload, CostCommandData, HelpCommandData, MarkSessionProcessing, ModelCommandData, PendingSteer, QueuedDraft, SessionActivityMap, StatusCommandData, SteerOutcome, QueuedSendOptions, ChatAttachment, ChatMessage, PendingPermissionRequest, PermissionMode, SessionEstablishedContext, Project, ProjectSession, LLMProvider, SlashCommand } from '@/shared/types';
 import { grantClaudeToolPermission } from '@/modules/chat/utils/chatPermissions';
 import { uploadAttachmentFiles } from '@/modules/chat/utils/uploadAttachmentFiles';
-import { isComposerModeShortcut, isNativeCodexCommand, isNativeHarnessCommand } from '@/shared/utils';
+import { isComposerModeShortcut, isNativeCodexCommand, isNativeHarnessCommand, isSoftKeyboardEnvironment } from '@/shared/utils';
 import type { NodeDraftStore } from '@/shared/chatDrafts';
 import { escapeRegExp } from '@/modules/chat/utils/chatFormatting';
 import { describeBackgroundTask, ownBackgroundTasks } from '@/modules/chat/utils/backgroundTasks';
+import { useComposerAttachments } from '@/modules/chat/hooks/useComposerAttachments';
 import { useFileMentions } from '@/modules/chat/hooks/useFileMentions';
+import { useImeComposition } from '@/modules/chat/hooks/useImeComposition';
 import { useInputHistory } from '@/modules/chat/hooks/useInputHistory';
 import { useSlashCommands } from '@/modules/chat/hooks/useSlashCommands';
 import { useAskSideQuestion } from '@/modules/chat/hooks/useSideQuestions';
@@ -234,32 +230,6 @@ const getNotificationSessionSummary = (
   return normalizedFallback.length > 80 ? `${normalizedFallback.slice(0, 77)}...` : normalizedFallback;
 };
 
-/**
- * Enter that CONFIRMS an IME candidate must not also submit.
- *
- * `event.isComposing` alone is not enough: Safari fires `compositionend` BEFORE the confirming
- * Enter's `keydown`, so the flag is already `false` by the time the handler runs. Chrome and
- * Firefox fire it after, which is why the naive guard looks correct on those two and the bug
- * reads as Safari-only. A tight window after `compositionend` covers it — that sequence is
- * synchronous (microseconds), while a human pressing Enter a second time takes >= 100ms and
- * never lands inside it.
- */
-const SAFARI_IME_RACE_WINDOW_MS = 30;
-
-/**
- * A phone or tablet types through an on-screen keyboard: its return key is
- * labelled "new line", and Shift+Enter — the desktop combination for a newline
- * in Enter-to-send mode — cannot be typed on it at all. `(pointer: coarse)`
- * marks exactly those primary inputs; a touch laptop keeps its fine primary
- * pointer and with it the desktop Enter behaviour.
- */
-function isSoftKeyboardEnvironment(): boolean {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-    return false;
-  }
-  return window.matchMedia('(pointer: coarse)').matches;
-}
-
 /** The composer's input state machine — text, drafts, sending, queueing and the keyboard handling around them; used by ChatInterface. */
 export function useChatComposerState({
   selectedProject,
@@ -336,11 +306,17 @@ export function useChatComposerState({
     };
   });
   const input = inputState.value;
-  const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
-  // Files the latest attach attempt refused. They never become attachments, so
-  // the composer lists them in their own notice; without it a refused file just
-  // vanishes from a multi-file pick.
-  const [attachmentRejections, setAttachmentRejections] = useState<AttachmentRejection[]>([]);
+  const {
+    attachedFiles,
+    setAttachedFiles,
+    attachmentRejections,
+    dismissAttachmentRejections,
+    handlePaste,
+    getRootProps,
+    getInputProps,
+    isDragActive,
+    openAttachmentPicker,
+  } = useComposerAttachments();
   const [isTextareaExpanded, setIsTextareaExpanded] = useState(false);
   const [commandModalPayload, setCommandModalPayload] = useState<CommandModalPayload | null>(null);
 
@@ -377,33 +353,7 @@ export function useChatComposerState({
   const draftScope = sessionKey ?? (selectedProjectId ? `project:${selectedProjectId}` : null);
   const draftScopeRef = useRef(draftScope);
   draftScopeRef.current = draftScope;
-  // Composition is tracked on `window` in the capture phase rather than on the textarea, so a
-  // composition that starts in one field and ends after focus moves still closes cleanly.
-  const isComposingRef = useRef(false);
-  const lastCompositionEndAtRef = useRef(0);
-
-  useEffect(() => {
-    const onStart = () => {
-      isComposingRef.current = true;
-    };
-    const onEnd = () => {
-      isComposingRef.current = false;
-      lastCompositionEndAtRef.current = performance.now();
-    };
-    // `blur` does not bubble, but a capture-phase listener on `window` still sees it on the way
-    // down — otherwise a composition abandoned by clicking away would stay open forever.
-    const onBlur = () => {
-      isComposingRef.current = false;
-    };
-    window.addEventListener('compositionstart', onStart, true);
-    window.addEventListener('compositionend', onEnd, true);
-    window.addEventListener('blur', onBlur, true);
-    return () => {
-      window.removeEventListener('compositionstart', onStart, true);
-      window.removeEventListener('compositionend', onEnd, true);
-      window.removeEventListener('blur', onBlur, true);
-    };
-  }, []);
+  const { isImeEnter } = useImeComposition();
 
   const setInput = useCallback<Dispatch<SetStateAction<string>>>((next) => {
     setInputState((previous) => ({
@@ -744,77 +694,6 @@ export function useChatComposerState({
     lastAutosizedInputRef.current = target.value;
   }, []);
 
-  // Picker, drag-and-drop and paste all come through here, so the size and count
-  // limits are checked in one place and every refused file is reported. Each
-  // attempt replaces the notice, so it always describes the latest one.
-  const handleAttachmentFiles = useCallback((files: File[]) => {
-    const accepted: File[] = [];
-    const rejections: AttachmentRejection[] = [];
-    let freeSlots = Math.max(0, MAX_CHAT_ATTACHMENT_COUNT - attachedFiles.length);
-
-    files.forEach((file) => {
-      if (!file || typeof file !== 'object') {
-        console.warn('Invalid file object:', file);
-        return;
-      }
-      const fileName = file.name || 'Unknown file';
-      if (file.size > MAX_CHAT_ATTACHMENT_SIZE_BYTES) {
-        rejections.push({ fileName, reason: 'too-large' });
-        return;
-      }
-      if (freeSlots === 0) {
-        rejections.push({ fileName, reason: 'too-many' });
-        return;
-      }
-      freeSlots -= 1;
-      accepted.push(file);
-    });
-
-    setAttachmentRejections(rejections);
-    if (accepted.length > 0) {
-      setAttachedFiles((previous) => [...previous, ...accepted]);
-    }
-  }, [attachedFiles]);
-
-  const dismissAttachmentRejections = useCallback(() => {
-    setAttachmentRejections([]);
-  }, []);
-
-  const handlePaste = useCallback(
-    (event: ClipboardEvent<HTMLTextAreaElement>) => {
-      const items = Array.from(event.clipboardData.items);
-
-      // One call for the whole paste: the free-slot count is read once per call,
-      // so attaching the images one by one would let a paste overfill the composer.
-      const pastedImages = items
-        .filter((item) => item.type.startsWith('image/'))
-        .map((item) => item.getAsFile())
-        .filter((file): file is File => file !== null);
-      if (pastedImages.length > 0) {
-        handleAttachmentFiles(pastedImages);
-        return;
-      }
-
-      if (items.length === 0 && event.clipboardData.files.length > 0) {
-        const files = Array.from(event.clipboardData.files);
-        const imageFiles = files.filter((file) => file.type.startsWith('image/'));
-        if (imageFiles.length > 0) {
-          handleAttachmentFiles(imageFiles);
-        }
-      }
-    },
-    [handleAttachmentFiles],
-  );
-
-  // No `maxSize` / `maxFiles` here: react-dropzone would set those files aside
-  // before `onDrop` (and `maxFiles` refuses the whole drop, not just the extra
-  // files), so `handleAttachmentFiles` applies both limits itself and reports them.
-  const { getRootProps, getInputProps, isDragActive, open } = useDropzone({
-    onDrop: (acceptedFiles) => handleAttachmentFiles(acceptedFiles),
-    noClick: true,
-    noKeyboard: true,
-  });
-
   // Snapshot of everything `chat.send` needs beyond the text itself. Built at
   // send time for immediate sends and at queue time for queued ones, so a
   // queued message keeps the provider settings it was composed under even if
@@ -1065,7 +944,7 @@ export function useChatComposerState({
       if (!fromComposer) return;
       setInput('');
       inputValueRef.current = '';
-      setAttachmentRejections([]);
+      dismissAttachmentRejections();
       resetCommandMenuState();
       setIsTextareaExpanded(false);
       if (textareaRef.current) {
@@ -1075,7 +954,7 @@ export function useChatComposerState({
         drafts.writeDraftText(draftScopeRef.current, '');
       }
     },
-    [drafts, disableDraftPersistence, recordSentMessage, resetCommandMenuState, setInput],
+    [dismissAttachmentRejections, drafts, disableDraftPersistence, recordSentMessage, resetCommandMenuState, setAttachedFiles, setInput],
   );
 
   // Every change to the pending steers goes through here so the ref the
@@ -1115,7 +994,7 @@ export function useChatComposerState({
       if (sessionKeyRef.current === steerSessionKey) {
         setInput('');
         inputValueRef.current = '';
-        setAttachmentRejections([]);
+        dismissAttachmentRejections();
         resetCommandMenuState();
         setIsTextareaExpanded(false);
         if (textareaRef.current) {
@@ -1130,7 +1009,10 @@ export function useChatComposerState({
         drafts.writeDraftText(steerSessionKey, '');
       }
     },
-    [drafts, disableDraftPersistence, recordSentMessage, resetCommandMenuState, sendMessage, setInput, updatePendingSteers],
+    [
+      dismissAttachmentRejections, drafts, disableDraftPersistence, recordSentMessage, resetCommandMenuState, sendMessage,
+      setAttachedFiles, setInput, updatePendingSteers,
+    ],
   );
 
   /**
@@ -1198,7 +1080,7 @@ export function useChatComposerState({
     if (!disableDraftPersistence) {
       drafts.writeDraftText(sessionKey, restored);
     }
-  }, [drafts, disableDraftPersistence, isLoading, sessionKey, setInput, updatePendingSteers]);
+  }, [drafts, disableDraftPersistence, isLoading, sessionKey, setAttachedFiles, setInput, updatePendingSteers]);
 
   // Cards belong to the session they were sent into; switching away drops
   // them (the messages themselves are already the run's, on the server).
@@ -1554,7 +1436,7 @@ export function useChatComposerState({
           setInput('');
           inputValueRef.current = '';
           setAttachedFiles([]);
-          setAttachmentRejections([]);
+          dismissAttachmentRejections();
           resetCommandMenuState();
           setIsTextareaExpanded(false);
           if (textareaRef.current) {
@@ -1809,7 +1691,7 @@ export function useChatComposerState({
         onClearQuotedSnippet?.();
       }
       resetCommandMenuState();
-      setAttachmentRejections([]);
+      dismissAttachmentRejections();
       setIsTextareaExpanded(false);
 
       if (textareaRef.current) {
@@ -1855,6 +1737,8 @@ export function useChatComposerState({
       selectedProject,
       sendMessage,
       sessionKey,
+      setAttachedFiles,
+      dismissAttachmentRejections,
       setInput,
       addMessage,
       setIsUserScrolledUp,
@@ -2035,7 +1919,7 @@ export function useChatComposerState({
     inputValueRef.current = draft.content;
     setAttachedFiles(draft.attachments);
     textareaRef.current?.focus();
-  }, [drafts, queuedDrafts, sessionKey, setInput]);
+  }, [drafts, queuedDrafts, sessionKey, setAttachedFiles, setInput]);
 
   const deleteQueuedDraft = useCallback((messageId?: string) => {
     if (!sessionKey || steeringInFlightRef.current === sessionKey) return;
@@ -2191,9 +2075,7 @@ export function useChatComposerState({
       // Modified Tab belongs to browser/focus navigation, not menus or permissions.
       if (event.key === 'Tab' && (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey)) return;
       if (event.key === 'Enter') {
-        const endedJustNow =
-          performance.now() - lastCompositionEndAtRef.current < SAFARI_IME_RACE_WINDOW_MS;
-        if (event.nativeEvent.isComposing || isComposingRef.current || endedJustNow) {
+        if (isImeEnter(event)) {
           return;
         }
 
@@ -2227,9 +2109,7 @@ export function useChatComposerState({
       }
 
       if (event.key === 'Enter') {
-        const endedJustNow =
-          performance.now() - lastCompositionEndAtRef.current < SAFARI_IME_RACE_WINDOW_MS;
-        if (event.nativeEvent.isComposing || isComposingRef.current || endedJustNow) {
+        if (isImeEnter(event)) {
           return;
         }
 
@@ -2251,6 +2131,7 @@ export function useChatComposerState({
       handleFileMentionsKeyDown,
       handleHistoryKeyDown,
       handleSubmit,
+      isImeEnter,
       sendByCtrlEnter,
       sessionKey,
       provider,
@@ -2403,7 +2284,7 @@ export function useChatComposerState({
     getRootProps,
     getInputProps,
     isDragActive,
-    openAttachmentPicker: open,
+    openAttachmentPicker,
     handleSubmit,
     handleQueueUntilTurnEnds,
     handleSteerQueued,

@@ -289,6 +289,8 @@
     "send": "发送",
     "stop": "停止",
     "hintText": {
+      "enterOnly": "Enter 发送 • Shift+Enter 换行",
+      "ctrlEnterOnly": "Ctrl+Enter 发送 • Enter 换行",
       "ctrlEnter": "Ctrl+Enter 发送 • Shift+Enter 换行 • Ctrl+Alt+M 切换模式 • / 斜杠命令",
       "enter": "Enter 发送 • Shift+Enter 换行 • Ctrl+Alt+M 切换模式 • / 斜杠命令",
       "queue": "Enter 排队发送下一条消息",
@@ -685,6 +687,10 @@
   },
   "sharedSession": {
     "header": {
+      "copyId": "复制 Codey 会话 ID",
+      "copyIdHint": "你自己会话里的 agent 用它给这个会话发消息（send_message），回复会回到那个会话",
+      "idCopied": "已复制",
+      "idCopyFailed": "复制失败，再点一次",
       "untitled": "共享的会话",
       "sharedBy": "{{owner}} 共享给你",
       "previews": "{{owner}} 共享的网页",
@@ -714,7 +720,7 @@
     },
     "composer": {
       "placeholder": "给 {{owner}} 的 agent 发消息…",
-      "send": "发送",
+      "uploadIncomplete": "附件没有全部传到，请再试一次。",
       "sendFailed": "没有发出：{{error}}",
       "noAddress": "现在还不能给这个会话发消息。"
     },

@@ -1,4 +1,4 @@
-import type { WorkbenchSharedGrant } from '@/modules/workbench-shell/store';
+import type { WorkbenchMessageAttachment, WorkbenchSharedGrant } from '@/modules/workbench-shell/store';
 
 /**
  * Sessions other users let this user message (docs/codey-api-v1.md §5.3), as
@@ -178,6 +178,23 @@ export function previewExpiry(hours: number | null, grantExpiresAt: string | nul
   const until = now + hours * 3_600_000;
   const grantEnd = grantExpiresAt ? Date.parse(grantExpiresAt) : Infinity;
   return until >= grantEnd ? null : new Date(until).toISOString();
+}
+
+/** A received message on one line, with the names of the files sent along. */
+export function messagePreview(message: { text?: string; attachments?: readonly WorkbenchMessageAttachment[] }): string {
+  const text = (message.text ?? '').replace(/\s+/g, ' ').trim();
+  const names = (message.attachments ?? []).map((attachment) => attachment.name);
+  return [text, names.length ? `附件：${names.join('、')}` : ''].filter(Boolean).join(' · ');
+}
+
+const SHOWN_IMAGES: ReadonlySet<string> = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
+
+/** Where the owner of the session a message went to looks at one of its attachments: a picture opens, anything else downloads. */
+export function attachmentHref(address: string | undefined, attachment: WorkbenchMessageAttachment): string | null {
+  const place = parseSessionAddress(address);
+  if (!place || !attachment.file) return null;
+  const kind = SHOWN_IMAGES.has(attachment.mimeType ?? '') ? 'images' : 'files';
+  return `/cloudcli/${encodeURIComponent(place.nodeId)}/api/assets/${kind}/${encodeURIComponent(attachment.file)}`;
 }
 
 function expiryText(expiresAt: string | null | undefined): string {

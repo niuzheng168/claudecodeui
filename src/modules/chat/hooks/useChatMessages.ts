@@ -5,6 +5,7 @@
 
 import type { ChatMessage, LiveTaskStatus, MessageSender, NormalizedMessage, SubagentActivity } from '@/shared/types';
 import { formatUsageLimitText } from '@/modules/chat/utils/chatFormatting';
+import { separateImages, splitSessionMessageFiles } from '@/modules/chat/utils/sessionMessageFiles';
 
 function formatToolResultContent(content: unknown): string {
   const text = typeof content === 'string' ? content : JSON.stringify(content) ?? '';
@@ -496,13 +497,16 @@ export function normalizedToChatMessages(messages: NormalizedMessage[]): ChatMes
           } else {
             // A message from another user or session shows its own words and
             // who sent them, not the envelope and the note to the agent.
-            const envelope = parseSessionMessageEnvelope(content);
+            const { text, files: namedFiles } = splitSessionMessageFiles(content);
+            const envelope = parseSessionMessageEnvelope(text);
+            // Its pictures reach the agent as files too, but are shown as pictures.
+            const sent = envelope ? separateImages([...(files ?? []), ...namedFiles]) : null;
             converted.push({
               type: 'user',
               content: envelope ? envelope.body : content,
               timestamp: msg.timestamp,
-              images,
-              files,
+              images: sent?.images.length ? [...(images ?? []), ...sent.images] : images,
+              files: sent ? (sent.others.length ? sent.others : undefined) : files,
               ...sharedMetadata,
               ...(envelope ? { sender: envelope.sender } : {}),
             });

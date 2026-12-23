@@ -3,9 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { AlertTriangleIcon, LockIcon, RefreshCwIcon } from 'lucide-react';
 
 import {
-  ActivityIndicator,
   PermissionContext,
-  PermissionRequestsBanner,
   TranscriptRows,
   TranscriptViewerContext,
   useLazyRowObserver,
@@ -17,6 +15,7 @@ import type {
   LLMProvider,
   PendingPermissionRequest,
   SessionActivity,
+  SharedSessionAttachment,
   SharedSessionInfo,
   SharedSessionOutgoingMessage,
   SharedSessionRuntime,
@@ -44,6 +43,13 @@ const createIdempotencyKey = (): string => (
     : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 14)}`
 );
 
+/** A send the Portal has not accepted yet: sent again unchanged, it keeps its key and the files already uploaded for it. */
+type PendingSend = { key: string; text: string; files: File[]; attachmentIds: string[] | null };
+
+const isSameSend = (pending: PendingSend | null, text: string, files: File[]): boolean => (
+  pending?.text === text && pending.files.length === files.length && pending.files.every((file, index) => file === files[index])
+);
+
 const readErrorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** The page parameters updated from `GET <api>`; anything it leaves out keeps the injected value. */
@@ -67,7 +73,7 @@ function applySharedSessionInfo(current: SharedSessionRuntime, info: SharedSessi
 }
 
 /** Where a message the Portal just accepted stands, from its `POST /api/v1/messages` answer. */
-function readAcceptedMessage(value: unknown, text: string): SharedSessionOutgoingMessage | null {
+function readAcceptedMessage(value: unknown, text: string, files: File[]): SharedSessionOutgoingMessage | null {
   if (!value || typeof value !== 'object' || typeof (value as { id?: unknown }).id !== 'string') {
     return null;
   }
@@ -75,6 +81,7 @@ function readAcceptedMessage(value: unknown, text: string): SharedSessionOutgoin
   return {
     id: message.id,
     text: typeof message.text === 'string' ? message.text : text,
+    ...(files.length > 0 ? { attachments: files.map(({ name, type, size }) => ({ name, mimeType: type || null, size })) } : {}),
     status: typeof message.status === 'string' ? message.status : 'pending',
     error: message.error ?? null,
     createdAt: typeof message.createdAt === 'string' ? message.createdAt : new Date().toISOString(),
@@ -146,9 +153,9 @@ function SharedSessionNotice({
 /**
  * A session another Codey user shared with the reader to read and chat in
  * (codey docs/codey-shared-sessions.md §6): the owner's transcript drawn with
- * the chat's own rows, followed live through the Portal, a text composer, a
- * stop button for the reader's own turn and the approvals the owner lets them
- * answer. Rendered by SharedSessionApp; there is no file tree, terminal,
+ * the chat's own rows, followed live through the Portal, and the chat's own
+ * composer with a stop button for the reader's own turn and the approvals the
+ * owner lets them answer. Rendered by SharedSessionApp; there is no file tree, terminal,
  * settings or session switching, and nothing here talks to a node directly.
  */
 export default function SharedSessionPage({ runtime }: { runtime: SharedSessionRuntime }) {
@@ -164,8 +171,7 @@ export default function SharedSessionPage({ runtime }: { runtime: SharedSessionR
   const [answeredRequestIds, setAnsweredRequestIds] = useState<Set<string>>(() => new Set());
   // Why the last send, stop or answer failed, shown above the composer.
   const [actionError, setActionError] = useState<string | null>(null);
-  // The Idempotency-Key of a send that has not been accepted yet, reused when the same text is sent again.
-  const pendingSendRef = useRef<{ key: string; text: string } | null>(null);
+  const pendingSendRef = useRef<PendingSend | null>(null);
   // The transcript's history refresh, which the live poll calls; the two hooks need each other.
   const historyRefreshRef = useRef<() => void>(() => {});
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -323,24 +329,35 @@ export default function SharedSessionPage({ runtime }: { runtime: SharedSessionR
       }
     : null), [canStop, runStartedAt, runStatus]);
 
-  const handleSend = useCallback(async (text: string): Promise<boolean> => {
+  const handleSend = useCallback(async (text: string, files: File[]): Promise<boolean> => {
     if (!session.address) {
       setActionError(t('sharedSession.composer.noAddress', { defaultValue: 'Messages cannot be sent to this session yet.' }));
       return false;
     }
     setActionError(null);
-    // A retry of the same text reuses its key, so a send whose answer was
-    // lost is not delivered twice; different text is a different message.
-    if (pendingSendRef.current?.text !== text) {
-      pendingSendRef.current = { key: createIdempotencyKey(), text };
-    }
+    // A retry of the same message reuses its key, so a send whose answer was
+    // lost is not delivered twice; anything else is a different message.
+    const pending = isSameSend(pendingSendRef.current, text, files)
+      ? pendingSendRef.current as PendingSend
+      : { key: createIdempotencyKey(), text, files, attachmentIds: null };
+    pendingSendRef.current = pending;
     try {
+      if (files.length > 0 && !pending.attachmentIds) {
+        const uploaded = await readPortalJson<{ attachments?: SharedSessionAttachment[] }>(
+          await api.sharedSession.uploadAttachments(session.api, files),
+        );
+        const ids = (uploaded?.attachments ?? []).flatMap((attachment) => (attachment.id ? [attachment.id] : []));
+        if (ids.length !== files.length) {
+          throw new Error(t('sharedSession.composer.uploadIncomplete', { defaultValue: 'The attachments did not all arrive. Please try again.' }));
+        }
+        pending.attachmentIds = ids;
+      }
       const response = await api.sharedSession.sendMessage(
         session.api,
-        { to: session.address, text },
-        pendingSendRef.current.key,
+        { to: session.address, text, ...(pending.attachmentIds ? { attachments: pending.attachmentIds } : {}) },
+        pending.key,
       );
-      const accepted = readAcceptedMessage(await readPortalJson<unknown>(response), text);
+      const accepted = readAcceptedMessage(await readPortalJson<unknown>(response), text, files);
       pendingSendRef.current = null;
       // Local copies the poll already lists are dropped here, so one that
       // later falls out of its recent-20 window cannot come back stale.
@@ -353,6 +370,8 @@ export default function SharedSessionPage({ runtime }: { runtime: SharedSessionR
       pollNow();
       return true;
     } catch (error) {
+      // A refused message may have named uploads the Portal no longer has; the next try uploads them again.
+      if (error instanceof ApiRequestError && error.status === 400) pendingSendRef.current = null;
       reportActionError(error, 'sharedSession.composer.sendFailed', 'Not sent: {{error}}');
       return false;
     }
@@ -365,13 +384,14 @@ export default function SharedSessionPage({ runtime }: { runtime: SharedSessionR
     followBottomRef.current = container.scrollHeight - container.scrollTop - container.clientHeight <= FOLLOW_BOTTOM_PX;
   };
 
-  // Follow new rows while the reader is at the bottom, as the chat does.
+  const hasActivityTab = Boolean(activity) && permissionRequests.length === 0;
+  // Follow new rows while the reader is at the bottom, as the chat does; the activity tab takes room there too.
   useLayoutEffect(() => {
     const container = scrollContainerRef.current;
     if (container && followBottomRef.current) {
       container.scrollTop = container.scrollHeight;
     }
-  }, [chatMessages, outgoingMessages, permissionRequests]);
+  }, [chatMessages, hasActivityTab, outgoingMessages, permissionRequests]);
 
   const { loadEarlier } = transcript;
   const handleLoadEarlier = useCallback(async () => {
@@ -409,6 +429,22 @@ export default function SharedSessionPage({ runtime }: { runtime: SharedSessionR
       })
       : null;
 
+  const notices = live?.waitingForOwner || actionError ? (
+    <>
+      {live?.waitingForOwner && (
+        <div role="status" className="rounded-md border border-border/60 bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+          {t('sharedSession.status.waitingForOwner', {
+            owner: ownerName,
+            defaultValue: 'Waiting for {{owner}}: this turn needs an approval only {{owner}} can give.',
+          })}
+        </div>
+      )}
+      {actionError && (
+        <p role="alert" className="break-words px-1 text-xs text-destructive">{actionError}</p>
+      )}
+    </>
+  ) : null;
+
   return (
     <TranscriptViewerContext.Provider value={viewer}>
       <PermissionContext.Provider value={permissionContextValue}>
@@ -441,7 +477,10 @@ export default function SharedSessionPage({ runtime }: { runtime: SharedSessionR
           <div
             ref={scrollContainerRef}
             onScroll={handleScroll}
-            className="chat-messages-pane relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden pb-3 pt-3 sm:pb-4 sm:pt-4"
+            // The composer's activity tab floats over the last rows, as in the chat.
+            className={`chat-messages-pane relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden pt-3 sm:pt-4 ${
+              hasActivityTab && !notices ? 'pb-12 sm:pb-14' : 'pb-3 sm:pb-4'
+            }`}
           >
             <div className="mx-auto w-full max-w-[54.25rem] space-y-3 px-4 sm:space-y-4">
               {transcript.historyError && (
@@ -506,37 +545,27 @@ export default function SharedSessionPage({ runtime }: { runtime: SharedSessionR
             </div>
           </div>
 
-          <div className="flex-shrink-0 px-2 pb-2 sm:px-4 sm:pb-4">
-            <div className="mx-auto w-full max-w-[54.25rem] space-y-2">
-              {live?.waitingForOwner && (
-                <div role="status" className="rounded-md border border-border/60 bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
-                  {t('sharedSession.status.waitingForOwner', {
-                    owner: ownerName,
-                    defaultValue: 'Waiting for {{owner}}: this turn needs an approval only {{owner}} can give.',
-                  })}
-                </div>
-              )}
-              {actionError && (
-                <p role="alert" className="break-words px-1 text-xs text-destructive">{actionError}</p>
-              )}
-              <PermissionRequestsBanner
-                pendingPermissionRequests={permissionRequests}
-                handlePermissionDecision={handlePermissionDecision}
-              />
-              <div>
-                <ActivityIndicator activity={activity} onAbort={() => void handleStop()} />
-                <SharedSessionComposer
-                  onSend={handleSend}
-                  disabled={!session.address}
-                  sendByCtrlEnter={sendByCtrlEnter}
-                  placeholder={t('sharedSession.composer.placeholder', {
-                    owner: ownerName,
-                    defaultValue: "Message {{owner}}'s agent…",
-                  })}
-                />
-              </div>
+          {notices && (
+            <div className={`flex-shrink-0 px-2 sm:px-4 ${hasActivityTab ? 'pb-11' : 'pb-2'}`}>
+              <div className="chat-content-width mx-auto space-y-2">{notices}</div>
             </div>
-          </div>
+          )}
+
+          <SharedSessionComposer
+            sessionId={session.sessionId}
+            ownerName={ownerName}
+            provider={session.provider}
+            takesAttachments={session.attachments}
+            sendByCtrlEnter={sendByCtrlEnter}
+            onSend={handleSend}
+            activity={activity}
+            canStop={canStop}
+            onStop={() => void handleStop()}
+            permissionRequests={permissionRequests}
+            onPermissionDecision={handlePermissionDecision}
+            chatMessages={chatMessages}
+            tokenUsage={transcript.tokenUsage}
+          />
         </div>
       </PermissionContext.Provider>
     </TranscriptViewerContext.Provider>

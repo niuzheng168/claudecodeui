@@ -41,6 +41,7 @@ function readSharedSessionRuntime(value: unknown): SharedSessionRuntime | null {
     approvals: input.approvals === 'user' ? 'user' : 'owner',
     expiresAt: text(input.expiresAt),
     previews: readSharedSessionPreviews(input.previews),
+    attachments: input.attachments === true,
   };
 }
 

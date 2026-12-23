@@ -10,7 +10,7 @@ vi.mock('react-i18next', () => ({
 }));
 
 const shownCount = (used: number) => {
-  const { getByRole, unmount } = render(<TokenUsageSummary usage={{ used }} />);
+  const { getByRole, unmount } = render(<TokenUsageSummary usage={{ used }} onClick={() => {}} />);
   const text = getByRole('button').textContent;
   unmount();
   return text?.replace('chat:misc.tokensLabel', '');
@@ -18,7 +18,7 @@ const shownCount = (used: number) => {
 
 describe('TokenUsageSummary count', () => {
   it('does not present Google SDK cumulative spend as current context occupancy', () => {
-    const { getByRole, unmount } = render(<TokenUsageSummary usage={{
+    const { getByRole, unmount } = render(<TokenUsageSummary onClick={() => {}} usage={{
       inputTokens: 200, outputTokens: 50, used: 0,
       sessionTokens: 250, contextUsageAvailable: false,
     }} />);

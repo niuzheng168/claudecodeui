@@ -65,7 +65,8 @@ type ChatComposerProps = {
     requestIds: string | string[],
     decision: { allow?: boolean; message?: string; rememberEntry?: string | null; updatedInput?: unknown },
   ) => void;
-  handleGrantToolPermission: (suggestion: { entry: string; toolName: string }) => { success: boolean };
+  /** Saves an allow rule; absent for another user's session, where no rule can be kept. */
+  handleGrantToolPermission?: (suggestion: { entry: string; toolName: string }) => { success: boolean };
   activity: SessionActivity | null;
   isLoading: boolean;
   onAbortSession: () => void;
@@ -95,11 +96,13 @@ type ChatComposerProps = {
   onSelectModel: (model: string) => void;
   modelsLoading: boolean;
   tokenBudget: Record<string, unknown> | null;
-  onShowTokenUsage: () => void;
+  /** Opens the usage breakdown; absent where there is none, which leaves the numbers alone. */
+  onShowTokenUsage?: () => void;
   /** Clears the session's context; absent when the session cannot be cleared. */
   onClearContext?: () => void;
   slashCommandsCount: number;
-  onToggleCommandMenu: () => void;
+  /** Absent where the session takes no slash commands. */
+  onToggleCommandMenu?: () => void;
   hasInput: boolean;
   onClearInput: () => void;
   onSubmit: (event: FormEvent<HTMLFormElement> | MouseEvent<HTMLButtonElement> | TouchEvent<HTMLButtonElement>) => void;
@@ -117,7 +120,8 @@ type ChatComposerProps = {
   onCancelEditMessage: () => void;
   /** Messages waiting to be sent to this session later. */
   scheduledMessages: ScheduledMessage[];
-  onScheduleMessage: (scheduledFor: Date) => void;
+  /** Absent where a message cannot be sent later. */
+  onScheduleMessage?: (scheduledFor: Date) => void;
   onCancelScheduledMessage: (id: string) => void;
   onEditQueuedDraft: (messageId?: string) => void;
   onDeleteQueuedDraft: (messageId?: string) => void;
@@ -145,8 +149,9 @@ type ChatComposerProps = {
   isCommandMenuOpen: boolean;
   frequentCommands: SlashCommand[];
   getRootProps: (...args: unknown[]) => Record<string, unknown>;
-  getInputProps: (...args: unknown[]) => Record<string, unknown>;
-  openAttachmentPicker: () => void;
+  /** The file input's props; absent, with `openAttachmentPicker`, where no files can be sent. */
+  getInputProps?: (...args: unknown[]) => Record<string, unknown>;
+  openAttachmentPicker?: () => void;
   inputHighlightRef: RefObject<HTMLDivElement>;
   renderInputWithMentions: (text: string) => ReactNode;
   textareaRef: RefObject<HTMLTextAreaElement>;
@@ -161,6 +166,10 @@ type ChatComposerProps = {
   voiceHistory?: ChatMessage[];
   voiceContextKey?: string;
   voiceRecordingAllowed?: boolean;
+  /** Offers voice input wherever the Portal has the service, without the machine setting that turns it on: a shared session's page has no settings. */
+  offersVoiceWithoutSetting?: boolean;
+  /** A message is on its way to another machine: the send button waits for it. */
+  isSending?: boolean;
   onInputChange: (event: ChangeEvent<HTMLTextAreaElement>) => void;
   onTextareaClick: (event: MouseEvent<HTMLTextAreaElement>) => void;
   onTextareaKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
@@ -187,7 +196,9 @@ type ChatComposerProps = {
 /**
  * Rendered by chat's ChatInterface as the whole input area: textarea, pending
  * attachments, queued message, permission banner, voice input and the
- * model/permission popovers that drive the next turn.
+ * model/permission popovers that drive the next turn. The shared-session
+ * module renders it (through the chat barrel) for a session of another user,
+ * without the callbacks of what only that session's owner decides.
  */
 export default function ChatComposer({
   pendingPermissionRequests,
@@ -273,6 +284,8 @@ export default function ChatComposer({
   voiceHistory,
   voiceContextKey,
   voiceRecordingAllowed = true,
+  offersVoiceWithoutSetting = false,
+  isSending = false,
   onInputChange,
   onTextareaClick,
   onTextareaKeyDown,
@@ -356,12 +369,17 @@ export default function ChatComposer({
   // recording and send the transcript in one tap, the way the mic button drops it in the box.
   const standaloneVoiceAvailable = useVoiceAvailable();
   const managedVoice = isCodeyPortalSso();
-  const { voiceEnabled } = useUiPreferences();
+  const { voiceEnabled: isVoiceTurnedOn } = useUiPreferences();
+  const voiceEnabled = isVoiceTurnedOn || (managedVoice && offersVoiceWithoutSetting);
   const codeyVoice = useCodeyVoice(managedVoice && voiceEnabled);
-  const voiceVisible = managedVoice ? voiceEnabled : standaloneVoiceAvailable;
-  const voiceAvailable = managedVoice
-    ? Boolean(codeyVoice.config?.providers.find((item) => item.id === codeyVoice.preferences.provider)?.configured)
+  const isManagedVoiceConfigured = Boolean(
+    codeyVoice.config?.providers.find((item) => item.id === codeyVoice.preferences.provider)?.configured,
+  );
+  // Nobody asked for voice where it is offered without the setting, so an unconfigured one is not worth a dead button.
+  const voiceVisible = managedVoice
+    ? isVoiceTurnedOn || (offersVoiceWithoutSetting && isManagedVoiceConfigured)
     : standaloneVoiceAvailable;
+  const voiceAvailable = managedVoice ? isManagedVoiceConfigured : standaloneVoiceAvailable;
   const rewriteConfigured = codeyVoice.config?.rewrite?.configured === true;
   const replaceVoiceDraft = useCallback((expected: string, replacement: string) => {
     onReplaceVoiceDraft?.(expected, replacement);
@@ -462,9 +480,14 @@ export default function ChatComposer({
       : t('input.hintText.joinTurn', { defaultValue: 'Enter to add to the running turn • Alt+Enter to queue it for after' })
     : canQueueDraft
       ? t('input.hintText.queue', { defaultValue: 'Enter to queue your next message' })
-      : sendByCtrlEnter
-        ? t('input.hintText.ctrlEnter')
-        : t('input.hintText.enter');
+      // Without commands there are no permission modes to switch either: only what sends is worth a hint.
+      : !onToggleCommandMenu
+        ? sendByCtrlEnter
+          ? t('input.hintText.ctrlEnterOnly', { defaultValue: 'Ctrl+Enter to send • Enter for new line' })
+          : t('input.hintText.enterOnly', { defaultValue: 'Enter to send • Shift+Enter for new line' })
+        : sendByCtrlEnter
+          ? t('input.hintText.ctrlEnter')
+          : t('input.hintText.enter');
   const submitAriaLabel = isTranscribing ? t('input.send') : joinsRunningTurn
     ? t('input.steer.send', { defaultValue: 'Send now' })
     : canQueueDraft
@@ -811,7 +834,7 @@ export default function ChatComposer({
             </PromptInputHeader>
           )}
 
-          <input {...getInputProps()} />
+          {getInputProps && <input {...getInputProps()} />}
 
           <PromptInputBody>
             <div ref={inputHighlightRef} aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden rounded-xl">
@@ -927,7 +950,7 @@ export default function ChatComposer({
               onSelectPermissionMode={onSelectPermissionMode}
               providerLabel={providerLabel}
             />}
-          submitControl={!onSteerQueued && !sendJoinsRunningTurn && (isLoading || activity?.background) && hasAnyInput && !isRecording && !isTranscribing && !isSteering ? (
+          submitControl={onSendMenuChoice && !onSteerQueued && !sendJoinsRunningTurn && (isLoading || activity?.background) && hasAnyInput && !isRecording && !isTranscribing && !isSteering ? (
             <ComposerSendMenu
               state={isLoading ? 'responding' : 'background'}
               hasInput={hasAnyInput}
@@ -938,7 +961,7 @@ export default function ChatComposer({
               sendByCtrlEnter={sendByCtrlEnter}
               onSelect={(choice) => {
                 if (choice === 'stop') onAbortSession();
-                else onSendMenuChoice?.(choice);
+                else onSendMenuChoice(choice);
               }}
             />
           ) : <PromptInputSubmit
@@ -958,7 +981,7 @@ export default function ChatComposer({
                       : undefined
               }
               disabled={
-                isTranscribing ? true : isSteering && canQueueDraft
+                isTranscribing || isSending ? true : isSteering && canQueueDraft
                   ? true
                   : isLoading
                   ? !isRecording && !canAbortSession
@@ -972,7 +995,7 @@ export default function ChatComposer({
               title={submitAriaLabel}
               className="h-9 w-9"
             >
-              {isTranscribing ? (
+              {isTranscribing || isSending ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : canQueueDraft ? (
                 <ArrowUpIcon className="h-4 w-4" />

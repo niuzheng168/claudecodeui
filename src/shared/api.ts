@@ -348,8 +348,17 @@ export function createNodeApi(
         requestId: string,
         answer: { runId: string; allow: boolean; updatedInput?: unknown; message?: string },
       ) => portalFetch(`${apiRoot}/permissions/${encodeURIComponent(requestId)}`, { method: 'POST', body: answer }),
+      /** Puts files on the owner's machine; the message that sends them names the ids this answers with. */
+      uploadAttachments: (apiRoot: string, files: File[]) => {
+        const body = new FormData();
+        files.forEach((file) => body.append('files', file));
+        // The browser writes the multipart Content-Type itself.
+        return fetch(`${apiRoot}/attachments`, {
+          method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' }, body,
+        });
+      },
       /** The Idempotency-Key makes a retried send land once. */
-      sendMessage: (apiRoot: string, message: { to: string; text: string }, idempotencyKey: string) =>
+      sendMessage: (apiRoot: string, message: { to: string; text: string; attachments?: string[] }, idempotencyKey: string) =>
         portalFetch(portalMessagesUrl(apiRoot), {
           method: 'POST',
           body: message,

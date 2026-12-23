@@ -1,4 +1,6 @@
 import { useWorkbenchActions } from '@/modules/workbench-shell/actions';
+import { sharedSessionMenu, useWorkbenchMenus } from '@/modules/workbench-shell/menus';
+import type { MenuAt } from '@/modules/workbench-shell/menus';
 import {
   MINE_LIST,
   SHARED_LIST,
@@ -12,12 +14,14 @@ import { SessionIcon } from '@/modules/workbench-shell/sidebar/SessionRow';
 import { useSidebarContext } from '@/modules/workbench-shell/sidebar/SidebarContext';
 import { getSessionDisplayTitle, providerLabel, sessionStatus } from '@/modules/workbench-shell/sidebar/sidebarModel';
 import { MenuButton, SidebarSection } from '@/modules/workbench-shell/sidebar/SidebarParts';
+import { menuButtonOf } from '@/modules/workbench-shell/sidebar/sidebarRows';
 import { useWorkbenchEntry, useWorkbenchEntrySelector, useWorkbenchFields } from '@/modules/workbench-shell/store';
 import type { WorkbenchSharedGrant } from '@/modules/workbench-shell/store';
 import { cn } from '@/shared/utils';
 
 function SharedRow({ grant }: { grant: WorkbenchSharedGrant }) {
   const actions = useWorkbenchActions();
+  const menus = useWorkbenchMenus();
   const { now } = useSidebarContext();
   const isActive = useWorkbenchFields(['activeRoute'], ({ activeRoute }) =>
     activeRoute.kind === 'shared-session' && activeRoute.grantId === grant.id);
@@ -28,8 +32,18 @@ function SharedRow({ grant }: { grant: WorkbenchSharedGrant }) {
     [providerLabel(grant.session.provider), meta].filter(Boolean).join(' · '),
     grant.access === 'chat' ? '可以看历史、直接对话' : '可以给它发消息，看不到会话内容',
   ].join('\n');
+  const openMenu = (at: MenuAt) => {
+    const { heading, items } = sharedSessionMenu(grant, actions);
+    menus.openMenu(heading, items, at);
+  };
   return (
-    <div className={cn('wb-session-row', isActive && 'is-active')}>
+    <div
+      className={cn('wb-session-row', isActive && 'is-active')}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        openMenu({ anchor: menuButtonOf(event.currentTarget), point: { x: event.clientX, y: event.clientY } });
+      }}
+    >
       <button
         type="button"
         className="wb-session"
@@ -43,6 +57,7 @@ function SharedRow({ grant }: { grant: WorkbenchSharedGrant }) {
           <span className="wb-session-meta"><span className="wb-sb-meta-text">{meta}</span></span>
         </span>
       </button>
+      <MenuButton label={`${title}：会话操作`} title="会话操作" onClick={(anchor) => openMenu({ anchor })} />
     </div>
   );
 }

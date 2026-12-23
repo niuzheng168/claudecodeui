@@ -2579,7 +2579,12 @@ export type SharedSessionRuntime = {
   expiresAt: string | null;
   /** Local web servers of the owner's machine shared with the viewer as port previews (`"9445s"`: HTTPS), or null. */
   previews: SharedSessionPreviews | null;
+  /** Whether the Portal passes attachments on to the owner's machine; one from before it does not say. */
+  attachments: boolean;
 };
+
+/** A file sent, or ready to be sent, with a message to a shared session: `POST <api>/attachments` gives the `id` a message names it by. */
+export type SharedSessionAttachment = { id?: string; name: string; mimeType: string | null; size: number };
 
 /** The ports a shared session's grant also opens as port previews, until `expiresAt` (null: as long as the grant). */
 export type SharedSessionPreviews = { ports: string[]; expiresAt: string | null };
@@ -2621,6 +2626,7 @@ export type SharedSessionPermission = {
 export type SharedSessionOutgoingMessage = {
   id: string;
   text: string;
+  attachments?: SharedSessionAttachment[];
   /** `awaiting_confirmation`, `pending`, `started`, `queued`, `handed_off`, `declined`, `failed` or `expired`. */
   status: string;
   error: { code?: string; message?: string } | null;

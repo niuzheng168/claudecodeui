@@ -60,6 +60,7 @@ const props = (overrides: Partial<Props>): Props => ({
   onCancelScheduledMessage: () => undefined,
   onEditQueuedDraft: () => undefined,
   onDeleteQueuedDraft: () => undefined,
+  onSendMenuChoice: () => undefined,
   attachedFiles: [],
   onRemoveAttachment: () => undefined,
   attachmentRejections: [],

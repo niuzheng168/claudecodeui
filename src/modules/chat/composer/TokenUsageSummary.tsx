@@ -6,6 +6,7 @@ type TokenUsageSummaryProps = {
   usage: Record<string, unknown> | null;
   /** The selected model's window from its catalog, known before the first turn. */
   contextWindow?: number;
+  /** Opens the breakdown; without it the numbers are only shown. */
   onClick?: () => void;
 };
 
@@ -94,6 +95,17 @@ function TokenUsageSummary({ usage, contextWindow, onClick }: TokenUsageSummaryP
     title = `${t('composer.sessionTokensUsed', { tokens: sessionTokens.toLocaleString() })}\n${totalTokens > 0
       ? t('composer.contextTokensUsedOfTotal', contextExactCounts)
       : t('composer.contextTokensUsed', contextExactCounts)}`;
+  }
+
+  if (!onClick) {
+    // Nothing reported and nothing to open: a zero here would be a guess.
+    if (!usage) return null;
+    return (
+      <span className="inline-flex h-6 shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground" title={title}>
+        <ActivityIcon className="h-3 w-3" aria-hidden />
+        {label}
+      </span>
+    );
   }
 
   return (

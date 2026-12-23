@@ -63,19 +63,22 @@ function providerIdItem(key: string, provider: string, actions: WorkbenchActions
   };
 }
 
-/** The session's Codey ID, which an agent in another session passes to the `send_message` tool. */
-function codeyIdItem(nodeId: string, sessionId: string): WorkbenchMenuItem | null {
-  if (!ENROLLED_NODE_ID.test(nodeId)) return null;
-  const address = sessionAddress(nodeId, sessionId);
+/** Copies a session's Codey ID, which an agent in another session passes to the `send_message` tool. */
+export function copyAddressItem(address: string, hint: string): WorkbenchMenuItem {
   return {
     label: '复制 Codey 会话 ID',
-    hint: '其他会话用它给这个会话发消息',
+    hint,
     keepOpen: true,
     run: async (setLabel) => {
       const copied = await copyTextToClipboard(address);
       setLabel(copied ? '已复制 Codey 会话 ID' : '复制失败，再点一次', address);
     },
   };
+}
+
+function codeyIdItem(nodeId: string, sessionId: string): WorkbenchMenuItem | null {
+  if (!ENROLLED_NODE_ID.test(nodeId)) return null;
+  return copyAddressItem(sessionAddress(nodeId, sessionId), '其他会话用它给这个会话发消息');
 }
 
 /** What one can do to a session with a row; null for one the listings do not have. */
