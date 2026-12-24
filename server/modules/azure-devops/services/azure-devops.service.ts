@@ -14,6 +14,11 @@ const MAX_PLAN_NODES = 200;
 /** Items with their links come with every field, so fewer fit in one answer. */
 const PLAN_BATCH = 50;
 const MAX_PLAN_PRS = 20;
+/** Items related to a plan's that are looked at for follow-ups, and an item's updates read at a time. */
+const MAX_RELATED = 100;
+const UPDATE_PAGE = 200;
+const MAX_CHANGES = 20;
+const IDENTITY_MS = 60 * 60_000;
 const BASE_FIELDS = ['System.Id', 'System.TeamProject', 'System.Title', 'System.WorkItemType', 'System.State', 'System.AssignedTo'];
 const INTAKE_FIELDS = [
   ...BASE_FIELDS, 'System.Rev', 'System.Tags', 'System.AreaPath', 'System.CreatedBy', 'System.CreatedDate', 'System.ChangedDate',
@@ -26,7 +31,17 @@ export type AzureDevOpsScope = { organization: string; project: string };
 /** Items by ID, or the items a saved query returns. */
 export type AzureDevOpsItemsInput = AzureDevOpsScope & ({ ids: number[] } | { queryId: string });
 /** The plans of an organization: trees of work items below a root with this tag. */
-export type AzureDevOpsPlansInput = { organization: string; tag: string };
+export type AzureDevOpsPlansInput = {
+  organization: string;
+  tag: string;
+  /**
+   * For carrying the plans out: also who created each item (`createdBy`, `own` when this identity did), and the follow-ups:
+   * items only related to one of a plan's whose text starts with one of these markers and `ado:<organization>/<project>/<item>`.
+   */
+  run?: { followUps: string[] };
+};
+/** What others changed on an item after its update number `since`; without one, only the number of its last update. */
+export type AzureDevOpsChangesInput = AzureDevOpsScope & { id: string; since: number | null };
 export type AzureDevOpsUpdateInput = AzureDevOpsScope & {
   id: string;
   comment?: string;
@@ -38,6 +53,8 @@ export type AzureDevOpsUpdateInput = AzureDevOpsScope & {
   close?: 'completed' | 'removed';
   /** Moves an item nobody started yet to its type's first state of work (Active, Doing); any other is left as it is. */
   activate?: boolean;
+  /** Puts the item below this one, unless it has a parent already. */
+  parent?: number;
 };
 /** ADO's state categories that `close` moves an item to, and that count as closed already. */
 const CLOSE_CATEGORY = { completed: 'Completed', removed: 'Removed' } as const;
@@ -140,12 +157,33 @@ function intakeView(raw: Json, scope: AzureDevOpsScope) {
 const PR_ARTIFACT = /^vstfs:\/\/\/Git\/PullRequestId\/([a-f0-9-]{36})(?:%2F|\/)([a-f0-9-]{36})(?:%2F|\/)(\d{1,10})$/i;
 const PR_LINK = /^https:\/\/(?:github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+|(?:dev\.azure\.com|[a-z0-9-]+\.visualstudio\.com)\/[^\s?#]+\/pullrequest\/\d+)/i;
 
+const linkedItems = (relations: Json[], rel: string): number[] => [...new Set(relations.filter(entry => entry?.rel === rel)
+  .map(entry => Number(/\/workItems\/(\d+)$/i.exec(text(entry.url))?.[1])).filter(validId))];
+
+/** This node's sign-in, as Azure DevOps names it. */
+type Identity = { id: string; name: string };
+/** What reading plans for a run adds to their items. */
+type RunReading = { me: Identity | null; followUps: string[] };
+
+const isMe = (who: unknown, me: Identity | null): boolean => {
+  const { id, uniqueName } = (who ?? {}) as Json;
+  return me !== null && ((Boolean(me.id) && text(id) === me.id) || (Boolean(me.name) && text(uniqueName, 256).toLowerCase() === me.name));
+};
+
+/** The item a follow-up says it came from: `<marker> ado:<organization>/<project>/<item>` at the start of its text. */
+function followUpOf(raw: Json, organization: string, markers: string[]): number | null {
+  const start = text(raw.fields?.['System.Description'], 600).replace(/<[^>]*>/g, ' ').replace(/&#47;/g, '/');
+  for (const marker of markers) {
+    const found = new RegExp(`(?:^|[\\s(])${marker.replace(/[.\\]/g, '\\$&')} ado:([^/\\s]+)/([^/]+)/(\\d{1,10})(?!\\d)`).exec(start);
+    if (found && found[1].toLowerCase() === organization.toLowerCase() && validId(Number(found[3]))) return Number(found[3]);
+  }
+  return null;
+}
+
 /** An item of a plan: what it waits for (`after`), and the pull requests it links as development links or plain ones. */
-function planView(raw: Json, organization: string) {
-  const { rev: _rev, areaPath: _areaPath, createdBy: _createdBy, createdAt: _createdAt, closed: _closed, ...view } = intakeView(raw, { organization, project: '' });
+function planView(raw: Json, organization: string, run: RunReading | null) {
+  const { rev: _rev, areaPath: _areaPath, createdBy, createdAt: _createdAt, closed: _closed, ...view } = intakeView(raw, { organization, project: '' });
   const relations: Json[] = Array.isArray(raw.relations) ? raw.relations : [];
-  const linked = (rel: string) => [...new Set(relations.filter(entry => entry?.rel === rel)
-    .map(entry => Number(/\/workItems\/(\d+)$/i.exec(text(entry.url))?.[1])).filter(validId))];
   const pullRequests = new Set<string>();
   for (const entry of relations) {
     const url = text(entry?.url, 2048);
@@ -154,25 +192,34 @@ function planView(raw: Json, organization: string) {
     const link = entry?.rel === 'Hyperlink' ? PR_LINK.exec(url) : null;
     if (link) pullRequests.add(link[0]);
   }
+  const source = run ? followUpOf(raw, organization, run.followUps) : null;
   return {
-    view: { ...view, after: linked('System.LinkTypes.Dependency-Reverse'), pullRequests: [...pullRequests].slice(0, MAX_PLAN_PRS) },
-    children: linked('System.LinkTypes.Hierarchy-Forward'),
+    view: {
+      ...view, after: linkedItems(relations, 'System.LinkTypes.Dependency-Reverse'), pullRequests: [...pullRequests].slice(0, MAX_PLAN_PRS),
+      ...(run ? { createdBy, own: isMe(raw.fields?.['System.CreatedBy'], run.me), ...(source ? { source } : {}) } : {}),
+    },
+    children: linkedItems(relations, 'System.LinkTypes.Hierarchy-Forward'),
+    related: run?.followUps.length ? linkedItems(relations, 'System.LinkTypes.Related') : [],
   };
 }
 
 type PlanItem = ReturnType<typeof planView>['view'];
 /** `mine`: the root is assigned to this identity, not just an item right below it. `outside`: what the plan waits for elsewhere. */
-type Plan = { root: PlanItem; mine: boolean; nodes: (PlanItem & { parent: number })[]; outside: { id: number; title: string; state: string; url: string }[]; truncated: boolean };
+type Plan = { root: PlanItem; mine: boolean; nodes: (PlanItem & { parent: number })[]; outside: { id: number; title: string; state: string; url: string }[]; truncated: boolean;
+  /** Open follow-ups of its items that are not below its root, when asked for. */
+  followUps?: PlanItem[] };
 
-type Request = (suffix: string, options?: { method?: string; body?: unknown; patch?: boolean; apiVersion?: string }) => Promise<Json>;
+/** `organization`: an API of the organization itself, not of work items. */
+type Request = (suffix: string, options?: { method?: string; body?: unknown; patch?: boolean; apiVersion?: string; organization?: boolean }) => Promise<Json>;
 
 /**
  * Owner-only Azure DevOps access through this node's `az login`. Reads queries
- * and items; writes only comments, tags, the assignee and a working or closing state of
- * one item at a time.
+ * and items; writes only comments, tags, the assignee, a missing parent and a working or
+ * closing state of one item at a time.
  */
 export class AzureDevOpsService {
   private active = 0;
+  private readonly identities = new Map<string, { at: number; me: Identity }>();
   constructor(private readonly options: { fetch?: typeof fetch; token?: () => Promise<string>; clock?: () => number } = {}) {}
 
   /** Without a project, `request` reaches the organization as a whole. */
@@ -182,9 +229,10 @@ export class AzureDevOpsService {
     const signal = AbortSignal.timeout(60000);
     try {
       const token = await (this.options.token ?? localToken)();
-      const base = `https://dev.azure.com/${encodeURIComponent(scope.organization)}/${scope.project ? `${encodeURIComponent(scope.project)}/` : ''}_apis/wit/`;
-      const request: Request = async (suffix, { method, body, patch = false, apiVersion = '7.1' } = {}) => {
-        const response = await (this.options.fetch ?? fetch)(`${base}${suffix}${suffix.includes('?') ? '&' : '?'}api-version=${apiVersion}`, {
+      const home = `https://dev.azure.com/${encodeURIComponent(scope.organization)}/`;
+      const base = `${home}${scope.project ? `${encodeURIComponent(scope.project)}/` : ''}_apis/wit/`;
+      const request: Request = async (suffix, { method, body, patch = false, apiVersion = '7.1', organization = false } = {}) => {
+        const response = await (this.options.fetch ?? fetch)(`${organization ? `${home}_apis/` : base}${suffix}${suffix.includes('?') ? '&' : '?'}api-version=${apiVersion}`, {
           method: method ?? (body ? 'POST' : 'GET'), redirect: 'error', signal,
           headers: {
             authorization: `Bearer ${token}`, accept: 'application/json',
@@ -227,8 +275,20 @@ export class AzureDevOpsService {
     } finally { this.active--; }
   }
 
-  private fetchedAt() {
-    return new Date((this.options.clock ?? Date.now)()).toISOString();
+  private now() { return (this.options.clock ?? Date.now)(); }
+  private fetchedAt() { return new Date(this.now()).toISOString(); }
+
+  /** Who this node is in the organization; null when it does not say, and then nothing counts as its own. */
+  private async identity(organization: string, request: Request): Promise<Identity | null> {
+    const key = organization.toLowerCase(), known = this.identities.get(key);
+    if (known && this.now() - known.at < IDENTITY_MS) return known.me;
+    try {
+      const { authenticatedUser: user } = await request('connectionData', { apiVersion: '7.1-preview.1', organization: true });
+      const me = { id: text(user?.id, 64), name: text(user?.properties?.Account?.$value, 256).toLowerCase() };
+      if (!me.id && !me.name) return null;
+      this.identities.set(key, { at: this.now(), me });
+      return me;
+    } catch { return null; }
   }
 
   async read(target: AzureDevOpsTarget) {
@@ -337,10 +397,12 @@ export class AzureDevOpsService {
   /**
    * The open plans that are this identity's: roots with the tag that are
    * assigned to it, or have an item right below them that is; each with the
-   * tree below, down to six levels and 200 items.
+   * tree below, down to six levels and 200 items. With `run`, also what
+   * carrying one out has to know (`AzureDevOpsPlansInput`).
    */
   async plans(input: AzureDevOpsPlansInput) {
     return this.session(input, async request => {
+      const run: RunReading | null = input.run ? { me: await this.identity(input.organization, request), followUps: input.run.followUps } : null;
       const closed = CLOSED_STATES.map(state => `'${state}'`).join(', ');
       const root = (alias: string) => `${alias}[System.Tags] CONTAINS '${input.tag}' AND ${alias}[System.State] NOT IN (${closed})`;
       const query = (where: string) => request('wiql?$top=200', { body: { query: `SELECT [System.Id] FROM ${where}` } });
@@ -357,11 +419,13 @@ export class AzureDevOpsService {
         const items = new Map<number, ReturnType<typeof planView>>();
         for (let offset = 0; offset < ids.length; offset += PLAN_BATCH) {
           const batch = await request('workitemsbatch', { body: { ids: ids.slice(offset, offset + PLAN_BATCH), $expand: 'Relations', errorPolicy: 'Omit' } });
-          for (const raw of batch.value ?? []) if (validId(raw?.id)) items.set(raw.id, planView(raw, input.organization));
+          for (const raw of batch.value ?? []) if (validId(raw?.id)) items.set(raw.id, planView(raw, input.organization, run));
         }
         return items;
       };
       const plans = new Map<number, Plan>();
+      /** Items related to a plan's, by the plan. */
+      const related = new Map<number, Set<number>>();
       let level: { root: number; parent: number; id: number }[] = [];
       for (const [id, { view, children }] of await read([...found].slice(0, MAX_PLANS))) {
         // CONTAINS also finds longer tags that start the same.
@@ -388,8 +452,19 @@ export class AzureDevOpsService {
           const item = items.get(id);
           if (!item) return [];
           plans.get(planId)!.nodes.push({ ...item.view, parent });
+          if (item.related.length) related.set(planId, new Set([...(related.get(planId) ?? []), ...item.related]));
           return item.children.map(child => ({ root: planId, parent: id, id: child }));
         });
+      }
+
+      // A follow-up of a plan's item is only related to it, so nothing of the tree leads there.
+      const strangers = [...new Set([...related.values()].flatMap(ids => [...ids]))].filter(id => !placed.has(id)).slice(0, MAX_RELATED);
+      const neighbours = await read(strangers);
+      for (const [id, plan] of run ? plans : []) {
+        const inside = new Set(plan.nodes.map(node => node.id));
+        const followUps = [...(related.get(id) ?? [])].flatMap(other => neighbours.get(other)?.view ?? [])
+          .filter(view => view.source && inside.has(view.source) && !CLOSED_STATES.includes(view.state));
+        if (followUps.length) plan.followUps = followUps;
       }
 
       const waits = new Map([...plans].map(([id, plan]) => {
@@ -408,13 +483,53 @@ export class AzureDevOpsService {
   }
 
   /**
-   * Writes a comment, tag changes, the assignee and/or a working or closing state in one
+   * What others changed on one item since an update of it: their comments as
+   * plain text, and the state, tags, assignee and pull requests, oldest first,
+   * the last 20. What this identity did itself is left out: its own sessions
+   * did that. `last` is where to go on from.
+   */
+  async changes(input: AzureDevOpsChangesInput) {
+    return this.session(input, async request => {
+      const me = await this.identity(input.organization, request);
+      const updates: Json[] = [];
+      let last = input.since ?? 0;
+      for (;;) {
+        const page: Json[] = (await request(`workitems/${input.id}/updates?$top=${UPDATE_PAGE}&$skip=${last}`)).value ?? [];
+        if (input.since !== null) updates.push(...page);
+        last += page.length;
+        if (page.length < UPDATE_PAGE) break;
+      }
+      const changes = updates.filter(update => !isMe(update.revisedBy, me)).flatMap(update => {
+        const fields: Json = update.fields ?? {};
+        const to = (name: string) => (name in fields ? fields[name]?.newValue : undefined);
+        const [before, after] = [tags(fields['System.Tags']?.oldValue), tags(fields['System.Tags']?.newValue)];
+        const comment = description(to('System.History'), 1500);
+        const pullRequests = (update.relations?.added ?? []).flatMap((entry: Json) => {
+          const artifact = entry?.rel === 'ArtifactLink' ? PR_ARTIFACT.exec(text(entry.url, 2048)) : null;
+          return artifact ? [`https://dev.azure.com/${encodeURIComponent(input.organization)}/${artifact[1]}/_git/${artifact[2]}/pullrequest/${artifact[3]}`] : [];
+        });
+        const change = {
+          ...(comment ? { comment } : {}), ...(to('System.State') ? { state: text(to('System.State'), 100) } : {}),
+          ...('System.AssignedTo' in fields ? { assignedTo: text(to('System.AssignedTo'), 200) } : {}),
+          ...(after.some(tag => !before.includes(tag)) ? { addedTags: after.filter(tag => !before.includes(tag)) } : {}),
+          ...(before.some(tag => !after.includes(tag)) ? { removedTags: before.filter(tag => !after.includes(tag)) } : {}),
+          ...(pullRequests.length ? { pullRequests } : {}),
+        };
+        return Object.keys(change).length
+          ? [{ by: text(update.revisedBy, 200).replace(/ <[^>]*>$/, ''), at: text(to('System.ChangedDate'), 64), ...change }] : [];
+      });
+      return { contract: 1, last, changes: changes.slice(-MAX_CHANGES) };
+    });
+  }
+
+  /**
+   * Writes a comment, tag changes, the assignee, a missing parent and/or a working or closing state in one
    * JSON Patch that tests the revision it was computed from, so a concurrent
    * edit is not lost.
    */
   async update(input: AzureDevOpsUpdateInput) {
     return this.session(input, async request => {
-      const current = await request(`workitems/${input.id}?fields=System.Tags,System.CreatedBy,System.WorkItemType,System.State`);
+      const current = await request(`workitems/${input.id}?${input.parent ? '$expand=relations' : 'fields=System.Tags,System.CreatedBy,System.WorkItemType,System.State'}`);
       const fields: Json = current.fields ?? {};
       // Each process names its states; their categories are the same everywhere.
       let state = '';
@@ -449,6 +564,11 @@ export class AzureDevOpsService {
         operations.push({ op: 'add', path: '/fields/System.AssignedTo', value: assignee });
       }
       if (state) operations.push({ op: 'add', path: '/fields/System.State', value: state });
+      if (input.parent && !linkedItems(current.relations ?? [], 'System.LinkTypes.Hierarchy-Reverse').length) {
+        operations.push({ op: 'add', path: '/relations/-', value: {
+          rel: 'System.LinkTypes.Hierarchy-Reverse', url: `https://dev.azure.com/${encodeURIComponent(input.organization)}/_apis/wit/workItems/${input.parent}`,
+        } });
+      }
       if (operations.length === 1) return { contract: 1, id: current.id, rev: current.rev, changed: false };
       const updated = await request(`workitems/${input.id}`, { method: 'PATCH', body: operations, patch: true });
       return { contract: 1, id: updated.id, rev: updated.rev, changed: true, ...(state ? { state } : {}) };

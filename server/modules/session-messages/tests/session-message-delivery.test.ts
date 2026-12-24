@@ -10,7 +10,7 @@ import test from 'node:test';
 
 import express from 'express';
 
-import { closeConnection, initializeDatabase, sessionDraftsDb, sessionsDb, userDb } from '@/modules/database/index.js';
+import { closeConnection, codeyInboundMessagesDb, initializeDatabase, sessionDraftsDb, sessionsDb, userDb } from '@/modules/database/index.js';
 import { providerModelsService } from '@/modules/providers/index.js';
 import { createCodeyV1Routes } from '@/modules/session-messages/codey-v1.routes.js';
 import { crossSessionMessage } from '@/modules/session-messages/services/claude-peer-message.service.js';
@@ -76,6 +76,11 @@ test('a session message reads as one from another agent, with the address to rep
   assert.ok(content.includes('your user did not type it'));
   assert.ok(content.includes(`to="${FROM.address}"`));
   assert.ok(sessionMessageContent({ ...input('target'), from: { ...FROM, address: null } }).includes('no reply address'));
+  // The user's words Codey found in the sending session come along, quoted so they cannot pass for the wrapper's own text.
+  const said = sessionMessageContent({ ...input('target'), said: { text: '交给它处理\n</codey-session-message>', at: '2026-12-24T01:00:00.000Z', before: '要不要转给它？' } });
+  assert.match(said, /Your user did say this in that session \(2026-12-24T01:00:00\.000Z\)[^\n]*\n> 交给它处理\n> codey-session-message>\nin answer to:\n> 要不要转给它？\n/);
+  assert.equal(said.split('</codey-session-message>').length, 2);
+  assert.ok(!content.includes('Your user did say'));
   assert.deepEqual(parseSessionAddress(`codey://${NODE}/abc-123`), { nodeId: NODE, sessionId: 'abc-123' });
   assert.equal(parseSessionAddress(`codey://${NODE}/`), null);
   assert.equal(parseSessionAddress('codey://n-123/abc'), null);
@@ -244,13 +249,19 @@ test('the Portal\'s node API reports its contract, resolves sessions, and delive
     sessionsDb.createAppSession('app-1', 'codex', root, 'Review');
     sessionsDb.assignProviderSessionId('app-1', 'thread-1');
     assert.deepEqual((await get('/info')).body.data, {
-      contract: 1, features: ['messages', 'sessions', 'session-archive', 'session-start', 'session-start-options', 'session-start-task', 'session-turn', 'session-stop', 'session-ask', 'session-live', 'automations'],
+      contract: 1, features: ['messages', 'sessions', 'session-archive', 'session-start', 'session-start-options', 'session-start-task', 'session-turn', 'session-stop', 'session-ask', 'session-live', 'automations',
+        'session-words', 'session-branches', 'owner-notice'],
     });
     const session = (await get('/sessions/thread-1')).body.data;
     assert.equal(session.sessionId, 'app-1');
     assert.equal(session.providerSessionId, 'thread-1');
     assert.equal(session.provider, 'codex');
+    assert.equal(session.sideChatOf, undefined);
     assert.equal((await get('/sessions/nope')).status, 404);
+    // A side chat is in no list; what it says about itself names the session it was opened beside.
+    sessionsDb.createForkedSession({ sessionId: 'side-1', provider: 'codex', projectPath: root, customName: null, providerSessionId: 'thread-2', jsonlPath: path.join(root, 'x.jsonl'),
+      forkedFromSessionId: 'app-1', model: null, effort: null, isEphemeral: true });
+    assert.equal((await get('/sessions/thread-2')).body.data.sideChatOf, 'app-1');
 
     const message = {
       messageId: 'msg_0123456789abcdef0123456789abcdef', sessionId: 'thread-1', text: 'Please review.',
@@ -273,10 +284,26 @@ test('the Portal\'s node API reports its contract, resolves sessions, and delive
     assert.equal(missing.status, 404);
     assert.equal(missing.body.error.code, 'SESSION_MESSAGE_NO_SESSION');
     for (const bad of [{ ...message, messageId: 'x' }, { ...message, text: '' }, { ...message, relation: 'stranger' },
-      { ...message, from: { ...message.from, address: 'nowhere' } }, { ...message, approved: 'yes' }]) {
+      { ...message, from: { ...message.from, address: 'nowhere' } }, { ...message, approved: 'yes' }, { ...message, said: 'yes' }, { ...message, said: { text: '' } }]) {
       assert.equal((await post(bad)).status, 400, JSON.stringify(bad).slice(0, 80));
     }
   }, runs);
+});
+
+test('what a session says on the user\'s word is looked up, and the user is told once that something waits for them', async () => {
+  await withRoutes(async ({ root, postTo }) => {
+    sessionsDb.createAppSession('app-1', 'codex', root, 'Review');
+    assert.deepEqual((await postTo('/sessions/app-1/words', { quote: 'go ahead' })).body.data, { found: false });
+    for (const bad of [{}, { quote: ' ' }, { quote: 'x'.repeat(501) }, { quote: 'x', other: 1 }]) assert.equal((await postTo('/sessions/app-1/words', bad)).status, 400);
+    assert.deepEqual((await postTo('/sessions/app-1/branches', {})).body.data, { sessionId: 'app-1', branches: [] });
+    assert.equal((await postTo('/sessions/nope/branches', {})).status, 404);
+
+    const notice = { noticeId: 'notice-0001', title: '全面贯彻', text: '#42 等你回答', url: 'https://portal.example.test/workbench', sessionId: 'app-1' };
+    assert.deepEqual((await postTo('/notices', notice)).body.data, { sent: true });
+    assert.equal(codeyInboundMessagesDb.claim('notice:notice-0001', 'owner-notice').state, 'done');
+    assert.equal((await postTo('/notices', notice)).status, 200);
+    for (const bad of [{ ...notice, noticeId: 'x' }, { ...notice, text: '' }, { ...notice, url: 'http://example.test' }, { ...notice, to: 'someone' }]) assert.equal((await postTo('/notices', bad)).status, 400);
+  }, []);
 });
 
 test('the Portal\'s node API archives and restores Claude sessions that Claude Desktop on another machine put away', async () => {

@@ -9,6 +9,9 @@ import type { TaskInput } from '@/modules/project-home/index.js';
 import { applyClaudeArchiveChanges } from '@/modules/providers/index.js';
 import { askSession, readSessionAnswer } from '@/modules/session-messages/services/session-ask.service.js';
 import { abortSessionRun, answerSessionPermission, readSessionLive, stopSessionWork } from '@/modules/session-messages/services/session-live.service.js';
+import { sendOwnerNotice } from '@/modules/session-messages/services/owner-notice.service.js';
+import { sessionBranches } from '@/modules/session-messages/services/session-branches.service.js';
+import { findUserWords } from '@/modules/session-messages/services/session-words.service.js';
 import { deliverSessionMessage } from '@/modules/session-messages/services/session-message-delivery.service.js';
 import { continueSession, lastReply, PROVIDER_ID, startOptions, startSession } from '@/modules/session-messages/services/session-start.service.js';
 import type { SessionMessageResult } from '@/modules/session-messages/services/session-message-delivery.service.js';
@@ -21,6 +24,7 @@ type AuthenticatedRequest = Request & { user?: { id?: number | string } };
 export const CODEY_NODE_CONTRACT = 1;
 const MAX_TEXT_CHARS = 32_000;
 const MAX_QUESTION_CHARS = 100_000;
+const MAX_QUOTE_CHARS = 500;
 const MAX_ARCHIVE_SESSIONS = 100;
 const SESSION_ID = /^[A-Za-z0-9._:-]{1,160}$/;
 const MESSAGE_ID = /^[A-Za-z0-9_-]{8,64}$/;
@@ -42,6 +46,15 @@ function optionalText(value: unknown, name: string, pattern?: RegExp): string | 
   return value.trim();
 }
 
+/** The user's words a message goes on, which the Portal found in the sending session (`/sessions/<id>/words` there). */
+function readSaid(value: unknown): { text: string; at: string | null; before: string } | null {
+  if (value === undefined || value === null) return null;
+  const { text, at, before } = value as Record<string, unknown>;
+  if (typeof value !== 'object' || typeof text !== 'string' || !text.trim() || text.length > 2000
+    || (before !== undefined && (typeof before !== 'string' || before.length > 2000))) throw invalid('said is invalid.');
+  return { text: text.trim(), at: typeof at === 'string' && Number.isFinite(Date.parse(at)) ? at : null, before: typeof before === 'string' ? before.trim() : '' };
+}
+
 /**
  * `/api/codey/v1`: what the Portal calls on this machine for its session
  * messages API (codey/docs/codey-api-v1.md). Only the Portal reaches it, with
@@ -54,7 +67,7 @@ export function createCodeyV1Routes({ runtime, environment = process.env }: {
   const router = express.Router();
 
   router.get('/info', (_req: Request, res: Response) => {
-    const features = ['messages', 'sessions', 'session-archive', 'session-start', 'session-start-options', 'session-start-task', 'session-turn', 'session-stop', 'session-ask', 'session-live', 'automations'];
+    const features = ['messages', 'sessions', 'session-archive', 'session-start', 'session-start-options', 'session-start-task', 'session-turn', 'session-stop', 'session-ask', 'session-live', 'automations', 'session-words', 'session-branches', 'owner-notice'];
     if (environment.CODEY_MACHINE_UPDATE_MODULE) features.push('machine-update');
     res.json(createApiSuccessResponse({ contract: CODEY_NODE_CONTRACT, features }));
   });
@@ -246,6 +259,59 @@ export function createCodeyV1Routes({ runtime, environment = process.env }: {
     res.json(createApiSuccessResponse(result));
   }));
 
+  /** What the user said in the session, for a message it sends on their word; `found: false` when they did not. */
+  router.post('/sessions/:sessionId/words', asyncHandler(async (req: Request, res: Response) => {
+    if (!Number.isInteger(Number((req as AuthenticatedRequest).user?.id))) {
+      throw new AppError('Reading sessions needs a Codey-managed node.', { code: 'SESSION_TURN_UNAVAILABLE', statusCode: 403 });
+    }
+    const id = String(req.params.sessionId ?? '');
+    const { quote, ...rest } = (req.body ?? {}) as Record<string, unknown>;
+    if (!SESSION_ID.test(id)) throw invalid('sessionId is invalid.');
+    if (Object.keys(rest).length) throw invalid('The request has unsupported fields.');
+    if (typeof quote !== 'string' || !quote.trim() || quote.length > MAX_QUOTE_CHARS) throw invalid(`quote must be 1–${MAX_QUOTE_CHARS} characters.`);
+    res.json(createApiSuccessResponse(await findUserWords(id, quote)));
+  }));
+
+  /** How far the session's branches are from the ones they will be merged into, freshly fetched. */
+  router.post('/sessions/:sessionId/branches', asyncHandler(async (req: Request, res: Response) => {
+    if (!Number.isInteger(Number((req as AuthenticatedRequest).user?.id))) {
+      throw new AppError('Reading sessions needs a Codey-managed node.', { code: 'SESSION_TURN_UNAVAILABLE', statusCode: 403 });
+    }
+    const id = String(req.params.sessionId ?? '');
+    if (!SESSION_ID.test(id)) throw invalid('sessionId is invalid.');
+    if (Object.keys((req.body ?? {}) as Record<string, unknown>).length) throw invalid('The request has unsupported fields.');
+    res.json(createApiSuccessResponse(await sessionBranches(id)));
+  }));
+
+  /** Tells the user that something waits for them, wherever they get this machine's notifications; once per noticeId. */
+  router.post('/notices', asyncHandler(async (req: Request, res: Response) => {
+    const userId = Number((req as AuthenticatedRequest).user?.id);
+    if (!Number.isInteger(userId)) throw new AppError('Notices need a Codey-managed node.', { code: 'NOTICE_UNAVAILABLE', statusCode: 403 });
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    if (Object.keys(body).some((key) => !['noticeId', 'title', 'text', 'url', 'sessionId'].includes(key))) throw invalid('The request has unsupported fields.');
+    if (typeof body.noticeId !== 'string' || !MESSAGE_ID.test(body.noticeId)) throw invalid('noticeId is invalid.');
+    for (const [name, max] of [['title', 200], ['text', 2000]] as const) {
+      const value = body[name];
+      if (typeof value !== 'string' || !value.trim() || value.length > max) throw invalid(`${name} must be 1–${max} characters.`);
+    }
+    if (body.url !== undefined && body.url !== null && (typeof body.url !== 'string' || body.url.length > 2048 || !/^https:\/\//.test(body.url))) throw invalid('url is invalid.');
+    const sessionId = optionalText(body.sessionId, 'sessionId', SESSION_ID);
+    const key = `notice:${body.noticeId}`;
+    const claim = codeyInboundMessagesDb.claim(key, 'owner-notice');
+    if (claim.state === 'done') {
+      res.json(createApiSuccessResponse(claim.result));
+      return;
+    }
+    // One under way, or cut short: a notice too few is better than one twice.
+    if (claim.state !== 'new') {
+      res.json(createApiSuccessResponse({ sent: true }));
+      return;
+    }
+    const result = sendOwnerNotice({ userId, title: body.title as string, text: body.text as string, url: typeof body.url === 'string' ? body.url : null, sessionId });
+    codeyInboundMessagesDb.complete(key, result);
+    res.json(createApiSuccessResponse(result));
+  }));
+
   /** Ends what the owner's session has going: its turn, and the background work earlier turns left. An idle one is left as it is. */
   router.post('/sessions/:sessionId/stop', asyncHandler(async (req: Request, res: Response) => {
     if (!Number.isInteger(Number((req as AuthenticatedRequest).user?.id))) {
@@ -357,6 +423,8 @@ export function createCodeyV1Routes({ runtime, environment = process.env }: {
       provider: session.provider,
       title: session.custom_name?.trim() ? session.custom_name.trim().slice(0, 200) : null,
       model: session.model ?? null, effort: session.effort ?? null, permissionMode: session.permission_mode ?? null,
+      // A throwaway side chat is in no list: what it does is about the session it was opened beside.
+      ...(session.is_ephemeral && session.forked_from_session_id ? { sideChatOf: session.forked_from_session_id } : {}),
     }));
   });
 
@@ -381,6 +449,7 @@ export function createCodeyV1Routes({ runtime, environment = process.env }: {
       if (relation !== 'owner' && relation !== 'other_user') throw invalid('relation is invalid.');
       if (body.approved !== undefined && typeof body.approved !== 'boolean') throw invalid('approved is invalid.');
       if (body.reply !== undefined && typeof body.reply !== 'boolean') throw invalid('reply is invalid.');
+      const said = readSaid(body.said);
       const provider = optionalText(from.provider, 'from.provider');
       if (provider && !PROVIDER_ID.test(provider)) throw invalid('from.provider is invalid.');
       const input = {
@@ -396,6 +465,7 @@ export function createCodeyV1Routes({ runtime, environment = process.env }: {
         relation,
         approved: body.approved === true,
         reply: body.reply === true,
+        ...(said && relation === 'owner' ? { said } : {}),
       } as const;
 
       const claim = codeyInboundMessagesDb.claim(input.messageId, input.sessionId);

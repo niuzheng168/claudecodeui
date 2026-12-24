@@ -40,6 +40,7 @@ export default function ReviewRequestLine({ drive, state, reviewChat, onSetChat 
               ? t('sessionPullRequests.review.sentAgain', { topic, defaultValue: `New commits: review requested again in Teams "${topic}"` })
               : t('sessionPullRequests.review.sent', { topic, defaultValue: `Review requested in Teams "${topic}"` })}
           {time ? ` · ${time}` : ''}
+          {request.remindedAt ? ` · ${t('sessionPullRequests.review.reminded', { time: formatCompactMoment(request.remindedAt), defaultValue: `reminded ${formatCompactMoment(request.remindedAt)}` })}` : ''}
         </span>
         {request.messageUrl && (
           <a href={request.messageUrl} target="_blank" rel="noopener noreferrer" className={LINK}>

@@ -65,6 +65,8 @@ export {
   MAX_SIDE_QUESTIONS_PER_SESSION,
   sideQuestionsService,
 } from './services/side-questions.service.js';
+// reviewNotifierService: Session messages leaves the user a note in their own chat with it.
+export { reviewNotifierService } from './services/review-notifier.service.js';
 // prAutoDrive monitor: periodically watches user-enabled session PRs and wakes the session on blockers.
 export {
   closePrAutoDriveMonitor,

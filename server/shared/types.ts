@@ -2627,6 +2627,8 @@ export type PrReviewRequestState = {
   attempts?: number;
   /** It asked again for a later commit, after an earlier request. */
   again?: boolean;
+  /** When the chat was reminded that this commit still has no approval. */
+  remindedAt?: string;
 };
 
 /** Deployment tracking (深化落实) after a drive's PR merged; `tracking` keeps the drive active. */
@@ -2738,7 +2740,7 @@ export type PrDriveProgress = {
   /** The drive's error, or else what it is waiting for. */
   detail?: string;
   failed?: boolean;
-  reviewRequest?: Pick<PrReviewRequestState, 'state' | 'at' | 'chatTopic' | 'messageUrl' | 'again'>;
+  reviewRequest?: Pick<PrReviewRequestState, 'state' | 'at' | 'chatTopic' | 'messageUrl' | 'again' | 'remindedAt'>;
   deploy?: {
     status: PrDeployStatus;
     summary?: string;

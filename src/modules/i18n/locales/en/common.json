@@ -874,6 +874,7 @@
       "skip": "Don't post",
       "off": "Not asking for review in Teams",
       "turnOn": "Ask when ready",
+      "reminded": "reminded {{time}}",
       "sentAgain": "New commits: review requested again in Teams \"{{topic}}\"",
       "noChat": "No Teams review chat is set on this machine, so nobody is asked to review.",
       "setChat": "Set it"

@@ -5,11 +5,11 @@ import { AppError, asyncHandler } from '@/shared/index.js';
 import type { AzureDevOpsTarget } from '@/shared/index.js';
 
 import { AzureDevOpsService } from './services/azure-devops.service.js';
-import type { AzureDevOpsItemsInput, AzureDevOpsPlansInput, AzureDevOpsScope, AzureDevOpsUpdateInput } from './services/azure-devops.service.js';
+import type { AzureDevOpsChangesInput, AzureDevOpsItemsInput, AzureDevOpsPlansInput, AzureDevOpsScope, AzureDevOpsUpdateInput } from './services/azure-devops.service.js';
 import { readTriageContext, triageWorkItem } from './services/work-item-triage.service.js';
 
 /** What the Portal checks before using the intake routes (codey/docs/codey-ado-intake.md §8). */
-const FEATURES = ['read', 'items', 'item', 'triage', 'update', 'close', 'plans', 'activate'];
+const FEATURES = ['read', 'items', 'item', 'triage', 'update', 'close', 'plans', 'activate', 'plans-run', 'changes', 'parent'];
 const ORGANIZATION = /^[a-z0-9][a-z0-9-]{0,99}$/i;
 const TAG = /^[A-Za-z0-9_.-]{1,64}$/;
 const ITEM_ID = /^[1-9]\d{0,9}$/;
@@ -58,10 +58,18 @@ function items(value: unknown): AzureDevOpsItemsInput {
 }
 
 function plans(value: unknown): AzureDevOpsPlansInput {
-  const input = body(value, ['organization', 'tag']);
+  const input = body(value, ['organization', 'tag', 'run']);
   if (typeof input.organization !== 'string' || !ORGANIZATION.test(input.organization) ||
       typeof input.tag !== 'string' || !TAG.test(input.tag)) throw invalid();
-  return { organization: input.organization, tag: input.tag };
+  const run = input.run === undefined ? null : { followUps: tagList(body(input.run, ['followUps']).followUps) ?? [] };
+  return { organization: input.organization, tag: input.tag, ...(run ? { run } : {}) };
+}
+
+function changes(value: unknown): AzureDevOpsChangesInput {
+  const input = body(value, ['organization', 'project', 'id', 'since']);
+  const since = input.since ?? null;
+  if (since !== null && (!Number.isSafeInteger(since) || Number(since) < 0)) throw invalid();
+  return { ...scope(input), id: itemId(input.id), since: since as number | null };
 }
 
 function tagList(value: unknown): string[] | undefined {
@@ -71,13 +79,15 @@ function tagList(value: unknown): string[] | undefined {
 }
 
 function update(value: unknown): AzureDevOpsUpdateInput {
-  const input = body(value, ['organization', 'project', 'id', 'comment', 'addTags', 'removeTags', 'assignTo', 'close', 'activate']);
+  const input = body(value, ['organization', 'project', 'id', 'comment', 'addTags', 'removeTags', 'assignTo', 'close', 'activate', 'parent']);
   if (input.comment !== undefined && (typeof input.comment !== 'string' || !input.comment.trim() || input.comment.length > 4000)) throw invalid();
   if (input.assignTo !== undefined && (typeof input.assignTo !== 'string' || (input.assignTo !== 'creator' && !EMAIL.test(input.assignTo)))) throw invalid();
   if (input.close !== undefined && input.close !== 'completed' && input.close !== 'removed') throw invalid();
   if (input.activate !== undefined && (input.activate !== true || input.close !== undefined)) throw invalid();
+  if (input.parent !== undefined && (!Number.isSafeInteger(input.parent) || Number(input.parent) <= 0 || String(input.parent) === input.id)) throw invalid();
   return {
     ...scope(input), id: itemId(input.id),
+    ...(input.parent ? { parent: input.parent as number } : {}),
     ...(input.comment ? { comment: input.comment as string } : {}),
     ...(input.assignTo ? { assignTo: input.assignTo as string } : {}),
     ...(input.close ? { close: input.close as AzureDevOpsUpdateInput['close'] } : {}),
@@ -86,7 +96,7 @@ function update(value: unknown): AzureDevOpsUpdateInput {
   };
 }
 
-type Service = Pick<AzureDevOpsService, 'read' | 'items' | 'item' | 'update' | 'plans'>;
+type Service = Pick<AzureDevOpsService, 'read' | 'items' | 'item' | 'update' | 'plans' | 'changes'>;
 
 /** Route tests may supply only the operations they exercise. */
 function operation<K extends keyof Service>(service: Partial<Service>, name: K): Service[K] {
@@ -125,6 +135,9 @@ export function createAzureDevOpsRoutes(
   }));
   router.post('/plans', asyncHandler(async (req, res) => {
     res.json(await operation(service, 'plans')(plans(req.body)));
+  }));
+  router.post('/changes', asyncHandler(async (req, res) => {
+    res.json(await operation(service, 'changes')(changes(req.body)));
   }));
   router.post('/triage', asyncHandler(async (req, res) => {
     const input = body(req.body, ['organization', 'project', 'id', 'context']);

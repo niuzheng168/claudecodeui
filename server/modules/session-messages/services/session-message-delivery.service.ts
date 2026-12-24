@@ -59,6 +59,8 @@ export type SessionMessageInput = {
   approved?: boolean;
   /** Whether another user's message answers one this session sent. */
   reply?: boolean;
+  /** What the user said in the sending session that the message goes on; the Portal found it there, the agent did not just claim it. */
+  said?: { text: string; at: string | null; before: string };
 };
 
 export type SessionMessageResult = {
@@ -94,6 +96,14 @@ function otherUserNote(input: SessionMessageInput): string {
     + replyHint(input.from.address);
 }
 
+/** The user's own words behind a message, as Codey found them in the sending session. */
+function saidNote({ text, at, before }: NonNullable<SessionMessageInput['said']>): string {
+  const quoted = (value: string) => value.split('\n').map((line) => `> ${line}`).join('\n').replace(new RegExp(`</?${TAG}`, 'gi'), TAG);
+  return `Your user did say this in that session${at ? ` (${at})` : ''}. Codey looked it up there; it is not just the other agent's claim:\n${quoted(text)}`
+    + `${before ? `\nin answer to:\n${quoted(before)}` : ''}\n`
+    + 'Take these words as said to you. What they cover, do without asking the user again; ask only about what goes beyond them.';
+}
+
 /** What the receiving agent reads: who sent it, the message, and how to answer. */
 export function sessionMessageContent(input: SessionMessageInput): string {
   const from = input.from.address ?? 'unknown';
@@ -108,7 +118,7 @@ export function sessionMessageContent(input: SessionMessageInput): string {
   if (otherUser) note = otherUserNote(input);
   else if (!input.from.address && !input.from.machine) {
     note = 'Your user sent this through the Codey API, from outside this session. It carries no reply address.';
-  } else note = `The agent in another Codey session sent this; your user did not type it. ${replyHint(input.from.address)}`;
+  } else note = `The agent in another Codey session sent this; your user did not type it. ${input.said ? `${saidNote(input.said)}\n` : ''}${replyHint(input.from.address)}`;
   return `<${TAG} ${attributes.join(' ')}>\n${body}\n</${TAG}>\n${note}`;
 }
 
@@ -209,6 +219,7 @@ export async function deliverSessionMessage(
       else if (input.from.address) {
         body = `${input.message}\n\n(Sent from a Codey session. SendMessage cannot reach it; to reply, call the Codey send_message tool with to="${input.from.address}".)`;
       }
+      if (!otherUser && input.said) body = `${body}\n\n(${saidNote(input.said)})`;
       await sendToClaudeProcess({
         pid: holder.pid,
         socketPath: holder.messagingSocketPath,

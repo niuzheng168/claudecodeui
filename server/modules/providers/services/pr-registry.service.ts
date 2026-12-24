@@ -141,6 +141,7 @@ function readProgress(value: unknown): PrDriveProgress | undefined {
       ...(chatTopic ? { chatTopic } : {}),
       ...(messageUrl ? { messageUrl } : {}),
       ...(request.again === true ? { again: true } : {}),
+      ...(isoTime(request.remindedAt) ? { remindedAt: isoTime(request.remindedAt) } : {}),
     };
   }
   const deploy = value.deploy;

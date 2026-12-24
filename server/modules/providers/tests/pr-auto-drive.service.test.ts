@@ -913,6 +913,8 @@ test('prAutoDriveService asks the Teams review chat whenever a commit needs appr
     const url = 'https://dev.azure.com/contoso/Platform/_git/orchestrator/pullrequest/88';
     const chat = { chatId: '19:review@thread.v2', topic: 'Checkout automated PR review' };
     const posts: Array<{ url: string; title?: string | null; again?: boolean; headSha?: string | null }> = [];
+    const reminders: number[] = [];
+    let remindFails = false;
     let nowMs = Date.parse('2026-12-15T08:00:00.000Z');
     let snapshot: PrInspectionSnapshot = {
       target: parsePullRequestTargetUrl(url)!,
@@ -936,7 +938,12 @@ test('prAutoDriveService asks the Teams review chat whenever a commit needs appr
       settleWhenTurnEnds: false,
       now: () => nowMs,
       reviewChatFor: () => chat,
-      requestReview: async (_target: typeof chat, pr: { url: string; title?: string | null; again?: boolean; headSha?: string | null }) => {
+      requestReview: async (_target: typeof chat, pr: { url: string; title?: string | null; again?: boolean; headSha?: string | null; remind?: boolean; waitedMinutes?: number }) => {
+        if (pr.remind) {
+          if (remindFails) throw new Error('throttled');
+          reminders.push(pr.waitedMinutes ?? 0);
+          return { state: 'sent' as const, messageId: null, messageUrl: null };
+        }
         posts.push({ url: pr.url, title: pr.title, ...(pr.again ? { again: true, headSha: pr.headSha } : {}) });
         return { state: 'sent' as const, messageId: String(posts.length), messageUrl: `https://teams.microsoft.com/l/message/x/${posts.length}` };
       },
@@ -959,10 +966,23 @@ test('prAutoDriveService asks the Teams review chat whenever a commit needs appr
     assert.equal(asked?.reviewRequest?.state, 'sent');
     assert.equal(asked?.reviewRequest?.messageUrl, 'https://teams.microsoft.com/l/message/x/1');
 
-    // Same commit, looked at again: not asked twice.
+    // Same commit, looked at again: not asked twice, but brought up once more after half an hour without approval.
     nowMs += 60_000;
     await pollSinglePrAutoDrive(started.id, deps);
     assert.equal(posts.length, 1);
+    nowMs += 30 * 60_000;
+    remindFails = true;
+    await pollSinglePrAutoDrive(started.id, deps);
+    assert.deepEqual([posts.length, reminders.length], [1, 0], 'the chat could not be reached');
+    remindFails = false;
+    nowMs += 31 * 60_000;
+    const reminded = await pollSinglePrAutoDrive(started.id, deps);
+    assert.deepEqual(reminders, [62]);
+    assert.equal(reminded?.reviewRequest?.state, 'sent');
+    assert.equal(reminded?.reviewRequest?.remindedAt, new Date(nowMs).toISOString());
+    nowMs += 90 * 60_000;
+    await pollSinglePrAutoDrive(started.id, deps);
+    assert.deepEqual([posts.length, reminders.length], [1, 1], 'once per commit');
 
     // Approved, then a new commit resets the votes: asked again, saying why.
     snapshot = { ...snapshot, approvalSatisfied: true };

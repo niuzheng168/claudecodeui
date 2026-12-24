@@ -8,9 +8,10 @@ import { stripServerInternalEnv } from '@/shared/index.js';
 /**
  * Asks for a review of a ready PR in the user's review chat, through a program
  * of the operator's: `CODEY_REVIEW_NOTIFIER` is the absolute path of a Node.js
- * script, started once per request as `node <script> info|find|request` with
- * JSON on its standard input and output. It owns the sign-in to the chat;
- * without the variable this node offers no review requests.
+ * script, started once per request as `node <script> info|find|request|tell`
+ * with JSON on its standard input and output. It owns the sign-in to the chat;
+ * without the variable this node offers no review requests. `tell` leaves the
+ * user themselves a note there, for a session that waits for them.
  */
 
 const REVIEW_CHAT_PREFERENCE = 'prReviewChat';
@@ -27,7 +28,13 @@ export type ReviewRequestPr = {
   /** Asked before for an earlier commit; the new `headSha` needs approval again. */
   again?: boolean;
   headSha?: string | null;
+  /** Asked before for this very commit, `waitedMinutes` ago, and still without approval. */
+  remind?: boolean;
+  waitedMinutes?: number;
 };
+
+/** A note to the user themselves; `url` opens what it is about. */
+export type OwnerNote = { title: string; text: string; url: string | null };
 
 export type ReviewRequestResult =
   | { state: 'sent'; messageId: string | null; messageUrl: string | null }
@@ -39,7 +46,7 @@ function notifierScript(): string | null {
 }
 
 /** Runs one action of the notifier; throws with what it says went wrong. */
-async function runNotifier(action: 'info' | 'find' | 'request', input: Record<string, unknown>): Promise<Record<string, unknown>> {
+async function runNotifier(action: 'info' | 'find' | 'request' | 'tell', input: Record<string, unknown>): Promise<Record<string, unknown>> {
   const script = notifierScript();
   if (!script) throw new Error('This machine has no way to ask for a review.');
   const child = spawn(process.execPath, [script, action], {
@@ -116,6 +123,12 @@ export const reviewNotifierService = {
     return (Array.isArray(chats) ? chats : [])
       .filter((chat): chat is PrReviewChat => Boolean(chat) && typeof chat.chatId === 'string' && Boolean(chat.chatId))
       .map((chat) => ({ chatId: chat.chatId, topic: typeof chat.topic === 'string' ? chat.topic : '' }));
+  },
+
+  /** Leaves the user a note in their own chat; false when the notifier has no such place. */
+  async tell(note: OwnerNote): Promise<boolean> {
+    const answer = await runNotifier('tell', { note });
+    return answer.state === 'sent';
   },
 
   /**

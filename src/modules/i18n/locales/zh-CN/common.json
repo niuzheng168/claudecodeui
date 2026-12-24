@@ -871,6 +871,7 @@
       "skip": "不发",
       "off": "不在 Teams 请求评审",
       "turnOn": "就绪后请求评审",
+      "reminded": "{{time}} 又提醒了一次",
       "sentAgain": "有新提交，已在 Teams「{{topic}}」再次请求评审",
       "noChat": "本机没有设置 Teams 评审群，不会请人评审。",
       "setChat": "去设置"

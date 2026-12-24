@@ -693,6 +693,7 @@
       "skip": "不發",
       "off": "不在 Teams 請求審查",
       "turnOn": "就緒後請求審查",
+      "reminded": "{{time}} 又提醒了一次",
       "sentAgain": "有新提交，已在 Teams「{{topic}}」再次請求審查",
       "noChat": "本機沒有設定 Teams 審查群組，不會請人審查。",
       "setChat": "去設定"

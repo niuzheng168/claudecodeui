@@ -74,6 +74,10 @@ const MAX_DEPLOY_FAILURES = 3;
 const MAX_WORKER_TITLE_CHARS = 80;
 const MAX_REVIEW_REQUEST_ATTEMPTS = 3;
 const REVIEW_REQUEST_RETRY_MS = 5 * 60_000;
+/** A commit nobody approved this long after the review was asked for is brought up once more. */
+const REVIEW_REMINDER_MS = 30 * 60_000;
+/** One that waited much longer, as over a node's downtime, is left to the people in the chat. */
+const REVIEW_REMINDER_LATEST_MS = 12 * 60 * 60_000;
 const ACTIVE_PR_STATUSES: readonly PrAutoDriveStatus[] = ['watching', 'driving', 'waiting_approval'];
 
 export const DEFAULT_PR_AUTO_DRIVE_CONFIG: PrAutoDriveConfig = {
@@ -169,6 +173,9 @@ type StoredReviewRequest = {
   askedBefore?: boolean;
   /** This request was for a later commit, after an earlier one. */
   again?: boolean;
+  /** When to bring it up again, and when that was done. */
+  remindAt?: string;
+  remindedAt?: string;
 };
 
 function parseReviewRequestJson(raw: string | null | undefined): StoredReviewRequest {
@@ -192,6 +199,7 @@ function toReviewRequestState(row: PrAutoDriveRow): PrReviewRequestState | null 
     ...(stored.error ? { error: stored.error } : {}),
     ...(typeof stored.attempts === 'number' ? { attempts: stored.attempts } : {}),
     ...(stored.again ? { again: true } : {}),
+    ...(stored.remindedAt ? { remindedAt: stored.remindedAt } : {}),
   };
 }
 
@@ -275,6 +283,7 @@ export function toDriveProgress(drive: PrAutoDriveState): PrDriveProgress {
           ...(request.chatTopic ? { chatTopic: request.chatTopic } : {}),
           ...(request.messageUrl ? { messageUrl: request.messageUrl } : {}),
           ...(request.again ? { again: true } : {}),
+          ...(request.remindedAt ? { remindedAt: request.remindedAt } : {}),
         },
       }
       : {}),
@@ -937,7 +946,8 @@ type ReviewRequestPatch = {
  * approval (votes reset on push) asks again, saying so. The first request of
  * a PR is skipped when the chat already links it (posted by hand); a commit
  * another drive of the same PR already asked about is not asked twice. A
- * failed post is retried a few times, minutes apart.
+ * failed post is retried a few times, minutes apart. A commit still without
+ * approval after half an hour is brought up once more.
  */
 async function requestReviewWhenReady(
   row: PrAutoDriveRow,
@@ -965,7 +975,7 @@ async function requestReviewWhenReady(
   if (row.review_request_state === 'sent' || row.review_request_state === 'already_posted') {
     // Requests from before commits were recorded were about the commit there was then: keep it.
     if (previous.headSha === undefined) return { reviewRequestJson: JSON.stringify({ ...previous, headSha, askedBefore: true }) };
-    if (sameCommit) return {};
+    if (sameCommit) return remindOfReview(row, snapshot, previous, deps, nowMs);
   }
   const attempts = row.review_request_state === 'failed' && sameCommit ? previous.attempts ?? 1 : 0;
   if (row.review_request_state === 'failed' && sameCommit) {
@@ -974,8 +984,7 @@ async function requestReviewWhenReady(
     if (Number.isFinite(lastAt) && nowMs - lastAt < REVIEW_REQUEST_RETRY_MS) return {};
   }
 
-  const chat = deps.reviewChatFor ? deps.reviewChatFor(row.user_id)
-    : reviewNotifierService.isConfigured() ? reviewNotifierService.getReviewChat(row.user_id) : null;
+  const chat = reviewChatOf(row, deps);
   if (!chat) return {};
   const at = new Date(nowMs).toISOString();
 
@@ -1016,6 +1025,7 @@ async function requestReviewWhenReady(
         askedBefore: true,
         ...(again ? { again: true } : {}),
         attempts: attempts + 1,
+        remindAt: new Date(nowMs + REVIEW_REMINDER_MS).toISOString(),
       }),
     };
   } catch (error) {
@@ -1033,6 +1043,31 @@ async function requestReviewWhenReady(
         attempts: attempts + 1,
       }),
     };
+  }
+}
+
+function reviewChatOf(row: PrAutoDriveRow, deps: PrAutoDriveDeps): PrReviewChat | null {
+  if (deps.reviewChatFor) return deps.reviewChatFor(row.user_id);
+  return reviewNotifierService.isConfigured() ? reviewNotifierService.getReviewChat(row.user_id) : null;
+}
+
+/** Brings a commit that still has no approval up in the chat once more, a while after it was asked about. */
+async function remindOfReview(
+  row: PrAutoDriveRow, snapshot: PrInspectionSnapshot, stored: StoredReviewRequest, deps: PrAutoDriveDeps, nowMs: number,
+): Promise<ReviewRequestPatch> {
+  const due = Date.parse(stored.remindAt ?? '');
+  if (stored.remindedAt || !(nowMs >= due) || nowMs - due > REVIEW_REMINDER_LATEST_MS) return {};
+  const chat = reviewChatOf(row, deps);
+  if (!chat) return {};
+  try {
+    await (deps.requestReview ?? reviewNotifierService.requestReview)(chat, {
+      url: row.pr_url, platform: row.platform, number: row.pr_number, title: snapshot.title ?? row.title, remind: true,
+      waitedMinutes: Math.max(1, Math.round((nowMs - Date.parse(row.review_request_at ?? stored.remindAt!)) / 60_000)),
+    });
+    return { reviewRequestJson: JSON.stringify({ ...stored, remindedAt: new Date(nowMs).toISOString() }) };
+  } catch (error) {
+    console.error('[PrAutoDrive] Review reminder failed:', error instanceof Error ? error.message : error);
+    return { reviewRequestJson: JSON.stringify({ ...stored, remindAt: new Date(nowMs + REVIEW_REMINDER_MS).toISOString() }) };
   }
 }
 
