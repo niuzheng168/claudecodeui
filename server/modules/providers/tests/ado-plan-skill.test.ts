@@ -12,6 +12,7 @@ type Item = { id: number; rev: number; fields: Record<string, any>; relations: A
 const PARENT = 'System.LinkTypes.Hierarchy-Reverse';
 const CHILD = 'System.LinkTypes.Hierarchy-Forward';
 const PREDECESSOR = 'System.LinkTypes.Dependency-Reverse';
+const RELATED = 'System.LinkTypes.Related';
 
 /** Azure DevOps as far as the script uses it; `writes` are the requests that change something. */
 function fakeAdo(seed: Item[] = []) {
@@ -20,9 +21,11 @@ function fakeAdo(seed: Item[] = []) {
   let nextId = 100;
   let failCreate: ((title: string) => Response | Error | null) | null = null;
   const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
+  /** What it saves of a description: tags it does not know are gone, a bare bracket is escaped. */
+  const saved = (value: string) => value.replace(/<(?!\/?(?:br|b)>)[a-z/!][^<>]*>/gi, '').replace(/<(?!\/?(?:br|b)>)/g, '&lt;');
   const apply = (item: Item, patch: Patch) => {
     for (const { path, value } of patch) {
-      if (path.startsWith('/fields/')) item.fields[path.slice('/fields/'.length)] = value;
+      if (path.startsWith('/fields/')) item.fields[path.slice('/fields/'.length)] = path.endsWith('Description') ? saved(value) : value;
       if (path === '/relations/-') {
         item.relations.push(value);
         const other = items.get(Number(value.url.split('/').at(-1)));
@@ -51,7 +54,11 @@ function fakeAdo(seed: Item[] = []) {
     const type = /^\/Platform\/_apis\/wit\/workitems\/\$(.+)$/.exec(route)?.[1];
     assert.ok(type, route);
     if (!['Feature', 'Task'].includes(type)) return json({ message: `VS402323: Work item type ${type} does not exist` }, 404);
-    if (url.searchParams.get('validateOnly') === 'true') return json({});
+    if (url.searchParams.get('validateOnly') === 'true') {
+      const checked: Item = { id: -1, rev: 0, fields: {}, relations: [] };
+      apply(checked, body);
+      return json(checked);
+    }
     const item: Item = { id: nextId, rev: 1, fields: { 'System.WorkItemType': type, 'System.State': 'New', 'System.TeamProject': 'Platform' }, relations: [] };
     const title = body.find(({ path }) => path === '/fields/System.Title')!.value;
     const failure = failCreate?.(title);
@@ -184,4 +191,37 @@ test('a plan that cannot work is refused with everything wrong in it', async () 
   wrongType.items[1].type = 'Story';
   await assert.rejects(skill.createPlan(wrongType, ado, { save: () => {} }), /api: VS402323/);
   assert.deepEqual(writes, [], 'nothing is created when any item would be refused');
+});
+
+test('text Azure DevOps would drop is reported before anything is created', async () => {
+  const { ado, writes } = fakeAdo();
+  const file = plan();
+  file.root.description = 'If 3 < 4, a line<br>break and <b>bold</b> stay.';
+  file.items[1].description = 'Push `registry:<commit>` as release-<suffix>.';
+  file.items[1].title = 'API <v2>';
+  await assert.rejects(skill.createPlan(file, ado, { save: () => {} }), /api: Azure DevOps would drop <commit> <suffix> from the text\. Write it without angle brackets/);
+  assert.deepEqual(writes, []);
+  file.items[1].description = 'Push `registry:{commit}` as release-{suffix}.';
+  assert.equal((await skill.createPlan(file, ado, { save: () => {} })).created, 5);
+});
+
+test('the tree says how each item is done, and what is created comes as plan_run takes it', async () => {
+  const { ado, items } = fakeAdo();
+  const file = plan();
+  Object.assign(file.items[1], { how: 'local', howWhy: 'needs the user\'s sign-in', until: 'deployed' });
+  assert.match(skill.renderTree(file, skill.readPlan(file)), /\[api\] new Task API @nobody · local: needs the user's sign-in/);
+  const first = await skill.createPlan(file, ado, { save: () => {} });
+  assert.deepEqual(first.items, [{ id: 101 }, { id: 103 }, { id: 104, how: 'local', until: 'deployed' }], 'the pieces of work, not the group');
+  assert.deepEqual(first.added, first.items);
+
+  // Something more turns up while the API is written, and the API is not through without it.
+  file.items.push({ key: 'quota', title: 'Quota', source: 'api', why: 'The API runs into it.' });
+  file.items[1].after = ['quota'];
+  const second = await skill.createPlan(file, ado, { save: () => {} });
+  assert.deepEqual(second.added, [{ id: 105, source: 104, why: 'The API runs into it.' }]);
+  assert.deepEqual([links(items.get(105)!, RELATED), links(items.get(105)!, PARENT), links(items.get(104)!, PREDECESSOR)], [[104], [100], [105]]);
+  assert.deepEqual((await skill.checkPlan(file, ado)).changes, []);
+
+  file.items.push({ key: 'late', title: 'Late', source: 'later', until: 'soon' });
+  assert.throws(() => skill.readPlan(file), /"until" must be one of merge, rollout, deployed[^]*"source" names "later"/);
 });

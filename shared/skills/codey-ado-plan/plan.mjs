@@ -20,9 +20,12 @@ const REQUEST_TIMEOUT_MS = 30_000;
 const PARENT = 'System.LinkTypes.Hierarchy-Reverse';
 const CHILD = 'System.LinkTypes.Hierarchy-Forward';
 const PREDECESSOR = 'System.LinkTypes.Dependency-Reverse';
+const RELATED = 'System.LinkTypes.Related';
 /** What delivery boards that read these trees take; a bigger plan would be cut short there. */
 const MAX_DEPTH = 6;
 const MAX_ITEMS = 200;
+/** How far an item's pull requests go, as Codey's plan_run takes it. */
+const UNTILS = ['merge', 'rollout', 'deployed'];
 const ROOT = Symbol('root');
 
 export class PlanError extends Error {}
@@ -66,6 +69,14 @@ export function readPlan(plan) {
       else if (isId(entry)) node.outside.push(entry);
       else problems.push(`${node.name}: "after" names "${entry}", which is neither an item's key nor a work item number.`);
     }
+    if (node.source.until !== undefined && !UNTILS.includes(node.source.until)) problems.push(`${node.name}: "until" must be one of ${UNTILS.join(', ')}.`);
+  }
+  // What an item came out of is there already: it is named by its number, or by the key of an item with one.
+  for (const node of nodes.values()) {
+    const { source: from } = node.source;
+    if (node.key === ROOT || from === undefined) continue;
+    node.from = isId(from) ? from : nodes.get(from)?.source.id;
+    if (!isId(node.from)) problems.push(`${node.name}: "source" names "${from}", which is neither a work item number nor the key of an item that exists.`);
   }
   if (nodes.size - 1 > MAX_ITEMS) problems.push(`${nodes.size - 1} items; at most ${MAX_ITEMS}.`);
   if (problems.length === 0) {
@@ -108,7 +119,9 @@ export function renderTree(plan, nodes) {
       text(source.title),
       source.state ? `(${source.state})` : '',
       waits.length > 0 ? `← after ${waits.join(', ')}` : '',
+      node.from ? `· came out of #${node.from}` : '',
       source.assignedTo !== undefined && !isId(source.id) ? `@${text(source.assignedTo) || 'nobody'}` : '',
+      text(source.how) ? `· ${text(source.how)}${text(source.howWhy) ? `: ${text(source.howWhy)}` : ''}` : '',
     ].filter(Boolean).join(' ');
   };
   const lines = [describe(names.get(ROOT))];
@@ -123,6 +136,14 @@ export function renderTree(plan, nodes) {
   walk(ROOT, '');
   return lines.join('\n');
 }
+
+const leavesOf = (nodes) => nodes.filter((node) => node.key !== ROOT && childrenOf(nodes, node.key).length === 0);
+
+/** Items as the `items` of Codey's plan_run tool. */
+export const runItems = (nodes) => nodes.map(({ source, from }) => ({
+  id: source.id, ...(text(source.how) ? { how: text(source.how) } : {}), ...(source.until ? { until: source.until } : {}),
+  ...(from ? { source: from } : {}), ...(text(source.why) ? { why: text(source.why) } : {}),
+}));
 
 const typeOf = (node) => text(node.source.type) || (node.key === ROOT ? 'Feature' : 'Task');
 /** Marks a tree delivery boards show; an empty list leaves it off. */
@@ -195,6 +216,19 @@ function fieldsOf(plan, node, assignedTo) {
   ];
 }
 
+/**
+ * What Azure DevOps dropped from the texts it was sent, by its answer: it takes
+ * `<…>` for HTML, in code too, and saves the rest without a word.
+ */
+function droppedFrom(changes, answer) {
+  const plain = (value) => value.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/["'\s]/g, '');
+  return changes.flatMap(({ path: field, value }) => {
+    const kept = answer?.fields?.[field.slice('/fields/'.length)];
+    if (typeof value !== 'string' || typeof kept !== 'string') return [];
+    return [...new Set(value.match(/<[^<>\n]*>?/g) ?? [])].filter((piece) => !plain(kept).includes(plain(piece))).map((piece) => (piece.length > 60 ? `${piece.slice(0, 59)}…` : piece));
+  });
+}
+
 const createRoute = (plan, node, query = '') => `/${encodeURIComponent(plan.project)}/_apis/wit/workitems/$${encodeURIComponent(typeOf(node))}?${query}${API}`;
 
 /** Reads the items the plan says exist and has Azure DevOps validate the new ones, writing nothing; throws with everything wrong. */
@@ -208,7 +242,9 @@ export async function checkPlan(plan, ado) {
       if (isId(node.source.id)) {
         existing.set(node.key, await ado.send('GET', `/_apis/wit/workitems/${node.source.id}?$expand=relations&${API}`));
       } else {
-        await ado.send('POST', createRoute(plan, node, 'validateOnly=true&'), fieldsOf(plan, node, assignedTo), patchType);
+        const fields = fieldsOf(plan, node, assignedTo);
+        const dropped = droppedFrom(fields, await ado.send('POST', createRoute(plan, node, 'validateOnly=true&'), fields, patchType));
+        if (dropped.length > 0) problems.push(`${node.name}: Azure DevOps would drop ${dropped.join(' ')} from the text. Write it without angle brackets, {commit} for a placeholder.`);
       }
     } catch (error) {
       if (!(error instanceof PlanError) || error.unanswered) throw error;
@@ -243,6 +279,7 @@ function missingFrom(ado, item, node, byKey) {
     ...(node.parent ? [[PARENT, 'under', ...known(node.parent)]] : []),
     ...node.after.map((key) => [PREDECESSOR, 'after', ...known(key)]),
     ...node.outside.map((id) => [PREDECESSOR, 'after', id, `#${id}`]),
+    ...(node.from ? [[RELATED, 'related to', node.from, `#${node.from}`]] : []),
   ].filter(([rel, , id]) => !has(rel, id));
   const current = String(item.fields?.['System.Tags'] ?? '').split(';').map((tag) => tag.trim()).filter(Boolean);
   const tags = tagsOf(node).filter((tag) => !current.some((entry) => entry.toLowerCase() === tag.toLowerCase()));
@@ -275,9 +312,10 @@ export async function createPlan(plan, ado, { save, log = () => {} }) {
         + 'if it is there, set its "id" in the plan; then remove "unconfirmed" and run again.');
     }
     let answer;
+    const fields = fieldsOf(plan, node, assignedTo);
     try {
       answer = await ado.send('POST', createRoute(plan, node), [
-        ...fieldsOf(plan, node, assignedTo), ...missingFrom(ado, {}, { ...node, source: { tags: [] } }, byKey).map(({ change }) => change),
+        ...fields, ...missingFrom(ado, {}, { ...node, source: { tags: [] } }, byKey).map(({ change }) => change),
       ], patchType);
     } catch (error) {
       if (error.unanswered) {
@@ -290,8 +328,11 @@ export async function createPlan(plan, ado, { save, log = () => {} }) {
     created.push(node);
     save(plan);
     log(`#${answer.id} ${text(node.source.title)}`);
+    const dropped = droppedFrom(fields, answer);
+    if (dropped.length > 0) log(`#${answer.id} was saved without ${dropped.join(' ')}; correct its text.`);
   }
-  return { created: created.length, rootUrl: pageUrl(ado, plan, plan.root.id), nodes };
+  const leaves = leavesOf(nodes);
+  return { created: created.length, rootUrl: pageUrl(ado, plan, plan.root.id), nodes, items: runItems(leaves), added: runItems(leaves.filter((node) => created.includes(node))) };
 }
 
 /** `https://dev.azure.com/<org>/<project>/_workitems/edit/<id>`, or the same on `<org>.visualstudio.com`. */
@@ -397,11 +438,16 @@ async function main([command, target, file]) {
     console.log(`${plan.organization}/${plan.project} · area ${plan.areaPath || '(project default)'} · iteration ${plan.iterationPath || '(project default)'} · assigned to ${assignedTo || 'nobody'} · root tags ${tagsOf(nodes[0]).join(', ') || 'none'}`);
     console.log(`\n${renderTree(plan, nodes)}\n\n${fresh} to create, ${nodes.length - fresh} exist. Azure DevOps accepts the new ones; nothing was written.`);
     if (changes.length > 0) console.log(`\nItems that exist would change:\n${changes.join('\n')}`);
+    const undecided = leavesOf(nodes).filter((node) => !isId(node.source.id) && !(text(node.source.how) && text(node.source.howWhy))).map((node) => node.name);
+    if (undecided.length > 0) console.log(`\nWithout "how" and "howWhy", which the user should see with the tree: ${undecided.join(', ')}`);
   } else if (command === 'create' && target) {
     const plan = loadPlan(target);
     readPlan(plan);
     const result = await createPlan(plan, connect(plan.organization), { save: (next) => savePlan(target, next), log: (line) => console.log(line) });
     console.log(`\n${renderTree(plan, result.nodes)}\n\n${result.created} created. ${result.rootUrl}`);
+    // What was there before belongs to a run already, if there is one.
+    const some = result.added.length > 0 && result.added.length < result.items.length;
+    console.log(`\nItems for plan_run ${some ? 'add, the new ones' : 'start'}:\n${JSON.stringify(some ? result.added : result.items)}`);
   } else if (command === 'read' && target && file) {
     if (existsSync(file)) throw new PlanError(`${file} exists; name a new file.`);
     const address = parseItemUrl(target);
