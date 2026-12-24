@@ -561,6 +561,9 @@ export function createPortalApiClient(options: PortalApiClientOptions = {}) {
         const cleanSubPath = subPath.startsWith('/') ? subPath : `/${subPath}`;
         return get<T>(`/api/node-data/${encodeSegment(nodeId)}${cleanSubPath}`, signal);
       },
+      /** Asks the machine's Workspace, not its gateway, whose sessions the gateway's session IDs are. Older machines answer 404. */
+      usageOwners: (basePath: string, ids: string[], signal?: AbortSignal) =>
+        post<Record<string, unknown> | null>(`${basePath}api/providers/sessions/usage-owners`, { ids }, { signal, timeoutMs: 10_000 }),
     },
 
     admin: {

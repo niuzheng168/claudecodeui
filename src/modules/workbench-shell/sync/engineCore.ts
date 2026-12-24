@@ -188,6 +188,12 @@ export type EngineCore = {
     root: string | null;
     time: string | null;
   };
+  /**
+   * The project of a session no listing reaches: where the Portal placed it,
+   * else what the project directories say about where and when its machine says
+   * it was started. Undefined when neither is known.
+   */
+  unlistedProject: (nodeId: string, sessionId: string, started: { path: string; createdAt: string } | null) => string | null | undefined;
   projectById: (projectId: string | null | undefined) => WorkbenchProject | null;
   sessionTitleOf: (key: string) => string;
   /** Forgets what was put together from the listings; every change of them goes through here. */
@@ -475,6 +481,15 @@ export function createEngineCore({
       return directory ? projectById(directory.projectId)?.id ?? null : null;
     },
     placementFacts,
+    unlistedProject: (nodeId, sessionId, started) => {
+      const { placements, directories } = state.workbench;
+      const key = sessionKey(nodeId, sessionId);
+      if (placements.has(key)) return placements.get(key) ?? null;
+      if (!started) return undefined;
+      const root = listedDirectory(core, nodeId, started.path)?.repository?.root || null;
+      const directory = claimingDirectory({ nodeId, path: started.path, root, time: started.createdAt || null }, directories);
+      return directory ? projectById(directory.projectId)?.id ?? null : null;
+    },
     projectById,
     sessionTitleOf: (key) => {
       const { nodeId, sessionId } = splitSessionKey(key);

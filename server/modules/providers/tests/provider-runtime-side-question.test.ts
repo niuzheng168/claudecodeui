@@ -235,6 +235,21 @@ test('a provider whose runtime forks natively is asked directly, with the runtim
   assert.equal(typeof calls[0]!.context.resolveProviderSessionId, 'function');
 });
 
+test('the copy a side question is answered on is recorded for the session it was asked about', { timeout: 5000 }, async () => {
+  const recorded: Array<[string, string]> = [];
+  const service = createService([createProvider('codex', createRuntime({
+    async askSideQuestion(_request, sink) {
+      sink.forked?.('native-copy');
+      return { status: 'done', answer: 'ok' };
+    },
+  }))], { recordSideWork: (providerSessionId, sessionId) => { recorded.push([providerSessionId, sessionId]); } });
+
+  const request = createRequest();
+  await service.askSideQuestion('codex', request, createSink().sink);
+
+  assert.deepEqual(recorded, [['native-copy', request.appSessionId]]);
+});
+
 test('a provider without askSideQuestion gets an error outcome; Claude is never called and no history is read', { timeout: 5000 }, async () => {
   const { createQuery, script } = createScriptedQuery();
   let historyFetched = false;

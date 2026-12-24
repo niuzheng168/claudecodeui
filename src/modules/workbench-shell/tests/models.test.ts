@@ -862,16 +862,17 @@ describe('usageModel', () => {
     expect(readQuota({})).toBeNull();
 
     const events1 = readEvents(
-      { events: [{ id: 'e1', created_at_ms: 100, model: 'gpt-5', reasoning_effort: 'HIGH', total_tokens: 10 }] },
+      { items: [{ id: 1, created_at_ms: 100, model: 'gpt-5', reasoning_effort: 'HIGH', total_tokens: 10 }], page: 1, total: 1 },
       { nodeId: 'n1', name: 'Linux' },
     );
     const events2 = readEvents(
-      [{ id: 'e2', created_at_ms: 200, model: 'claude', reasoningEffort: 'bad effort!', total_tokens: 20 }],
+      { items: [{ id: 2, created_at_ms: 200, model: 'claude', reasoning_effort: 'bad effort!', total_tokens: 20 }], page: 1, total: 1 },
       { nodeId: 'n2', name: 'Mac' },
     );
     expect(events1[0].reasoningEffort).toBe('high');
     expect(events2[0].reasoningEffort).toBeNull();
-    expect(mergeEvents([{ events: events1 }, { events: events2 }]).map((e) => e.id)).toEqual(['n2:e2', 'n1:e1']);
+    expect(mergeEvents([{ events: events1 }, { events: events2 }]).map((e) => e.id)).toEqual(['n2:2', 'n1:1']);
+    expect(readEvents(null)).toEqual([]);
 
     const machines: UsageMachineRecord[] = [
       { nodeId: 'n1', name: 'Linux', usage: usage1, quota: quota1, events: events1 },

@@ -116,6 +116,8 @@ async function* sse(response: Response): AsyncGenerator<Json> {
 /** Runtime's per-turn, authenticated loopback adapter; no public listener or Google credential. */
 export async function startAntigravityCopilotBridge(options: {
   model: string; effort?: string; baseUrl: string; key: string; fetch?: typeof globalThis.fetch;
+  /** The gateway records the turn's usage under this id; without one it makes up a new id per prompt. */
+  sessionId?: string;
 }) {
   const apiKey = randomBytes(32).toString('hex');
   const secret = Buffer.from(apiKey);
@@ -154,7 +156,10 @@ export async function startAntigravityCopilotBridge(options: {
         }
         const payload = completionRequest(object(JSON.parse(Buffer.concat(chunks).toString('utf8'))), options.model, options.effort);
         const upstream = await request(`${options.baseUrl}/chat/completions`, {
-          method: 'POST', headers: { Authorization: `Bearer ${options.key}`, 'Content-Type': 'application/json' },
+          method: 'POST', headers: {
+            Authorization: `Bearer ${options.key}`, 'Content-Type': 'application/json',
+            ...(options.sessionId ? { 'x-session-affinity': options.sessionId } : {}),
+          },
           body: JSON.stringify(payload), redirect: 'error', signal: abort.signal,
         });
         if (!upstream.ok) {

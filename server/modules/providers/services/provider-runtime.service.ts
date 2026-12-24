@@ -45,6 +45,7 @@ type ProviderRuntimeServiceDependencies = {
     userId: string | number | null,
   ): ProviderRuntimeWriter | null;
   sideChatOf(sessionId: string): string | null;
+  recordSideWork(providerSessionId: string, sessionId: string): void;
   /**
    * Builds the SDK query for a side-question run. Production leaves this
    * unset so the runtime uses the SDK's own; tests supply a scripted stream.
@@ -81,6 +82,7 @@ const defaultDependencies: ProviderRuntimeServiceDependencies = {
     const session = nodeId ? sessionsDb.getSessionById(sessionId) : null;
     return session?.is_ephemeral && session.forked_from_session_id ? `codey://${nodeId}/${session.forked_from_session_id}` : null;
   },
+  recordSideWork: (providerSessionId, sessionId) => sessionsDb.recordSideWork(providerSessionId, sessionId),
 };
 
 /**
@@ -244,7 +246,10 @@ export function createProviderRuntimeService(
         };
 
         if (provider.runtime.askSideQuestion) {
-          return await provider.runtime.askSideQuestion(request, sink, context);
+          return await provider.runtime.askSideQuestion(request, {
+            ...sink,
+            forked: (providerSessionId) => dependencies.recordSideWork(providerSessionId, request.appSessionId),
+          }, context);
         }
 
         // No runtime support: name it and stop, instead of guessing at an answer.

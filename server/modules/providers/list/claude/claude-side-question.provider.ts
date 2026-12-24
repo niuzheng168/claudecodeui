@@ -149,6 +149,7 @@ async function runSideQuestionQuery(
   // stopped and closes that with an empty `result` before any real turn
   // runs. Nothing before the first top-level `assistant` message counts.
   let sawTopLevelAssistant = false;
+  let forkId = request.providerSessionId;
 
   let queryInstance: AsyncIterable<AnyRecord>;
   try {
@@ -159,6 +160,11 @@ async function runSideQuestionQuery(
 
   try {
     for await (const message of queryInstance) {
+      if (typeof message.session_id === 'string' && message.session_id && message.session_id !== forkId) {
+        forkId = message.session_id;
+        sink.forked?.(message.session_id);
+      }
+
       if (message.type === 'stream_event' && !message.parent_tool_use_id) {
         const delta = message.event;
         if (delta?.type === 'content_block_delta' && delta.delta?.type === 'text_delta') {

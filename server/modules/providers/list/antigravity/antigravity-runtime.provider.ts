@@ -319,7 +319,7 @@ export function createAntigravityRuntime(dependencies: {
         throw new Error(`Unsupported Google thinking level: ${effort}`);
       }
       const managed = gateway.isManaged();
-      if (managed) proxy = await gateway.open(model, effort);
+      if (managed) proxy = await gateway.open(model, effort, nativeId);
       const credentials = proxy
         ? { ...proxy.credentials, project: undefined, location: undefined }
         : readAntigravityCredentials();

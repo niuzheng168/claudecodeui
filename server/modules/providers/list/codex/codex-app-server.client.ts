@@ -839,6 +839,7 @@ export const codexAppServer = {
   async askSideQuestion(
     input: { threadId: string; cwd: string; model: string; question: string; signal: AbortSignal },
     onDelta: (text: string) => void,
+    onForked?: (threadId: string) => void,
   ): Promise<string> {
     const abortedError = () => new AppError('The side question was aborted.', {
       code: 'CODEX_SIDE_QUESTION_ABORTED',
@@ -992,6 +993,7 @@ export const codexAppServer = {
             })));
             return;
           }
+          onForked?.(forkThreadId);
 
           // From here on the turn waiter sits on a notification, not a
           // pending `call()`, so a child that exits mid-turn would otherwise

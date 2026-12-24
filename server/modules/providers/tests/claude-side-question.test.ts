@@ -302,6 +302,19 @@ test('the user prompt lists live tasks with their age above the question', { tim
   await outcome;
 });
 
+test('the fork tells its own session id once, and never the id of the session it was forked from', { timeout: 5000 }, async () => {
+  const { createQuery, script } = createScriptedQuery();
+  const forks: string[] = [];
+  const outcome = askClaudeSideQuestion(createRequest(), { delta: () => {}, forked: (id) => { forks.push(id); } }, { createQuery, liveTasks: [] });
+  await waitFor(() => script.calls.length > 0);
+  script.emit(forkStoppedNotice());
+  script.emit({ type: 'system', subtype: 'init', session_id: 'native-fork' });
+  script.emit({ ...assistantText('Yes.'), session_id: 'native-fork' });
+  script.emit({ ...result('success', 'Yes.'), session_id: 'native-fork' });
+  assert.equal((await outcome).status, 'done');
+  assert.deepEqual(forks, ['native-fork']);
+});
+
 test('with no live tasks the user prompt says explicitly that none are running', { timeout: 5000 }, async () => {
   const { script, outcome } = startFork({ liveTasks: [] });
   await waitFor(() => script.promptMessages.length === 1);

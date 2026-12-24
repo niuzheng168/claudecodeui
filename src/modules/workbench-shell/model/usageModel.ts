@@ -44,12 +44,22 @@ export type MachineUsageSessionEntry = {
   totals: UsageTotals;
 };
 
+/** The Codey session some usage belongs to, as its machine describes it. */
+export type UsageOwner = {
+  sessionId: string;
+  title: string;
+  path: string;
+  createdAt: string;
+};
+
 export type MachineUsage = {
   totals: UsageTotals;
   byModel: MachineUsageModelEntry[];
   days: MachineUsageDayEntry[];
   sessions: MachineUsageSessionEntry[] | null;
   truncated: boolean;
+  /** By the gateway's session ID; null from a machine that cannot say. */
+  owners: ReadonlyMap<string, UsageOwner> | null;
 };
 
 export type QuotaSnapshot = {
@@ -200,7 +210,22 @@ export function readMachineUsage({
       })
       : null,
     truncated: sessions?.truncated === true,
+    owners: null,
   };
+}
+
+/** The machine's answer about whose usage its gateway recorded (`api/providers/sessions/usage-owners`). */
+export function readUsageOwners(value: unknown): MachineUsage['owners'] {
+  const list = (value as { data?: { sessions?: unknown } } | null)?.data?.sessions;
+  if (!Array.isArray(list)) return null;
+  const text = (field: unknown) => (typeof field === 'string' ? field : '');
+  return new Map((list as Array<Record<string, unknown> | null>).flatMap((entry): Array<[string, UsageOwner]> => (
+    typeof entry?.id === 'string' && typeof entry.sessionId === 'string' && entry.sessionId
+      ? [[entry.id, {
+        sessionId: entry.sessionId, title: text(entry.title), path: text(entry.projectPath), createdAt: text(entry.createdAt),
+      }]]
+      : []
+  )));
 }
 
 export const QUOTA_LABELS = Object.freeze({
@@ -251,6 +276,7 @@ export const SCOPE_LABELS = Object.freeze({
   summary: '用量汇总',
   daily: '按日统计',
   sessions: '会话统计',
+  owners: '会话对应',
   quota: '账号配额',
   events: '请求事件',
 } as const);
@@ -276,13 +302,13 @@ function safeText(value: unknown, limit = 160): string {
   return String(value ?? '').trim().slice(0, limit);
 }
 
+/** Normalizes one machine's `/token-usage/events` answer: a page of requests, newest first, in `items`. */
 export function readEvents(
   value: unknown,
   { nodeId = '', name = '', accent = '' }: { nodeId?: string; name?: string; accent?: string } = {},
 ): UsageEvent[] {
-  const container = (value && typeof value === 'object' ? value : {}) as { events?: unknown };
-  const list = Array.isArray(container.events) ? container.events : Array.isArray(value) ? value : [];
-  return list.map((raw) => {
+  const items = (value as { items?: unknown } | null)?.items;
+  return (Array.isArray(items) ? items : []).map((raw: unknown) => {
     const event = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
     const rawEffort = safeText(event.reasoning_effort ?? event.reasoningEffort, 64).toLowerCase();
     const reasoningEffort = /^[a-z0-9_-]{1,64}$/.test(rawEffort) ? rawEffort : null;
@@ -464,6 +490,13 @@ export function mergeUsage(
   };
 }
 
+/**
+ * The ranking for one grouping, largest first. The gateway names a session by
+ * its harness's ID, and one Codey session has several over time;
+ * `usage.owners` says whose each is. `lookup` finds the Workbench session with
+ * that Codey ID. Without owners the gateway's ID is looked up itself, which
+ * finds the sessions Codey did not start.
+ */
 export function usageRows(
   machines: readonly Pick<UsageMachineRecord, 'nodeId' | 'name' | 'usage'>[],
   group: UsageGroup,
@@ -471,7 +504,7 @@ export function usageRows(
     lookup = () => null,
     projectName = (id: string) => id,
   }: {
-    lookup?: (nodeId: string, gatewaySessionId: string) => { key: string; title: string; projectId: string | null } | null;
+    lookup?: (nodeId: string, sessionId: string, owner: UsageOwner | null) => { key: string; title: string; projectId: string | null } | null;
     projectName?: (id: string) => string;
   } = {},
 ): UsageRow[] {
@@ -495,7 +528,8 @@ export function usageRows(
       add(`unsupported:${machine.nodeId}`, machine.name, '这台机器升级后才能按会话统计', usage.totals);
     } else {
       for (const entry of usage.sessions) {
-        const session = entry.sessionId ? lookup(machine.nodeId, entry.sessionId) : null;
+        const owner = (entry.sessionId && usage.owners?.get(entry.sessionId)) || null;
+        const session = entry.sessionId ? lookup(machine.nodeId, owner?.sessionId ?? entry.sessionId, owner) : null;
         if (group === 'session') {
           if (session) {
             add(

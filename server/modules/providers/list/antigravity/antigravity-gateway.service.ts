@@ -128,7 +128,7 @@ export function createAntigravityGateway(dependencies: {
         headers: { Authorization: `Bearer ${key}` },
       };
     },
-    async open(model: string, effort?: string) {
+    async open(model: string, effort?: string, sessionId?: string) {
       const config = readCodeyModelApiConfiguration(environment());
       const currentConfigKey = configKey(config.baseUrl, config.key);
       const canonicalEffort = effort ? normalizeEffort(effort) : undefined;
@@ -155,7 +155,7 @@ export function createAntigravityGateway(dependencies: {
         ? upstreamEfforts.get(model)?.get(canonicalEffort) ?? canonicalEffort
         : undefined;
       return startAntigravityCopilotBridge({
-        ...config, model, effort: upstreamEffort, fetch: request,
+        ...config, model, effort: upstreamEffort, fetch: request, sessionId,
       });
     },
   };

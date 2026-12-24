@@ -12,10 +12,12 @@ const result = (delta: unknown, finish_reason: string | null = null) => ({ choic
 test('authenticated loopback adapter streams text/tools/usage and persists opaque reasoning for resume', async t => {
   const requests: Record<string, unknown>[] = [];
   const bridge = await startAntigravityCopilotBridge({ model, effort: 'low', baseUrl: 'http://127.0.0.1:4144', key: 'real-proxy-key',
+    sessionId: 'native-google',
     fetch: async (url, init) => {
       assert.equal(url, 'http://127.0.0.1:4144/chat/completions');
       assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer real-proxy-key');
       assert.equal(new Headers(init?.headers).has('x-goog-api-key'), false);
+      assert.equal(new Headers(init?.headers).get('x-session-affinity'), 'native-google');
       assert.equal(init?.redirect, 'error');
       requests.push(JSON.parse(String(init?.body)));
       return stream([

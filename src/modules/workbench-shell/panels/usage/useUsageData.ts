@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { PortalApiClient } from '@/modules/workbench-shell/api/portalApi';
-import { readEvents, readMachineUsage, readQuota } from '@/modules/workbench-shell/model';
+import { readEvents, readMachineUsage, readQuota, readUsageOwners } from '@/modules/workbench-shell/model';
 import type { UsageMachineRecord, UsagePeriod } from '@/modules/workbench-shell/model';
 import type { WorkbenchMachineSummary } from '@/modules/workbench-shell/store';
 
@@ -20,7 +20,7 @@ type UsageState = {
 };
 
 const EVENTS_PER_NODE = 40;
-/** Machines asked at a time: each takes five requests, and the Portal relays only so many. */
+/** Machines asked at a time: each takes six requests, and the Portal relays only so many. */
 const CONCURRENCY = 4;
 
 function failure(result: PromiseSettledResult<unknown>, ignoreMissing = false): string {
@@ -31,8 +31,7 @@ function failure(result: PromiseSettledResult<unknown>, ignoreMissing = false): 
   return typeof reason?.message === 'string' && reason.message.trim() ? reason.message.trim() : '读取失败';
 }
 
-const answer = (result: PromiseSettledResult<Record<string, unknown>>) =>
-  result.status === 'fulfilled' ? result.value : null;
+const answer = <T>(result: PromiseSettledResult<T>): T | null => (result.status === 'fulfilled' ? result.value : null);
 
 /** What one machine recorded in the period. What it cannot answer now stays as `previous` had it. */
 async function readMachine(
@@ -43,18 +42,29 @@ async function readMachine(
 ): Promise<(previous: UsageMachineEntry | undefined) => UsageMachineEntry> {
   const started = performance.now();
   const read = (path: string) => portalApi.nodeData.get(machine.id, path, signal);
-  const [totals, daily, sessions, quota, events] = await Promise.allSettled([
+  const sessionsRead = read(`/token-usage/sessions?period=${period}`);
+  const readOwners = async () => {
+    const list = (await sessionsRead.catch(() => null))?.sessions;
+    const ids = (Array.isArray(list) ? list as Array<{ session_id?: unknown } | null> : []).flatMap((entry) =>
+      (typeof entry?.session_id === 'string' && entry.session_id ? [entry.session_id] : []));
+    if (!ids.length) return null;
+    const basePath = (machine.basePath || `/cloudcli/${encodeURIComponent(machine.id)}`).replace(/\/*$/, '/');
+    return readUsageOwners(await portalApi.nodeData.usageOwners(basePath, ids, signal));
+  };
+  const [totals, daily, sessions, quota, events, owners] = await Promise.allSettled([
     read(`/token-usage?period=${period}`),
     read(`/token-usage/daily?period=${period}`),
-    read(`/token-usage/sessions?period=${period}`),
+    sessionsRead,
     read('/usage'),
     read(`/token-usage/events?period=${period}&page=1&page_size=${EVENTS_PER_NODE}`),
+    readOwners(),
   ]);
   const latencyMs = Math.max(0, Math.round(performance.now() - started));
   const scopeErrors = {
     summary: failure(totals),
     daily: failure(daily),
     sessions: failure(sessions, true),
+    owners: failure(owners, true),
     quota: failure(quota, true),
     events: failure(events, true),
   };
@@ -70,7 +80,7 @@ async function readMachine(
     nodeId: machine.id,
     name,
     accent,
-    usage: usage ?? previous?.usage ?? null,
+    usage: usage ? { ...usage, owners: answer(owners) ?? previous?.usage?.owners ?? null } : previous?.usage ?? null,
     quota: nextQuota ?? previous?.quota ?? null,
     events: nextEvents ?? previous?.events ?? [],
     latencyMs,

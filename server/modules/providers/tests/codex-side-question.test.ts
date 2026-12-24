@@ -6,7 +6,7 @@ import test from 'node:test';
 
 import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
 import { codexRuntime } from '@/modules/providers/list/codex/codex-runtime.provider.js';
-import type { ProviderRuntimeContext, SideQuestionOutcome, SideQuestionRequest } from '@/shared/types.js';
+import type { ProviderRuntimeContext, SideQuestionOutcome, SideQuestionRequest, SideQuestionSink } from '@/shared/types.js';
 import {
   SIDE_CONVERSATION_BOUNDARY_PROMPT,
   SIDE_CONVERSATION_DEVELOPER_INSTRUCTIONS,
@@ -33,12 +33,12 @@ const QUESTION = 'Which file holds the router?';
 type AskInput = { threadId: string; cwd: string; model: string; question: string; signal: AbortSignal };
 type AppServerSideQuestion = {
   resolveCommand?: () => { command: string; args: string[]; env: NodeJS.ProcessEnv };
-  askSideQuestion?: (input: AskInput, onDelta: (text: string) => void) => Promise<string>;
+  askSideQuestion?: (input: AskInput, onDelta: (text: string) => void, onForked?: (threadId: string) => void) => Promise<string>;
 };
 type RuntimeSideQuestion = {
   askSideQuestion?: (
     request: SideQuestionRequest,
-    sink: { delta(text: string): void },
+    sink: SideQuestionSink,
     context: ProviderRuntimeContext,
   ) => Promise<SideQuestionOutcome>;
 };
@@ -412,7 +412,9 @@ test('the turn starts on the fork\'s thread with the boundary prompt and then th
 test('deltas for the fork are forwarded in order and the answer resolves after turn/completed', { concurrency: false }, async () => {
   await withFakeAppServer('complete', async () => {
     const deltas: string[] = [];
-    const answer = await appServer.askSideQuestion!(askInput(), (text) => { deltas.push(text); });
+    const forks: string[] = [];
+    const answer = await appServer.askSideQuestion!(askInput(), (text) => { deltas.push(text); }, (threadId) => { forks.push(threadId); });
+    assert.deepEqual(forks, [FORK_THREAD]);
     assert.deepEqual(deltas, ['The router ', 'is in ', 'src/router.ts.'], 'another thread\'s delta is not forwarded');
     assert.equal(answer, 'The router is in src/router.ts.');
   });
@@ -554,17 +556,22 @@ async function withStubbedClient(
 
 test('codexRuntime asks on the session\'s thread, project and model, and streams to the sink', { concurrency: false }, async () => {
   const inputs: AskInput[] = [];
-  await withStubbedClient(async (input, onDelta) => {
+  await withStubbedClient(async (input, onDelta, onForked) => {
     inputs.push(input);
+    onForked?.(FORK_THREAD);
     onDelta('Hel');
     onDelta('lo');
     return 'Hello';
   }, async () => {
     const deltas: string[] = [];
     const sideRequest = request();
-    const outcome = await runtime.askSideQuestion!(sideRequest, { delta: (text) => { deltas.push(text); } }, context);
+    const forks: string[] = [];
+    const outcome = await runtime.askSideQuestion!(sideRequest, {
+      delta: (text) => { deltas.push(text); }, forked: (threadId) => { forks.push(threadId); },
+    }, context);
 
     assert.equal(inputs.length, 1);
+    assert.deepEqual(forks, [FORK_THREAD]);
     assert.equal(inputs[0]?.threadId, PARENT_THREAD);
     assert.equal(inputs[0]?.cwd, '/work/project');
     assert.equal(inputs[0]?.model, 'gpt-5.6');

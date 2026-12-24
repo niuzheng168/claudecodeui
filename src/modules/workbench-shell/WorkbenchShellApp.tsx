@@ -274,6 +274,7 @@ function WorkbenchShellInner({
               machines={machines}
               projects={projects}
               sessions={sessions}
+              unlistedProject={engine.unlistedProject}
               principal={{ id: runtime.principal.id, username: runtime.principal.username, role: runtime.principal.role }}
               legacyFallbackUrl={legacyUrl()}
               uiRelease={runtime.uiRelease}

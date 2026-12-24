@@ -282,6 +282,20 @@ CREATE TABLE IF NOT EXISTS superseded_provider_sessions (
 `;
 
 /**
+ * Provider sessions that worked for a session on the side and leave no row of
+ * their own: a side chat once it is closed, and the copy of the conversation a
+ * side question is asked on. The model gateway records tokens under the
+ * provider session's id, so this is what still says whose tokens they were.
+ */
+export const SESSION_SIDE_WORK_TABLE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS session_side_work (
+    provider_session_id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+`;
+
+/**
  * Session messages the Portal delivered here through `/api/codey/v1/messages`,
  * by the Portal's message ID. The Portal retries a delivery it could not
  * confirm; this row is what makes the retry return the first result instead
@@ -531,6 +545,8 @@ ${USER_PREFERENCES_TABLE_SCHEMA_SQL}
 ${SESSION_DRAFTS_TABLE_SCHEMA_SQL}
 
 ${SUPERSEDED_PROVIDER_SESSIONS_TABLE_SCHEMA_SQL}
+
+${SESSION_SIDE_WORK_TABLE_SCHEMA_SQL}
 
 ${CODEY_INBOUND_MESSAGES_TABLE_SCHEMA_SQL}
 

@@ -148,38 +148,40 @@ function createUsageMockPortalApi(): {
     }
     if (url.includes('/api/node-data/node-alpha/token-usage/events')) {
       return jsonResponse({
-        events: [
+        items: [
           {
-            id: 'evt-1',
+            id: 1,
             created_at_ms: Date.parse('2026-12-18T11:30:00Z'),
             model: 'claude-sonnet-4',
-            endpoint: '/v1/messages',
-            source: 'claude',
+            endpoint: 'provider_messages',
+            source: 'provider',
             reasoning_effort: 'high',
             input_tokens: 1_400 * mult,
             output_tokens: 600 * mult,
             total_tokens: 2_000 * mult,
-            cost: { currency: 'USD', amount: 1.0 * mult },
+            cost: { currency: 'USD', amount: 1.0 * mult, source: 'config' },
           },
         ],
+        page: 1, page_size: 40, total: 1, total_pages: 1,
       });
     }
     if (url.includes('/api/node-data/node-beta/token-usage/events')) {
       return jsonResponse({
-        events: [
+        items: [
           {
-            id: 'evt-2',
+            id: 2,
             created_at_ms: Date.parse('2026-12-18T11:45:00Z'),
             model: 'gpt-5.3-codex',
-            endpoint: '/v1/responses',
-            source: 'codex',
+            endpoint: 'responses',
+            source: 'copilot',
             reasoning_effort: 'medium',
             input_tokens: 350 * mult,
             output_tokens: 150 * mult,
             total_tokens: 500 * mult,
-            cost: { currency: 'USD', amount: 0.25 * mult },
+            cost: { currency: 'USD', amount: 0.25 * mult, source: 'copilot' },
           },
         ],
+        page: 1, page_size: 40, total: 1, total_pages: 1,
       });
     }
     if (url.includes('/api/node-data/node-alpha/token-usage')) {
@@ -415,7 +417,10 @@ describe('UsagePanel', () => {
     // Daily timeline, Copilot quota consistency section, and recent events render
     expect(screen.getByTestId('usage-daily-timeline')).toBeTruthy();
     expect(screen.getByTestId('usage-quotas-section').textContent).toContain('octocat');
-    expect(screen.getByTestId('usage-events-section')).toBeTruthy();
+    // Both machines' requests, newest first
+    expect([...screen.getByTestId('usage-events-section').querySelectorAll('tbody tr')].map((row) => row.textContent)).toEqual([
+      expect.stringContaining('gpt-5.3-codex'), expect.stringContaining('claude-sonnet-4'),
+    ]);
 
     // Switch grouping to "按模型" (model) and verify both models appear
     fireEvent.click(screen.getByTestId('usage-group-model'));
@@ -483,6 +488,92 @@ describe('UsagePanel', () => {
     fireEvent.click(screen.getByTestId('usage-refresh'));
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Machine a：用量汇总（ACA 连接节点超时）'));
     expect(screen.getByTestId('usage-total-tokens').textContent).toBe('500');
+  });
+});
+
+describe('UsagePanel by session and project', () => {
+  const totals = (tokens: number) => ({ total_tokens: tokens, request_count: 1 });
+  /** Machine `new` says whose the gateway's sessions are, `old` has no such route. */
+  const open = (owners: () => Response) => {
+    const asked: Array<{ url: string; body: unknown }> = [];
+    const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/usage-owners')) {
+        asked.push({ url, body: JSON.parse(String(init?.body)) });
+        return url.startsWith('/cloudcli/new/') ? owners() : new Response('Cannot POST', { status: 404 });
+      }
+      if (url.includes('/token-usage/sessions')) {
+        return jsonResponse({ sessions: [
+          { session_id: 'native-1', totals: totals(500) }, { session_id: 'native-0', totals: totals(300) },
+          { session_id: 'native-archived', totals: totals(200) }, { session_id: 'found-on-disk', totals: totals(100) },
+          { session_id: null, totals: totals(50) },
+        ] });
+      }
+      if (url.includes('/token-usage/daily')) return jsonResponse({ days: [] });
+      return url.includes('/token-usage?') ? jsonResponse({ totals: totals(1_150) }) : jsonResponse({ error: '没有' }, 404);
+    });
+    const portalApi = createPortalApiClient({ fetchFn: fetchFn as typeof fetch, onUnauthorized: vi.fn() });
+    const unlistedProject = vi.fn((_nodeId: string, _sessionId: string, owner: { path: string } | null) =>
+      (owner ? (owner.path === '/workspace/alpha' ? 'proj-alpha' : null) : undefined));
+    render(
+      <UsagePanel
+        portalApi={portalApi}
+        machines={[
+          { ...MACHINES[0], id: 'new', name: 'New', basePath: '/cloudcli/new/' },
+          { ...MACHINES[1], id: 'old', name: 'Old' },
+        ]}
+        projects={PROJECTS}
+        sessions={['new', 'old'].flatMap((nodeId) => ['app-1', 'found-on-disk'].map((sessionId) =>
+          ({ ...SESSIONS[0], key: `${nodeId}/${sessionId}`, nodeId, sessionId, title: `${nodeId} ${sessionId}` })))}
+        unlistedProject={unlistedProject}
+      />,
+    );
+    return asked;
+  };
+  const rows = () => [...screen.getByTestId('usage-breakdown-section').querySelectorAll('tbody tr')]
+    .map((row) => [...row.querySelectorAll('td')].slice(0, 2).map((cell) => cell.textContent));
+
+  it('counts what a harness calls its session for the Codey session, listed or not, and leaves older machines as they were', async () => {
+    const owner = (id: string, sessionId: string, title: string) =>
+      ({ id, sessionId, title, projectPath: '/workspace/alpha', createdAt: '2026-12-01T00:00:00.000Z' });
+    const asked = open(() => jsonResponse({ success: true, data: { sessions: [
+      owner('native-1', 'app-1', 'Other title'), owner('native-0', 'app-1', 'Other title'), owner('native-archived', 'app-2', 'Archived chat'),
+    ] } }));
+    await waitFor(() => expect(screen.getByTestId('usage-total-tokens').textContent).toBe(formatCompact(2_300)));
+    const ids = ['native-1', 'native-0', 'native-archived', 'found-on-disk'];
+    expect(asked).toEqual(expect.arrayContaining([
+      { url: '/cloudcli/new/api/providers/sessions/usage-owners', body: { ids } },
+      { url: '/cloudcli/old/api/providers/sessions/usage-owners', body: { ids } },
+    ]));
+    // A machine without the route is not in trouble.
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('usage-group-session'));
+    expect(rows()).toEqual([
+      [expect.stringContaining('Old 上没对上会话的调用'), '1,050'],
+      [expect.stringContaining('new app-1'), '800'],
+      [expect.stringContaining('Archived chat'), '200'],
+      [expect.stringContaining('new found-on-disk'), '100'],
+      [expect.stringContaining('old found-on-disk'), '100'],
+      [expect.stringContaining('New 上没对上会话的调用'), '50'],
+    ]);
+    fireEvent.click(screen.getByTestId('usage-group-project'));
+    expect(rows()).toEqual([[expect.stringContaining('Alpha App'), '1,200'], [expect.stringContaining('没对上会话的调用'), '1,100']]);
+  });
+
+  it('says when a machine failed to tell, and keeps what it told before', async () => {
+    let failing = false;
+    open(() => (failing ? jsonResponse({ error: '机器没有回应' }, 504) : jsonResponse({ success: true, data: { sessions: [
+      { id: 'native-1', sessionId: 'app-1', title: '', projectPath: null, createdAt: null },
+    ] } })));
+    await waitFor(() => expect(screen.getByTestId('usage-total-tokens').textContent).toBe(formatCompact(2_300)));
+    fireEvent.click(screen.getByTestId('usage-group-session'));
+    const matched = [expect.stringContaining('new app-1'), '500'];
+    expect(rows()).toContainEqual(matched);
+    failing = true;
+    fireEvent.click(screen.getByTestId('usage-refresh'));
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('New：会话对应（机器没有回应）'));
+    expect(rows()).toContainEqual(matched);
   });
 });
 

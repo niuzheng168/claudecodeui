@@ -978,6 +978,13 @@ export const sessionsService = {
       }
     }
 
+    // Its tokens were spent for the session it was opened from.
+    if (session.forked_from_session_id) {
+      const providerSessionIds = new Set(sessionsDb.getSupersededProviderSessionIds(sideChatSessionId, provider));
+      if (session.provider_session_id) providerSessionIds.add(session.provider_session_id);
+      for (const id of providerSessionIds) sessionsDb.recordSideWork(id, session.forked_from_session_id);
+    }
+
     if (provider !== 'codex' || !isNativeCodex) {
       sessionsDb.clearSupersededProviderSessions(sideChatSessionId);
     }

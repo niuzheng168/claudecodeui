@@ -81,12 +81,13 @@ test('Copilot xhigh reasoning_effort is exposed as extra_high and forwarded as x
       });
     }
     requests.push(JSON.parse(String(init?.body)));
+    assert.equal(new Headers(init?.headers).get('x-session-affinity'), 'native-google');
     const sse = `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: 'ok' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`;
     return new Response(sse, { headers: { 'Content-Type': 'text/event-stream' } });
   } });
   const models = await gateway.getModels();
   assert.deepEqual(models.OPTIONS[0].effort?.values.map(v => v.value), ['low', 'medium', 'high', 'extra_high']);
-  const bridge = await gateway.open('gemini-4-neon', 'extra_high');
+  const bridge = await gateway.open('gemini-4-neon', 'extra_high', 'native-google');
   t.after(() => bridge.close());
   const response = await fetch(`${bridge.credentials.baseUrl}/v1beta/models/gemini-4-neon:generateContent`, {
     method: 'POST', headers: { 'x-goog-api-key': bridge.credentials.apiKey },

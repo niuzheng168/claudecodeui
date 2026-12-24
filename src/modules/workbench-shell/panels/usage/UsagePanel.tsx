@@ -22,7 +22,7 @@ import {
   toggleSelectedNode,
   usageRows,
 } from '@/modules/workbench-shell/model';
-import type { UsageEvent, UsageGroup, UsagePeriod } from '@/modules/workbench-shell/model';
+import type { UsageEvent, UsageGroup, UsageOwner, UsagePeriod } from '@/modules/workbench-shell/model';
 import { readUsageFilters, writeUsageFilters } from '@/modules/workbench-shell/panels/usage/usageFilters';
 import type { UsageFilters } from '@/modules/workbench-shell/panels/usage/usageFilters';
 import { useUsageData } from '@/modules/workbench-shell/panels/usage/useUsageData';
@@ -41,8 +41,10 @@ export type UsagePanelProps = {
   machines?: readonly WorkbenchMachineSummary[];
   /** Names for the ranking by project. */
   projects?: readonly WorkbenchProject[];
-  /** The sessions the machines' gateways name by ID. */
+  /** The listed sessions, which give their usage its title and project. */
   sessions?: readonly WorkbenchSessionSummary[];
+  /** The project of a session that is not listed; undefined when nothing is known of the session. */
+  unlistedProject?: (nodeId: string, sessionId: string, owner: UsageOwner | null) => string | null | undefined;
   /** Opens a session of the ranking by session. */
   onOpenSession?: (nodeId: string, sessionId: string) => void;
 };
@@ -50,6 +52,7 @@ export type UsagePanelProps = {
 const NO_MACHINES: readonly WorkbenchMachineSummary[] = [];
 const NO_PROJECTS: readonly WorkbenchProject[] = [];
 const NO_SESSIONS: readonly WorkbenchSessionSummary[] = [];
+const noProject = (_nodeId: string, _sessionId: string, owner: UsageOwner | null) => (owner ? null : undefined);
 
 const RANKED_LIMIT = 12;
 const DEFAULT_EVENTS_LIMIT = 20;
@@ -156,6 +159,7 @@ export function UsagePanel({
   machines = NO_MACHINES,
   projects = NO_PROJECTS,
   sessions = NO_SESSIONS,
+  unlistedProject = noProject,
   onOpenSession,
 }: UsagePanelProps) {
   const machinesPending = useMachinesPending();
@@ -205,9 +209,14 @@ export function UsagePanel({
   }, [sessions]);
 
   const lookupSession = useCallback(
-    (nodeId: string, gatewaySessionId: string) =>
-      sessionLookupMap.get(sessionKey(nodeId, gatewaySessionId)) ?? null,
-    [sessionLookupMap],
+    (nodeId: string, sessionId: string, owner: UsageOwner | null) => {
+      const key = sessionKey(nodeId, sessionId);
+      const listed = sessionLookupMap.get(key);
+      if (listed) return listed;
+      const projectId = unlistedProject(nodeId, sessionId, owner);
+      return projectId === undefined ? null : { key, title: owner?.title || `会话 ${sessionId.slice(0, 8)}`, projectId };
+    },
+    [sessionLookupMap, unlistedProject],
   );
 
   const resolveProjectName = useCallback(

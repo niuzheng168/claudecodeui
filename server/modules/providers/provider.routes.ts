@@ -22,6 +22,7 @@ import {
 } from '@/modules/providers/services/pr-auto-drive.service.js';
 import { reviewNotifierService } from '@/modules/providers/services/review-notifier.service.js';
 import { sideQuestionsService } from '@/modules/providers/services/side-questions.service.js';
+import { listUsageOwners } from '@/modules/providers/services/session-usage-owners.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import type {
   CustomProviderModelEffort,
@@ -1313,6 +1314,25 @@ router.delete(
         : undefined;
     const drives = await prAutoDriveService.stopDrive(sessionId, prUrl);
     res.json(createApiSuccessResponse({ drives }));
+  }),
+);
+
+/** The sessions that the ids the model gateway recorded usage under belong to, for the usage page. */
+router.post(
+  '/sessions/usage-owners',
+  asyncHandler(async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const ids = Array.isArray(body.ids)
+      ? body.ids.filter((id): id is string => typeof id === 'string' && SESSION_ID_PATTERN.test(id))
+      : [];
+    // The gateway lists at most 1000 sessions.
+    if (ids.length === 0 || ids.length > 1000) {
+      throw new AppError('ids must list 1 to 1000 session ids.', {
+        code: 'INVALID_REQUEST_BODY',
+        statusCode: 400,
+      });
+    }
+    res.json(createApiSuccessResponse({ sessions: await listUsageOwners(ids) }));
   }),
 );
 

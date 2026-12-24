@@ -87,6 +87,30 @@ describe('what the page lists', () => {
     });
   });
 
+  it('knows the project of a session no machine lists by its place, else by where its machine says it was started', async () => {
+    const { engine } = await open({
+      portal: {
+        'GET /api/workbench/projects': {
+          projects: [project('p-1', 'one', [{ nodeId: NODE_A, path: '/home/me/one', addedAt: '2026-01-01T00:00:00.000Z' }]), project('p-2', 'two')],
+          sessions: [{ nodeId: NODE_A, sessionId: 'moved', projectId: 'p-2' }, { nodeId: NODE_A, sessionId: 'out', projectId: null }],
+        },
+      },
+      machines: {
+        [NODE_A]: {
+          'GET /api/projects': [listedProject('dir-1', '/trees/one-fix', [], { repository: { worktree: true, root: '/home/me/one' } })],
+        },
+      },
+    });
+
+    const started = (path: string) => ({ path, createdAt: '2026-12-01T00:00:00.000Z' });
+    expect(engine.unlistedProject(NODE_A, 'moved', null)).toBe('p-2');
+    expect(engine.unlistedProject(NODE_A, 'out', started('/home/me/one'))).toBeNull();
+    expect(engine.unlistedProject(NODE_A, 'archived', started('/home/me/one/src'))).toBe('p-1');
+    expect(engine.unlistedProject(NODE_A, 'archived', started('/trees/one-fix'))).toBe('p-1');
+    expect(engine.unlistedProject(NODE_A, 'archived', started('/elsewhere'))).toBeNull();
+    expect(engine.unlistedProject(NODE_A, 'stranger', null)).toBeUndefined();
+  });
+
   it('orders projects by the user, else by their latest session, and keeps rows that did not change', async () => {
     const { state, engine } = await open({
       portal: {

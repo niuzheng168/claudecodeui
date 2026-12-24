@@ -27,6 +27,7 @@ async function setup(mode: string, run: (fixture: {
   capture: string;
   events: NormalizedMessage[];
   bridgeEnvs: NodeJS.ProcessEnv[];
+  openedFor: Array<string | undefined>;
   writer: { send(event: unknown): void; setSessionId(id: string): void };
 }) => Promise<void>) {
   const previous = { ...process.env };
@@ -58,13 +59,17 @@ async function setup(mode: string, run: (fixture: {
   sessionsDb.createAppSession('app-google', 'antigravity', cwd, 'Test');
   const capture = path.join(root, 'request.json');
   const bridgeEnvs: NodeJS.ProcessEnv[] = [];
+  const openedFor: Array<string | undefined> = [];
   const runtime = createAntigravityRuntime({
     ...(mode === 'managed' ? { gateway: {
       isManaged: () => true,
       getModels: async () => ({ OPTIONS: [], DEFAULT: '' }),
       getContextWindow: async () => 1_000_000,
       chatCompletionsRequest: () => null,
-      open: async () => ({ credentials: { apiKey: 'per-turn-token', baseUrl: 'http://127.0.0.1:12345', vertex: false }, close: async () => {} }),
+      open: async (_model: string, _effort?: string, sessionId?: string) => {
+        openedFor.push(sessionId);
+        return { credentials: { apiKey: 'per-turn-token', baseUrl: 'http://127.0.0.1:12345', vertex: false }, close: async () => {} };
+      },
     } } : {}),
     createBridge: (workspace, environment) => {
       bridgeEnvs.push({ ...environment });
@@ -88,7 +93,7 @@ async function setup(mode: string, run: (fixture: {
     normalizeMessage: () => [],
   };
   try {
-    await run({ runtime, root, cwd, capture, events, bridgeEnvs, context, writer: {
+    await run({ runtime, root, cwd, capture, events, bridgeEnvs, openedFor, context, writer: {
       send: event => { events.push(event as NormalizedMessage); },
       setSessionId: id => {
         nativeId = id;
@@ -105,8 +110,9 @@ async function setup(mode: string, run: (fixture: {
 }
 
 test('managed SDK receives only its per-turn credential, not Google or node proxy secrets', async () => {
-  await setup('managed', async ({ runtime, context, cwd, capture, bridgeEnvs, writer }) => {
+  await setup('managed', async ({ runtime, context, cwd, capture, bridgeEnvs, openedFor, writer }) => {
     await runtime.run('Through Copilot', { sessionId: 'app-google', cwd, model: 'gemini-4-carbon' }, writer, context);
+    assert.deepEqual(openedFor, [sessionsDb.getSessionById('app-google')?.provider_session_id], 'its usage is recorded under its session');
     const body = await readFile(capture, 'utf8');
     assert.equal(JSON.parse(body).credentials.apiKey, 'per-turn-token');
     assert.equal(JSON.parse(body).managed, true);

@@ -860,6 +860,37 @@ export const sessionsDb = {
     return rows.map((row) => row.provider_session_id);
   },
 
+  /** Records that a provider session worked for a session on the side (see SESSION_SIDE_WORK_TABLE_SCHEMA_SQL). */
+  recordSideWork(providerSessionId: string, sessionId: string): void {
+    getConnection().prepare(
+      `INSERT INTO session_side_work (provider_session_id, session_id) VALUES (?, ?)
+       ON CONFLICT(provider_session_id) DO UPDATE SET session_id = excluded.session_id`
+    ).run(providerSessionId, sessionId);
+  },
+
+  /**
+   * The session each provider session belongs to, by the provider session's id:
+   * the one that runs on it, that left it behind (an edited message, a cleared
+   * context), or that it worked for on the side. Ids of no session still
+   * indexed are missing from the result.
+   */
+  getSessionsByProviderSessionIds(providerSessionIds: string[]): Map<string, SessionRow> {
+    const rows = getConnection()
+      .prepare(
+        `SELECT wanted.value AS wanted_id, ${SESSION_ROW_COLUMNS}
+         FROM json_each(?) AS wanted
+         JOIN sessions ON session_id = COALESCE(
+           (SELECT session_id FROM sessions WHERE provider_session_id = wanted.value LIMIT 1),
+           (SELECT session_id FROM sessions WHERE session_id = wanted.value),
+           (SELECT session_id FROM session_side_work WHERE provider_session_id = wanted.value),
+           (SELECT session_id FROM superseded_provider_sessions WHERE provider_session_id = wanted.value LIMIT 1)
+         )`
+      )
+      .all(JSON.stringify(providerSessionIds)) as Array<SessionRow & { wanted_id: string }>;
+
+    return new Map(rows.map(({ wanted_id: wantedId, ...row }) => [wantedId, normalizeSessionRow(row as SessionRow)]));
+  },
+
   /**
    * Forgets what a session left behind, once the session itself is gone.
    *

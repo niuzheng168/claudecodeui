@@ -516,11 +516,16 @@ export type SideQuestionRequest = {
 };
 
 /**
- * Output callback for receiving streamed text of a side question answer.
+ * Output callbacks of a side question.
  *
- * Implementations call `delta(text)` each time a piece of the answer arrives.
+ * Implementations call `delta(text)` each time a piece of the answer arrives,
+ * and `forked(providerSessionId)` once if they answer on a copy of the
+ * conversation, with the copy's own provider-native id.
  */
-export type SideQuestionSink = { delta(text: string): void };
+export type SideQuestionSink = {
+  delta(text: string): void;
+  forked?(providerSessionId: string): void;
+};
 
 /**
  * Result of asking a side question on the provider runtime.

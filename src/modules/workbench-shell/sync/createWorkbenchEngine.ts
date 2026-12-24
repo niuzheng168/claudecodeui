@@ -10,6 +10,7 @@ import {
   readStored,
   writeStored,
 } from '@/modules/workbench-shell/sync/engineCore';
+import type { EngineCore } from '@/modules/workbench-shell/sync/engineCore';
 import { createListActions } from '@/modules/workbench-shell/sync/listActions';
 import { createListings } from '@/modules/workbench-shell/sync/listings';
 import { createNewSessions } from '@/modules/workbench-shell/sync/newSession';
@@ -38,6 +39,8 @@ export type WorkbenchEngine = {
   followSession: (nodeId: string, sessionId: string, startedIn?: string | null) => void;
   /** The settings page chose another main node. */
   adoptMainNode: (nodeId: string | null) => void;
+  /** The project of a session no listing reaches (older, archived): see `EngineCore`. */
+  unlistedProject: EngineCore['unlistedProject'];
   /** Puts pending changes on the page now. */
   flush: () => void;
 };
@@ -322,6 +325,7 @@ export function createWorkbenchEngine({
     start,
     chooseDirectory: newSessions.chooseDirectory,
     followSession: newSessions.followSession,
+    unlistedProject: core.unlistedProject,
     adoptMainNode: (nodeId) => {
       state.mainNodeId = nodeId;
       core.render();

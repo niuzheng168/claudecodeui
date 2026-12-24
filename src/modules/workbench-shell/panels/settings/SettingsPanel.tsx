@@ -8,6 +8,7 @@ import { MachinesSection } from '@/modules/workbench-shell/panels/settings/Machi
 import { SecuritySection } from '@/modules/workbench-shell/panels/settings/SecuritySection';
 import type { SecurityPrincipalSummary } from '@/modules/workbench-shell/panels/settings/SecuritySection';
 import { UsagePanel } from '@/modules/workbench-shell/panels/usage/UsagePanel';
+import type { UsagePanelProps } from '@/modules/workbench-shell/panels/usage/UsagePanel';
 import type {
   NotifyFn,
   WorkbenchMachineSummary,
@@ -28,6 +29,8 @@ export type SettingsPanelProps = {
   projects?: readonly WorkbenchProject[];
   /** Optional known sessions forwarded to the embedded Usage tab. */
   sessions?: readonly WorkbenchSessionSummary[];
+  /** Forwarded to the embedded Usage tab. */
+  unlistedProject?: UsagePanelProps['unlistedProject'];
   /** The signed-in account; `role: 'admin'` brings the 管理 section. */
   principal?: SecurityPrincipalSummary | null;
   /** Explicit URL for the Legacy Workbench escape hatch. Defaults to `'/workbench?legacy=1'`. */
@@ -80,6 +83,7 @@ export function SettingsPanel({
   machines,
   projects,
   sessions,
+  unlistedProject,
   principal,
   legacyFallbackUrl = '/workbench?legacy=1',
   uiRelease,
@@ -188,6 +192,7 @@ export function SettingsPanel({
           machines={machines}
           projects={projects}
           sessions={sessions}
+          unlistedProject={unlistedProject}
           onOpenSession={onOpenSession}
         />
       )}

@@ -587,7 +587,7 @@ async function askCodexSideQuestion(
     }, (delta) => {
       answer += delta;
       sink.delta(delta);
-    });
+    }, sink.forked);
     return { status: 'done', answer: text };
   } catch (error) {
     return { status: 'error', error: error instanceof Error ? error.message : String(error), answer };
