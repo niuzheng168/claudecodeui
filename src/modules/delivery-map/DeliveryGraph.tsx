@@ -95,6 +95,7 @@ export function DeliveryGraph({ plan, lanesOf, selectedId, onSelect }: DeliveryG
     const step = shownStep(plan, item.id, Boolean(lane));
     const doing = step ? `${step.needsUser ? `${t('deliveryMap.needsYou')} · ` : ''}${stepText(step, t, i18n.language)}` : '';
     const status = t(`deliveryMap.graph.status.${item.status}`);
+    const added = plan.run?.status === 'running' && plan.run.steps.get(item.id)?.added ? t('deliveryMap.run.addedShort') : '';
     const owner = item.assignedTo && item.assignedTo !== plan.root.assignedTo ? item.assignedTo : '';
     return (
       <button
@@ -115,7 +116,7 @@ export function DeliveryGraph({ plan, lanesOf, selectedId, onSelect }: DeliveryG
           <PlanMark status={item.status} /> {item.title}
         </span>
         <span className="block w-full truncate text-[11px] text-muted-foreground">
-          {[`#${item.id}`, status, owner, lane ? '' : item.pullRequests.length > 0 ? t('deliveryMap.tab.count', { count: item.pullRequests.length }) : ''].filter(Boolean).join(' · ')}
+          {[`#${item.id}`, status, added, owner, lane ? '' : item.pullRequests.length > 0 ? t('deliveryMap.tab.count', { count: item.pullRequests.length }) : ''].filter(Boolean).join(' · ')}
         </span>
         {lane && <StepStrip lane={lane} />}
         {step ? (
@@ -217,7 +218,7 @@ export function PlanItemDetail({ plan, item, listed, hasPullRequest, onSelect, o
       </div>
       {related(t('deliveryMap.graph.waitsFor'), item.after)}
       {related(t('deliveryMap.graph.before'), plan.nodes.filter((node) => node.after.includes(item.id)).map((node) => node.id))}
-      <PlanRunItem plan={plan} item={item} controls={runControls} openerOf={openerOf} />
+      <PlanRunItem plan={plan} item={item} controls={runControls} openerOf={openerOf} onSelect={onSelect} />
       {children}
       {listed.map(({ lane, session }) => {
         const at = laneText(lane);

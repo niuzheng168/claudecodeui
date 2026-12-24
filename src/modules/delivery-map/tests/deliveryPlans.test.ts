@@ -64,6 +64,20 @@ test('a plan being carried out says what its items do until their PR says more',
   assert.deepEqual(plansOf(read.plans, new Set(), 's-1').map((entry) => entry.key), ['contoso/1', 'contoso/6']);
 });
 
+test('what came onto a plan during its run says who brought it, and what waits for the user is never kept quiet', () => {
+  const run = {
+    id: 'r-1', status: 'running', counts: {},
+    steps: [
+      { id: 2, step: 'working', added: { by: 'Cloud worker', why: 'Found while doing #3', source: 3, needed: true } }, { id: 3, step: 'pr' },
+      { id: 4, step: 'pr', needsUser: true, detail: 'PR #7 等批准已经 2 小时', actions: [] }, { id: 5, step: 'new_item', needsUser: true, actions: ['exclude', 'include'] },
+    ],
+  };
+  const read = readDeliveryPlans({ plans: [plan({ run })] })!.plans[0]!;
+  assert.deepEqual([...read.run!.steps.values()].map((step) => step.added), [{ by: 'Cloud worker', why: 'Found while doing #3', source: 3, needed: true }, null, null, null]);
+  assert.deepEqual(read.run!.steps.get(5)!.actions, ['include', 'exclude']);
+  assert.deepEqual([shownStep(read, 3, false), shownStep(read, 4, true)?.step, shownStep(read, 5, false)?.step], [null, 'pr', 'new_item']);
+});
+
 test('a PR of another session follows the same rules as one of this session', () => {
   const read = readDeliveryPlans({
     plans: [],

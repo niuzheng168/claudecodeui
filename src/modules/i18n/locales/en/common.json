@@ -519,6 +519,14 @@
       "confirmHint": "Counts the item as done, so what waits for it can start",
       "retry": "Open a new session",
       "retryHint": "Does it again in a new session in the same task folder; the earlier session is kept",
+      "include": "Do it",
+      "includeHint": "Joins this run and starts when its turn comes",
+      "exclude": "Not this time",
+      "excludeHint": "Stays on the plan; tick it under “Change…” to have it done later",
+      "added": "Added during the run",
+      "addedShort": "added",
+      "addedFrom": "from",
+      "addedNeeded": "#{{id}} is not done before it is",
       "failed": "#{{id}}: that did not work: {{reason}}",
       "noProject": "This session is in no project. Move it to one in the Workbench to carry its plan out.",
       "notice": "not carried out yet, {{count}} item(s) left",
@@ -537,7 +545,7 @@
           "resume": "Go on"
         },
         "waiting": "Filling in the settings…",
-        "hint": "The items are done left to right as the graph has them, each in a session of its own; what waits for an item starts once that is through. Their PRs are driven to the merge, and the session that made a change judges whether its rollout is followed too.",
+        "hint": "The items are done left to right as the graph has them, each in a session of its own; what waits for an item starts once that is through. Their PRs are driven to the merge, and the session that made a change judges whether its rollout is followed too. What comes onto the plan meanwhile is done too when your account or the agent at work made it, up to 10 items.",
         "confirmHint": "It starts once you confirm, and can be stopped at any time.",
         "reading": "Reading the latest work items and PRs…",
         "stillReading": "Still reading, just a moment",
@@ -623,6 +631,7 @@
         "working": "A session is on it",
         "working_operate": "A session is carrying it out",
         "pr": "Its PR is on its way",
+        "pr_unapproved": "Nobody has approved its PR",
         "closing": "Closing the work item",
         "reached": "Done",
         "needs_user": "The session needs you",
@@ -631,7 +640,8 @@
         "failed": "No session could be opened",
         "foreign": "Its PR is not one of this project's sessions, so its progress is not known",
         "blocked": "The work item is marked blocked",
-        "elsewhere": "The work item inbox is on it"
+        "elsewhere": "The work item inbox is on it",
+        "new_item": "New on the plan: do it?"
       }
     },
     "project": {

@@ -1069,7 +1069,8 @@ test('a session a plan\'s run opened shows the plan before it has a PR, with who
     id: 'r-1', status: 'running', counts: { total: 3, done: 1, working: 1, waiting: 1, needsUser: 1 },
     steps: [
       { id: 12, step: 'working', how: 'cloud', atWork: { zh: '云端在做', en: 'The cloud is on it' }, session: { nodeId: NODE_ID, sessionId: SESSION.id } },
-      { id: 10, step: 'no_pr', needsUser: true, actions: ['confirm'], session: { nodeId: NODE_ID, sessionId: 'session-other' } },
+      { id: 10, step: 'no_pr', needsUser: true, actions: ['confirm'], session: { nodeId: NODE_ID, sessionId: 'session-other' }, added: { by: 'Cloud worker', why: 'Found on the way', source: 12, needed: true } },
+      { id: 13, step: 'new_item', needsUser: true, detail: 'Made by Sam', actions: ['include', 'exclude'] },
     ],
   };
   deliveryPlansMock.mockImplementation(async () => jsonResponse({ projectId: 'p-1', plans: [{ ...planFixture(), run }], pullRequests: [] }));
@@ -1080,6 +1081,18 @@ test('a session a plan\'s run opened shows the plan before it has a PR, with who
   screen.getByText('Needs you 1');
   fireEvent.click(graph.getByRole('button', { name: '#12 SDK, Not started, The cloud is on it' }));
   within(screen.getByRole('region', { name: 'SDK' })).getByText(/The cloud is on it/);
+
+  // What came onto the plan since: one that joined says where it came from, one that may not is the user's to decide.
+  fireEvent.click(graph.getByRole('button', { name: /^#10 / }));
+  const joined = within(screen.getByRole('region', { name: 'Service' }));
+  joined.getByText(/#12 is not done before it is/);
+  fireEvent.click(joined.getByRole('button', { name: '#12' }));
+  screen.getByRole('region', { name: 'SDK' });
+  planRunsMock.act.mockImplementationOnce(async () => jsonResponse({ ok: true }));
+  fireEvent.click(graph.getByRole('button', { name: /^#13 Demo app, .*Needs you · New on the plan: do it\?/ }));
+  within(screen.getByRole('region', { name: 'Demo app' })).getByRole('button', { name: 'Not this time' });
+  fireEvent.click(within(screen.getByRole('region', { name: 'Demo app' })).getByRole('button', { name: 'Do it' }));
+  await waitFor(() => assert.deepEqual(planRunsMock.act.mock.calls.at(-1), ['p-1', 'r-1', 13, 'include']));
 
   // The user's answer, refused and then taken; and stopping it all.
   planRunsMock.act.mockImplementationOnce(async () => jsonResponse({ error: 'It changed meanwhile' }, 409)).mockImplementation(async () => jsonResponse({ ok: true }));

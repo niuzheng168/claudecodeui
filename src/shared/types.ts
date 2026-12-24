@@ -2777,6 +2777,8 @@ export type PrReviewRequestState = {
   attempts?: number;
   /** It asked again for a later commit, after an earlier request. */
   again?: boolean;
+  /** When the reviewers were reminded of it. */
+  remindedAt?: string;
 };
 
 /** Deployment tracking (深化落实) after a drive's PR merged; `tracking` keeps the drive active. */

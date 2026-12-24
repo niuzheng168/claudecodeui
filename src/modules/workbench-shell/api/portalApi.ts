@@ -398,7 +398,7 @@ export function createPortalApiClient(options: PortalApiClientOptions = {}) {
         // Ends the sessions' turns one after another.
         stop: (projectId: string, runId: string, body: { work: boolean }) =>
           post<Record<string, unknown>>(`${projectBase(projectId)}/plan-runs/${encodeSegment(runId)}/stop`, body, { timeoutMs: 2 * SLOW_REQUEST_TIMEOUT_MS }),
-        act: (projectId: string, runId: string, itemId: number, action: 'retry' | 'confirm') =>
+        act: (projectId: string, runId: string, itemId: number, action: string) =>
           post<Record<string, unknown>>(`${projectBase(projectId)}/plan-runs/${encodeSegment(runId)}/items/${itemId}`, { action }),
       },
       data: {

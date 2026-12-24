@@ -51,7 +51,7 @@ export function ProjectDeliveryTab({ projectId, portalApi, registry, onCountsCha
   const runs = useMemo(() => ({
     onOpen: (plan: DeliveryPlan, refresh: () => void) => setDialog({ kind: 'run', plan, refresh }),
     onStop: (plan: DeliveryPlan, refresh: () => void) => setDialog({ kind: 'stop', plan, refresh }),
-    act: (runId: string, itemId: number, action: 'retry' | 'confirm') => portalApi.projects.planRuns.act(projectId, runId, itemId, action),
+    act: (runId: string, itemId: number, action: string) => portalApi.projects.planRuns.act(projectId, runId, itemId, action),
   }), [portalApi, projectId]);
   const closeDialog = useCallback(() => setDialog(null), []);
   const notify = useCallback((message: string, failed = false) => actions.notify(message, failed ? 'error' : 'success'), [actions]);

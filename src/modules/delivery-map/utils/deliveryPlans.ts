@@ -37,8 +37,11 @@ export type PlanRunStep = {
   detail: string;
   session: { nodeId: string; sessionId: string } | null;
   actions: PlanRunAction[];
+  /** Who brought the item onto the plan while it was being carried out, and why; `needed` when the item it came out of (`source`) is not through before it. */
+  added: { by: string; why: string; source: number | null; needed: boolean } | null;
 };
-export type PlanRunAction = 'retry' | 'confirm';
+const ACTIONS = ['include', 'exclude', 'confirm', 'retry'] as const;
+export type PlanRunAction = typeof ACTIONS[number];
 
 /** A plan being carried out: its items one after another, a session and its PRs each. */
 export type PlanRun = {
@@ -120,11 +123,12 @@ function readRun(value: unknown): PlanRun | null {
     id: text(value.id), status: value.status as PlanRun['status'], detail: text(value.detail), problem: text(value.problem),
     counts: Object.fromEntries(RUN_COUNTS.map((name) => [name, Number(counts[name]) || 0])) as PlanRun['counts'],
     steps: new Map(records(value.steps).filter((step) => Number.isSafeInteger(step.id)).map((step) => {
-      const session = isRecord(step.session) ? step.session : {};
+      const session = isRecord(step.session) ? step.session : {}, added = isRecord(step.added) ? step.added : null;
       return [step.id as number, {
         id: step.id as number, step: text(step.step), how: text(step.how), atWork: readWords(step.atWork), needsUser: step.needsUser === true, waitsFor: numbers(step.waitsFor), detail: text(step.detail),
         session: text(session.nodeId) && text(session.sessionId) ? { nodeId: text(session.nodeId), sessionId: text(session.sessionId) } : null,
-        actions: (Array.isArray(step.actions) ? step.actions : []).filter((action): action is PlanRunAction => action === 'retry' || action === 'confirm'),
+        actions: ACTIONS.filter((action) => Array.isArray(step.actions) && step.actions.includes(action)),
+        added: added && { by: text(added.by), why: text(added.why), source: Number.isSafeInteger(added.source) ? added.source as number : null, needed: added.needed === true },
       }];
     })),
   };
@@ -262,8 +266,9 @@ export function plansOf(plans: DeliveryPlan[], keys: Set<string>, sessionId = ''
 }
 
 /** Used by the graph and an item's details: a step in words; who is at work says it better than that a session is. */
-export function stepText({ step, how, atWork }: PlanRunStep, t: TFunction, language: string): string {
+export function stepText({ step, how, atWork, needsUser }: PlanRunStep, t: TFunction, language: string): string {
   if (step === 'working' && atWork) return portalWords(atWork, language);
+  if (step === 'pr' && needsUser) return t('deliveryMap.run.step.pr_unapproved');
   return t(`deliveryMap.run.step.${step === 'working' && how === 'operate' ? 'working_operate' : step}`, { defaultValue: step });
 }
 
@@ -273,5 +278,5 @@ const QUIET_STEPS = new Set(['done', 'skipped', 'excluded', 'waiting', 'pr', 'cl
 /** What a running plan's item shows of its step: always when it needs the user, else while no PR says more. */
 export function shownStep(plan: DeliveryPlan, itemId: number, hasLane: boolean): PlanRunStep | null {
   const step = plan.run?.status === 'running' ? plan.run.steps.get(itemId) : null;
-  return step && !QUIET_STEPS.has(step.step) && (step.needsUser || !hasLane) ? step : null;
+  return step && (step.needsUser || (!QUIET_STEPS.has(step.step) && !hasLane)) ? step : null;
 }

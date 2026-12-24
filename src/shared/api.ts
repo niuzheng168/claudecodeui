@@ -416,7 +416,7 @@ export function createNodeApi(
       save: (projectId: string, body: Record<string, unknown>) => portalFetch(planRunsPath(projectId), { method: 'PUT', body }),
       stop: (projectId: string, runId: string, body: { work: boolean }) =>
         portalFetch(`${planRunsPath(projectId)}/${encodeURIComponent(runId)}/stop`, { method: 'POST', body }),
-      act: (projectId: string, runId: string, itemId: number, action: 'retry' | 'confirm') =>
+      act: (projectId: string, runId: string, itemId: number, action: string) =>
         portalFetch(`${planRunsPath(projectId)}/${encodeURIComponent(runId)}/items/${itemId}`, { method: 'POST', body: { action } }),
     },
 

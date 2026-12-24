@@ -74,16 +74,18 @@ type PlanRunItemProps = {
   controls?: PlanRunControls;
   /** Opens a session on this page; null for one this page cannot show, which gets a link instead. */
   openerOf: (session: { nodeId: string; sessionId: string }) => (() => void) | null;
+  onSelect: (id: number) => void;
 };
 
-/** Rendered in an item's details: what the plan's run does with it, its session, and the answers the user can give. */
-export function PlanRunItem({ plan, item, controls, openerOf }: PlanRunItemProps) {
+/** Rendered in an item's details: what the plan's run does with it, its session, the answers the user can give, and where it came from when it was not there at the start. */
+export function PlanRunItem({ plan, item, controls, openerOf, onSelect }: PlanRunItemProps) {
   const { t, i18n } = useTranslation();
   const step = plan.run?.steps.get(item.id);
   const running = plan.run?.status === 'running';
   if (!step || (!running && !step.session) || (!step.session && ['done', 'skipped', 'excluded'].includes(step.step))) return null;
   const open = step.session && openerOf(step.session);
   const busy = controls?.acting === `${plan.key}/${item.id}`;
+  const { added } = step, source = added?.source ? plan.nodes.find((node) => node.id === added.source) : null;
   return (
     <div className={cn('flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg px-3 py-2 text-xs', step.needsUser ? 'bg-amber-500/10' : 'bg-primary/5')}>
       <p className="min-w-0 flex-1 basis-60 break-words">
@@ -100,12 +102,20 @@ export function PlanRunItem({ plan, item, controls, openerOf }: PlanRunItemProps
               {t('deliveryMap.run.openSession')}<ArrowUpRight className="h-3 w-3" aria-hidden="true" />
             </a>
           ))}
-        {running && controls && (['confirm', 'retry'] as const).filter((action) => step.actions.includes(action)).map((action) => (
+        {running && controls && step.actions.map((action) => (
           <ActionButton key={action} busy={busy} title={t(`deliveryMap.run.${action}Hint`)} onClick={() => controls.onAct(plan, item.id, action)}>
             {t(`deliveryMap.run.${action}`)}
           </ActionButton>
         ))}
       </span>
+      {added && (
+        <p className="basis-full break-words text-muted-foreground">
+          <strong className="font-semibold">{t('deliveryMap.run.added')}</strong> {added.by}
+          {added.source && <> · {t('deliveryMap.run.addedFrom')} {source ? <button type="button" className={LINK} title={source.title} onClick={() => onSelect(source.id)}>#{source.id}</button> : `#${added.source}`}</>}
+          {added.why && ` · ${added.why}`}
+          {added.source && added.needed && ` · ${t('deliveryMap.run.addedNeeded', { id: added.source })}`}
+        </p>
+      )}
     </div>
   );
 }
