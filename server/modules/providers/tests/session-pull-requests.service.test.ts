@@ -559,15 +559,15 @@ test('the build and work items a creating command also prints are not PRs', asyn
 
   // As a session of a plan had it: the build stood for a PR that never merged.
   assert.deepEqual(await numbers('{id:pullRequestId,by:createdBy.uniqueName,status:status,auto:autoCompleteSetBy}', [
-    '{', '  "auto": null,', '  "by": "alex@example.com",', '  "id": 51349,', '  "status": "active"', '}', 'PR 51349',
-    '{', '  "status": "active",', '  "mergeStatus": "succeeded",', '  "reviewers": [', '    {', '      "n": "Dev",', '      "v": 0', '    }', '  ]', '}', 'description intact', '"42954"',
-    '{"id":752701,"status":"inProgress","result":null}', '"web-ci"',
-  ].join('\n')), [51349]);
+    '{', '  "auto": null,', '  "by": "alex@example.com",', '  "id": 5201,', '  "status": "active"', '}', 'PR 5201',
+    '{', '  "status": "active",', '  "mergeStatus": "succeeded",', '  "reviewers": [', '    {', '      "n": "Dev",', '      "v": 0', '    }', '  ]', '}', 'description intact', '"4310"',
+    '{"id":900701,"status":"inProgress","result":null}', '"web-ci"',
+  ].join('\n')), [5201]);
   // Nor when nothing else tells them apart than the first one's shape.
-  assert.deepEqual(await numbers('{id:pullRequestId}', '{"id":51349,"title":"Add the pipeline"}\n{"id":752701}\n{"id":42954,"state":"Active"}'), [51349]);
+  assert.deepEqual(await numbers('{id:pullRequestId}', '{"id":5201,"title":"Add the pipeline"}\n{"id":900701}\n{"id":4310,"state":"Active"}'), [5201]);
   // Several PRs of one script come in one shape.
   assert.deepEqual((await numbers('{id:pullRequestId,status:status}', '{"id":51,"status":"active"}\n{"id":52,"status":"active"}')).sort(), [51, 52]);
-  assert.deepEqual(await numbers('{id:pullRequestId}', '{"id":752701,"status":"completed","result":"succeeded"}'), []);
+  assert.deepEqual(await numbers('{id:pullRequestId}', '{"id":900701,"status":"completed","result":"succeeded"}'), []);
 });
 
 test('reads az repos pr create flags from the create call, not from mkdir -p before it', async () => {
