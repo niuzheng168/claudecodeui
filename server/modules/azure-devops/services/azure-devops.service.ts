@@ -35,7 +35,7 @@ export type AzureDevOpsPlansInput = {
   organization: string;
   tag: string;
   /**
-   * For carrying the plans out: also who created each item (`createdBy`, `own` when this identity did), and the follow-ups:
+   * For carrying the plans out: also who created each item (`createdBy`, `own` when this identity did, `assignedToMe`), and the follow-ups:
    * items only related to one of a plan's whose text starts with one of these markers and `ado:<organization>/<project>/<item>`.
    */
   run?: { followUps: string[] };
@@ -196,7 +196,7 @@ function planView(raw: Json, organization: string, run: RunReading | null) {
   return {
     view: {
       ...view, after: linkedItems(relations, 'System.LinkTypes.Dependency-Reverse'), pullRequests: [...pullRequests].slice(0, MAX_PLAN_PRS),
-      ...(run ? { createdBy, own: isMe(raw.fields?.['System.CreatedBy'], run.me), ...(source ? { source } : {}) } : {}),
+      ...(run ? { createdBy, own: isMe(raw.fields?.['System.CreatedBy'], run.me), assignedToMe: isMe(raw.fields?.['System.AssignedTo'], run.me), ...(source ? { source } : {}) } : {}),
     },
     children: linkedItems(relations, 'System.LinkTypes.Hierarchy-Forward'),
     related: run?.followUps.length ? linkedItems(relations, 'System.LinkTypes.Related') : [],

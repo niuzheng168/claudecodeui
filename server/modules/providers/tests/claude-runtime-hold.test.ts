@@ -857,3 +857,28 @@ test('a process with a background task still going stays when Claude Desktop or 
     assert.equal(script.released(), false, 'its agent would be cut off');
   });
 });
+
+test('a side chat is told once, beside its first prompt, which session it is about', async () => {
+  const promptHooks = async (sideChatOf?: (sessionId: string) => string | null) => {
+    const { createQuery, script } = createScriptedQuery();
+    let hooks: HookMatchers | undefined;
+    await withRun(async ({ done }) => {
+      script.emit(init());
+      script.emit({ type: 'result', subtype: 'success', session_id: NATIVE_ID });
+      script.end();
+      await done;
+    }, {
+      sideChatOf,
+      createQuery: (input) => {
+        hooks = (input.options.hooks as { UserPromptSubmit?: HookMatchers }).UserPromptSubmit;
+        return createQuery(input);
+      },
+    });
+    return hooks?.flatMap((matcher) => matcher.hooks);
+  };
+  const [hook] = await promptHooks((sessionId) => (sessionId === SESSION_ID ? 'codey://n-1/beside' : null)) ?? [];
+  const told = await hook({ hook_event_name: 'UserPromptSubmit', prompt: 'hello' }) as { hookSpecificOutput: { additionalContext: string } };
+  assert.match(told.hookSpecificOutput.additionalContext, /side chat the user opened beside the session codey:\/\/n-1\/beside\./);
+  assert.deepEqual(await hook({ hook_event_name: 'UserPromptSubmit', prompt: 'again' }), {});
+  assert.equal(await promptHooks(() => null), undefined, 'any other session is not');
+});

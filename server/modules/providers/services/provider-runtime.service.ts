@@ -1,3 +1,4 @@
+import { sessionsDb } from '@/modules/database/index.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { providerModelsService } from '@/modules/providers/services/provider-models.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
@@ -42,6 +43,7 @@ type ProviderRuntimeServiceDependencies = {
     providerSessionId: string | null,
     userId: string | number | null,
   ): ProviderRuntimeWriter | null;
+  sideChatOf(sessionId: string): string | null;
   /**
    * Builds the SDK query for a side-question run. Production leaves this
    * unset so the runtime uses the SDK's own; tests supply a scripted stream.
@@ -70,6 +72,11 @@ const defaultDependencies: ProviderRuntimeServiceDependencies = {
   startFollowUpRun: (provider, sessionId, providerSessionId, userId) => chatRunRegistry.startFollowUpRun({
     appSessionId: sessionId, provider, providerSessionId, userId,
   })?.writer ?? null,
+  sideChatOf: (sessionId) => {
+    const nodeId = process.env.CODEY_PORTAL_NODE_ID;
+    const session = nodeId ? sessionsDb.getSessionById(sessionId) : null;
+    return session?.is_ephemeral && session.forked_from_session_id ? `codey://${nodeId}/${session.forked_from_session_id}` : null;
+  },
 };
 
 /**
@@ -94,6 +101,7 @@ export function createProviderRuntimeService(
     normalizeMessage: (raw, sessionId) => provider.sessions.normalizeMessage(raw, sessionId),
     startFollowUpRun: (sessionId, providerSessionId, userId) =>
       dependencies.startFollowUpRun(provider.id, sessionId, providerSessionId, userId),
+    sideChatOf: dependencies.sideChatOf,
     async isProviderInstalled() {
       try {
         return (await provider.auth.getStatus()).installed;

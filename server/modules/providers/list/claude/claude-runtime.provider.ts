@@ -172,6 +172,8 @@ type ClaudeProcessInit = Pick<ClaudeProcess,
   promptMessage: AnyRecord;
   createQuery?: ProviderRuntimeContext['createQuery'];
   unattended?: boolean;
+  /** The session this one is a side chat of; see ProviderRuntimeContext. */
+  sideChatOf?: string | null;
 };
 
 // Session key -> the Claude Code process serving it, whether a turn is
@@ -1838,13 +1840,19 @@ function emitProcessNotification(proc: ClaudeProcess, event: unknown) {
   });
 }
 
+/** Tells a side chat what it is, so what the user decides there reaches the session it is about. `parent` is that session's ID. */
+const sideChatNote = (parent: string) => `Codey: this is a side chat the user opened beside the session ${parent}. That session sees nothing of it, and it is gone once closed. `
+  + 'When the user decides something here that changes that session\'s work or its plan — work items added or edited, something started, stopped or taken over — tell that session before you finish: '
+  + 'call the Codey send_message tool with the conclusion, who carries it on, and the user\'s own words in `said`. '
+  + 'Work items added to a plan that is being carried out go through plan_run `add`, which tells it by itself.';
+
 /**
  * Binds the SDK callbacks of a process. They outlive the turn that launched
  * it, so they address whichever turn is running now through the record.
  * @param {Object} proc - Process record
  * @param {Object} sdkOptions - SDK options the process is launched with
  */
-function bindProcessCallbacks(proc: ClaudeProcess, sdkOptions: AnyRecord, unattended: boolean) {
+function bindProcessCallbacks(proc: ClaudeProcess, sdkOptions: AnyRecord, unattended: boolean, sideChatOf: string | null) {
   // Notifications are app-facing, so they carry the app session id.
   const appSessionId = () => proc.appSessionId || proc.providerSessionId || null;
   const streamSessionId = () => proc.providerSessionId || proc.appSessionId || null;
@@ -1878,6 +1886,17 @@ function bindProcessCallbacks(proc: ClaudeProcess, sdkOptions: AnyRecord, unatte
       }]
     }]
   };
+  // Beside the prompt, not in the system prompt: that would cost the side chat the cached history it was forked for.
+  if (sideChatOf) {
+    let told = false;
+    sdkOptions.hooks.UserPromptSubmit = [{
+      hooks: [async () => {
+        if (told) return {};
+        told = true;
+        return { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: sideChatNote(sideChatOf) } };
+      }]
+    }];
+  }
 
   // An MCP server asking the person for input mid-call ("elicitation"). The
   // CLI declares form and URL elicitation support to every server, and without
@@ -2195,7 +2214,7 @@ async function pumpProcess(proc: ClaudeProcess) {
  * @param {Object} init - Launch options, the first prompt and the turn's sinks
  * @returns {Object} Process record
  */
-function spawnClaudeProcess({ sdkOptions, signature, promptMessage, resident, turn, writer, sessionSummary, appSessionId, providerSessionId, contextWindow, normalizeMessage, startFollowUpRun, unattended = false, createQuery = (input) => query({ prompt: input.prompt as AsyncIterable<SDKUserMessage>, options: input.options }) }: ClaudeProcessInit): ClaudeProcess {
+function spawnClaudeProcess({ sdkOptions, signature, promptMessage, resident, turn, writer, sessionSummary, appSessionId, providerSessionId, contextWindow, normalizeMessage, startFollowUpRun, unattended = false, sideChatOf = null, createQuery = (input) => query({ prompt: input.prompt as AsyncIterable<SDKUserMessage>, options: input.options }) }: ClaudeProcessInit): ClaudeProcess {
   const proc: ClaudeProcess = {
     key: null,
     // Bound before this record is published or its pump starts.
@@ -2253,7 +2272,7 @@ function spawnClaudeProcess({ sdkOptions, signature, promptMessage, resident, tu
     releaseInput: () => {},
     ended: Promise.resolve()
   };
-  bindProcessCallbacks(proc, sdkOptions, unattended);
+  bindProcessCallbacks(proc, sdkOptions, unattended, sideChatOf);
   loadSessionTokenLedger(proc, sdkOptions);
 
   // `createQuery` is the SDK's own `query` unless the caller supplies one
@@ -2885,6 +2904,7 @@ export async function queryClaudeSDK(
         startFollowUpRun: context.startFollowUpRun,
         createQuery: context.createQuery,
         unattended: options.unattended === true,
+        sideChatOf: (sessionId && context.sideChatOf?.(sessionId)) || null,
       });
       if (sessionKey()) {
         addSession(sessionKey(), proc);

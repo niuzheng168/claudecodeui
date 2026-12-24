@@ -28,8 +28,9 @@ export type SessionBranch = {
   /** The commit the base branch is at now. */
   baseHead: string;
   behind: number;
-  /** Rule files changed on the base branch since this branch left it. */
+  /** Rule files changed on the base branch since this branch left it, and the last commit that did. */
   rules: string[];
+  rulesAt: string;
   /** Files a merge would conflict in; empty also when this Git cannot tell. */
   conflicts: string[];
 };
@@ -76,12 +77,12 @@ async function readBranch(directory: string, run: Git): Promise<SessionBranch | 
     repository: remote.replace(/\/+$|\.git$/g, '').split(/[/:]/).at(-1) || path.basename(directory), directory: path.basename(directory),
     branch, base, baseHead, behind: Number(await line(['rev-list', '--count', `HEAD..${baseHead}`])) || 0,
   };
-  if (left === baseHead) return { ...result, rules: [], conflicts: [] };
-  const changed = (await line(['diff', '--name-only', left, baseHead])).split('\n');
+  if (left === baseHead) return { ...result, rules: [], rulesAt: '', conflicts: [] };
+  const rules = (await line(['diff', '--name-only', left, baseHead])).split('\n').filter((file) => RULES.test(file)).slice(0, MAX_FILES);
   // Exits with 1 on conflicts and lists the files after the tree; a Git from before 2.38 does not know it.
   const merged = await run(['merge-tree', '--write-tree', '--name-only', '--no-messages', 'HEAD', baseHead], directory);
   return {
-    ...result, rules: changed.filter((file) => RULES.test(file)).slice(0, MAX_FILES),
+    ...result, rules, rulesAt: rules.length ? await line(['rev-list', '-1', baseHead, '--', ...rules]) : '',
     conflicts: merged.code === 1 ? [...new Set(merged.stdout.trim().split('\n').slice(1).filter(Boolean))].slice(0, MAX_FILES) : [],
   };
 }

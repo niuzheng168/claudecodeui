@@ -83,7 +83,7 @@ test('a session\'s branches say what a merge would conflict in and which rules c
     git(other, 'commit', '-qm', 'theirs');
     git(other, 'push', '-q', 'origin', 'HEAD:main');
     const [moved] = (await sessionBranches('item-session')).branches;
-    assert.deepEqual([moved.behind, moved.rules, moved.conflicts], [1, ['AGENTS.md'], ['README.md']]);
+    assert.deepEqual([moved.behind, moved.rules, moved.rulesAt, moved.conflicts], [1, ['AGENTS.md'], moved.baseHead, ['README.md']]);
     assert.notEqual(moved.baseHead, fresh.baseHead);
     assert.equal(git(path.join(task, 'shop'), 'status', '--porcelain'), '', 'its files are left alone');
     await assert.rejects(sessionBranches('nobody'), /No such session/);

@@ -1298,6 +1298,8 @@ export type ProviderRuntimeContext = {
     providerSessionId: string | null,
     userId: string | number | null,
   ): ProviderRuntimeWriter | null;
+  /** The ID (`codey://<node>/<session>`) of the session a side chat was opened beside; null for any other session. */
+  sideChatOf?(sessionId: string): string | null;
   /**
    * Builds the SDK query for a run. Production leaves this unset and the
    * runtime uses the SDK's own; tests supply a scripted stream so the hold
