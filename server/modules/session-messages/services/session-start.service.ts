@@ -30,7 +30,7 @@ import { AppError, normalizeProjectPath, validateWorkspacePath } from '@/shared/
 const START_POLL_MS = 100;
 /** Valid provider ID format across built-in and ACP providers. */
 export const PROVIDER_ID = /^[a-z][a-z0-9_-]{1,31}$/;
-export const START_PROVIDERS = ['claude', 'codex', 'antigravity'] as const;
+export const START_PROVIDERS = ['claude', 'codex', 'antigravity', 'copilot'] as const;
 export type StartProvider = typeof START_PROVIDERS[number];
 /** Antigravity models offered for Portal-started work item analysis and execution (Carbon and Neon only). */
 const ANTIGRAVITY_START_MODEL = /(?:^|[/-])(?:carbon|neon)(?:$|-)/i;

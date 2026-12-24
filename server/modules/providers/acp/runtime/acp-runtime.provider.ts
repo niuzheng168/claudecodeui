@@ -859,7 +859,7 @@ export class AcpRuntimeProvider implements IProviderRuntime {
     const { lease, providerSessionId, permissionMode, signal } = input;
     let configOptions = input.configOptions;
 
-    // 1. Orthogonal permission config option (e.g. Copilot `allow_all`).
+    // 1. Orthogonal permission config option (e.g. an `allow_all` switch).
     const permConfig = this.dialect.permissionMapping?.permissionConfig;
     if (permConfig) {
       const targetValue = permConfig.values[permissionMode];

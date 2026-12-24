@@ -20,7 +20,8 @@
     "claude": "Claude",
     "cursor": "Cursor",
     "codex": "Codex",
-    "opencode": "OpenCode"
+    "opencode": "OpenCode",
+    "copilot": "GitHub Copilot"
   },
   "tools": {
     "settings": "הגדרות כלים",
@@ -76,7 +77,9 @@
     "needsInput": "{{agent}} צריך את התשובה שלך",
     "dismiss": "דחייה",
     "alwaysAllow": "לאפשר תמיד",
-    "alwaysAllowCovers": "\"לאפשר תמיד\" חל על"
+    "alwaysAllowCovers": "\"לאפשר תמיד\" חל על",
+    "sessionAllow": "אפשר בסשן הזה",
+    "sessionAllowCovers": "\"אפשר בסשן הזה\" חל על"
   },
   "permissions": {
     "grant": "מתן הרשאה ל-{{tool}}",
@@ -178,6 +181,7 @@
       "cursor": "Cursor מוכן לשימוש עם {{model}}. אפשר להתחיל להקליד הודעה למטה.",
       "codex": "Codex מוכן לשימוש עם {{model}}. אפשר להתחיל להקליד הודעה למטה.",
       "opencode": "OpenCode מוכן לשימוש עם {{model}}. אפשר להתחיל להקליד הודעה למטה.",
+      "copilot": "GitHub Copilot מוכן לשימוש עם {{model}}. אפשר להתחיל להקליד הודעה למטה.",
       "default": "יש לבחור ספק למעלה כדי להתחיל"
     },
     "pressToSearch": "<kbd>{{shortcut}}</kbd> לחיפוש סשנים, קבצים ו-commits",

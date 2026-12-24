@@ -1,6 +1,7 @@
 import type { AdoQueryRelation, AdoWorkItemLike } from '@/modules/workbench-shell/model';
 import { pullRequestKey } from '@/modules/workbench-shell/panels/project/projectPullRequests';
 import type { ProjectPullRequest } from '@/modules/workbench-shell/panels/project/projectPullRequests';
+import { startsCopilotNatively } from '@/shared/utils';
 
 /**
  * A project's received work items (`/api/workbench/projects/<id>/ado/intake`)
@@ -178,6 +179,7 @@ export const AGENT_LABELS: Readonly<Record<string, string>> = Object.freeze({
   claude: 'Claude',
   codex: 'Codex',
   antigravity: 'Google Antigravity',
+  copilot: 'GitHub Copilot',
 });
 
 const PENDING = new Set([
@@ -402,7 +404,19 @@ export type StartOptions = {
   agents: Record<string, StartAgent> | null;
 };
 
-/** The effort a dialog picks for a model that offers it (xhigh for Claude and Codex, extra_high for Antigravity), else the model's default. */
+/** The agents a dialog offers: GitHub Copilot only on a machine that runs it itself, or while it is the choice already made. */
+export function agentChoices(agents: Record<string, StartAgent> | null | undefined, chosen: string): SelectOption[] {
+  return Object.entries(AGENT_LABELS).filter(([id]) => id !== 'copilot' || id === chosen || startsCopilotNatively(agents?.copilot));
+}
+
+/** Why a machine that starts sessions cannot start this agent, if so: one from before the native harness has Copilot at most through a generic bridge. */
+export function agentProblem(options: StartOptions | null, provider: string): string {
+  return options?.startable && provider === 'copilot' && !startsCopilotNatively(options.agents?.copilot)
+    ? `${options.machine} 的 Codey 版本还不支持 GitHub Copilot，请先更新这台机器，或选别的 Agent。`
+    : '';
+}
+
+/** The effort a dialog picks for a model that offers it (xhigh for Claude, Codex and Copilot, extra_high for Antigravity), else the model's default. */
 export function preferredEffort(efforts: readonly string[] = []): string {
   if (efforts.includes('xhigh')) return 'xhigh';
   return efforts.includes('extra_high') ? 'extra_high' : '';

@@ -7,9 +7,10 @@ import { rgPath } from '@vscode/ripgrep';
 
 import { isClaudeNonTurnMessageRow, stripAnsiSequences } from '@/shared/utils.js';
 import { projectsDb, sessionsDb } from '@/modules/database/index.js';
+import { CopilotEventReader, readCopilotTranscript } from '@/modules/providers/list/copilot/copilot-events.service.js';
 
 type AnyRecord = Record<string, any>;
-type SearchableProvider = 'claude' | 'codex';
+type SearchableProvider = 'claude' | 'codex' | 'copilot';
 
 type SearchSnippetHighlight = {
   start: number;
@@ -93,7 +94,7 @@ type ProjectBucket = {
   sessions: SearchableSessionRow[];
 };
 
-const SUPPORTED_PROVIDERS = new Set<SearchableProvider>(['claude', 'codex']);
+const SUPPORTED_PROVIDERS = new Set<SearchableProvider>(['claude', 'codex', 'copilot']);
 const MAX_MATCHES_PER_SESSION = 2;
 const RIPGREP_FILE_CHUNK_SIZE = 40;
 const RIPGREP_CHUNK_CONCURRENCY = 6;
@@ -1126,6 +1127,65 @@ async function parseCodexSessionMatches(
   };
 }
 
+async function parseCopilotSessionMatches(
+  session: SearchableSessionRow,
+  runtime: SearchRuntime,
+): Promise<SessionConversationResult | null> {
+  const matches: SessionConversationMatch[] = [];
+  let latestUserMessageText: string | null = null;
+  // The chat's own reader decides what a person said or was shown.
+  const reader = new CopilotEventReader({
+    sessionId: session.session_id,
+    nativeId: path.basename(path.dirname(session.jsonl_path)),
+  });
+
+  try {
+    const rows = (await readCopilotTranscript(session.jsonl_path)).flatMap((event) => reader.read(event));
+    for (const row of rows) {
+      if (runtime.totalMatches >= runtime.limit || runtime.isAborted()) {
+        break;
+      }
+      if ((row.kind !== 'text' && row.kind !== 'thinking') || row.parentToolUseId || row.isCompactSummary) {
+        continue;
+      }
+
+      const text = String(row.content ?? '');
+      const role = row.role === 'user' ? 'user' : 'assistant';
+      if (role === 'user') {
+        latestUserMessageText = text;
+      }
+      if (!runtime.matchesQuery(text)) {
+        continue;
+      }
+
+      const { snippet, highlights } = runtime.buildSnippet(text);
+      addSessionMatch(runtime, matches, {
+        role,
+        snippet,
+        highlights,
+        timestamp: row.timestamp || null,
+        provider: 'copilot',
+        messageUuid: row.id,
+      });
+    }
+  } catch {
+    return null;
+  } finally {
+    reader.close();
+  }
+
+  if (matches.length === 0) {
+    return null;
+  }
+
+  return {
+    sessionId: session.session_id,
+    provider: 'copilot',
+    sessionSummary: toSummaryText(session.custom_name, latestUserMessageText, 'Copilot Session'),
+    matches,
+  };
+}
+
 async function parseSessionMatches(
   session: SearchableSessionRow,
   runtime: SearchRuntime,
@@ -1135,6 +1195,9 @@ async function parseSessionMatches(
   }
   if (session.provider === 'codex') {
     return parseCodexSessionMatches(session, runtime);
+  }
+  if (session.provider === 'copilot') {
+    return parseCopilotSessionMatches(session, runtime);
   }
   return null;
 }

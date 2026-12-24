@@ -23,6 +23,7 @@ export const HOST_SESSION_LINEAGE_ENV_KEYS = [
   'CODEX_THREAD_ID',
   'CODEX_PARENT_THREAD_ID',
   'CODEY_ANTIGRAVITY_SESSION_ID',
+  'COPILOT_AGENT_SESSION_ID',
 ] as const;
 
 export function stripHostSessionLineageEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {

@@ -45,6 +45,11 @@ export type Activity = {
 
 type SessionChange = { nodeId: string; sessionId: string; provider?: string; change: string };
 
+/** The provider a change names. With it the Portal also remembers an archived session no machine reported yet, so a late report does not bring it back. */
+export function changeProvider(provider: string | undefined): { provider?: string } {
+  return provider === 'claude' || provider === 'codex' || provider === 'copilot' ? { provider } : {};
+}
+
 /** Removes an archived or deleted session from the Portal's activity at once, and remembers why until the Portal drops it. */
 export function hidePortalSession(core: EngineCore, key: string, status: 'archived' | 'deleted'): void {
   const { portal, pins, pinLookups, unwatched, unwatchedLookups } = core.state;

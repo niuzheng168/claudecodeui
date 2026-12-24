@@ -596,6 +596,7 @@
         "readingMachine": "正在读取这台机器的选项…",
         "machineFailed": "读不到这台机器的选项：{{reason}}",
         "notStartable": "这台机器不能开工",
+        "copilotTooOld": "{{machine}} 的 Codey 版本还不支持 GitHub Copilot，请先更新这台机器，或选别的 Agent。",
         "agentOpen": "改",
         "agentClose": "收起",
         "model": "模型",

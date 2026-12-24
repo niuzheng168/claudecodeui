@@ -69,6 +69,7 @@ test('command catalog is harness-scoped across shared and provider-native comman
     const antigravity = await post('/list', { provider: 'antigravity' });
     const cursor = await post('/list', { provider: 'cursor' });
     const opencode = await post('/list', { provider: 'opencode' });
+    const copilot = await post('/list', { provider: 'copilot' });
 
     // Harness-specific native commands
     assert.equal(namesOf(codex).includes('/goal'), true);
@@ -79,6 +80,7 @@ test('command catalog is harness-scoped across shared and provider-native comman
       assert.equal(namesOf(result).includes('/goal'), false, `${provider} should not list /goal`);
       assert.equal(namesOf(result).includes('/review'), false, `${provider} should not list static /review`);
     }
+    assert.equal(namesOf(copilot).includes('/goal'), false);
 
     assert.equal(namesOf(antigravity).includes('/compact'), true);
     assert.equal(namesOf(antigravity).includes('/plan'), true);
@@ -91,30 +93,49 @@ test('command catalog is harness-scoped across shared and provider-native comman
       antigravity.builtIn.find((entry: AnyRecord) => entry.name === '/swarm').metadata,
       { type: 'native', provider: 'antigravity', completeOnly: true },
     );
-    for (const [provider, result] of [['codex', codex], ['claude', claude], ['cursor', cursor], ['opencode', opencode]] as const) {
+    for (const [provider, result] of [['codex', codex], ['claude', claude], ['cursor', cursor], ['opencode', opencode], ['copilot', copilot]] as const) {
       assert.equal(namesOf(result).includes('/swarm'), false, `${provider} should not list /swarm`);
+    }
+
+    // Copilot's own commands; the ones that only take a prompt are completed for the user to write it.
+    const copilotNative = copilot.builtIn.filter((entry: AnyRecord) => entry.metadata.type === 'native');
+    assert.deepEqual(copilotNative.map((entry: AnyRecord) => entry.name), [
+      '/plan', '/compact', '/autopilot', '/fleet', '/research', '/review', '/security-review', '/every', '/after', '/init', '/context',
+    ]);
+    assert.equal(copilotNative.every((entry: AnyRecord) => entry.metadata.provider === 'copilot' && entry.description), true);
+    assert.deepEqual(
+      copilotNative.filter((entry: AnyRecord) => entry.metadata.completeOnly).map((entry: AnyRecord) => entry.name),
+      ['/autopilot', '/fleet', '/research', '/every', '/after'],
+    );
+    assert.equal(new Set(namesOf(copilot)).size, namesOf(copilot).length, 'no Copilot command is listed twice');
+    for (const [provider, result] of [['codex', codex], ['claude', claude], ['antigravity', antigravity], ['cursor', cursor], ['opencode', opencode]] as const) {
+      assert.equal(namesOf(result).includes('/autopilot'), false, `${provider} should not list /autopilot`);
     }
 
     // Capability-gated shared built-ins
     assert.equal(namesOf(claude).includes('/clear'), true);
     assert.equal(namesOf(codex).includes('/clear'), false);
     assert.equal(namesOf(antigravity).includes('/clear'), false);
+    assert.equal(namesOf(copilot).includes('/clear'), true);
 
     assert.equal(namesOf(codex).includes('/cost'), true);
     assert.equal(namesOf(cursor).includes('/cost'), false);
+    assert.equal(namesOf(copilot).includes('/cost'), true);
 
     assert.equal(namesOf(claude).includes('/fork'), true);
     assert.equal(namesOf(codex).includes('/fork'), true);
     assert.equal(namesOf(antigravity).includes('/fork'), true);
     assert.equal(namesOf(cursor).includes('/fork'), false);
+    assert.equal(namesOf(copilot).includes('/fork'), true);
 
     assert.equal(namesOf(claude).includes('/btw'), true);
     assert.equal(namesOf(codex).includes('/btw'), true);
     assert.equal(namesOf(opencode).includes('/btw'), true);
     assert.equal(namesOf(antigravity).includes('/btw'), false);
+    assert.equal(namesOf(copilot).includes('/btw'), true);
 
     // /plan is shared across every harness with plan permission mode
-    for (const [provider, result] of [['codex', codex], ['claude', claude], ['antigravity', antigravity], ['cursor', cursor], ['opencode', opencode]] as const) {
+    for (const [provider, result] of [['codex', codex], ['claude', claude], ['antigravity', antigravity], ['cursor', cursor], ['opencode', opencode], ['copilot', copilot]] as const) {
       const plan = result.builtIn.find((entry: AnyRecord) => entry.name === '/plan');
       assert.ok(plan, `${provider} should list /plan`);
       assert.deepEqual(plan.metadata, { type: 'native', provider });
@@ -128,6 +149,15 @@ test('command catalog is harness-scoped across shared and provider-native comman
     const codexMemory = await post('/execute', { commandName: '/memory', context: { provider: 'codex', projectPath: '/workspace' } });
     assert.equal(codexMemory.data.file, 'AGENTS.md');
     assert.equal(codexMemory.data.exists, true);
+
+    const copilotMemory = await post('/execute', { commandName: '/memory', context: { provider: 'copilot', projectPath: '/workspace' } });
+    assert.equal(copilotMemory.data.file, 'AGENTS.md');
+    assert.equal(copilotMemory.data.exists, true);
+    // A repository set up for Copilot alone keeps its instructions here.
+    existingFiles.add('/copilot-only/.github/copilot-instructions.md');
+    const copilotOnly = await post('/execute', { commandName: '/memory', context: { provider: 'copilot', projectPath: '/copilot-only' } });
+    assert.equal(copilotOnly.data.file, '.github/copilot-instructions.md');
+    assert.equal(copilotOnly.data.exists, true);
 
     // /fork built-in action
     const fork = await post('/execute', { commandName: '/fork', rawArgs: 'Experiment branch', context: { provider: 'codex' } });
@@ -144,6 +174,11 @@ test('command catalog is harness-scoped across shared and provider-native comman
     const agHelp = await post('/execute', { commandName: '/help', context: { provider: 'antigravity' } });
     assert.match(agHelp.data.content, /^# Google Antigravity Commands/);
     assert.match(agHelp.data.content, /\/swarm/);
+
+    const copilotHelp = await post('/execute', { commandName: '/help', context: { provider: 'copilot' } });
+    assert.match(copilotHelp.data.content, /^# GitHub Copilot Commands/);
+    assert.match(copilotHelp.data.content, /\/autopilot/);
+    assert.match(copilotHelp.data.content, /\/security-review/);
   } finally { await new Promise<void>((resolve) => server.close(() => resolve())); }
 });
 

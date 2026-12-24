@@ -643,6 +643,41 @@ test('Agent route dispatches built-in and custom ACP providers through unified r
   assert.equal(dispatched[1]?.options.model, 'acp-goose-model');
 });
 
+test('Agent route runs Copilot in the modes Claude has here, and tells it whether a person is watching', async () => {
+  const dispatched: Array<{ provider: string; options: Record<string, unknown> }> = [];
+  const dependencies = createDependencies({
+    fileSystem: { access: async () => undefined } as unknown as AgentDependencies['fileSystem'],
+    models: { getProviderModels: async () => ({ OPTIONS: [], DEFAULT: 'auto' }) } as unknown as AgentDependencies['models'],
+    runtime: {
+      hasRuntime: (provider) => ['copilot', 'codex'].includes(provider),
+      listProviderIds: () => ['copilot', 'codex'],
+      run: async (provider, _command, options) => { dispatched.push({ provider, options }); },
+    },
+    capabilities: {
+      getProviderCapabilities: (provider) => ({
+        provider, permissionModes: ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'], defaultPermissionMode: 'default',
+        supportsPermissionRequests: true,
+      }) as ReturnType<NonNullable<AgentDependencies['capabilities']>['getProviderCapabilities']>,
+    },
+  });
+  await withAgentServer(dependencies, async (baseUrl) => {
+    const post = async (body: Record<string, unknown>) => (await fetch(`${baseUrl}/api/agent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ projectPath: '/home/test/project', message: 'Run', stream: false, ...body }),
+    })).status;
+    assert.equal(await post({ provider: 'copilot' }), 200);
+    assert.equal(await post({ provider: 'copilot', permissionMode: 'acceptEdits', unattended: false }), 200);
+    assert.equal(await post({ provider: 'codex' }), 200);
+    assert.equal(await post({ provider: 'copilot', permissionMode: 'yolo' }), 400);
+  });
+  assert.deepEqual(dispatched.map(({ provider, options }) => [provider, options.model, options.permissionMode, options.unattended]), [
+    ['copilot', 'auto', 'bypassPermissions', true],
+    ['copilot', 'auto', 'acceptEdits', false],
+    ['codex', 'auto', 'bypassPermissions', undefined],
+  ]);
+});
+
 test('Agent ACP routes expose pool and dialect diagnostics behind API key authentication', async () => {
   const dependencies = createDependencies({
     acpPool: {

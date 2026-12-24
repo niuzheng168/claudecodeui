@@ -22,6 +22,7 @@ import {
   antigravitySessionStore,
   resolveAntigravityTranscriptPath,
 } from '@/modules/providers/list/antigravity/antigravity-sessions.provider.js';
+import { listForeignCopilotTurns } from '@/modules/providers/list/copilot/copilot-foreign-turns.service.js';
 import { listBusyClaudeCliSessions } from '@/modules/providers/services/claude-cli-liveness.service.js';
 import { readForeignClaudeBackgroundWork } from '@/modules/providers/list/claude/claude-sessions.provider.js';
 import { locateForeignSessionTranscript } from '@/modules/providers/list/claude/claude-session-owner.service.js';
@@ -271,7 +272,7 @@ async function readClearedContextSegment(
   // path — it would fall back to the session's current transcript and read
   // the wrong conversation. The path is missing only for a session cleared
   // before the indexer saw its file, and only until the indexer does.
-  const readsTranscriptFile = provider === 'claude' || provider === 'codex';
+  const readsTranscriptFile = provider === 'claude' || provider === 'codex' || provider === 'copilot';
   const full = readsTranscriptFile && !segment.jsonlPath
     ? null
     : await sessionHistoryCache.getFullHistory({
@@ -375,7 +376,9 @@ async function readCurrentContextHistory(
     ? session.jsonl_path
     : provider === 'antigravity'
       ? await resolveAntigravityTranscriptPath(providerSessionId, session.jsonl_path)
-      : null;
+      : provider === 'copilot'
+        ? session.jsonl_path
+        : null;
   const fullHistory = await sessionHistoryCache.getFullHistory({
     sessionId,
     transcriptPath,
@@ -545,6 +548,23 @@ export const sessionsService = {
         lastSeq: chatRunRegistry.getRun(session.session_id)?.lastSeq ?? 0,
         canInterrupt: false,
         statusText: 'Running in Antigravity Desktop',
+      });
+      runningById.set(session.session_id, entries[entries.length - 1]);
+    }
+
+    // Likewise a conversation Copilot's own terminal is working on.
+    for (const turn of await listForeignCopilotTurns()) {
+      const session = sessionsDb.getSessionByProviderSessionId(turn.nativeId);
+      if (!session || session.provider !== 'copilot' || runningById.has(session.session_id)) {
+        continue;
+      }
+      entries.push({
+        sessionId: session.session_id,
+        provider: 'copilot',
+        startedAt: turn.startedAt,
+        lastSeq: chatRunRegistry.getRun(session.session_id)?.lastSeq ?? 0,
+        canInterrupt: false,
+        statusText: 'Running in the Copilot CLI',
       });
       runningById.set(session.session_id, entries[entries.length - 1]);
     }

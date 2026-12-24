@@ -17,6 +17,7 @@ import type {
   ICodexRpcClient,
   MemoryCitation,
   NormalizedMessage,
+  PatchFileChange,
   SubagentActivity,
   SubagentInfo,
   SubagentTranscript,
@@ -30,9 +31,11 @@ import {
   generateMessageId,
   normalizedMessagesToSubagentActivity,
   pageSubagentTranscript,
+  parseApplyPatch,
   readObjectRecord,
   sliceTailPage,
   truncateSubagentActivity,
+  unifiedDiffToTexts,
   parseFilesInputTag,
   toImageAttachments,
   prepareTranscriptMessages,
@@ -803,109 +806,14 @@ function readCodexStdinOutput(rawOutput: string): CodexShellOutput | null {
 
 // ─── Unified patches ────────────────────────────────────────────────────────
 
-type CodexFileChange = {
-  filePath: string;
-  /** `add` and `delete` are rendered as a whole-file write/removal. */
-  changeType: 'add' | 'update' | 'delete';
-  oldText: string;
-  newText: string;
-};
-
-/**
- * Rebuilds the before/after text of one unified diff.
- *
- * Only the hunks are available — never the whole file — so the reconstruction
- * keeps context lines in both sides and drops hunk headers. Feeding that pair
- * to the frontend's line differ reproduces exactly the additions, removals and
- * surrounding context the patch described, which is what Claude's `Edit` rows
- * already show.
- *
- * Exported for tests.
- */
-export function unifiedDiffToTexts(unifiedDiff: string): { oldText: string; newText: string } {
-  const oldLines: string[] = [];
-  const newLines: string[] = [];
-
-  for (const line of unifiedDiff.split('\n')) {
-    if (line.startsWith('@@') || line.startsWith('\\ No newline')) {
-      continue;
-    }
-    if (line.startsWith('+')) {
-      newLines.push(line.slice(1));
-      continue;
-    }
-    if (line.startsWith('-')) {
-      oldLines.push(line.slice(1));
-      continue;
-    }
-    const contextLine = line.startsWith(' ') ? line.slice(1) : line;
-    oldLines.push(contextLine);
-    newLines.push(contextLine);
-  }
-
-  // A unified diff ends with a newline, which would otherwise reconstruct as a
-  // phantom trailing blank line on both sides.
-  if (oldLines[oldLines.length - 1] === '' && newLines[newLines.length - 1] === '') {
-    oldLines.pop();
-    newLines.pop();
-  }
-
-  return { oldText: oldLines.join('\n'), newText: newLines.join('\n') };
-}
-
-/**
- * Splits a `*** Begin Patch` body into one change per file.
- *
- * Exported for tests.
- */
-export function parseCodexPatch(patch: string): CodexFileChange[] {
-  const changes: CodexFileChange[] = [];
-  const lines = patch.split('\n');
-  let current: { filePath: string; changeType: CodexFileChange['changeType']; body: string[] } | null = null;
-
-  const flush = () => {
-    if (!current) {
-      return;
-    }
-    const { oldText, newText } = unifiedDiffToTexts(current.body.join('\n'));
-    changes.push({
-      filePath: current.filePath,
-      changeType: current.changeType,
-      oldText: current.changeType === 'add' ? '' : oldText,
-      newText: current.changeType === 'delete' ? '' : newText,
-    });
-    current = null;
-  };
-
-  for (const line of lines) {
-    const fileHeader = /^\*\*\* (Add|Update|Delete) File:\s*(.+)$/.exec(line);
-    if (fileHeader) {
-      flush();
-      const changeType = fileHeader[1].toLowerCase() as CodexFileChange['changeType'];
-      current = { filePath: fileHeader[2].trim(), changeType, body: [] };
-      continue;
-    }
-
-    if (line.startsWith('*** ')) {
-      // `*** Begin Patch`, `*** End Patch`, `*** Move to:` — never diff content.
-      continue;
-    }
-
-    current?.body.push(line);
-  }
-
-  flush();
-  return changes;
-}
-
 /** Converts a `patch_apply_end` change map into the same per-file shape. */
-function readPatchApplyChanges(changes: unknown): CodexFileChange[] {
+function readPatchApplyChanges(changes: unknown): PatchFileChange[] {
   const record = readObjectRecord(changes);
   if (!record) {
     return [];
   }
 
-  const parsed: CodexFileChange[] = [];
+  const parsed: PatchFileChange[] = [];
   for (const [filePath, rawChange] of Object.entries(record)) {
     const change = readObjectRecord(rawChange);
     if (!change) {
@@ -927,7 +835,7 @@ function readPatchApplyChanges(changes: unknown): CodexFileChange[] {
 }
 
 /** Maps a file change onto the tool the frontend already renders diffs for. */
-function fileChangeToToolMessage(change: CodexFileChange, timestamp: string, toolCallId: string): AnyRecord {
+function fileChangeToToolMessage(change: PatchFileChange, timestamp: string, toolCallId: string): AnyRecord {
   const toolName = change.changeType === 'add' ? 'Write' : 'Edit';
   return {
     type: 'tool_use',
@@ -963,7 +871,7 @@ function readRowFilePath(row: AnyRecord): string {
  */
 function rewritePatchRows(
   rows: AnyRecord[],
-  changes: CodexFileChange[],
+  changes: PatchFileChange[],
   callId: string,
   messages: AnyRecord[],
 ): void {
@@ -1302,7 +1210,7 @@ function translateCodexToolCall(payload: AnyRecord, callId: string): SubagentAct
           toolInput: { command: operation.command, description: operation.justification },
         });
       } else if (operation.kind === 'patch') {
-        for (const change of parseCodexPatch(operation.patch)) {
+        for (const change of parseApplyPatch(operation.patch)) {
           rows.push({
             kind: 'tool',
             toolId: callId,
@@ -1340,7 +1248,7 @@ function translateCodexToolCall(payload: AnyRecord, callId: string): SubagentAct
   }
 
   if (name === 'apply_patch') {
-    return parseCodexPatch(String(rawInput ?? '')).map((change) => ({
+    return parseApplyPatch(String(rawInput ?? '')).map((change) => ({
       kind: 'tool' as const,
       toolId: callId,
       toolName: change.changeType === 'add' ? 'Write' : 'Edit',
@@ -1907,7 +1815,7 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
         }
 
         if (patches.length > 0) {
-          const changes = patches.flatMap((patch) => parseCodexPatch(patch.patch));
+          const changes = patches.flatMap((patch) => parseApplyPatch(patch.patch));
           const rows = changes.map((change, index) =>
             fileChangeToToolMessage(change, timestamp, index === 0 ? nextRowId() : `${callId}#${index}`));
           rows.forEach((row) => messages.push(row));
@@ -1924,7 +1832,7 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
       }
 
       if (name === 'apply_patch') {
-        const rows = parseCodexPatch(String(rawInput ?? ''))
+        const rows = parseApplyPatch(String(rawInput ?? ''))
           .map((change, index) => fileChangeToToolMessage(change, timestamp, `${callId}#${index}`));
         rows.forEach((row) => messages.push(row));
         patchGroups.set(callId, { callId, rows, timestamp });

@@ -63,16 +63,17 @@ test('deployment paths do not rewrite external URLs', () => {
 });
 
 test('ordinary CloudCLI exposes every provider and starts with Claude', () => {
-  expect(getEnabledProviders(false)).toEqual(['claude', 'cursor', 'codex', 'opencode', 'antigravity']);
+  expect(getEnabledProviders(false)).toEqual(['claude', 'cursor', 'codex', 'opencode', 'antigravity', 'copilot']);
   expect(getDefaultProvider(false)).toBe('claude');
   expect(resolveEnabledProvider('cursor', false)).toBe('cursor');
 });
 
-test('Codey-managed workspaces support Codex, Claude and Google SDK harnesses', () => {
-  expect(getEnabledProviders(true)).toEqual(['codex', 'claude', 'antigravity']);
+test('Codey-managed workspaces support Codex, Claude, Google SDK and GitHub Copilot harnesses', () => {
+  expect(getEnabledProviders(true)).toEqual(['codex', 'claude', 'antigravity', 'copilot']);
   expect(getDefaultProvider(true)).toBe('codex');
   expect(resolveEnabledProvider('claude', true)).toBe('claude');
   expect(resolveEnabledProvider('codex', true)).toBe('codex');
   expect(resolveEnabledProvider('antigravity', true)).toBe('antigravity');
+  expect(resolveEnabledProvider('copilot', true)).toBe('copilot');
   expect(resolveEnabledProvider('cursor', true)).toBe('codex');
 });

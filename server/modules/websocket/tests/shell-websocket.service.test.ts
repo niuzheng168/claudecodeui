@@ -697,6 +697,35 @@ test('codex launches the resolved install by path, quoted for bash and for Power
   ]);
 });
 
+test('copilot resumes the session in its own terminal and falls back to a new one, for bash and for PowerShell', (t) => {
+  if (os.platform() === 'win32') {
+    t.skip('asserts the bash launch first');
+    return;
+  }
+  const nativeId = '26f4e54c-14d8-4cb0-a8fc-73e1747fb626';
+  const { calls, dependencies } = spawnRecorder(nativeId);
+
+  const welcomes = [
+    launch(dependencies, { provider: 'copilot' }),
+    launch(dependencies, { provider: 'copilot', initialCommand: 'copilot login' }),
+    launch(dependencies, { provider: 'copilot', hasSession: true }),
+  ].map((socket) => socket.frames.map((frame) => JSON.parse(frame) as { type: string; data?: string })
+    .find((frame) => frame.type === 'output')?.data ?? '');
+  t.mock.method(os, 'platform', () => 'win32');
+  launch(dependencies, { provider: 'copilot' });
+  launch(dependencies, { provider: 'copilot', hasSession: true });
+
+  assert.deepEqual(calls.map((call) => [call.shell, ...call.args]), [
+    ['bash', '-c', 'copilot'],
+    ['bash', '-c', 'copilot login'],
+    ['bash', '-c', `copilot --resume "${nativeId}" || copilot`],
+    ['powershell.exe', '-Command', 'copilot'],
+    ['powershell.exe', '-Command', `copilot --resume "${nativeId}"; if ($LASTEXITCODE -ne 0) { copilot }`],
+  ]);
+  assert.match(welcomes[0]!, /Starting new GitHub Copilot session in: /);
+  assert.match(welcomes[2]!, new RegExp(`Resuming GitHub Copilot session ${nativeId} in: `));
+});
+
 test('a settings file that cannot be written drops the flag, logs once and still launches', (t) => {
   withClaudeConfig(({ home, projectPath, write }) => {
     // A file where the app data folder should be makes every write fail.

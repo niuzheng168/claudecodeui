@@ -73,7 +73,7 @@ export type SessionMessageResult = {
   runId?: string | null;
 };
 
-const PROVIDER_NAMES: Record<string, string> = { claude: 'Claude', codex: 'Codex', cursor: 'Cursor', gemini: 'Gemini', opencode: 'OpenCode', antigravity: 'Google Antigravity' };
+const PROVIDER_NAMES: Record<string, string> = { claude: 'Claude', codex: 'Codex', cursor: 'Cursor', gemini: 'Gemini', opencode: 'OpenCode', antigravity: 'Google Antigravity', copilot: 'GitHub Copilot' };
 
 function attribute(value: string): string {
   return value.replace(/["<>\r\n]/g, '').slice(0, 120);
@@ -146,10 +146,10 @@ export async function turnOptions(provider: LLMProvider, sessionId: string): Pro
   } catch {
     // The runtime reports a model it cannot run when the turn starts.
   }
-  // A Claude turn left on `default` stalls on its first tool call when nobody
-  // is watching; the managed default is what the composer would send.
-  if (provider === 'claude') {
-    options.permissionMode = providerCapabilitiesService.getProviderCapabilities('claude').defaultPermissionMode;
+  // A Claude or Copilot turn left on `default` stalls on its first tool call when
+  // nobody is watching; the managed default is what the composer would send.
+  if (provider === 'claude' || provider === 'copilot') {
+    options.permissionMode = providerCapabilitiesService.getProviderCapabilities(provider).defaultPermissionMode;
   }
   return options;
 }

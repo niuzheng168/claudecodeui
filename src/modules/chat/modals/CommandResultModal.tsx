@@ -60,6 +60,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   codex: 'Codex',
   opencode: 'OpenCode',
   antigravity: 'Google Antigravity',
+  copilot: 'GitHub Copilot',
 };
 
 const FALLBACK_COMMANDS: CommandEntry[] = [

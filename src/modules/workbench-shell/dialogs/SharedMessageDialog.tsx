@@ -35,6 +35,7 @@ const PROVIDER_NAMES: Readonly<Record<string, string>> = {
   gemini: 'Gemini',
   opencode: 'OpenCode',
   antigravity: 'Google Antigravity',
+  copilot: 'GitHub Copilot',
 };
 
 type SentMessage = {

@@ -28,10 +28,10 @@ const PROVIDERS: Array<{ id: LLMProvider; label: string }> = [
   { id: 'cursor', label: 'Cursor' },
   { id: 'opencode', label: 'OpenCode' },
   { id: 'antigravity', label: 'Google' },
+  { id: 'copilot', label: 'GitHub Copilot' },
 ];
 
 const enabledProviderIds = new Set(getEnabledProviders());
-const enabledProviders = PROVIDERS.filter(({ id }) => enabledProviderIds.has(id));
 
 type ModelLibraryPanelProps = {
   initialProvider: LLMProvider;
@@ -55,11 +55,17 @@ export default function ModelLibraryPanel({
   onDone,
 }: ModelLibraryPanelProps) {
   const { t } = useTranslation();
-  // Keeps the editor on a provider exposed by this deployment when the panel
-  // is opened from stored or historical state.
-  const [selectedProvider, setSelectedProvider] = useState(
-    resolveEnabledProvider(initialProvider),
+  // A node that does not run GitHub Copilot itself has no catalog for it
+  // (useChatProviderState leaves it out), so it takes no custom models either.
+  const offersCopilot = providerModelCatalog.copilot !== undefined;
+  const offeredProviders = useMemo(
+    () => PROVIDERS.filter(({ id }) => enabledProviderIds.has(id) && (id !== 'copilot' || offersCopilot)),
+    [offersCopilot],
   );
+  const [chosenProvider, setChosenProvider] = useState(initialProvider);
+  // Keeps the editor on a provider exposed here when the panel is opened from
+  // stored or historical state.
+  const selectedProvider = resolveEnabledProvider(chosenProvider === 'copilot' && !offersCopilot ? null : chosenProvider);
   const [editing, setEditing] = useState<ProviderModelOption | null>(null);
   const [model, setModel] = useState('');
   const [modelId, setModelId] = useState('');
@@ -83,7 +89,7 @@ export default function ModelLibraryPanel({
   const [customModelsOnlyErrors, setCustomModelsOnlyErrors] = useState<Partial<Record<LLMProvider, string>>>({});
 
   useEffect(() => {
-    setSelectedProvider(resolveEnabledProvider(initialProvider));
+    setChosenProvider(initialProvider);
   }, [initialProvider]);
 
   const options = useMemo(
@@ -120,7 +126,7 @@ export default function ModelLibraryPanel({
   };
 
   const selectProvider = (provider: LLMProvider) => {
-    setSelectedProvider(provider);
+    setChosenProvider(provider);
     setConfirmDeleteRecordId(null);
     setNotice(null);
     resetForm();
@@ -268,7 +274,7 @@ export default function ModelLibraryPanel({
       </div>
 
       <div className="scrollbar-thin flex shrink-0 gap-1 overflow-x-auto rounded-xl border border-border/70 bg-muted/25 p-1">
-        {enabledProviders.map((provider) => {
+        {offeredProviders.map((provider) => {
           const selected = provider.id === selectedProvider;
           return (
             <button

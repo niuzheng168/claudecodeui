@@ -261,6 +261,14 @@ function buildShellCommand(
     }
     return otherProgram(initialCommand || 'opencode');
   }
+  if (provider === 'copilot') {
+    if (resumeSessionId) {
+      return otherProgram(os.platform() === 'win32'
+        ? `copilot --resume "${resumeSessionId}"; if ($LASTEXITCODE -ne 0) { copilot }`
+        : `copilot --resume "${resumeSessionId}" || copilot`);
+    }
+    return otherProgram(initialCommand || 'copilot');
+  }
   if (provider === 'antigravity') {
     throw new Error('Antigravity SDK sessions run in Codey Chat. Open a plain project terminal for shell commands.');
   }
@@ -805,6 +813,8 @@ export function handleShellConnection(
                 ? 'Codex'
                 : provider === 'opencode'
                     ? 'OpenCode'
+                  : provider === 'copilot'
+                    ? 'GitHub Copilot'
                   : 'Claude';
           welcomeMsg = hasSession && resumeSessionId
             ? `\x1b[36mResuming ${providerName} session ${resumeSessionId} in: ${projectPath}\x1b[0m\r\n`

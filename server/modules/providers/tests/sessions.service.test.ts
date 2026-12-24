@@ -271,11 +271,18 @@ async function withClaudeCliRegistry(
   }
 
   const realHomedir = os.homedir;
+  const previousCopilotHome = process.env.COPILOT_HOME;
   (os as unknown as { homedir: () => string }).homedir = () => homeDirectory;
+  process.env.COPILOT_HOME = path.join(homeDirectory, '.copilot');
   try {
     await runTest();
   } finally {
     (os as unknown as { homedir: () => string }).homedir = realHomedir;
+    if (previousCopilotHome === undefined) {
+      delete process.env.COPILOT_HOME;
+    } else {
+      process.env.COPILOT_HOME = previousCopilotHome;
+    }
     await rm(homeDirectory, { recursive: true, force: true });
   }
 }
@@ -614,6 +621,48 @@ test('a Claude CLI turn waiting for its user is reported as waiting', { concurre
         },
       ),
     );
+  });
+});
+
+test('running sessions report a turn driven by the Copilot CLI, until it is over', { concurrency: false }, async () => {
+  const nativeId = '26f4e54c-14d8-4cb0-a8fc-73e1747fb626';
+  const promptedAt = '2026-12-24T09:00:00.000Z';
+  const event = (type: string, timestamp: string) => `${JSON.stringify({ type, data: { content: 'x' }, id: `${type}-1`, timestamp })}\n`;
+  await withIsolatedDatabase(async () => {
+    sessionsDb.createAppSession('copilot-session', 'copilot', '/tmp/running-project');
+    sessionsDb.assignProviderSessionId('copilot-session', nativeId);
+
+    await withClaudeCliRegistry([], async () => {
+      const directory = path.join(process.env.COPILOT_HOME!, 'session-state', nativeId);
+      const transcript = path.join(directory, 'events.jsonl');
+      await mkdir(directory, { recursive: true });
+      await writeFile(transcript, event('user.message', promptedAt) + event('assistant.message', '2026-12-24T09:00:05.000Z'));
+      await withProviders({}, async () => {
+        assert.deepEqual(await sessionsService.listRunningSessions(), [], 'no process has the session open');
+
+        // Like the registry fixture above: the one pid guaranteed to be alive.
+        await writeFile(path.join(directory, `inuse.${process.pid}.lock`), String(process.pid));
+        const running = [{
+          sessionId: 'copilot-session',
+          provider: 'copilot',
+          startedAt: Date.parse(promptedAt),
+          lastSeq: 0,
+          canInterrupt: false,
+          statusText: 'Running in the Copilot CLI',
+        }];
+        assert.deepEqual(await sessionsService.listRunningSessions(), running);
+
+        assert.ok(chatRunRegistry.startRun({
+          appSessionId: 'copilot-session', provider: 'copilot', providerSessionId: nativeId, connection: null, userId: null,
+        }));
+        const own = await sessionsService.listRunningSessions();
+        assert.deepEqual(own.map((session) => [session.sessionId, session.statusText]), [['copilot-session', undefined]], 'a chat run is listed as itself');
+        chatRunRegistry.clearAll();
+
+        await appendFile(transcript, event('session.usage_checkpoint', '2026-12-24T09:00:06.000Z'));
+        assert.deepEqual(await sessionsService.listRunningSessions(), [], 'the turn is over, though the terminal stays open');
+      });
+    });
   });
 });
 

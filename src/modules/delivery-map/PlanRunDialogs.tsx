@@ -10,11 +10,11 @@ import {
   type OfferedPlanItem, type PlanHow, type PlanRunMachine, type PlanRunOffer, type PlanSession, type PlanUntil,
 } from '@/modules/delivery-map/utils/planRunOffer';
 import { Button, Dialog, DialogContent, DialogTitle } from '@/shared/ui';
-import { cn } from '@/shared/utils';
+import { cn, startsCopilotNatively } from '@/shared/utils';
 
 const FIELD = 'w-full rounded-md border border-input bg-background text-sm shadow-sm outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50';
 const LINK = 'rounded-sm font-medium text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-primary/60 disabled:opacity-50';
-const PROVIDERS: Readonly<Record<string, string>> = { claude: 'Claude', codex: 'Codex', antigravity: 'Google Antigravity' };
+const PROVIDERS: Readonly<Record<string, string>> = { claude: 'Claude', codex: 'Codex', antigravity: 'Google Antigravity', copilot: 'GitHub Copilot' };
 const PARALLEL = [1, 2, 3, 4, 5];
 /** Modes that go through a turn without the user, who is not there to answer. */
 const UNATTENDED = new Set(['bypassPermissions', 'auto']);
@@ -234,6 +234,9 @@ function PlanRunFields({ projectId, plan, session, api, machineName, offer, read
   const permission = offered(agent?.permissionModes, agentChoice?.permission ?? ((same ? choice.permission : '') || 'bypassPermissions'));
   const permissionText = (mode: string) => t(`deliveryMap.run.dialog.permission.${mode}`, { defaultValue: mode });
   const change = (fields: Partial<NonNullable<typeof agentChoice>>) => setAgentChoice((current) => ({ ...(current ?? { provider }), ...fields }));
+  // A machine from before the native harness has Copilot at most through a generic bridge.
+  const agentProblem = known?.startable && provider === 'copilot' && !startsCopilotNatively(known.agents?.copilot)
+    ? t('deliveryMap.run.dialog.copilotTooOld', { machine: known.name || machineName(nodeId) }) : '';
   const problem = offer.problem || (known && !known.startable ? known.error || t('deliveryMap.run.dialog.notStartable') : '');
 
   const hows = [
@@ -252,7 +255,7 @@ function PlanRunFields({ projectId, plan, session, api, machineName, offer, read
       if (chosen.size === 0) throw new Error(t('deliveryMap.run.dialog.pickOne'));
       if (!place) throw new Error(problem || t('deliveryMap.run.dialog.notStartable'));
       if (!known) throw new Error(t('deliveryMap.run.dialog.stillReading'));
-      if (problem) throw new Error(problem);
+      if (problem || agentProblem) throw new Error(problem || agentProblem);
       const ids = items.filter((item) => chosen.has(item.id)).map((item) => item.id);
       const untils = ids.flatMap((id) => { const until = untilOf(id); return until ? [[id, until]] : []; });
       return {
@@ -393,9 +396,16 @@ function PlanRunFields({ projectId, plan, session, api, machineName, offer, read
             </span>
             <button type="button" className={LINK} aria-expanded={agentOpen} onClick={() => setAgentOpen((open) => !open)}>{t(`deliveryMap.run.dialog.${agentOpen ? 'agentClose' : 'agentOpen'}`)}</button>
           </p>
+          {agentProblem && <p role="alert" className="text-xs text-destructive">{agentProblem}</p>}
           {agentOpen && (
             <div className="grid gap-3 sm:grid-cols-2">
-              <Select id="plan-run-provider" label="Agent" value={provider} options={Object.entries(PROVIDERS)} onChange={(value) => setAgentChoice({ provider: value })} />
+              <Select
+                id="plan-run-provider"
+                label="Agent"
+                value={provider}
+                options={Object.entries(PROVIDERS).filter(([id]) => id !== 'copilot' || id === provider || startsCopilotNatively(known?.agents?.copilot))}
+                onChange={(value) => setAgentChoice({ provider: value })}
+              />
               {agent && (
                 <>
                   <Select
@@ -423,7 +433,7 @@ function PlanRunFields({ projectId, plan, session, api, machineName, offer, read
               )}
             </div>
           )}
-          {agent && !UNATTENDED.has(permission) && <p className="text-[11px] leading-relaxed text-amber-700 dark:text-amber-300">{t('deliveryMap.run.dialog.attended')}</p>}
+          {agent && !agentProblem && !UNATTENDED.has(permission) && <p className="text-[11px] leading-relaxed text-amber-700 dark:text-amber-300">{t('deliveryMap.run.dialog.attended')}</p>}
         </div>
       )}
     </>

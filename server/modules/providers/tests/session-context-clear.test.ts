@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
 import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/database/index.js';
 import { ClaudeSessionSynchronizer } from '@/modules/providers/list/claude/claude-session-synchronizer.provider.js';
+import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { providerTokenUsageService } from '@/modules/providers/services/provider-token-usage.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
@@ -16,11 +17,13 @@ const PROJECT_PATH = '/tmp/context-clear-project';
 async function withIsolatedSessions(runTest: (transcriptDirectory: string) => Promise<void>): Promise<void> {
   const previousDatabasePath = process.env.DATABASE_PATH;
   const previousHome = process.env.HOME;
+  const previousCopilotHome = process.env.COPILOT_HOME;
   const tempDirectory = await mkdtemp(path.join(os.tmpdir(), 'context-clear-'));
 
   closeConnection();
   process.env.DATABASE_PATH = path.join(tempDirectory, 'auth.db');
   process.env.HOME = tempDirectory;
+  process.env.COPILOT_HOME = path.join(tempDirectory, '.copilot');
   await initializeDatabase();
 
   try {
@@ -37,6 +40,11 @@ async function withIsolatedSessions(runTest: (transcriptDirectory: string) => Pr
       delete process.env.HOME;
     } else {
       process.env.HOME = previousHome;
+    }
+    if (previousCopilotHome === undefined) {
+      delete process.env.COPILOT_HOME;
+    } else {
+      process.env.COPILOT_HOME = previousCopilotHome;
     }
     await rm(tempDirectory, { recursive: true, force: true });
   }
@@ -156,6 +164,51 @@ test('the indexer leaves a cleared transcript with the session that left it', { 
     const session = sessionsDb.getSessionById(sessionId);
     assert.equal(session?.provider_session_id, null, 'the session was not handed back its cleared context');
     assert.equal(sessionsDb.getAllSessions().length, 1);
+  });
+});
+
+/** Writes a Copilot conversation of alternating user/assistant messages where Copilot keeps it, and returns its transcript. */
+async function writeCopilotSession(directory: string, id: string, texts: string[]): Promise<string> {
+  const sessionDirectory = path.join(directory, '.copilot', 'session-state', id);
+  await mkdir(sessionDirectory, { recursive: true });
+  await writeFile(path.join(sessionDirectory, 'workspace.yaml'), `id: ${id}\ncwd: ${PROJECT_PATH}\nname: Context clear conversation\nuser_named: false\n`);
+  const rows = texts.map((content, ordinal) => ({
+    type: ordinal % 2 === 0 ? 'user.message' : 'assistant.message',
+    data: { content, messageId: `${id}-message-${ordinal}`, ...(ordinal % 2 === 0 ? {} : { model: 'gpt-6.1' }) },
+    id: `${id}-event-${ordinal}`,
+    timestamp: new Date(Date.UTC(2026, 0, 1, 0, 0, ordinal)).toISOString(),
+  }));
+  const transcriptPath = path.join(sessionDirectory, 'events.jsonl');
+  await writeFile(transcriptPath, `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`);
+  return transcriptPath;
+}
+
+test('clearing a Copilot context keeps its history above the marker and out of the index', { concurrency: false }, async () => {
+  await withIsolatedSessions(async (directory) => {
+    const synchronizer = providerRegistry.resolveProvider('copilot').sessionSynchronizer;
+    const [firstId, secondId] = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'];
+    const sessionId = 'copilot-session';
+    sessionsDb.createAppSession(sessionId, 'copilot', PROJECT_PATH);
+    sessionsDb.assignProviderSessionId(sessionId, firstId);
+    const firstTranscript = await writeCopilotSession(directory, firstId, ['one', 'reply one']);
+    assert.equal(await synchronizer.synchronizeFile(firstTranscript), sessionId);
+    assert.ok((await sessionsService.fetchHistory(sessionId)).messages[0].transcriptAnchorId, 'the live context can be edited');
+
+    assert.deepEqual(await sessionsService.clearSessionContext(sessionId), { sessionId, cleared: true });
+    assert.equal(sessionsService.resolveProviderSessionId(sessionId), null);
+    assert.equal((await providerTokenUsageService.getSessionTokenUsage(sessionId)).used, 0);
+    assert.equal(await synchronizer.synchronizeFile(firstTranscript), null, 'the cleared transcript is not listed as its own session');
+    assert.equal(sessionsDb.getSessionById(sessionId)?.provider_session_id, null);
+
+    sessionsDb.assignProviderSessionId(sessionId, secondId);
+    await synchronizer.synchronizeFile(await writeCopilotSession(directory, secondId, ['two', 'reply two']));
+    assert.equal(sessionsDb.getAllSessions().length, 1, 'the conversation is still one session');
+
+    const stitched = await sessionsService.fetchHistory(sessionId);
+    assert.deepEqual(stitched.messages.map((message) => message.content), ['one', 'reply one', 'Context cleared', 'two', 'reply two']);
+    assert.ok(stitched.messages.slice(0, 3).every((message) => message.transcriptAnchorId === undefined), 'rows above the marker cannot be edited');
+    assert.ok(stitched.messages[3].transcriptAnchorId, 'the new context can be edited');
+    assert.ok(stitched.messages.every((message) => message.sessionId === sessionId));
   });
 });
 

@@ -17,7 +17,8 @@
     "tool": "ツール",
     "claude": "Claude",
     "cursor": "Cursor",
-    "codex": "Codex"
+    "codex": "Codex",
+    "copilot": "GitHub Copilot"
   },
   "tools": {
     "settings": "ツール設定",
@@ -78,7 +79,9 @@
     "needsInput": "{{agent}} が入力を求めています",
     "dismiss": "却下",
     "alwaysAllow": "常に許可",
-    "alwaysAllowCovers": "「常に許可」の対象"
+    "alwaysAllowCovers": "「常に許可」の対象",
+    "sessionAllow": "このセッションでは許可",
+    "sessionAllowCovers": "「このセッションでは許可」の対象"
   },
   "permissions": {
     "grant": "{{tool}}に権限を付与",
@@ -145,6 +148,7 @@
       "claude": "{{model}}でClaudeを使用する準備ができました。下にメッセージを入力してください。",
       "cursor": "{{model}}でCursorを使用する準備ができました。下にメッセージを入力してください。",
       "codex": "{{model}}でCodexを使用する準備ができました。下にメッセージを入力してください。",
+      "copilot": "{{model}}でGitHub Copilotを使用する準備ができました。下にメッセージを入力してください。",
       "default": "上からプロバイダーを選択して開始してください"
     },
     "pressToSearch": "<kbd>{{shortcut}}</kbd> を押してセッション、ファイル、コミットを検索",

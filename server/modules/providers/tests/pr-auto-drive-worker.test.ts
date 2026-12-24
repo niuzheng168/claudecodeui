@@ -13,6 +13,7 @@ import {
   prAutoDriveService,
   toDriveProgress,
 } from '@/modules/providers/services/pr-auto-drive.service.js';
+import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import { parseDeployReport, parsePrWorkerStatus, readWorkerReply } from '@/modules/providers/services/pr-drive-worker.service.js';
 import { parsePullRequestTargetUrl } from '@/modules/providers/services/pr-inspector.service.js';
 import type { PrInspectionSnapshot } from '@/modules/providers/services/pr-inspector.service.js';
@@ -82,8 +83,10 @@ function deployBlock(report: Record<string, unknown>): string {
   return `Status table…\n<codey-deploy-status>\n${JSON.stringify(report)}\n</codey-deploy-status>`;
 }
 
-test('PR fixes run in a background worker of the same harness while the owning session stays busy', async () => {
-  for (const provider of ['claude', 'codex', 'antigravity'] as const) {
+test('PR fixes run in a background worker of the same harness while the owning session stays busy', async (t) => {
+  // The Copilot account's own models would come from GitHub.
+  t.mock.method(providerRegistry.resolveProvider('copilot').models, 'getSupportedModels', async () => ({ DEFAULT: 'auto', OPTIONS: [{ value: 'auto', label: 'Auto' }] }));
+  for (const provider of ['claude', 'codex', 'antigravity', 'copilot'] as const) {
     await withIsolatedDatabase(async (userId, directory) => {
       sessionsDb.createAppSession(PARENT_ID, provider, directory, 'Retry work');
       const target = parsePullRequestTargetUrl('https://github.com/acme/service/pull/12')!;

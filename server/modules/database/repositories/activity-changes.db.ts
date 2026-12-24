@@ -5,7 +5,7 @@ export type ActivitySessionChangeKind = 'archived' | 'restored' | 'deleted';
 /** The latest archive, restore or deletion of one session the Portal has not taken yet. */
 export type ActivitySessionChange = {
   sessionId: string;
-  provider: 'claude' | 'codex';
+  provider: 'claude' | 'codex' | 'copilot';
   change: ActivitySessionChangeKind;
   /** Grows with every change of the session, so a newer one is not acknowledged by an older report. */
   revision: number;
@@ -14,7 +14,7 @@ export type ActivitySessionChange = {
 const initialized = new WeakSet<object>();
 
 /**
- * The activity reporter's outbox of Claude and Codex sessions archived,
+ * The activity reporter's outbox of Claude, Codex and Copilot sessions archived,
  * restored or deleted here, so the Codey Portal's overview stops listing a
  * session put away (docs/codey-project-overview-design.md §4.1). SQL triggers
  * catch every way it happens: the session menu, Claude Desktop's archive, a
@@ -32,7 +32,7 @@ export const activityChangesDb = {
       );
       DROP TRIGGER IF EXISTS activity_session_archive;
       CREATE TRIGGER activity_session_archive AFTER UPDATE OF isArchived ON sessions
-      WHEN OLD.isArchived <> NEW.isArchived AND NEW.is_ephemeral = 0 AND NEW.provider IN ('claude', 'codex')
+      WHEN OLD.isArchived <> NEW.isArchived AND NEW.is_ephemeral = 0 AND NEW.provider IN ('claude', 'codex', 'copilot')
         AND (NEW.isArchived = 1 OR NOT EXISTS (SELECT 1 FROM projects p WHERE p.project_path = NEW.project_path AND p.isArchived = 1)) BEGIN
         INSERT INTO activity_session_changes (session_id, provider, change, revision)
           VALUES (NEW.session_id, NEW.provider, CASE WHEN NEW.isArchived THEN 'archived' ELSE 'restored' END, 1)
@@ -47,12 +47,12 @@ export const activityChangesDb = {
           WHERE s.project_path = NEW.project_path
             AND s.isArchived = 0
             AND s.is_ephemeral = 0
-            AND s.provider IN ('claude', 'codex')
+            AND s.provider IN ('claude', 'codex', 'copilot')
           ON CONFLICT (session_id) DO UPDATE SET provider = excluded.provider, change = excluded.change, revision = revision + 1;
       END;
       DROP TRIGGER IF EXISTS activity_session_delete;
       CREATE TRIGGER activity_session_delete AFTER DELETE ON sessions
-      WHEN OLD.is_ephemeral = 0 AND OLD.provider IN ('claude', 'codex') BEGIN
+      WHEN OLD.is_ephemeral = 0 AND OLD.provider IN ('claude', 'codex', 'copilot') BEGIN
         INSERT INTO activity_session_changes (session_id, provider, change, revision)
           VALUES (OLD.session_id, OLD.provider, 'deleted', 1)
           ON CONFLICT (session_id) DO UPDATE SET provider = excluded.provider, change = 'deleted', revision = revision + 1;

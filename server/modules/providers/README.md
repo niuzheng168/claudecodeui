@@ -101,6 +101,8 @@ Current provider ids in this repo are:
 - `codex`
 - `cursor`
 - `opencode`
+- `antigravity`
+- `copilot`
 
 Those ids are mirrored in backend unions and frontend provider constants. If
 adding a new provider, update every place that hardcodes this list.
@@ -121,7 +123,7 @@ server/modules/providers/list/<provider>/
   <provider>-session-synchronizer.provider.ts
 ```
 
-The existing provider folders are `claude`, `codex`, `cursor`, and `opencode`.
+The existing provider folders are `claude`, `codex`, `cursor`, `opencode`, `antigravity`, and `copilot`.
 
 Each provider wrapper owns its SDK/CLI runtime alongside its auth, model, and
 session facets. Runtime adapters receive registry-backed model and session
@@ -146,6 +148,35 @@ import the service from `server/modules/providers/index.ts`.
 
 - `sessions` handles runtime event normalization and history fetches.
 - `sessionSynchronizer` handles file-backed session indexing into `sessionsDb`.
+
+## GitHub Copilot native sessions
+
+`copilot` runs the official `@microsoft/copilot-sdk` runtime as a child process,
+one per session (`copilot-process.service.ts`), started over stdio so a crash
+cannot take the node down. It talks to GitHub with the signed-in account and
+offers that account's own models; nothing goes through the Codey model gateway.
+
+- **Account**: `COPILOT_GITHUB_TOKEN`, then `copilot login`, then the GitHub
+  login of Codey's node (`codey copilot login`), then GitHub CLI.
+- **Transcript**: Copilot's own `$COPILOT_HOME|~/.copilot/session-state/<id>/events.jsonl`.
+  `CopilotEventReader` turns the same events into rows for a running turn and
+  for a reload, so ids and content agree. Sessions of Copilot's terminal are
+  indexed too and can be continued here.
+- **End of a turn**: the root `assistant.idle` event, which only the SDK
+  delivers. In a transcript, `session.usage_checkpoint` closes a turn; that is
+  how a turn run by another Copilot process is recognised and followed
+  (`copilot-foreign-turns.service.ts`).
+- **One writer**: a session another Copilot process has open (`inuse.<pid>.lock`)
+  is refused with `COPILOT_SESSION_OPEN_ELSEWHERE`, since each would miss what
+  the other adds.
+- **Between turns** the process stays up for ten minutes, or as long as
+  background commands, agents or schedules need it. What Copilot does then on
+  its own gets a run of its own through `startFollowUpRun`.
+- **Slash commands** other than `/plan` and `/compact` are Copilot's own; the
+  command and its answer are logged into the transcript, which Copilot itself
+  would not do.
+- **Long context** is used where the model has it. It costs more past the base
+  window; `CODEY_COPILOT_CONTEXT_TIER=default` keeps to the base window.
 
 ## Codex native session interoperability
 
@@ -237,6 +268,7 @@ Current MCP formats in this repo are:
 | Codex | `.codex/config.toml` | `user`, `project` | `stdio`, `http` |
 | Cursor | `.cursor/mcp.json` | `user`, `project` | `stdio`, `http` |
 | OpenCode | `~/.config/opencode/opencode.json` or `<workspace>/opencode.json` (`.jsonc` is read when present) | `user`, `project` | `stdio`, `http` |
+| Copilot | `~/.copilot/mcp-config.json` or `<workspace>/.mcp.json` | `user`, `project` | `stdio`, `http`, `sse` |
 
 5. Implement skills.
 
@@ -257,8 +289,9 @@ Current skill discovery roots are:
 | Codex | `~/.agents/skills`, `~/.codex/skills/.system`, `/etc/codex/skills` | `<workspace>/.agents/skills`, `path.dirname(workspacePath)/.agents/skills`, topmost git root `.agents/skills` | `$` | Overlapping roots are deduplicated before scanning. |
 | Cursor | `~/.cursor/skills` | `<workspace>/.cursor/skills`, `<workspace>/.agents/skills` | `/` | Uses slash-style commands. |
 | OpenCode | `~/.config/opencode/skills`, `~/.claude/skills`, `~/.agents/skills` | Cwd-to-topmost-git-root `.opencode/skills`, `.claude/skills`, and `.agents/skills` | `/` | Reuses OpenCode, Claude, and Agents skill locations. Overlapping roots are deduplicated before scanning. |
+| Copilot | `~/.copilot/skills`, `~/.agents/skills` | `<workspace>/.github/skills`, `<workspace>/.agents/skills` | `/` | Codey passes the shared roots through `skills.directories`; Copilot finds the others itself. |
 
-Every harness that uses `appendSharedSkillSources` (Claude, Codex, Cursor, Antigravity) also lists the skills Codey ships in `shared/skills` (`codeyBundledSkillsDir()`), last and as `system` scope, so a user or repo skill of the same name wins. Claude advertises them through `systemPrompt.append`, Codex registers the directory with `skills/extraRoots/set`, and Antigravity passes it in `skills_paths`. They are `codey-pr-shepherd` (PR 持续攻坚) and `codey-deploy-verify` (深化落实), which the PR auto-drive's background worker sessions follow; their prompts also name the absolute `SKILL.md` path. `codey-ado-plan` (统筹规划) is for the user's own sessions: it turns a plan agreed in the conversation into Azure DevOps work items with the `plan.mjs` beside it.
+Every harness that uses `appendSharedSkillSources` (Claude, Codex, Cursor, Antigravity, Copilot) also lists the skills Codey ships in `shared/skills` (`codeyBundledSkillsDir()`), last and as `system` scope, so a user or repo skill of the same name wins. Claude advertises them through `systemPrompt.append`, Codex registers the directory with `skills/extraRoots/set`, Antigravity passes it in `skills_paths`, and Copilot in `skills.directories`. They are `codey-pr-shepherd` (PR 持续攻坚) and `codey-deploy-verify` (深化落实), which the PR auto-drive's background worker sessions follow; their prompts also name the absolute `SKILL.md` path. `codey-ado-plan` (统筹规划) is for the user's own sessions: it turns a plan agreed in the conversation into Azure DevOps work items with the `plan.mjs` beside it.
 
 Command forms currently used by the providers are:
 
@@ -267,6 +300,7 @@ Command forms currently used by the providers are:
 - Codex skills: `$skill-name`
 - Cursor skills: `/skill-name`
 - OpenCode skills: `/skill-name`
+- Copilot skills: `/skill-name`
 
 6. Implement sessions.
 
@@ -304,6 +338,7 @@ Current session sync roots are:
 | Codex | Native `thread/list` and `~/.codex/sessions/**/*.jsonl` | Follows native names, then the latest appended `session_index.jsonl` name. Only explicit Codey renames override them; index-only changes are watched independently of rollout creation time. |
 | Cursor | `~/.cursor/projects/**/*.jsonl` | Uses sibling `worker.log` to recover `workspacePath`, then derives the session title from the first user prompt. |
 | OpenCode | `~/.local/share/opencode/opencode.db` | Reads active sessions/messages/parts from OpenCode's shared SQLite database and stores `jsonl_path` as `null` so deleting one app session cannot remove the shared DB. |
+| Copilot | `~/.copilot/session-state/<id>/events.jsonl` | Directory, name and dates come from `workspace.yaml` beside it. A name given in Copilot (`user_named`) beats a generated one, not one given in Codey. The first scan takes every session, whatever the shared cursor says. |
 
 Codex and Claude title synchronization use `sessions.custom_name_source` to distinguish
 automatic/imported titles (`auto`) from explicit local renames (`user`).
@@ -351,6 +386,9 @@ is used instead; Vertex/OAuth installs skip naming). The title is cached as
 `auto` in Codey's database, mirrored into the SDK session's `metadata.json`,
 and broadcast to clients; Antigravity Desktop-owned sessions keep Desktop's
 own titles.
+
+A new Copilot session is named by its own process, which answers a side
+question about the first message while the turn runs.
 
 Before this distinction existed, title provenance was not recorded. The upgrade
 retains old Codex labels in `sessions.legacy_custom_name` and treats their effective

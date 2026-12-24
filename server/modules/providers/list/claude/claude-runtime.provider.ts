@@ -18,7 +18,7 @@ import os from 'os';
 import path from 'path';
 
 import { query } from '@anthropic-ai/claude-agent-sdk';
-import type { ElicitationRequest, ElicitationResult, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { ElicitationRequest, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 
 import {
   buildClaudeContextLaunch,
@@ -29,6 +29,7 @@ import {
 import { stripHostSessionLineageEnv } from '@/modules/providers/services/session-lineage.service.js';
 import {
   AppError,
+  MCP_ELICITATION_TOOL_NAME,
   appendFilesInputTag,
   buildClaudeUserContent,
   createCompleteMessage,
@@ -37,7 +38,9 @@ import {
   normalizeImageDescriptors,
   readObjectRecord,
   resolveClaudeCodeExecutablePath,
+  sideChatNote,
   stripServerInternalEnv,
+  toElicitationResult,
 } from '@/shared/index.js';
 import {
   CLAUDE_PREDEFINED_MODELS,
@@ -250,44 +253,6 @@ const TAKE_OVER_EXIT_WAIT_MS = 5000;
 const TOOLS_REQUIRING_INTERACTION = new Set(['AskUserQuestion', 'ExitPlanMode']);
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-// An MCP server's request for input travels as a permission request under this
-// name. It is not a tool the model can call: the name routes the request to the
-// client's McpElicitation panel and keys it in the pending-approval list, so a
-// page refresh replays it like any other prompt.
-const MCP_ELICITATION_TOOL_NAME = 'McpElicitation';
-
-/**
- * Turns the client's answer to an McpElicitation request into the MCP result.
- * The panel accepts with `updatedInput.content` and declines with a denial. No
- * answer at all (an abort, a closed run) is `cancel`, never an invented accept.
- */
-function toElicitationResult(decision: ToolApprovalDecision, mode: ElicitationRequest['mode']): ElicitationResult {
-  if (!decision || decision.cancelled) {
-    return { action: 'cancel' };
-  }
-  if (!decision.allow) {
-    return { action: 'decline' };
-  }
-  // A URL request is accepted without content: accepting is consent to open
-  // the page, and the server learns the outcome from the page itself.
-  if (mode === 'url') {
-    return { action: 'accept' };
-  }
-  const content = (decision.updatedInput as AnyRecord | undefined)?.content;
-  const fields: Record<string, string | number | boolean | string[]> = {};
-  if (content && typeof content === 'object' && !Array.isArray(content)) {
-    for (const [key, value] of Object.entries(content as AnyRecord)) {
-      // Form fields are flat primitives, or string lists for multi-select.
-      const isPrimitive = typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean';
-      const isStringList = Array.isArray(value) && value.every((item) => typeof item === 'string');
-      if (isPrimitive || isStringList) {
-        fields[key] = value as string | number | boolean | string[];
-      }
-    }
-  }
-  return { action: 'accept', content: fields };
-}
-
 // Ultracode is a session-scoped setting rather than an SDK effort level: it pairs xhigh
 // effort with standing dynamic-workflow orchestration, and the CLI only honours it when
 // Workflows are enabled. The catalog offers it as an effort choice for the picker, so the
@@ -1840,12 +1805,6 @@ function emitProcessNotification(proc: ClaudeProcess, event: unknown) {
   });
 }
 
-/** Tells a side chat what it is, so what the user decides there reaches the session it is about. `parent` is that session's ID. */
-const sideChatNote = (parent: string) => `Codey: this is a side chat the user opened beside the session ${parent}. That session sees nothing of it, and it is gone once closed. `
-  + 'When the user decides something here that changes that session\'s work or its plan — work items added or edited, something started, stopped or taken over — tell that session before you finish: '
-  + 'call the Codey send_message tool with the conclusion, who carries it on, and the user\'s own words in `said`. '
-  + 'Work items added to a plan that is being carried out go through plan_run `add`, which tells it by itself.';
-
 /**
  * Binds the SDK callbacks of a process. They outlive the turn that launched
  * it, so they address whichever turn is running now through the record.
@@ -1953,7 +1912,7 @@ function bindProcessCallbacks(proc: ClaudeProcess, sdkOptions: AnyRecord, unatte
         // Same as canUseTool: retract the answered prompt on every attached tab.
         proc.writer.send(createNormalizedMessage({ kind: 'permission_resolved', requestId, sessionId: streamSessionId(), provider: 'claude' }));
       }
-      return toElicitationResult(decision, request.mode);
+      return toElicitationResult(decision?.cancelled ? null : decision, request.mode);
     };
   }
 

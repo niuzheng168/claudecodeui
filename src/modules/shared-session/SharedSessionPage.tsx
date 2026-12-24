@@ -32,7 +32,7 @@ const SHARED_INFO_REFRESH_MS = 60_000;
 const FOLLOW_BOTTOM_PX = 80;
 /** A login that expired reloads the page once (the Portal then asks for a login); not again within this window. */
 const SIGNED_OUT_RELOAD_GUARD_MS = 60_000;
-const KNOWN_PROVIDERS = new Set<LLMProvider>(['claude', 'cursor', 'codex', 'opencode', 'antigravity']);
+const KNOWN_PROVIDERS = new Set<LLMProvider>(['claude', 'cursor', 'codex', 'opencode', 'antigravity', 'copilot']);
 
 type PageAccess = 'open' | 'ended' | 'signedOut';
 

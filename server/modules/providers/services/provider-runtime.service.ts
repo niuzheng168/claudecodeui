@@ -5,6 +5,7 @@ import { sessionsService } from '@/modules/providers/services/sessions.service.j
 import { codexSessionTitleService } from '@/modules/providers/list/codex/codex-session-title.service.js';
 import { claudeSessionTitleService } from '@/modules/providers/list/claude/claude-session-title.service.js';
 import { antigravitySessionTitleService } from '@/modules/providers/list/antigravity/antigravity-session-title.service.js';
+import { copilotSessionTitleService } from '@/modules/providers/list/copilot/copilot-session-title.service.js';
 import { codeyClaudeGateway } from '@/modules/providers/services/codey-claude-gateway.service.js';
 import { chatRunRegistry } from '@/modules/websocket/index.js';
 import { AppError, errorMessage, readObjectRecord } from '@/shared/index.js';
@@ -61,13 +62,16 @@ const defaultDependencies: ProviderRuntimeServiceDependencies = {
   // Claude titles need the managed gateway; other installs keep the first-message name.
   namesNewSessions: provider => provider === 'codex'
     || provider === 'antigravity'
+    || provider === 'copilot'
     || (provider === 'claude' && codeyClaudeGateway.isManaged()),
   scheduleTitle: (input, provider) => (
     provider === 'claude'
       ? claudeSessionTitleService
       : provider === 'antigravity'
         ? antigravitySessionTitleService
-        : codexSessionTitleService
+        : provider === 'copilot'
+          ? copilotSessionTitleService
+          : codexSessionTitleService
   ).schedule(input),
   startFollowUpRun: (provider, sessionId, providerSessionId, userId) => chatRunRegistry.startFollowUpRun({
     appSessionId: sessionId, provider, providerSessionId, userId,

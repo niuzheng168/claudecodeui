@@ -37,6 +37,7 @@ const getProviderTitle = (provider: LLMProvider) => {
   if (provider === 'codex') return 'Codex CLI Login';
   if (provider === 'opencode') return 'OpenCode CLI Login';
   if (provider === 'antigravity') return 'Google Antigravity SDK · Gemini API credentials';
+  if (provider === 'copilot') return 'GitHub Copilot Login';
   return 'Claude CLI Login';
 };
 

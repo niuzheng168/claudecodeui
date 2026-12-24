@@ -16,7 +16,7 @@ import { PROVIDER_PERMISSION_PREFERENCE_KEYS } from '@/shared/constants';
 import type { BackgroundSendChoice, BackgroundSendPrompt, SessionOpenElsewhere, SessionTakeOverPrompt, StoredQueuedMessage, SteerChatMessage, CommandModalPayload, CostCommandData, HelpCommandData, MarkSessionProcessing, ModelCommandData, PendingSteer, QueuedDraft, SessionActivityMap, StatusCommandData, SteerOutcome, QueuedSendOptions, ChatAttachment, ChatMessage, PendingPermissionRequest, PermissionMode, SessionEstablishedContext, Project, ProjectSession, LLMProvider, SlashCommand } from '@/shared/types';
 import { grantClaudeToolPermission } from '@/modules/chat/utils/chatPermissions';
 import { uploadAttachmentFiles } from '@/modules/chat/utils/uploadAttachmentFiles';
-import { isComposerModeShortcut, isNativeCodexCommand, isNativeHarnessCommand, isSoftKeyboardEnvironment } from '@/shared/utils';
+import { isComposerModeShortcut, isNativeCodexCommand, isNativeHarnessCommand, isSoftKeyboardEnvironment, sendsJoinRunningTurn } from '@/shared/utils';
 import type { NodeDraftStore } from '@/shared/chatDrafts';
 import { escapeRegExp } from '@/modules/chat/utils/chatFormatting';
 import { describeBackgroundTask, ownBackgroundTasks } from '@/modules/chat/utils/backgroundTasks';
@@ -149,9 +149,9 @@ type SubmitOptions = {
   steerIntoTurn?: boolean;
 };
 
-// Claude Code runs a slash command as a turn of its own, so the node never
+// Claude Code and Copilot run a slash command as a turn of its own, so the node never
 // steers one into a running turn (claude-runtime's steering); it stays queued.
-const CLAUDE_SLASH_COMMAND = /^\/[\w:.-]+(?:\s|$)/;
+const SLASH_COMMAND = /^\/[\w:.-]+(?:\s|$)/;
 
 const createFakeSubmitEvent = () => {
   return { preventDefault: () => undefined } as unknown as FormEvent<HTMLFormElement>;
@@ -275,6 +275,8 @@ export function useChatComposerState({
 }: UseChatComposerStateArgs) {
   const { api, drafts, preferences } = useNodeTransport();
   const { t } = useTranslation('chat');
+  // `steerMessage` is given only where the node can steer this provider's turns.
+  const joinsTurns = sendsJoinRunningTurn(provider, Boolean(steerMessage));
   // The composer text together with the chat scope it belongs to. They are one
   // state rather than a value plus a ref because they have to move in lockstep:
   // on a session switch there is one commit where the scope has already changed
@@ -405,7 +407,7 @@ export function useChatComposerState({
   } | null>(null);
   // Synchronous lock prevents two clicks/Enter from sending or queueing the same draft before React commits.
   const steeringInFlightRef = useRef<string | null>(null);
-  // Queued messages sent while a Claude turn runs, by receipt id, that join
+  // Queued messages sent while such a turn runs (`joinsTurns`), by receipt id, that join
   // that turn as soon as it takes them (see the effect after handleSteerQueued).
   const joiningTurnIdsRef = useRef(new Set<string>());
   // Reserve native submissions per draft/session while a control or new-session request is awaiting acknowledgement.
@@ -1231,9 +1233,11 @@ export function useChatComposerState({
                 ? 'Claude'
                 : provider === 'antigravity'
                   ? 'Antigravity'
-                  : provider === 'cursor'
-                    ? 'Cursor'
-                    : 'OpenCode';
+                  : provider === 'copilot'
+                    ? 'GitHub Copilot'
+                    : provider === 'cursor'
+                      ? 'Cursor'
+                      : 'OpenCode';
             selectPermissionMode(nextMode);
             addMessage({
               type: 'assistant',
@@ -1262,10 +1266,10 @@ export function useChatComposerState({
         }
       }
 
-      // Codex and Antigravity native /compact require an existing session so we
-      // don't allocate an empty brand-new conversation just to fail compaction.
+      // Codex, Antigravity and Copilot native /compact require an existing session so
+      // we don't allocate an empty brand-new conversation just to fail compaction.
       if (!queuedSubmission && !submitOptions?.skipCommandInterception
-        && (provider === 'codex' || provider === 'antigravity')
+        && (provider === 'codex' || provider === 'antigravity' || provider === 'copilot')
         && /^\/compact(?:\s|$)/i.test(currentInput.trim())
         && !selectedSession?.id && !currentSessionId) {
         addMessage({
@@ -1393,10 +1397,10 @@ export function useChatComposerState({
         if (trimmedQuote) {
           onClearQuotedSnippet?.();
         }
-        // Like Claude Desktop, a Claude turn takes what is sent while it runs.
+        // Like Claude Desktop, a Claude or Copilot turn takes what is sent while it runs.
         // A card left behind by a session switch during the upload just waits.
-        if (provider === 'claude' && isLoading && steerMessage && !submitOptions?.queueUntilTurnEnds
-          && !CLAUDE_SLASH_COMMAND.test(currentInput.trimStart())
+        if (joinsTurns && isLoading && steerMessage && !submitOptions?.queueUntilTurnEnds
+          && !SLASH_COMMAND.test(currentInput.trimStart())
           && queuedSessionKey && queuedSessionKey === sessionKeyRef.current) {
           joiningTurnIdsRef.current.add(receiptId);
         }
@@ -1609,7 +1613,7 @@ export function useChatComposerState({
       // identical repeated texts exactly. Claude Code names the rows of local
       // slash commands (/compact, /context) itself, so those keep the
       // text-and-time match an echo without an identity falls back to.
-      const clientMessageId = provider === 'codex'
+      const clientMessageId = provider === 'codex' || provider === 'copilot'
         || (provider === 'claude' && !messageContent.trimStart().startsWith('/'))
         ? crypto.randomUUID()
         : undefined;
@@ -1743,6 +1747,7 @@ export function useChatComposerState({
       addMessage,
       setIsUserScrolledUp,
       slashCommands,
+      joinsTurns,
       steerMessage,
       steerIntoRunningTurn,
       supportsSendingOverBackgroundWork,
@@ -1800,7 +1805,7 @@ export function useChatComposerState({
     scrollToBottom, sessionKey, setIsUserScrolledUp, steerMessage,
   ]);
 
-  // A message sent while a Claude turn runs joins that turn, as in Claude
+  // A message sent while a Claude or Copilot turn runs joins that turn, as in Claude
   // Desktop: it is queued first, so nothing is lost, then appended like
   // 立即追加 once the run takes queued messages, one at a time and in order.
   // Claude Code reads it at its next tool boundary. One the turn did not take
@@ -2086,7 +2091,7 @@ export function useChatComposerState({
         // consume a plain Enter to select their highlighted entry and never
         // check altKey, so they would otherwise run the highlighted command
         // or mention instead of asking the side question.
-        if (event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey && !(isLoading && provider === 'claude' && steerMessage)) {
+        if (event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey && !(isLoading && joinsTurns && steerMessage)) {
           event.preventDefault();
           askSideQuestionAndClear(sessionKey, inputValueRef.current);
           return;
@@ -2134,8 +2139,8 @@ export function useChatComposerState({
       isImeEnter,
       sendByCtrlEnter,
       sessionKey,
-      provider,
       isLoading,
+      joinsTurns,
       steerMessage,
       showCommandMenu,
     ],

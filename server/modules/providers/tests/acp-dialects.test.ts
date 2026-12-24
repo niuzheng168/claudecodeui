@@ -15,7 +15,6 @@ import {
   AcpTranscriptStore,
   AcpUsageStore,
   BUILTIN_ACP_DIALECTS,
-  COPILOT_ACP_DIALECT,
   CURSOR_ACP_CAPABILITIES,
   CURSOR_ACP_DIALECT,
   CURSOR_LEGACY_CAPABILITIES,
@@ -30,6 +29,7 @@ import {
   resetCursorAcpProbeCache,
   resetOpenCodeAcpProbeCache,
 } from '@/modules/providers/acp/index.js';
+import { buildAcpLaunchSpec } from '@/modules/providers/acp/pool/acp-server-key.js';
 import { AcpAgentError } from '@/modules/providers/acp/transport/acp-errors.js';
 import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import providerRouter from '@/modules/providers/provider.routes.js';
@@ -38,9 +38,9 @@ import { providerCapabilitiesService } from '@/modules/providers/services/provid
 import { createProviderTokenUsageService } from '@/modules/providers/services/provider-token-usage.service.js';
 import { AppError } from '@/shared/index.js';
 
-test('BUILTIN_ACP_DIALECTS registers all five built-in ACP dialects with expected pool and history policies', () => {
+test('BUILTIN_ACP_DIALECTS registers all four built-in ACP dialects with expected pool and history policies', () => {
   const ids = BUILTIN_ACP_DIALECTS.map((dialect) => dialect.id);
-  assert.deepEqual(ids, ['opencode', 'cursor', 'gemini', 'copilot', 'kiro']);
+  assert.deepEqual(ids, ['opencode', 'cursor', 'gemini', 'kiro']);
 
   const registry = new AcpDialectRegistry(BUILTIN_ACP_DIALECTS, { loadCustom: false });
   const summaries = new Map(registry.listSummaries().map((entry) => [entry.id, entry]));
@@ -56,9 +56,6 @@ test('BUILTIN_ACP_DIALECTS registers all five built-in ACP dialects with expecte
   assert.equal(summaries.get('gemini')?.cwdScope, 'per-cwd');
   assert.equal(summaries.get('gemini')?.historyMode, 'codey-jsonl');
   assert.equal(summaries.get('gemini')?.hasLegacyFallback, false);
-
-  assert.equal(summaries.get('copilot')?.cwdScope, 'shared-multi-cwd');
-  assert.equal(summaries.get('copilot')?.historyMode, 'codey-jsonl');
 
   assert.equal(summaries.get('kiro')?.cwdScope, 'shared-multi-cwd');
   assert.equal(summaries.get('kiro')?.historyMode, 'codey-jsonl');
@@ -343,7 +340,7 @@ test('OpenCode and Cursor auto transport probes detect ACP-capable vs legacy bin
   assert.equal(isCursorAcpTransportEnabledSync({ HOME: root, PATH: legacyBinDir, CODEY_CURSOR_TRANSPORT: 'acp' }), true);
 });
 
-test('Gemini, Copilot, and Kiro dialects implement error classification, env scrubbing, footer stripping, URI normalization, and context usage', () => {
+test('Gemini and Kiro dialects implement error classification, sign-in banners, URI normalization, and context usage', () => {
   // Gemini
   assert.equal(GEMINI_ACP_DIALECT.env?.NO_BROWSER, 'true');
   assert.equal(
@@ -358,25 +355,6 @@ test('Gemini, Copilot, and Kiro dialects implement error classification, env scr
     GEMINI_ACP_DIALECT.parseBannerLine?.('Please sign in at https://accounts.google.com/o/oauth2/auth?client=1.'),
     { authUrl: 'https://accounts.google.com/o/oauth2/auth?client=1' },
   );
-
-  // Copilot
-  const copilotEnv: Record<string, string | undefined> = {
-    COPILOT_ALLOW_ALL: '1',
-    COPILOT_ASSISTED_APPROVAL: 'true',
-    PATH: '/usr/bin',
-  };
-  const removed = COPILOT_ACP_DIALECT.scrubEnvironment?.(copilotEnv) ?? [];
-  assert.deepEqual(removed.sort(), ['COPILOT_ALLOW_ALL', 'COPILOT_ASSISTED_APPROVAL']);
-  assert.equal('COPILOT_ALLOW_ALL' in copilotEnv, false);
-  assert.equal(copilotEnv.PATH, '/usr/bin');
-
-  const copilotTool = COPILOT_ACP_DIALECT.normalizeToolUpdate?.({
-    toolCallId: 'cop-1',
-    content: [{ type: 'text', text: 'hello world\n<shellId: sh-1 completed with exit code 2>' }],
-    rawOutput: { stdout: 'hello world\n<shellId: sh-1 completed with exit code 2>' },
-  });
-  assert.equal((copilotTool?.content?.[0] as Record<string, unknown>)?.text, 'hello world');
-  assert.deepEqual(copilotTool?.rawOutput, { stdout: 'hello world', exitCode: 2 });
 
   // Kiro
   const kiroTool = KIRO_ACP_DIALECT.normalizeToolUpdate?.({
@@ -422,6 +400,29 @@ test('Gemini, Copilot, and Kiro dialects implement error classification, env scr
   });
 });
 
+test('a dialect scrubs inherited variables before its server is launched and fingerprinted', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'acp-launch-spec-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  // No built-in dialect scrubs anything of its own, so Kiro is given a rule.
+  const dialect = {
+    ...KIRO_ACP_DIALECT,
+    scrubEnvironment: (env: Record<string, string | undefined>) => {
+      delete env.KIRO_TRUST_ALL;
+      return ['KIRO_TRUST_ALL'];
+    },
+  };
+  const launch = (env: NodeJS.ProcessEnv) => buildAcpLaunchSpec({ dialect, cwd: root, homeDir: root, env: { PATH: root, ...env } });
+
+  const inherited = await launch({ KIRO_TRUST_ALL: '1', KEEP_ME: 'ok' });
+  assert.equal('KIRO_TRUST_ALL' in inherited.env, false);
+  assert.equal(inherited.env.KEEP_ME, 'ok');
+  assert.equal(inherited.env.PATH, root);
+  // What never reaches the server cannot tell two servers apart either.
+  assert.equal((await launch({ KEEP_ME: 'ok' })).launchFingerprint, inherited.launchFingerprint);
+  assert.notEqual((await launch({ KEEP_ME: 'changed' })).launchFingerprint, inherited.launchFingerprint);
+});
+
 test('custom ACP agents config loads valid entries, rejects reserved/invalid/malicious entries, and supports incremental hot reload', async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'acp-custom-agents-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -445,6 +446,7 @@ test('custom ACP agents config loads valid entries, rejects reserved/invalid/mal
       },
       { id: 'disabled-one', command: 'disabled-cli', enabled: false },
       { id: 'claude', command: 'evil-claude' },
+      { id: 'copilot', command: 'evil-copilot' },
       { id: 'Bad ID!', command: 'bad' },
       { id: 'shell-inject', command: 'goose; rm -rf /' },
       { id: 'bad-scope', command: 'goose', cwdScope: 'global' },
@@ -458,7 +460,7 @@ test('custom ACP agents config loads valid entries, rejects reserved/invalid/mal
   assert.equal(parsed.dialects[0]?.dialect.clientCapabilities?.enableHostFs, true);
   assert.equal(parsed.dialects[0]?.dialect.clientCapabilities?.enableHostTerminal, false);
   assert.equal(parsed.dialects[0]?.dialect.predefinedModels?.DEFAULT, 'goose-default');
-  assert.equal(parsed.warnings.length, 5);
+  assert.equal(parsed.warnings.length, 6);
 
   // Oversized config is rejected cleanly
   const oversized = parseCustomAcpAgentsConfig(' '.repeat(MAX_ACP_AGENTS_CONFIG_BYTES + 16));
@@ -625,20 +627,33 @@ test('provider ACP management routes (/acp/agents, /acp/pool, /acp/reload) and A
   assert.equal(geminiUsage.outputTokens, 1_200);
 });
 
-test('generic ACP providers mark noop MCP adapters as unmanaged so all-provider fanout skips them', async () => {
+test('generic ACP providers mark noop MCP adapters as unmanaged so all-provider fanout skips them', async (t) => {
+  // Copilot has an MCP config of its own now, and the fanout reads it.
+  const copilotHome = await mkdtemp(path.join(os.tmpdir(), 'acp-fanout-copilot-'));
+  const previousCopilotHome = process.env.COPILOT_HOME;
+  process.env.COPILOT_HOME = copilotHome;
+  t.after(async () => {
+    if (previousCopilotHome === undefined) {
+      delete process.env.COPILOT_HOME;
+    } else {
+      process.env.COPILOT_HOME = previousCopilotHome;
+    }
+    await rm(copilotHome, { recursive: true, force: true });
+  });
+
   assert.equal(providerRegistry.resolveProvider('gemini').mcp.supportsManagedConfig, false);
-  assert.equal(providerRegistry.resolveProvider('copilot').mcp.supportsManagedConfig, false);
   assert.equal(providerRegistry.resolveProvider('kiro').mcp.supportsManagedConfig, false);
   assert.notEqual(providerRegistry.resolveProvider('opencode').mcp.supportsManagedConfig, false);
   assert.notEqual(providerRegistry.resolveProvider('cursor').mcp.supportsManagedConfig, false);
+  assert.notEqual(providerRegistry.resolveProvider('copilot').mcp.supportsManagedConfig, false);
 
   const listings = await providerMcpService.listMcpServersFromAllProviders({ scope: 'user' });
   const listedProviders = listings.map((entry) => entry.provider);
   assert.equal(listedProviders.includes('gemini'), false);
-  assert.equal(listedProviders.includes('copilot'), false);
   assert.equal(listedProviders.includes('kiro'), false);
   assert.equal(listedProviders.includes('opencode'), true);
   assert.equal(listedProviders.includes('cursor'), true);
+  assert.equal(listedProviders.includes('copilot'), true);
 
   const geminiServers = await providerMcpService.listProviderMcpServers('gemini');
   assert.deepEqual(geminiServers, { user: [], local: [], project: [] });

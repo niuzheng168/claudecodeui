@@ -67,7 +67,21 @@ export class MemoryHooksService {
         states[provider]=provider==='codex' ? 'installed-review-trust-in-codex' : 'installed';
       } catch { states[provider]='not-installed-check-existing-settings'; }
     }
+    states.copilot=await this.installCopilot(cacheModule ? event => `${command} ${event} copilot` : () => command);
     return states;
+  }
+  /** Copilot reads every file in its hooks directory, so Codey keeps its own beside the user's instead of merging into one. */
+  private async installCopilot(command:(event:string)=>string): Promise<string> {
+    const file=path.join(this.environment.COPILOT_HOME?.trim() || path.join(this.home,'.copilot'),'hooks','codey.json');
+    const next=`${JSON.stringify({version:1,hooks:Object.fromEntries(['SessionStart','SessionEnd'].map(event =>
+      [event,[{type:'command',command:command(event),timeout:2}]]))},null,2)}\n`;
+    try {
+      if (await readFile(file,'utf8').catch(() => '')!==next) {
+        await mkdir(path.dirname(file),{recursive:true,mode:0o700});
+        await this.atomic(file,next);
+      }
+      return 'installed';
+    } catch { return 'not-installed-check-existing-settings'; }
   }
   async takeWake(): Promise<boolean> {
     const consumed=path.join(this.root,`archive-wake-${randomBytes(8).toString('hex')}`);

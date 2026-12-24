@@ -35,6 +35,10 @@ export function resolveProviderLoginCommand({
   if (provider === 'antigravity') {
     return isCodeyManagedDeployment() ? 'codey antigravity install && codey antigravity status' : 'codey antigravity login';
   }
+  if (provider === 'copilot') {
+    // A managed node keeps one GitHub login, which Copilot shares.
+    return isCodeyManagedDeployment() ? 'codey copilot login' : 'copilot login';
+  }
 
   return 'claude --dangerously-skip-permissions /login';
 }

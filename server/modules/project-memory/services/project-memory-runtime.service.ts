@@ -74,7 +74,7 @@ async function sourceTick() {
     }
     for (const state of memoryArchiveDb.pending()) {
       const row=sessionsDb.getSessionById(state.session_id);
-      if (!row || !['claude','codex','antigravity'].includes(row.provider)) { memoryArchiveDb.acknowledge(state.session_id,state.revision);continue; }
+      if (!row || !['claude','codex','antigravity','copilot'].includes(row.provider)) { memoryArchiveDb.acknowledge(state.session_id,state.revision);continue; }
       if (memoryArchiveDb.isMirror(row.provider,row.provider_session_id ?? row.session_id)) {
         memoryArchiveDb.acknowledge(state.session_id,state.revision);continue;
       }

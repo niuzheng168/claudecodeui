@@ -22,6 +22,8 @@ const CURATED_CATALOGS: Record<LLMProvider, ProviderModelsDefinition> = {
   cursor: CURSOR_PREDEFINED_MODELS,
   opencode: OPENCODE_PREDEFINED_MODELS,
   antigravity: await new AntigravityProviderModels().getSupportedModels(),
+  // Nothing about Copilot's models is curated: the signed-in account lists them.
+  copilot: { OPTIONS: [], DEFAULT: '' },
 };
 
 test('capability effort levels cover every level a curated model declares', () => {
@@ -42,7 +44,7 @@ test('capability effort levels cover every level a curated model declares', () =
 });
 
 
-test('side questions are supported by claude, codex and opencode, not by cursor', () => {
+test('side questions are supported by claude, codex, opencode and copilot, not by cursor', () => {
   // Cursor has no headless way to ask on the side; its menu then offers only
   // Queue · Stop / Send anyway.
   const expected: Record<LLMProvider, boolean> = {
@@ -51,9 +53,51 @@ test('side questions are supported by claude, codex and opencode, not by cursor'
     cursor: false,
     opencode: true,
     antigravity: false,
+    copilot: true,
   };
   for (const [provider, supported] of Object.entries(expected) as Array<[LLMProvider, boolean]>) {
     const capabilities = providerCapabilitiesService.getProviderCapabilities(provider) as unknown as Record<string, unknown>;
     assert.equal(capabilities.supportsSideQuestions, supported, `${provider}: supportsSideQuestions`);
+  }
+});
+
+test('copilot offers everything the chat can do, and bypasses permissions by default on managed nodes only', () => {
+  const previousManaged = process.env.CODEY_MANAGED;
+  try {
+    delete process.env.CODEY_MANAGED;
+    const unmanaged = providerCapabilitiesService.getProviderCapabilities('copilot');
+    assert.deepEqual(unmanaged, {
+      provider: 'copilot',
+      permissionModes: ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'],
+      defaultPermissionMode: 'default',
+      supportsImages: true,
+      supportsFiles: true,
+      supportsAbort: true,
+      supportsPermissionRequests: true,
+      supportsTokenUsage: true,
+      supportsEffort: true,
+      effortLevels: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+      supportsMessageEditing: true,
+      supportsSessionForking: true,
+      supportsSideQuestions: true,
+      supportsSteering: true,
+      supportsSendingOverBackgroundWork: true,
+      supportsContextClearing: true,
+    });
+
+    process.env.CODEY_MANAGED = 'true';
+    assert.deepEqual(providerCapabilitiesService.getProviderCapabilities('copilot'), {
+      ...unmanaged,
+      defaultPermissionMode: 'bypassPermissions',
+    });
+    // Managed nodes change nothing for Codex and Antigravity.
+    assert.equal(providerCapabilitiesService.getProviderCapabilities('codex').defaultPermissionMode, 'default');
+    assert.equal(providerCapabilitiesService.getProviderCapabilities('antigravity').defaultPermissionMode, 'default');
+  } finally {
+    if (previousManaged === undefined) {
+      delete process.env.CODEY_MANAGED;
+    } else {
+      process.env.CODEY_MANAGED = previousManaged;
+    }
   }
 });

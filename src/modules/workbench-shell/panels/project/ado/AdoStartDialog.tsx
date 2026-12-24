@@ -3,6 +3,8 @@ import { useMemo, useState } from 'react';
 import { textareaClass } from '@/modules/workbench-shell/dialogs/DialogFrame';
 import {
   AGENT_LABELS,
+  agentChoices,
+  agentProblem,
   chosenFields,
   effortOptions,
   modelOptions,
@@ -59,7 +61,7 @@ export function AdoStartDialog({ project, item, machineName, readStartOptions, o
     setPermission('');
   };
 
-  const problem = error ? `读不到这台机器的选项：${error}` : options && !options.startable ? (options.error ?? '这台机器不能开工') : '';
+  const problem = error ? `读不到这台机器的选项：${error}` : options && !options.startable ? (options.error ?? '这台机器不能开工') : agentProblem(options, provider);
   const machineNote = loading
     ? `正在读取 ${machineName(nodeId)} 的选项…`
     : problem
@@ -71,7 +73,7 @@ export function AdoStartDialog({ project, item, machineName, readStartOptions, o
 
   const submit = async () => {
     if (!chosen) throw new Error('项目还没有目录，请先在设置里添加');
-    if (!options?.startable) throw new Error(problem || '正在读取这台机器的选项，请稍候');
+    if (!options?.startable || problem) throw new Error(problem || '正在读取这台机器的选项，请稍候');
     if (chosen.mode === 'task' && options.tasks === false) {
       throw new Error(`${options.machine} 的 Codey 版本不支持任务目录，请先更新这台机器，或选别的工作区`);
     }
@@ -115,7 +117,7 @@ export function AdoStartDialog({ project, item, machineName, readStartOptions, o
         id="ado-start-provider"
         label="Agent"
         value={provider}
-        options={Object.entries(AGENT_LABELS)}
+        options={agentChoices(options?.agents, provider)}
         onChange={(value) => {
           setProvider(value);
           resetAgent();

@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 
 import type { LLMProvider, ProviderAuthStatusMap } from '@/shared/types';
-import { getEnabledProviders } from '@/shared/utils';
+import { useOfferedProviders } from '@/shared/hooks/useProviderCapabilities';
 import AgentConnectionCard from '@/modules/onboarding/AgentConnectionCard';
 
 type AgentConnectionsStepProps = {
@@ -45,10 +45,14 @@ const providerCards = [
     iconContainerClassName: 'bg-blue-100 dark:bg-blue-900/30',
     loginButtonClassName: 'bg-blue-600 hover:bg-blue-700',
   },
+  {
+    provider: 'copilot' as const,
+    title: 'GitHub Copilot',
+    connectedClassName: 'bg-gray-100 dark:bg-gray-800/50 border-gray-300 dark:border-gray-600',
+    iconContainerClassName: 'bg-gray-100 dark:bg-gray-800',
+    loginButtonClassName: 'bg-gray-800 hover:bg-gray-900 dark:bg-gray-700 dark:hover:bg-gray-600',
+  },
 ];
-
-const enabledProviderIds = new Set(getEnabledProviders());
-const enabledProviderCards = providerCards.filter(({ provider }) => enabledProviderIds.has(provider));
 
 /** Rendered by Onboarding as its second step, listing every CLI provider the user can log into. */
 export default function AgentConnectionsStep({
@@ -56,6 +60,7 @@ export default function AgentConnectionsStep({
   onOpenProviderLogin,
 }: AgentConnectionsStepProps) {
   const { t } = useTranslation('auth');
+  const offeredProviders = useOfferedProviders();
   return (
     <div className="space-y-4">
       <div className="text-center">
@@ -66,7 +71,7 @@ export default function AgentConnectionsStep({
       </div>
 
       <div className="-mr-1 max-h-[38vh] space-y-2 overflow-y-auto pr-1">
-        {enabledProviderCards.map((providerCard) => (
+        {providerCards.filter(({ provider }) => offeredProviders.includes(provider)).map((providerCard) => (
           <AgentConnectionCard
             key={providerCard.provider}
             provider={providerCard.provider}

@@ -599,6 +599,7 @@
         "readingMachine": "reading what this machine has…",
         "machineFailed": "What this machine has could not be read: {{reason}}",
         "notStartable": "No session can start on this machine",
+        "copilotTooOld": "Codey on {{machine}} is too old to run GitHub Copilot. Update it, or choose another agent.",
         "agentOpen": "Change",
         "agentClose": "Close",
         "model": "Model",

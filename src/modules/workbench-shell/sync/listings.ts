@@ -6,7 +6,7 @@ import {
   splitSessionKey,
 } from '@/modules/workbench-shell/model/workbenchModel';
 import type { NodeListedSession } from '@/modules/workbench-shell/model/workbenchModel';
-import { hidePortalSession, reportPortalChanges } from '@/modules/workbench-shell/sync/activity';
+import { changeProvider, hidePortalSession, reportPortalChanges } from '@/modules/workbench-shell/sync/activity';
 import {
   LIST_CONCURRENCY,
   LIST_TIMEOUT_MS,
@@ -15,6 +15,7 @@ import {
   errorStatus,
   errorText,
   pagedSessions,
+  providerOf,
   readListedProject,
   runLimited,
 } from '@/modules/workbench-shell/sync/engineCore';
@@ -26,6 +27,7 @@ import type {
   SessionLookup,
 } from '@/modules/workbench-shell/sync/engineCore';
 import type { WorkbenchProject } from '@/modules/workbench-shell/store';
+import { runsCopilotNatively } from '@/shared/utils';
 
 /** Older remote-access modes are no longer reachable through the Portal. */
 const PRIVATE_TUNNEL_MODES = ['devtunnel', 'frp', 'cloudflare'];
@@ -285,7 +287,7 @@ export function createListings(core: EngineCore): Listings {
       hidePortalSession(core, key, outcome);
       changes.push({
         nodeId, sessionId: entry.sessionId, change: outcome,
-        ...(provider === 'claude' || provider === 'codex' ? { provider } : {}),
+        ...changeProvider(provider),
       });
     });
     if (changes.length) void reportPortalChanges(core, changes);
@@ -294,6 +296,24 @@ export function createListings(core: EngineCore): Listings {
 
   const lookUpActivitySessions = async (nodeId?: string) => {
     await Promise.all((nodeId ? [nodeId] : state.nodes.map((node) => node.id)).map(lookUpMachineActivity));
+  };
+
+  /**
+   * Asks a machine with Copilot sessions whether it runs Copilot itself: only
+   * then can they be forked. A machine that does is not asked again; another is
+   * with its next listing, as it may have been updated meanwhile.
+   */
+  const lookUpCopilot = async (nodeId: string) => {
+    const machine = core.machine(nodeId);
+    const hasCopilot = machine.projects?.some((project) => project.sessions.some((session) => providerOf(session) === 'copilot'));
+    if (machine.copilotIsNative || !hasCopilot) return;
+    const answer = await core.nodeRequest<{ data?: { providers?: Array<{ provider?: string; supportsSessionForking?: boolean }> } }>(
+      nodeId, '/api/providers/capabilities',
+    ).catch(() => null);
+    const rows = Array.isArray(answer?.data?.providers) ? answer.data.providers : [];
+    if (!runsCopilotNatively(rows.find((row) => row.provider === 'copilot'))) return;
+    machine.copilotIsNative = true;
+    core.render();
   };
 
   /**
@@ -325,6 +345,7 @@ export function createListings(core: EngineCore): Listings {
       void lookUpPins(nodeId);
       if (unwatchedPage !== undefined) void lookUpUnwatched(unwatchedPage);
       void lookUpMachineActivity(nodeId);
+      void lookUpCopilot(nodeId);
     } catch (error) {
       machine.error = errorText(error);
       if (!machine.projects) machine.status = 'error';
@@ -417,12 +438,14 @@ export function createListings(core: EngineCore): Listings {
         hidePortalSession(core, key, 'archived');
         void reportPortalChanges(core, [{
           nodeId, sessionId, change: 'archived',
-          ...(details.provider === 'claude' || details.provider === 'codex' ? { provider: details.provider } : {}),
+          ...changeProvider(details.provider),
         }]);
         core.render();
         return false;
       }
       if (details?.sessionId !== sessionId || !details.project || !addSession(nodeId, details)) return false;
+      // Its menu opens next, and says whether it can be forked.
+      await lookUpCopilot(nodeId);
       core.render();
       return true;
     },

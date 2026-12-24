@@ -20,7 +20,8 @@ const server = `
 const fs=require('node:fs'),rl=require('node:readline').createInterface({input:process.stdin});
 const log=(value)=>fs.appendFileSync(process.env.CODEY_STDIO_TEST_LOG,JSON.stringify({pid:process.pid,...value})+'\\n');
 log({started:true,args:process.argv.slice(2),home:process.env.CODEX_HOME,
-  inheritedThread:Boolean(process.env.CODEX_THREAD_ID),inheritedOrigin:Boolean(process.env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE)});
+  inheritedThread:Boolean(process.env.CODEX_THREAD_ID),inheritedOrigin:Boolean(process.env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE),
+  inheritedCopilot:Boolean(process.env.COPILOT_AGENT_SESSION_ID)});
 const reply=(id,result)=>console.log(JSON.stringify({id,result}));
 const nativeId='fixture-native-paginated';
 let queuedClientId='';
@@ -88,6 +89,7 @@ async function fixture(body: (f: { home: string; log: string; connect: () => Pro
     CODEX_HOME: home, DATABASE_PATH: path.join(root, 'auth.db'),
     CODEY_CODEX_EXECUTABLE: process.execPath, CODEY_CODEX_DAEMON_SOCKET: '', CODEY_CODEX_RUNTIME_TRANSPORT: '',
     CODEX_THREAD_ID: 'do-not-inherit', CODEX_INTERNAL_ORIGINATOR_OVERRIDE: 'do-not-spoof-desktop',
+    COPILOT_AGENT_SESSION_ID: 'do-not-inherit',
   };
   const before = Object.fromEntries(Object.keys(values).map(key => [key, process.env[key]]));
   try {
@@ -132,6 +134,7 @@ test('owned stdio uses the explicit CLI/home, no listener, and does not inherit 
     assert.equal(log[0].home, f.home);
     assert.equal(log[0].inheritedThread, false);
     assert.equal(log[0].inheritedOrigin, false);
+    assert.equal(log[0].inheritedCopilot, false);
     assert.deepEqual(log.filter(row => row.method).map(row => row.method), ['initialize', 'initialized', 'model/list']);
     assert.equal(log.at(-1)?.exited, true, 'close waits for the actual child exit');
     await assert.rejects(CodexStdioClient.connect({ executable: 'codex.exe', home: f.home }), { code: 'CODEX_STDIO_UNAVAILABLE' });

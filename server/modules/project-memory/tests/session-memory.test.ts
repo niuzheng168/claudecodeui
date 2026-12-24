@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -116,8 +116,8 @@ test('installed hook runs in a separate process with a private local cache and b
   const codex = JSON.parse(await readFile(path.join(f.root, '.codex', 'hooks.json'), 'utf8'));
   assert.equal(codex.hooks.SessionStart[0].hooks[0].timeout, 2);
   assert.equal(codex.hooks.SessionStart[0].hooks[0].additionalContextLimit, 6000);
-  const run = (input?: object) => new Promise<string>((resolve, reject) => {
-    const child = spawn(process.execPath, [path.join(hooks.root, 'project-memory-hook.mjs'), 'SessionStart'], {stdio: ['pipe', 'pipe', 'pipe']});
+  const run = (input?: object, ...provider: string[]) => new Promise<string>((resolve, reject) => {
+    const child = spawn(process.execPath, [path.join(hooks.root, 'project-memory-hook.mjs'), 'SessionStart', ...provider], {stdio: ['pipe', 'pipe', 'pipe']});
     let output = '';
     child.stdout.on('data', chunk => { output += chunk; });
     child.once('error', reject);
@@ -127,6 +127,13 @@ test('installed hook runs in a separate process with a private local cache and b
   assert.match(JSON.parse(await run({session_id: 'native', cwd: '/repo', source: 'startup'})).hookSpecificOutput.additionalContext, /项目核心说明/);
   assert.equal(await run({session_id: 'native', cwd: '/repo', source: 'resume'}), '');
   assert.equal(await run(), '');
+  // Copilot says `new` where the others say `startup`, and reads only the flat form.
+  const copilotStart = {hook_event_name: 'SessionStart', session_id: '26f4e54c-14d8-4cb0-a8fc-73e1747fb626', cwd: '/repo'};
+  const copilot = JSON.parse(await run({...copilotStart, source: 'new'}, 'copilot'));
+  assert.deepEqual(Object.keys(copilot), ['additionalContext']);
+  assert.match(copilot.additionalContext, /项目核心说明/);
+  assert.equal(await run({...copilotStart, source: 'resume'}, 'copilot'), '');
+  assert.equal(await run({session_id: 'native-2', cwd: '/repo', source: 'new'}, 'claude'), '', 'only Copilot starts with `new`');
   assert.equal(await hooks.takeWake(), true);
 });
 
@@ -178,7 +185,7 @@ test('runtime refresh resolves native aliases, keeps an offline snapshot and cle
   await refreshSessionMemory();
   // Exercise the real dispatch boundary: the ticket precedes the provider
   // launch and a browser cannot choose an arbitrary existing ticket.
-  for (const provider of ['claude', 'codex'] as const) {
+  for (const provider of ['claude', 'codex', 'copilot'] as const) {
     const app = `new-${provider}`, native = `native-${provider}`;
     sessionsDb.createAppSession(app, provider, '/unrelated', 'New');
     let observed = false;
@@ -189,7 +196,7 @@ test('runtime refresh resolves native aliases, keeps an offline snapshot and cle
       hasRuntime: () => true,
       run: async (_provider: string, _command: string, options: Record<string, unknown>) => {
         observed = true;
-        if (provider === 'claude') assert.match(String(options.memoryLaunchId), /^[a-f0-9]{32}$/);
+        if (provider !== 'codex') assert.match(String(options.memoryLaunchId), /^[a-f0-9]{32}$/);
         else assert.equal(options.memoryLaunchId, undefined);
         const selected = await adapter.memoryCache.resolve({
           sessionId: native, cwd: '/unrelated', startup: true, launchId: options.memoryLaunchId, provider,
@@ -215,3 +222,34 @@ test('MemoryHooksService installs Codey project-memory hooks into Antigravity ho
   assert.equal(installed.hooks.SessionEnd.length, 1);
 });
 
+test('MemoryHooksService gives Copilot a hook file of its own, in the home Copilot uses', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'copilot-mem-hooks-'));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const modulePath = fileURLToPath(new URL('../../../../../packages/codey/lib/project-memory-cache.mjs', import.meta.url));
+  for (const [environment, home] of [[{}, path.join(root, '.copilot')], [{COPILOT_HOME: path.join(root, 'elsewhere')}, path.join(root, 'elsewhere')]] as const) {
+    const directory = path.join(home, 'hooks');
+    await mkdir(directory, {recursive: true});
+    await writeFile(path.join(directory, 'mine.json'), '{"version":1,"hooks":{}}');
+    const service = new MemoryHooksService(root, environment);
+    assert.equal((await service.install(modulePath)).copilot, 'installed');
+    const text = await readFile(path.join(directory, 'codey.json'), 'utf8');
+    const {version, hooks} = JSON.parse(text);
+    assert.equal(version, 1);
+    assert.deepEqual(Object.keys(hooks).sort(), ['SessionEnd', 'SessionStart']);
+    for (const event of ['SessionStart', 'SessionEnd']) {
+      // Copilot's entries sit directly under the event, without the groups the others use.
+      assert.deepEqual(hooks[event], [{type: 'command', command: hooks[event][0].command, timeout: 2}]);
+      assert.ok(hooks[event][0].command.includes('project-memory-hook.mjs'), hooks[event][0].command);
+      assert.ok(hooks[event][0].command.endsWith(` ${event} copilot`), hooks[event][0].command);
+    }
+    assert.equal((await service.install(modulePath)).copilot, 'installed');
+    assert.equal(await readFile(path.join(directory, 'codey.json'), 'utf8'), text, 'installing again changes nothing');
+    assert.deepEqual((await readdir(directory)).sort(), ['codey.json', 'mine.json']);
+    assert.equal(await readFile(path.join(directory, 'mine.json'), 'utf8'), '{"version":1,"hooks":{}}', 'the user\'s own hooks are left alone');
+  }
+
+  // Something in the way costs Copilot its hook, not the others theirs.
+  await writeFile(path.join(root, 'a-file'), '');
+  const states = await new MemoryHooksService(root, {COPILOT_HOME: path.join(root, 'a-file')}).install(modulePath);
+  assert.deepEqual([states.copilot, states.claude], ['not-installed-check-existing-settings', 'installed']);
+});

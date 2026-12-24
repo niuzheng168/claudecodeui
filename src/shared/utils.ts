@@ -173,17 +173,19 @@ export function returnToCodeyLogin(): void {
 }
 
 /** Every provider exposed by the ordinary self-hosted CloudCLI build. */
-const cloudCliProviders: readonly LLMProvider[] = ['claude', 'cursor', 'codex', 'opencode', 'antigravity'];
+const cloudCliProviders: readonly LLMProvider[] = ['claude', 'cursor', 'codex', 'opencode', 'antigravity', 'copilot'];
 
 /**
  * Returns the harnesses behind this deployment's model picker. Codey models
  * run with Codex, Claude Code or Antigravity; the model selection carries its
  * harness ID, while managed inference uses the configured Codey model API.
+ * GitHub Copilot runs the models of its own account instead. A node may be too
+ * old for it, which only the node can say: see `useOfferedProviders`.
  */
 export function getEnabledProviders(
   codeyManaged = isCodeyManagedDeployment(),
 ): LLMProvider[] {
-  return codeyManaged ? ['codex', 'claude', 'antigravity'] : [...cloudCliProviders];
+  return codeyManaged ? ['codex', 'claude', 'antigravity', 'copilot'] : [...cloudCliProviders];
 }
 
 /**
@@ -208,6 +210,36 @@ export function resolveEnabledProvider(
   return enabledProviders.includes(candidate as LLMProvider)
     ? candidate as LLMProvider
     : getDefaultProvider(codeyManaged);
+}
+
+/**
+ * Whether a node runs GitHub Copilot itself, from its row in
+ * `GET /api/providers/capabilities`. This UI is served to nodes of every
+ * version, and one from before the native harness reaches `copilot` through the
+ * generic ACP bridge: no forking, no models of its own, no sign-in, MCP or
+ * skills. Such a node keeps showing its old Copilot sessions, but is not
+ * offered as if it had the harness.
+ */
+export function runsCopilotNatively(capabilities: { supportsSessionForking?: boolean } | null | undefined): boolean {
+  return capabilities?.supportsSessionForking === true;
+}
+
+/**
+ * The same question for a machine's start options (ADO intake and plan runs,
+ * read through the Portal), which list permission modes rather than the
+ * capability row: the native harness has `auto`, the generic bridge never did.
+ */
+export function startsCopilotNatively(agent: { permissionModes?: readonly string[] } | null | undefined): boolean {
+  return agent?.permissionModes?.includes('auto') === true;
+}
+
+/**
+ * Whether a message sent while a turn runs goes into that turn, as in Claude
+ * Desktop and the Copilot CLI, rather than waiting in the queue for its end.
+ * Chat's composer asks for each send; `supportsSteering` is the node's answer.
+ */
+export function sendsJoinRunningTurn(provider: LLMProvider, supportsSteering: boolean): boolean {
+  return supportsSteering && (provider === 'claude' || provider === 'copilot');
 }
 
 // ---------------------------

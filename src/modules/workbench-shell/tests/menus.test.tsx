@@ -130,6 +130,19 @@ describe('session menu', () => {
     expect(screen.getByText('连同子会话放到左栏最上面的「置顶」里').textContent).not.toBe('');
   });
 
+  it('forks a Copilot session only on a machine that runs Copilot itself', async () => {
+    const sessionsByKey = { [KEY]: session('s-1', { provider: 'copilot' }) };
+    const store = createStore({ sessionsByKey });
+    renderMenus(store);
+    await open((at) => menus.openSessionMenu(KEY, at));
+    expect(screen.getByRole('menu', { name: '会话标题 s-1' }).querySelector('.wb-menu-detail')?.textContent).toBe('开发机 · GitHub Copilot 会话');
+    expect(labels()).not.toContain('Fork 会话');
+
+    act(() => store.setState({ nodesById: { [NODE]: { id: NODE, name: '开发机', online: true, listing: 'ready', copilotIsNative: true } } }));
+    await open((at) => menus.openSessionMenu(KEY, at));
+    expect(labels()).toContain('Fork 会话');
+  });
+
   it('says which pin holds a session, and undoes pinning and unwatching', async () => {
     const parent = session('s-0', { title: '父会话' });
     const store = createStore({ sessionsByKey: { [KEY]: session('s-1'), [parent.key]: parent } });

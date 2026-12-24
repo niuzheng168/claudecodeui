@@ -2,6 +2,8 @@ import { useState } from 'react';
 
 import {
   AGENT_LABELS,
+  agentChoices,
+  agentProblem,
   chosenFields,
   effortOptions,
   modelOptions,
@@ -82,19 +84,22 @@ export function AdoDiagnoseDialog({
   };
 
   const fallback = inSession ? '会话当前设置' : provider === settings.provider ? '项目的诊断设置' : '机器默认的模型和权限';
+  const cannotRun = agentProblem(options, provider);
   const machineNote = loading
     ? `正在读取 ${machineName(nodeId)} 的选项…`
     : error
       ? `读不到这台机器的选项，将用${inSession ? '会话当前设置' : '项目的诊断设置'}：${error}`
       : options && !options.startable
         ? (options.error ?? '这台机器不能诊断')
-        : options && !agent
-          ? `${options.machine} 读不到 ${AGENT_LABELS[provider] ?? provider} 的模型，将用${fallback}。`
-          : '';
+        : cannotRun
+          || (options && !agent
+            ? `${options.machine} 读不到 ${AGENT_LABELS[provider] ?? provider} 的模型，将用${fallback}。`
+            : '');
 
   const submit = async () => {
     if (loading) throw new Error('正在读取这台机器的选项，请稍候');
     if (options && !options.startable) throw new Error(options.error ?? '这台机器不能诊断');
+    if (cannotRun) throw new Error(cannotRun);
     const choices = { model: modelValue, effort: effortValue, permissionMode: permissionValue };
     if (inSession) {
       await onDiagnose(agent ? chosenFields(choices) : {});
@@ -134,14 +139,14 @@ export function AdoDiagnoseDialog({
           id="ado-diagnose-provider"
           label="Agent"
           value={chosenProvider}
-          options={Object.entries(AGENT_LABELS)}
+          options={agentChoices(options?.agents, chosenProvider)}
           onChange={(value) => {
             setChosenProvider(value);
             resetAgent();
           }}
         />
       )}
-      <MachineNote text={machineNote} error={Boolean(error || (options && !options.startable))} />
+      <MachineNote text={machineNote} error={Boolean(error || cannotRun || (options && !options.startable))} />
       {agent && (
         <AgentFields
           id="ado-diagnose"

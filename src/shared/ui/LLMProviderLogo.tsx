@@ -1,6 +1,7 @@
 import type { LLMProvider } from '@/shared/types';
 import ClaudeLogo from '@/shared/ui/ClaudeLogo';
 import CodexLogo from '@/shared/ui/CodexLogo';
+import CopilotLogo from '@/shared/ui/CopilotLogo';
 import CursorLogo from '@/shared/ui/CursorLogo';
 import OpenCodeLogo from '@/shared/ui/OpenCodeLogo';
 
@@ -32,6 +33,10 @@ export function LLMProviderLogo({
         <path fill="#6f9cf7" d="M12 1.5c.6 5.6 4.9 9.9 10.5 10.5-5.6.6-9.9 4.9-10.5 10.5C11.4 16.9 7.1 12.6 1.5 12 7.1 11.4 11.4 7.1 12 1.5Z" />
       </svg>
     );
+  }
+
+  if (provider === 'copilot') {
+    return <CopilotLogo className={className} />;
   }
 
   if (!provider || provider === 'claude') {

@@ -125,6 +125,7 @@ export class CodexStdioClient implements ICodexRpcClient {
       'CODEX_INTERNAL_ORIGINATOR_OVERRIDE',
       'CLAUDE_CODE_SESSION_ID',
       'CODEY_ANTIGRAVITY_SESSION_ID',
+      'COPILOT_AGENT_SESSION_ID',
       'CODEY_SESSION_ID',
       'CODEY_PARENT_SESSION_ID',
     ]);

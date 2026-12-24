@@ -266,10 +266,10 @@ test('/plan works across Claude and Antigravity, while Codex /compact, /review a
         custom: [],
       });
     }
-    if (provider === 'antigravity') {
+    if (provider === 'antigravity' || provider === 'copilot') {
       return json({
         builtIn: ['/plan', '/compact'].map((name) => ({
-          name, namespace: 'builtin', metadata: { type: 'native', provider: 'antigravity' },
+          name, namespace: 'builtin', metadata: { type: 'native', provider },
         })),
         custom: [],
       });
@@ -338,6 +338,24 @@ test('/plan works across Claude and Antigravity, while Codex /compact, /review a
     type: 'error',
     content: expect.stringContaining('Start a conversation'),
   }));
+
+  // Copilot takes the plan request as ordinary text, in its plan mode; its /compact needs a conversation too
+  view.rerender({ session: 'app', provider: 'copilot' });
+  await waitFor(() => expect(view.result.current.slashCommandsCount).toBe(2));
+  await send('/plan');
+  expect(addMessage).toHaveBeenLastCalledWith(expect.objectContaining({ content: expect.stringContaining('GitHub Copilot Plan Mode') }));
+  await send('/plan Design the schema');
+  expect(sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+    type: 'chat.send',
+    content: 'Design the schema',
+    options: expect.objectContaining({ permissionMode: 'plan' }),
+  }));
+  await send('/compact');
+  expect(sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'chat.send', content: '/compact' }));
+  const sendCountBeforeCopilotCompact = sendMessage.mock.calls.length;
+  view.rerender({ session: null, provider: 'copilot' });
+  await send('/compact');
+  expect(sendMessage.mock.calls.length).toBe(sendCountBeforeCopilotCompact);
 });
 
 test('/swarm routes tasks to Antigravity, opens Swarm Board with /swarm board even while busy, and rejects non-Antigravity providers', async () => {

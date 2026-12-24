@@ -89,6 +89,15 @@ test('Google model/status commands preserve the SDK provider instead of falling 
   assert.equal((status.data as { model: string }).model, 'gemini-4-carbon');
 });
 
+test('Copilot model/status commands preserve the provider instead of falling back to Claude', async () => {
+  const context = { provider: 'copilot', model: 'gpt-6.1' };
+  const data = (await executeCommand('/models', context)).data as { current: { provider: string; model: string }; available: object };
+  assert.deepEqual([data.current.provider, data.current.model], ['copilot', 'gpt-6.1']);
+  assert.deepEqual(Object.keys(data.available), ['copilot']);
+  const status = await executeCommand('/status', context);
+  assert.equal((status.data as { model: string }).model, 'gpt-6.1');
+});
+
 test('models command falls back to claude for unsupported providers', async () => {
   const result = await executeCommand('/models', { provider: 'unknown-provider' });
   const data = result.data as { current: { provider: string } };

@@ -191,6 +191,8 @@ async function withDesktopEnv(
   await writeFile(process.env.DATABASE_PATH, '');
   process.env.CODEY_ANTIGRAVITY_HOME = sdkHome;
   process.env.CODEY_ANTIGRAVITY_DESKTOP_HOME = desktopHome;
+  // The running-sessions list looks here for turns the Copilot CLI runs.
+  process.env.COPILOT_HOME = path.join(root, 'copilot');
   process.env.CODEY_ANTIGRAVITY_DESKTOP_PROJECTS_DIR = projectsDir;
   delete process.env.CODEY_MANAGED;
 

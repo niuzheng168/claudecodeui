@@ -28,6 +28,7 @@ export type UserPreferences = {
   codexPermissions: unknown;
   opencodePermissions: unknown;
   antigravityPermissions: unknown;
+  copilotPermissions: unknown;
   codeEditorSettings: unknown;
   uiPreferences: unknown;
   composerPreferences: unknown;
@@ -77,6 +78,8 @@ const LEGACY_STORAGE_KEYS: Record<UserPreferenceKey, string> = {
   codexPermissions: 'codex-settings',
   opencodePermissions: 'opencode-settings',
   antigravityPermissions: 'antigravity-settings',
+  // Newer than the localStorage settings, so there is nothing to migrate.
+  copilotPermissions: '',
   // Unused: the four code-editor settings never shared one key, so they are
   // read by readLegacyCodeEditorSettings instead.
   codeEditorSettings: '',

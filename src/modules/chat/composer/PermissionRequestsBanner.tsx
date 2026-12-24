@@ -55,7 +55,8 @@ const PatternList = ({ patterns }: { patterns: string[] }) => (
  * Rendered by chat's ChatComposer above the input to surface pending tool
  * permission requests and their allow/deny/remember actions; on a shared
  * session's page, the approvals its owner lets the reader answer.
- * OpenCode remembers its own always-allow patterns; Claude stores local tool rules.
+ * OpenCode remembers its own always-allow patterns, Copilot for the session only;
+ * Claude stores local tool rules.
  */
 export default function PermissionRequestsBanner({
   pendingPermissionRequests,
@@ -96,6 +97,9 @@ export default function PermissionRequestsBanner({
           && (request.context as Record<string, unknown>).canRemember === false);
         const alwaysPatterns = readContextPatterns(request.context, 'always');
         const requestedPatterns = readContextPatterns(request.context, 'patterns') ?? [];
+        // What the agent remembers by itself, it may forget with the session.
+        const sessionOnly = Boolean(request.context && typeof request.context === 'object'
+          && (request.context as Record<string, unknown>).rememberScope === 'session');
         const permissionEntry = !canRemember || alwaysPatterns ? null : buildClaudeToolPermissionEntry(request.toolName, rawInput);
         const alreadyAllowed = permissionEntry ? getClaudeSettings(preferences).allowedTools.includes(permissionEntry) : false;
         const rememberLabel = alreadyAllowed ? 'Allow (saved)' : 'Allow & remember';
@@ -128,7 +132,9 @@ export default function PermissionRequestsBanner({
                   )}
                   {alwaysPatterns && alwaysPatterns.length > 0 && (
                     <div className="mt-1 text-xs text-muted-foreground">
-                      {t('chat:agentPrompts.alwaysAllowCovers', { defaultValue: 'Always allow covers' })}:
+                      {sessionOnly
+                        ? t('chat:agentPrompts.sessionAllowCovers', { defaultValue: 'Allow for this session covers' })
+                        : t('chat:agentPrompts.alwaysAllowCovers', { defaultValue: 'Always allow covers' })}:
                       <PatternList patterns={alwaysPatterns} />
                     </div>
                   )}
@@ -164,7 +170,9 @@ export default function PermissionRequestsBanner({
                   variant="outline"
                   onClick={() => handlePermissionDecision(request.requestId, { allow: true, rememberEntry: 'always' })}
                 >
-                  {t('chat:agentPrompts.alwaysAllow', { defaultValue: 'Always allow' })}
+                  {sessionOnly
+                    ? t('chat:agentPrompts.sessionAllow', { defaultValue: 'Allow for this session' })
+                    : t('chat:agentPrompts.alwaysAllow', { defaultValue: 'Always allow' })}
                 </ConfirmationAction>
               ) : handleGrantToolPermission && (
                 <ConfirmationAction

@@ -81,8 +81,8 @@ test('providerRegistry owns one runtime for every registered provider', () => {
     'cursor',
     'opencode',
     'antigravity',
-    'gemini',
     'copilot',
+    'gemini',
     'kiro',
   ]);
   assert.equal(ids.slice(8).every((id) => id.startsWith('acp-')), true);
@@ -203,6 +203,36 @@ test('new Antigravity sessions schedule one title through the Antigravity namer'
   assert.deepEqual(scheduled, [[{
     sessionId: 'app', providerSessionId: 'native-antigravity', initialMessage: 'Summarize the Antigravity title',
   }, 'antigravity']]);
+});
+
+test('new Copilot sessions schedule one title through the Copilot namer, on managed nodes and off them', async () => {
+  // The session's own process answers, so unlike Claude's no gateway is needed.
+  const previous = process.env.CODEY_MANAGED;
+  try {
+    for (const managed of [true, false]) {
+      if (managed) process.env.CODEY_MANAGED = 'true';
+      else delete process.env.CODEY_MANAGED;
+      const scheduled: Array<[NewSessionTitleRequest, LLMProvider]> = [];
+      const writer: ProviderRuntimeWriter = { send() {}, setSessionId() {} };
+      const runtime = createRuntime({
+        async run(_command, _options, output) {
+          output.setSessionId?.('native-copilot');
+          output.send({ kind: 'session_created', newSessionId: 'native-copilot', provider: 'copilot' });
+        },
+      });
+      const service = createService([createProvider('copilot', runtime)], {
+        resolveProviderSessionId: () => null,
+        scheduleTitle: async (input, provider) => { scheduled.push([input, provider]); },
+      });
+      await service.run('copilot', 'Summarize the Copilot title', { sessionId: 'app' }, writer);
+      assert.deepEqual(scheduled, [[{
+        sessionId: 'app', providerSessionId: 'native-copilot', initialMessage: 'Summarize the Copilot title',
+      }, 'copilot']]);
+    }
+  } finally {
+    if (previous === undefined) delete process.env.CODEY_MANAGED;
+    else process.env.CODEY_MANAGED = previous;
+  }
 });
 
 test('title scheduler exceptions cannot turn a successful user conversation into an error', async () => {

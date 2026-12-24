@@ -443,6 +443,28 @@ test('a Claude message its turn never took is not carried into a later turn', as
   expect(readQueuedMessages('a').map(message => message.content)).toEqual(['Waits for its own turn']);
 });
 
+test('a Copilot turn takes what is sent while it runs, except a slash command', async () => {
+  const steer = steerFromQueue();
+  const view = fixture(steer);
+  view.rerender({ sessionId: 'a', provider: 'copilot', busy: true, canSteer: true });
+  await send(view, 'Also check X');
+  await waitFor(() => expect(steer).toHaveBeenCalledTimes(1));
+  expect(steer).toHaveBeenCalledWith('a', 'Also check X', [], expect.objectContaining({ content: 'Also check X' }));
+
+  await send(view, '/compact');
+  expect(readQueuedMessages('a').map(message => message.content)).toEqual(['/compact']);
+  expect(steer).toHaveBeenCalledTimes(1);
+});
+
+test('a Copilot send carries the identity its echo is matched by', async () => {
+  const view = fixture();
+  view.rerender({ sessionId: 'a', provider: 'copilot', busy: false });
+  await send(view, 'Hello');
+  const sent = view.send.mock.calls.map(([message]) => message).find(message => message.type === 'chat.send');
+  expect(sent.clientMessageId).toMatch(/^[0-9a-f-]{36}$/);
+  expect(view.echo.mock.calls[0][0].clientMessageId).toBe(sent.clientMessageId);
+});
+
 test('a Codex turn keeps a message sent meanwhile queued until it ends', async () => {
   const steer = steerFromQueue();
   const view = fixture(steer);

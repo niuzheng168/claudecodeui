@@ -35,7 +35,6 @@ import {
   type AcpToolCallUpdate,
   type AcpToolDiff,
 } from './dialects/acp-dialect.js';
-import { COPILOT_ACP_DIALECT } from './dialects/copilot.js';
 import {
   CURSOR_ACP_CAPABILITIES,
   CURSOR_ACP_DIALECT,
@@ -97,7 +96,6 @@ export {
   CURSOR_LEGACY_CAPABILITIES,
   CURSOR_ACP_DIALECT,
   GEMINI_ACP_DIALECT,
-  COPILOT_ACP_DIALECT,
   KIRO_ACP_DIALECT,
   AcpDialectRegistry,
   acpDialectRegistry,

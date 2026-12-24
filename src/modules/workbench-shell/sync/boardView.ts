@@ -112,6 +112,7 @@ export function publishBoard(core: EngineCore): void {
       error: listing.error,
       reporting: reported ? reported.online === true : null,
       ...(reported?.version ? { version: reported.version } : {}),
+      ...(listing.copilotIsNative ? { copilotIsNative: true } : {}),
     };
   }
   next.nodesById = keepRecord(previous.nodesById, nodes);

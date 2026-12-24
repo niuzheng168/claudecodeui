@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import type { NodeApiClient } from '@/shared/api';
 import { createPerNodeCache, useNodeApi } from '@/shared/transport';
 import type { LLMProvider } from '@/shared/types';
+import { getEnabledProviders, runsCopilotNatively } from '@/shared/utils';
 
 /**
  * The backend-owned answer to "what can this provider actually do".
@@ -90,4 +91,33 @@ export function useSessionForkingProviders(): Set<LLMProvider> {
   }, [api]);
 
   return providers;
+}
+
+/**
+ * The harnesses the current node offers: this deployment's, without GitHub
+ * Copilot until the node says it runs it itself. Used by the settings and
+ * onboarding modules, whose copilot entry would lead nowhere on an older node.
+ */
+export function useOfferedProviders(): LLMProvider[] {
+  const api = useNodeApi();
+  // False until the matrix loads, so Copilot is never offered and then
+  // withdrawn; it cannot be derived, as only the node knows its version's answer.
+  const [copilotIsNative, setCopilotIsNative] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    void loadCapabilities(api).then((capabilities) => {
+      if (!cancelled) setCopilotIsNative(runsCopilotNatively(capabilities.copilot));
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [api]);
+
+  return useMemo(
+    () => getEnabledProviders().filter((provider) => provider !== 'copilot' || copilotIsNative),
+    [copilotIsNative],
+  );
 }

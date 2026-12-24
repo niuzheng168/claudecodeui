@@ -455,6 +455,9 @@
       },
       "opencode": {
         "description": "Assistente CLI OpenCode"
+      },
+      "copilot": {
+        "description": "Assistente de IA GitHub Copilot"
       }
     },
     "connectionStatus": "Status da conexão",
@@ -613,7 +616,8 @@
       "claude": "Servidores Model Context Protocol fornecem ferramentas e fontes de dados adicionais ao Claude",
       "cursor": "Servidores Model Context Protocol fornecem ferramentas e fontes de dados adicionais ao Cursor",
       "codex": "Servidores Model Context Protocol fornecem ferramentas e fontes de dados adicionais ao Codex",
-      "opencode": "Servidores Model Context Protocol fornecem ferramentas e fontes de dados adicionais ao OpenCode"
+      "opencode": "Servidores Model Context Protocol fornecem ferramentas e fontes de dados adicionais ao OpenCode",
+      "copilot": "Servidores Model Context Protocol fornecem ferramentas e fontes de dados adicionais ao GitHub Copilot"
     },
     "addButton": "Adicionar servidor MCP",
     "empty": "Nenhum servidor MCP configurado",
@@ -902,9 +906,9 @@
     "menuLabel": "Adicionar servidor MCP",
     "globalButtonLabel": "Adicionar servidor MCP global",
     "providerButtonLabel": "Adicionar servidor MCP do {{provider}}",
-    "globalAddDescription": "Adicionar servidor MCP global grava um servidor stdio ou HTTP comum no Claude, Cursor, Codex e OpenCode.",
+    "globalAddDescription": "Adicionar servidor MCP global grava um servidor stdio ou HTTP comum no Claude, Cursor, Codex, OpenCode, Google Antigravity e GitHub Copilot.",
     "providerAddDescription": "{{button}} altera apenas o {{provider}}.",
-    "globalModalDescription": "Adiciona este servidor MCP a todos os provedores: Claude, Cursor, Codex e OpenCode. Apenas transportes stdio e HTTP são suportados porque a mesma configuração deve funcionar em todos os provedores.",
+    "globalModalDescription": "Adiciona este servidor MCP a todos os provedores: Claude, Cursor, Codex, OpenCode, Google Antigravity e GitHub Copilot. Apenas transportes stdio e HTTP são suportados porque a mesma configuração deve funcionar em todos os provedores.",
     "refreshingScopes": "Atualizando escopos do projeto...",
     "loadingServers": "Carregando servidores MCP...",
     "configCwd": "Cwd",

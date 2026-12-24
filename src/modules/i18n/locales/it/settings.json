@@ -409,6 +409,9 @@
       },
       "codex": {
         "description": "Assistente AI OpenAI Codex"
+      },
+      "copilot": {
+        "description": "Assistente AI GitHub Copilot"
       }
     },
     "connectionStatus": "Stato connessione",
@@ -553,7 +556,8 @@
     "description": {
       "claude": "I server Model Context Protocol forniscono strumenti e fonti dati aggiuntive a Claude",
       "cursor": "I server Model Context Protocol forniscono strumenti e fonti dati aggiuntive a Cursor",
-      "codex": "I server Model Context Protocol forniscono strumenti e fonti dati aggiuntive a Codex"
+      "codex": "I server Model Context Protocol forniscono strumenti e fonti dati aggiuntive a Codex",
+      "copilot": "I server Model Context Protocol forniscono strumenti e fonti dati aggiuntive a GitHub Copilot"
     },
     "addButton": "Aggiungi server MCP",
     "empty": "Nessun server MCP configurato",

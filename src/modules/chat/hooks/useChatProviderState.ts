@@ -12,7 +12,7 @@ import type { PendingPermissionRequest, PermissionMode,
   SessionEstablishedContext } from '@/shared/types';
 import { CODEY_MODEL_API_SETTINGS_CHANGED_EVENT, DEFAULT_EFFORT_VALUE } from '@/shared/constants';
 import { readSelectedProvider, writeSelectedProvider } from '@/shared/selectedProvider';
-import { isCodeyManagedDeployment } from '@/shared/utils';
+import { getDefaultProvider, isCodeyManagedDeployment, runsCopilotNatively } from '@/shared/utils';
 
 const FALLBACK_PROVIDER_EFFORT_VALUES: Partial<Record<LLMProvider, readonly string[]>> = {
   // Superset used only before the model catalog loads; `ultracode` belongs to the
@@ -25,6 +25,7 @@ const FALLBACK_PROVIDER_EFFORT_VALUES: Partial<Record<LLMProvider, readonly stri
   codex: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'],
   opencode: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
   antigravity: ['minimal', 'low', 'medium', 'high', 'extra_high'],
+  copilot: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
 };
 
 const toProviderEffortOptions = (
@@ -37,6 +38,8 @@ const fallbackDefaultModel: Record<LLMProvider, string> = {
   codex: isCodeyManagedDeployment() ? '' : 'gpt-5.6-sol',
   opencode: 'anthropic/claude-sonnet-4-5',
   antigravity: 'gemini-4-carbon',
+  // The signed-in account's own list decides; no model is known before it loads.
+  copilot: '',
 };
 
 const providers = Object.keys(fallbackDefaultModel) as LLMProvider[];
@@ -83,6 +86,8 @@ const FALLBACK_PERMISSION_MODES: Record<LLMProvider, PermissionMode[]> = {
   codex: ['default', 'acceptEdits', 'bypassPermissions'],
   opencode: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
   antigravity: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
+  // Auto must be advertised by the node: one from before the native harness lacks it.
+  copilot: ['default', 'acceptEdits', 'bypassPermissions', 'plan'],
 };
 
 type ProviderCapabilities = {
@@ -246,9 +251,24 @@ export function useChatProviderState({
     Partial<Record<LLMProvider, ProviderCapabilities>> | null
   >(null);
 
-  const [providerModelCatalog, setProviderModelCatalog] = useState<
+  const [loadedModelCatalog, setLoadedModelCatalog] = useState<
     Partial<Record<LLMProvider, ProviderModelsDefinition>>
   >({});
+  const copilotIsNative = runsCopilotNatively(providerCapabilities?.copilot);
+  // The node answered, and has Copilot only through the generic ACP bridge (or
+  // not at all). Its old Copilot sessions stay as they were: they open and
+  // run, without the model and effort menus of the native harness.
+  const copilotIsGeneric = providerCapabilities !== null && !copilotIsNative;
+  // Copilot's models are offered only where the node runs it itself. Left out
+  // here rather than in the picker, so an old node's placeholder list never
+  // replaces the model remembered for the other machines either.
+  const providerModelCatalog = useMemo(() => {
+    if (copilotIsNative || !loadedModelCatalog.copilot) {
+      return loadedModelCatalog;
+    }
+    const { copilot: _copilot, ...offered } = loadedModelCatalog;
+    return offered as Partial<Record<LLMProvider, ProviderModelsDefinition>>;
+  }, [copilotIsNative, loadedModelCatalog]);
   const [providerModelsLoading, setProviderModelsLoading] = useState(true);
 
   const providerModelsRequestIdRef = useRef(0);
@@ -303,7 +323,7 @@ export function useChatProviderState({
         providers.map(async (p) => {
           // A provider the server no longer offers leaves the catalog, as a
           // full reload (the Codey settings event or window focus) used to do.
-          const dropProvider = () => setProviderModelCatalog((previous) => {
+          const dropProvider = () => setLoadedModelCatalog((previous) => {
             if (!(p in previous)) {
               return previous;
             }
@@ -336,7 +356,7 @@ export function useChatProviderState({
                 }
               : models;
 
-            setProviderModelCatalog((previous) => ({ ...previous, [p]: entry }));
+            setLoadedModelCatalog((previous) => ({ ...previous, [p]: entry }));
           } catch (error) {
             // A failed request keeps whatever this provider last loaded.
             console.error(`Error loading ${p} models:`, error);
@@ -454,7 +474,7 @@ export function useChatProviderState({
     targetProvider: LLMProvider,
     model: string,
   ): NonNullable<ProviderModelOption['effort']>['values'] => {
-    if (!getSupportsEffortForProvider(targetProvider)) {
+    if (!getSupportsEffortForProvider(targetProvider) || (targetProvider === 'copilot' && copilotIsGeneric)) {
       return [];
     }
 
@@ -464,7 +484,7 @@ export function useChatProviderState({
     }
 
     return toProviderEffortOptions(FALLBACK_PROVIDER_EFFORT_VALUES[targetProvider] ?? []);
-  }, [getModelOption, getSupportsEffortForProvider]);
+  }, [copilotIsGeneric, getModelOption, getSupportsEffortForProvider]);
 
   const getAllowedEffortValues = useCallback((
     targetProvider: LLMProvider,
@@ -527,6 +547,10 @@ export function useChatProviderState({
     let hasUpdates = false;
 
     for (const targetProvider of providers) {
+      // This node knows no efforts for it; the remembered one is for the others.
+      if (targetProvider === 'copilot' && copilotIsGeneric) {
+        continue;
+      }
       const currentEffort = providerEfforts[targetProvider] ?? DEFAULT_EFFORT_VALUE;
       const nextEffort = reconcileStoredEffort(targetProvider, providerModels[targetProvider], currentEffort);
       if (nextEffort === currentEffort) {
@@ -543,7 +567,7 @@ export function useChatProviderState({
     if (hasUpdates) {
       setProviderEfforts((previous) => ({ ...previous, ...nextEfforts }));
     }
-  }, [ephemeral, providerEfforts, providerModels, reconcileStoredEffort]);
+  }, [copilotIsGeneric, ephemeral, providerEfforts, providerModels, reconcileStoredEffort]);
 
   // Still remembered, so a new chat after this session starts with its provider.
   useEffect(() => {
@@ -557,6 +581,17 @@ export function useChatProviderState({
       writeSelectedProvider(sessionProvider, preferences);
     }
   }, [preferences, ephemeral, storedProvider, selectedSession]);
+
+  // An old Copilot session leaves its provider behind like any other, but a
+  // node without the native harness does not offer it for a new chat.
+  useEffect(() => {
+    if (ephemeral || !copilotIsGeneric || storedProvider !== 'copilot' || selectedSession || currentSessionId) {
+      return;
+    }
+    const nextProvider = getDefaultProvider();
+    setProvider(nextProvider);
+    writeSelectedProvider(nextProvider, preferences);
+  }, [copilotIsGeneric, currentSessionId, ephemeral, preferences, selectedSession, storedProvider]);
 
   // Keep ephemeral side-chat panel permission mode bounded to valid modes.
   useEffect(() => {
@@ -1140,7 +1175,9 @@ export function useChatProviderState({
   // The open session's model wins over the per-provider default, so switching
   // sessions shows (and sends) what each session actually runs with. What it
   // has not recorded comes from the project's latest session.
-  const currentProviderModel = sessionModel ?? projectModel ?? providerModels[provider];
+  const currentProviderModel = sessionModel ?? projectModel
+    // A generic Copilot session runs the CLI's own model, not one remembered from another machine's list.
+    ?? (provider === 'copilot' && copilotIsGeneric ? '' : providerModels[provider]);
   const displayedProviderModels = useMemo(() => (
     projectModel ? { ...providerModels, [provider]: projectModel } : providerModels
   ), [projectModel, provider, providerModels]);
@@ -1231,7 +1268,7 @@ export function useChatProviderState({
     targetProvider: LLMProvider,
     models: ProviderModelsDefinition,
   ) => {
-    setProviderModelCatalog((previous) => ({
+    setLoadedModelCatalog((previous) => ({
       ...previous,
       [targetProvider]: models,
     }));

@@ -10,6 +10,12 @@ import { copyTextToClipboard } from '@/shared/utils';
 export type MenuContent = { heading: WorkbenchMenuHeading; items: readonly WorkbenchMenuEntry[] };
 
 const FORKABLE_PROVIDERS: ReadonlySet<string> = new Set(['claude', 'codex', 'antigravity']);
+
+/** Copilot's sessions fork only on a machine that runs Copilot itself. */
+function canFork(state: WorkbenchStoreState, nodeId: string, provider: string): boolean {
+  return FORKABLE_PROVIDERS.has(provider) || (provider === 'copilot' && state.nodesById[nodeId]?.copilotIsNative === true);
+}
+
 /** Only enrolled machines can receive messages and share their sessions. */
 const ENROLLED_NODE_ID = /^n-[a-f0-9]{24}$/;
 
@@ -151,7 +157,7 @@ export function sessionMenu(key: string, state: WorkbenchStoreState, actions: Wo
           run: () => actions.openDialog({ kind: 'share', nodeId, sessionId, title }),
         }
         : null,
-      FORKABLE_PROVIDERS.has(provider)
+      canFork(state, nodeId, provider)
         ? { label: 'Fork 会话', hint: '从副本继续，原会话保持不变', run: () => actions.forkSession(key) }
         : null,
       session.desktopOwned

@@ -58,20 +58,20 @@ const tableExists = (db: Database, tableName: string): boolean =>
       .get(tableName)
   );
 
-/** Expands the custom-model provider constraint without changing existing row IDs. */
-const addAntigravityModelProvider = (db: Database): void => {
+/** Brings the custom-model provider constraint up to the current list without changing existing row IDs. */
+const expandModelProviders = (db: Database): void => {
   const row = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'provider_models'")
     .get() as { sql: string } | undefined;
-  if (!row || row.sql.includes("'antigravity'")) return;
+  if (!row || row.sql.includes("'copilot'")) return;
   db.transaction(() => {
-    db.exec('ALTER TABLE provider_models RENAME TO provider_models_before_antigravity');
+    db.exec('ALTER TABLE provider_models RENAME TO provider_models_before_expansion');
     db.exec(PROVIDER_MODELS_TABLE_SCHEMA_SQL);
     db.exec(`
       INSERT INTO provider_models
         (id, provider, model_id, model_name, sort_order, created_at, updated_at, effort_values, effort_default)
       SELECT id, provider, model_id, model_name, sort_order, created_at, updated_at, effort_values, effort_default
-      FROM provider_models_before_antigravity;
-      DROP TABLE provider_models_before_antigravity;
+      FROM provider_models_before_expansion;
+      DROP TABLE provider_models_before_expansion;
     `);
   })();
 };
@@ -655,7 +655,7 @@ export const runMigrations = (db: Database) => {
     db.exec('CREATE INDEX IF NOT EXISTS idx_notification_channel_endpoints_enabled ON notification_channel_endpoints(enabled)');
     db.exec(PROVIDER_MODELS_TABLE_SCHEMA_SQL);
     addProviderModelEffortColumns(db);
-    addAntigravityModelProvider(db);
+    expandModelProviders(db);
     db.exec(`
       CREATE INDEX IF NOT EXISTS idx_provider_models_provider_order
       ON provider_models(provider, sort_order, id)

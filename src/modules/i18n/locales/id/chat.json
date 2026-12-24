@@ -18,7 +18,8 @@
     "claude": "Claude",
     "cursor": "Cursor",
     "codex": "Codex",
-    "opencode": "OpenCode"
+    "opencode": "OpenCode",
+    "copilot": "GitHub Copilot"
   },
   "tools": {
     "settings": "Pengaturan Tool",
@@ -86,7 +87,9 @@
     "needsInput": "{{agent}} membutuhkan masukan Anda",
     "dismiss": "Tolak",
     "alwaysAllow": "Selalu izinkan",
-    "alwaysAllowCovers": "\"Selalu izinkan\" mencakup"
+    "alwaysAllowCovers": "\"Selalu izinkan\" mencakup",
+    "sessionAllow": "Izinkan untuk sesi ini",
+    "sessionAllowCovers": "\"Izinkan untuk sesi ini\" berlaku untuk"
   },
   "permissions": {
     "grant": "Berikan izin untuk {{tool}}",
@@ -188,6 +191,7 @@
       "cursor": "Siap menggunakan Cursor dengan {{model}}. Mulai ketik pesan di bawah.",
       "codex": "Siap menggunakan Codex dengan {{model}}. Mulai ketik pesan di bawah.",
       "opencode": "Siap menggunakan OpenCode dengan {{model}}. Mulai ketik pesan di bawah.",
+      "copilot": "Siap menggunakan GitHub Copilot dengan {{model}}. Mulai ketik pesan di bawah.",
       "default": "Pilih provider di atas untuk memulai"
     },
     "pressToSearch": "Tekan <kbd>{{shortcut}}</kbd> untuk mencari sesi, file, dan commit",

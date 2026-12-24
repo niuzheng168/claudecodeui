@@ -57,6 +57,8 @@ export type MachineListing = {
   sequence: number;
   /** When it was last listed again for a session it did not know. */
   reloadAt: number;
+  /** It said it runs GitHub Copilot itself, not through the generic bridge of older versions. */
+  copilotIsNative?: boolean;
 };
 
 export type SessionLookup = {

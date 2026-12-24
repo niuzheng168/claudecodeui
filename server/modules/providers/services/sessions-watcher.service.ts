@@ -16,6 +16,7 @@ import { readForeignRegistrationSessionId } from '@/modules/providers/list/claud
 import { synchronizeCodexDaemonSessions, synchronizeCodexSessionIndex } from '@/modules/providers/list/codex/codex-session-synchronizer.provider.js';
 import { synchronizeAntigravityDesktopSessions } from '@/modules/providers/list/antigravity/antigravity-sessions.provider.js';
 import { broadcastSessionsArchived, broadcastSessionUpsertedBatch } from '@/modules/websocket/index.js';
+import { copilotSessionsRoot } from '@/modules/providers/list/copilot/copilot-settings.service.js';
 import { resolveCodexHomeDirectory } from '@/shared/index.js';
 import { antigravityDesktopHome, antigravityHome } from '@/modules/providers/list/antigravity/antigravity-settings.service.js';
 import type { LLMProvider } from '@/shared/index.js';
@@ -40,6 +41,7 @@ const PROVIDER_WATCH_PATHS: Array<{ provider: LLMProvider; rootPath: string }> =
     provider: 'opencode',
     rootPath: path.join(os.homedir(), '.local', 'share', 'opencode'),
   },
+  { provider: 'copilot', rootPath: copilotSessionsRoot() },
 ];
 
 /**
@@ -93,7 +95,10 @@ export function createWatcherIgnoredMatcher(rootPath: string): (filePath: string
     // in the other providers' trees.
     const isGoogleState = path.resolve(rootPath) === path.join(antigravityHome(), 'sessions')
       && segments[1] === 'sdk';
-    return isGoogleState || segments.some((segment) => IGNORED_DIRECTORY_NAMES.has(segment));
+    // Beside its transcript, Copilot keeps each session's files, checkpoints and file snapshots.
+    const isCopilotState = path.resolve(rootPath) === copilotSessionsRoot()
+      && segments.length > 1 && segments[1] !== 'events.jsonl';
+    return isGoogleState || isCopilotState || segments.some((segment) => IGNORED_DIRECTORY_NAMES.has(segment));
   };
 }
 

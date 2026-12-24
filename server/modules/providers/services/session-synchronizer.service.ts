@@ -9,6 +9,7 @@ import {
   desktopConversationDbPath,
   isDesktopTranscriptPath,
 } from '../list/antigravity/antigravity-desktop-store.service.js';
+import { copilotSessionsRoot } from '../list/copilot/copilot-settings.service.js';
 import { refreshCodexTranscriptLocation } from '../list/codex/codex-sessions.provider.js';
 import { readCodexHistoryMode } from '../list/codex/codex-thread-storage.repository.js';
 
@@ -67,7 +68,8 @@ const pruneOrphanedSessions = async (): Promise<number> => {
       }
     }
 
-    const directory = path.dirname(jsonlPath);
+    // Copilot deletes a session's whole directory, so its absence says nothing about the home it was in.
+    const directory = provider === 'copilot' ? copilotSessionsRoot() : path.dirname(jsonlPath);
     let directoryExists = knownDirectoryExists.get(directory);
     if (directoryExists === undefined) {
       directoryExists = await pathExists(directory);
@@ -110,6 +112,7 @@ async function runSessionSynchronization(): Promise<SessionSynchronizeResult> {
     cursor: 0,
     opencode: 0,
     antigravity: 0,
+    copilot: 0,
   };
   const failures: string[] = [];
 

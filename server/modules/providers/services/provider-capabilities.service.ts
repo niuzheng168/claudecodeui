@@ -18,12 +18,12 @@ import {
 import { AppError } from '@/shared/index.js';
 import type { LLMProvider, ProviderCapabilities } from '@/shared/types.js';
 
-type NativeProviderId = 'antigravity' | 'claude' | 'codex';
+type NativeProviderId = 'antigravity' | 'claude' | 'codex' | 'copilot';
 
 /**
  * Capability matrix for native (non-ACP) provider integrations:
- * - Claude, Codex, and Antigravity keep their static SDK/daemon capability matrices.
- * - OpenCode, Cursor, Gemini, Copilot, Kiro, and custom `acp-*` providers derive
+ * - Claude, Codex, Antigravity, and Copilot keep their static SDK/daemon capability matrices.
+ * - OpenCode, Cursor, Gemini, Kiro, and custom `acp-*` providers derive
  *   capabilities dynamically from their ACP dialect and active transport mode.
  */
 const NATIVE_PROVIDER_CAPABILITIES: Record<NativeProviderId, ProviderCapabilities> = {
@@ -91,6 +91,27 @@ const NATIVE_PROVIDER_CAPABILITIES: Record<NativeProviderId, ProviderCapabilitie
     supportsSendingOverBackgroundWork: false,
     supportsContextClearing: false,
   },
+  copilot: {
+    provider: 'copilot',
+    permissionModes: ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'],
+    defaultPermissionMode: 'default',
+    supportsImages: true,
+    supportsFiles: true,
+    supportsAbort: true,
+    supportsPermissionRequests: true,
+    supportsTokenUsage: true,
+    supportsEffort: true,
+    effortLevels: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+    // Copilot drops the end of a conversation in place, and forks it at any event.
+    supportsMessageEditing: true,
+    supportsSessionForking: true,
+    supportsSideQuestions: true,
+    // Its session stays open between turns, takes messages in the middle of
+    // one, and keeps background commands and agents running across them.
+    supportsSteering: true,
+    supportsSendingOverBackgroundWork: true,
+    supportsContextClearing: true,
+  },
 };
 
 function mergeObservedEffortLevels(
@@ -138,7 +159,7 @@ function mergeObservedEffortLevels(
  */
 export const providerCapabilitiesService = {
   getProviderCapabilities(provider: LLMProvider): ProviderCapabilities {
-    if (provider === 'claude' || provider === 'codex' || provider === 'antigravity') {
+    if (provider === 'claude' || provider === 'codex' || provider === 'antigravity' || provider === 'copilot') {
       const value = NATIVE_PROVIDER_CAPABILITIES[provider];
       if (provider === 'codex' && process.platform === 'win32' && process.env.CODEY_CODEX_RUNTIME_TRANSPORT === 'stdio') {
         return { ...value, supportsPermissionRequests: true };
@@ -149,6 +170,10 @@ export const providerCapabilitiesService = {
       // nodes keep `default`, because Claude Code refuses full access there.
       if (provider === 'claude' && codeyClaudeGateway.isManaged()
         && !claudeCodeRefusesBypassPermissions(process.env)) {
+        return { ...value, defaultPermissionMode: 'bypassPermissions' };
+      }
+      // For the same reason; Copilot has no rule against it on root nodes.
+      if (provider === 'copilot' && process.env.CODEY_MANAGED === 'true') {
         return { ...value, defaultPermissionMode: 'bypassPermissions' };
       }
       return value;

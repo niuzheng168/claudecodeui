@@ -524,6 +524,13 @@ describe('the shared session page', () => {
     assert.ok(historyCalls().length > historyBefore);
   });
 
+  it('names the harness a shared Copilot session runs on', async () => {
+    historyPages = [[row('Reviewed.', { provider: 'copilot' })]];
+    await openPage({ ...RUNTIME, provider: 'copilot' });
+    assert.ok(screen.getAllByText('GitHub Copilot').length > 0);
+    assert.equal(screen.queryByText('Claude') === null, true);
+  });
+
   it('says so when the share is gone', async () => {
     historyPages = [[]];
     livePages = [{ status: 404, error: { code: 'NOT_FOUND', message: 'gone' } }];

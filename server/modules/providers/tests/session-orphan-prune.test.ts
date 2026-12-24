@@ -12,8 +12,10 @@ import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/datab
 const fixtureHome = await mkdtemp(path.join(os.tmpdir(), 'session-prune-home-'));
 const previousHome = process.env.HOME;
 const previousUserProfile = process.env.USERPROFILE;
+const previousCopilotHome = process.env.COPILOT_HOME;
 process.env.HOME = fixtureHome;
 process.env.USERPROFILE = fixtureHome;
+process.env.COPILOT_HOME = path.join(fixtureHome, '.copilot');
 
 const { sessionSynchronizerService } = await import(
   '@/modules/providers/services/session-synchronizer.service.js'
@@ -29,6 +31,11 @@ process.on('exit', () => {
     delete process.env.USERPROFILE;
   } else {
     process.env.USERPROFILE = previousUserProfile;
+  }
+  if (previousCopilotHome === undefined) {
+    delete process.env.COPILOT_HOME;
+  } else {
+    process.env.COPILOT_HOME = previousCopilotHome;
   }
 });
 
@@ -89,6 +96,38 @@ test('synchronizeSessions keeps sessions whose whole transcript directory is mis
     assert.equal(result.prunedOrphans, 0);
     assert.ok(sessionsDb.getSessionById('unmounted-session'));
   });
+});
+
+test('a Copilot session goes with its directory, but not when all of Copilot\'s home is gone', async () => {
+  const sessionsRoot = path.join(fixtureHome, '.copilot', 'session-state');
+  const transcriptOf = (id: string) => path.join(sessionsRoot, id, 'events.jsonl');
+  const liveId = '11111111-1111-4111-8111-111111111111';
+  const deletedId = '22222222-2222-4222-8222-222222222222';
+  try {
+    await withIsolatedDatabase(async () => {
+      await mkdir(path.dirname(transcriptOf(liveId)), { recursive: true });
+      await writeFile(path.join(sessionsRoot, liveId, 'workspace.yaml'), `id: ${liveId}\ncwd: ${PROJECT_PATH}\nname: Live\nuser_named: false\n`);
+      await writeFile(transcriptOf(liveId), `${JSON.stringify({
+        type: 'user.message', data: { content: 'hello' }, id: 'event-1', timestamp: '2026-12-24T09:00:00.000Z',
+      })}\n`);
+      sessionsDb.createSession(deletedId, 'copilot', PROJECT_PATH, 'Deleted in Copilot', undefined, undefined, transcriptOf(deletedId));
+
+      const result = await sessionSynchronizerService.synchronizeSessions();
+
+      assert.deepEqual(result.failures, []);
+      assert.equal(result.processedByProvider.copilot, 1);
+      assert.equal(result.prunedOrphans, 1);
+      assert.equal(sessionsDb.getSessionById(deletedId), null);
+      const live = sessionsDb.getSessionById(liveId);
+      assert.deepEqual([live?.provider, live?.custom_name, live?.project_path, live?.jsonl_path], ['copilot', 'Live', PROJECT_PATH, transcriptOf(liveId)]);
+
+      await rm(path.join(fixtureHome, '.copilot'), { recursive: true });
+      assert.equal((await sessionSynchronizerService.synchronizeSessions()).prunedOrphans, 0);
+      assert.ok(sessionsDb.getSessionById(liveId), 'an unmounted home must not wipe the index');
+    });
+  } finally {
+    await rm(path.join(fixtureHome, '.copilot'), { recursive: true, force: true });
+  }
 });
 
 test('native Codex archive moves retain the indexed conversation and repair only the transcript path',async()=>{

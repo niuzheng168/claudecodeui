@@ -40,6 +40,28 @@ test('a child whose name starts with two dots is still inside the root', () => {
   assert.equal(isIgnored(path.join(root, '..archive', 'abc.jsonl')), false);
 });
 
+test('of a Copilot session only the transcript is watched, not what it keeps beside it', () => {
+  const previous = process.env.COPILOT_HOME;
+  process.env.COPILOT_HOME = path.join(os.tmpdir(), 'watch-copilot-home');
+  try {
+    const root = path.join(process.env.COPILOT_HOME, 'session-state');
+    const session = path.join(root, '26f4e54c-14d8-4cb0-a8fc-73e1747fb626');
+    const isIgnored = createWatcherIgnoredMatcher(root);
+
+    assert.equal(isIgnored(root), false);
+    assert.equal(isIgnored(session), false);
+    assert.equal(isIgnored(path.join(session, 'events.jsonl')), false);
+    for (const beside of ['workspace.yaml', 'inuse.42.lock', 'session.db-wal', path.join('files', 'notes.jsonl'), path.join('checkpoints', 'index.md')]) {
+      assert.equal(isIgnored(path.join(session, beside)), true, beside);
+    }
+    // The same names elsewhere belong to another provider's layout.
+    assert.equal(createWatcherIgnoredMatcher(path.join(os.tmpdir(), 'watch-root'))(path.join(os.tmpdir(), 'watch-root', 'app', 'workspace.yaml')), false);
+  } finally {
+    if (previous === undefined) delete process.env.COPILOT_HOME;
+    else process.env.COPILOT_HOME = previous;
+  }
+});
+
 test('chokidar reports only session files through the matcher (#1156)', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'sessions-watcher-'));
   const files = [

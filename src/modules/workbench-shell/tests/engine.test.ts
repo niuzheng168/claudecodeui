@@ -182,6 +182,30 @@ describe('what sessions are doing', () => {
     });
   });
 
+  it('asks a machine with Copilot sessions whether it runs Copilot itself, and again after it did not', async () => {
+    const row = (supportsSessionForking: boolean) => ({ data: { providers: [{ provider: 'copilot', supportsSessionForking }] } });
+    const { state, actions, callsTo, answers } = await open({
+      machines: {
+        [NODE_A]: {
+          'GET /api/projects': [listedProject('dir', '/x', [{ id: 's-1', provider: 'copilot' }])],
+          'GET /api/providers/capabilities': row(false),
+        },
+        [NODE_B]: { 'GET /api/projects': [listedProject('dir', '/y', [{ id: 's-2' }])] },
+      },
+    });
+    await vi.waitFor(() => expect(callsTo('/api/providers/capabilities').length).toBeGreaterThan(0));
+    expect(callsTo('/api/providers/capabilities').filter((call) => call.where !== NODE_A)).toEqual([]);
+    expect(state().nodesById[NODE_A].copilotIsNative).toBeUndefined();
+
+    // Updated meanwhile: its next listing says so, and then nothing asks any more.
+    answers[NODE_A]['GET /api/providers/capabilities'] = row(true);
+    await actions.rescan(NODE_A);
+    await vi.waitFor(() => expect(state().nodesById[NODE_A].copilotIsNative).toBe(true));
+    const asked = callsTo('/api/providers/capabilities').length;
+    await actions.rescan(NODE_A);
+    expect(callsTo('/api/providers/capabilities')).toHaveLength(asked);
+  });
+
   it('marks a session read when it is opened and when it is left', async () => {
     const { state, actions, callsTo } = await open({
       portal: { 'GET /api/workbench/activity': activity([{ nodeId: NODE_A, sessionId: 's-1', state: 'idle', turnEndedAt: 1_000_000 }]) },

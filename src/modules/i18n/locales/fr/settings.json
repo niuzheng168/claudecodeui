@@ -417,6 +417,9 @@
       },
       "opencode": {
         "description": "Assistant CLI OpenCode"
+      },
+      "copilot": {
+        "description": "Assistant IA GitHub Copilot"
       }
     },
     "connectionStatus": "Statut de la connexion",
@@ -562,7 +565,8 @@
       "claude": "Les serveurs Model Context Protocol fournissent des outils et sources de données supplémentaires à Claude",
       "cursor": "Les serveurs Model Context Protocol fournissent des outils et sources de données supplémentaires à Cursor",
       "codex": "Les serveurs Model Context Protocol fournissent des outils et sources de données supplémentaires à Codex",
-      "opencode": "Les serveurs Model Context Protocol fournissent des outils et sources de données supplémentaires à OpenCode"
+      "opencode": "Les serveurs Model Context Protocol fournissent des outils et sources de données supplémentaires à OpenCode",
+      "copilot": "Les serveurs Model Context Protocol fournissent des outils et sources de données supplémentaires à GitHub Copilot"
     },
     "addButton": "Ajouter un serveur MCP",
     "empty": "Aucun serveur MCP configuré",

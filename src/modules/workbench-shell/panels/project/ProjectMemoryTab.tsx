@@ -120,6 +120,7 @@ const PROVIDER_NAMES: Readonly<Record<string, string>> = Object.freeze({
   claude: 'Claude',
   codex: 'Codex',
   antigravity: 'Google Antigravity',
+  copilot: 'GitHub Copilot',
 });
 
 const UPDATE_JOB_STATUS_LABELS: Readonly<Record<string, string>> = Object.freeze({

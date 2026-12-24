@@ -115,6 +115,40 @@ describe('ProjectAdoTab', () => {
     await waitFor(() => expect(onNotify).toHaveBeenCalledWith('#2 已开工', 'success', expect.objectContaining({ label: '打开会话' })));
   });
 
+  it('offers GitHub Copilot on a machine that runs it itself, and starts with it', async () => {
+    const copilot = (permissionModes: string[]) => ({
+      models: [{ value: 'gpt-6.2', label: 'GPT-6.2', efforts: ['high', 'xhigh'], defaultEffort: 'medium' }],
+      defaultModel: 'gpt-6.2', permissionModes, defaultPermissionMode: 'bypassPermissions',
+    });
+    // The checkout's machine is from before the native harness: it has Copilot through the generic bridge only.
+    const { sent } = renderTab({
+      'GET /ado/intake/items': {
+        items: [item(6, { triage: { verdict: 'actionable', directory: { nodeId: NODE_B, path: '/root/tools' }, worktree: true } })], settings: SETTINGS,
+      },
+      'GET /ado/intake/start-options': ({ url }: { url: string }) => (url.includes(NODE_B)
+        ? { ...START_OPTIONS, agents: { ...START_OPTIONS.agents, copilot: copilot(['default', 'auto', 'bypassPermissions', 'plan']) } }
+        : { ...START_OPTIONS, machine: 'devbox', agents: { ...START_OPTIONS.agents, copilot: copilot(['default', 'bypassPermissions', 'plan']) } }),
+      'POST /ado/intake/items/6/start': { item: item(6, { status: 'started', session: { nodeId: NODE_B, sessionId: 's-6', path: '/root/tools' } }) },
+    });
+    fireEvent.click((await card(6)).getByRole('button', { name: '直接开工…' }));
+    const agents = () => [...(screen.getByLabelText('Agent') as HTMLSelectElement).options].map((option) => option.textContent);
+    await waitFor(() => expect(agents()).toEqual(['Claude', 'Codex', 'Google Antigravity', 'GitHub Copilot']));
+    fireEvent.change(screen.getByLabelText('Agent'), { target: { value: 'copilot' } });
+    expect((screen.getByLabelText('Effort') as HTMLSelectElement).value).toBe('xhigh');
+
+    const places = [...(screen.getByLabelText('工作区') as HTMLSelectElement).options].map((option) => option.value);
+    fireEvent.change(screen.getByLabelText('工作区'), { target: { value: places.find((value) => value.includes(NODE_A)) } });
+    await screen.findByText(/^devbox 的 Codey 版本还不支持 GitHub Copilot/);
+    submit('开工');
+    await waitFor(() => expect(screen.getAllByText(/^devbox 的 Codey 版本还不支持 GitHub Copilot/)).toHaveLength(2));
+    expect(sent('POST', '/ado/intake/items/6/start')).toHaveLength(0);
+
+    fireEvent.change(screen.getByLabelText('工作区'), { target: { value: `worktree\n${NODE_B}\n/root/tools` } });
+    await waitFor(() => expect((screen.getByLabelText('Effort') as HTMLSelectElement).value).toBe('xhigh'));
+    submit('开工');
+    await waitFor(() => expect(sent('POST', '/ado/intake/items/6/start')[0]?.body).toMatchObject({ nodeId: NODE_B, provider: 'copilot', effort: 'xhigh' }));
+  });
+
   it('does not start on a machine that cannot, and says why', async () => {
     const { sent } = renderTab({
       'GET /ado/intake/items': { items: [item(3, {})], settings: SETTINGS },

@@ -17,7 +17,8 @@
     "tool": "Werkzeug",
     "claude": "Claude",
     "cursor": "Cursor",
-    "codex": "Codex"
+    "codex": "Codex",
+    "copilot": "GitHub Copilot"
   },
   "tools": {
     "settings": "Werkzeugeinstellungen",
@@ -84,7 +85,9 @@
     "needsInput": "{{agent}} braucht Ihre Eingabe",
     "dismiss": "Ablehnen",
     "alwaysAllow": "Immer erlauben",
-    "alwaysAllowCovers": "„Immer erlauben“ gilt für"
+    "alwaysAllowCovers": "„Immer erlauben“ gilt für",
+    "sessionAllow": "Für diese Sitzung erlauben",
+    "sessionAllowCovers": "„Für diese Sitzung erlauben“ gilt für"
   },
   "permissions": {
     "grant": "Berechtigung für {{tool}} erteilen",
@@ -165,6 +168,7 @@
       "claude": "Bereit, Claude mit {{model}} zu verwenden. Gib unten deine Nachricht ein.",
       "cursor": "Bereit, Cursor mit {{model}} zu verwenden. Gib unten deine Nachricht ein.",
       "codex": "Bereit, Codex mit {{model}} zu verwenden. Gib unten deine Nachricht ein.",
+      "copilot": "Bereit, GitHub Copilot mit {{model}} zu verwenden. Gib unten deine Nachricht ein.",
       "default": "Wähl oben einen Anbieter, um zu beginnen"
     },
     "pressToSearch": "Drücke <kbd>{{shortcut}}</kbd>, um Sitzungen, Dateien und Commits zu durchsuchen",

@@ -235,6 +235,13 @@ test('proposals are bounded, expire, reject credentials and bad sources, and can
   await assert.rejects(f.service.proposeNote('alice', PROJECT, { text: 'deleted', source: SOURCE }), { statusCode: 404 });
 });
 
+test('a Copilot session may propose a note, and is named as its source', async t => {
+  const f = await fixture(t);
+  await f.service.proposeNote('alice', PROJECT, { text: '发布前先跑端到端测试', source: { ...SOURCE, provider: 'copilot' } });
+  assert.deepEqual((await f.service.list('alice', PROJECT)).proposals!.map(item => [item.provider, item.source]),
+    [['copilot', `session:${SOURCE.nodeId}/session-1`]]);
+});
+
 test('a proposal dropped while its draft was being prepared yields no draft', async t => {
   const f = await fixture(t);
   const { proposalId } = await f.service.proposeNote('alice', PROJECT, { text: '生产数据库', source: SOURCE });

@@ -22,8 +22,11 @@ async function withProviderServer(
   // A Codey-managed node serves the Claude catalog from its gateway, which
   // these routes would then call; they test the local catalog.
   const previousCodeyManaged = process.env.CODEY_MANAGED;
+  const previousCopilotHome = process.env.COPILOT_HOME;
   delete process.env.CODEY_MANAGED;
   const tempDirectory = await mkdtemp(path.join(os.tmpdir(), 'provider-routes-'));
+  // The running-sessions route looks for turns the Copilot CLI runs.
+  process.env.COPILOT_HOME = path.join(tempDirectory, 'copilot-home');
 
   closeConnection();
   process.env.DATABASE_PATH = path.join(tempDirectory, 'auth.db');
@@ -64,6 +67,11 @@ async function withProviderServer(
     } else {
       process.env.CODEY_MANAGED = previousCodeyManaged;
     }
+    if (previousCopilotHome === undefined) {
+      delete process.env.COPILOT_HOME;
+    } else {
+      process.env.COPILOT_HOME = previousCopilotHome;
+    }
     await rm(tempDirectory, { recursive: true, force: true });
   }
 }
@@ -81,6 +89,29 @@ test('Google SDK catalog and capabilities are reachable through the real provide
     const custom = await fetch(`${baseUrl}/api/providers/antigravity/models`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model: 'Custom Gemini', id: 'gemini-custom', effort: { values: ['high'] } }),
+    });
+    assert.equal(custom.status, 201);
+  });
+});
+
+test('Copilot catalog, capabilities and custom models are reachable through the real provider routes', async (t) => {
+  // The account's own models would come from GitHub.
+  t.mock.method(providerRegistry.resolveProvider('copilot').models, 'getSupportedModels', async () => ({
+    DEFAULT: 'auto', OPTIONS: [{ value: 'auto', label: 'Auto' }, { value: 'gpt-6.1', label: 'GPT-6.1' }],
+  }));
+  await withProviderServer(async baseUrl => {
+    const response = await fetch(`${baseUrl}/api/providers/copilot/models`);
+    assert.equal(response.status, 200);
+    const payload = await response.json() as { data: { provider: string; models: { OPTIONS: Array<{ value: string }>; DEFAULT: string } } };
+    assert.equal(payload.data.provider, 'copilot');
+    assert.equal(payload.data.models.DEFAULT, 'auto');
+    assert.deepEqual(payload.data.models.OPTIONS.map(model => model.value), ['auto', 'gpt-6.1']);
+    const capabilities = await fetch(`${baseUrl}/api/providers/copilot/capabilities`);
+    assert.equal(capabilities.status, 200);
+    assert.equal((await capabilities.json() as { data: { supportsSteering: boolean } }).data.supportsSteering, true);
+    const custom = await fetch(`${baseUrl}/api/providers/copilot/models`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'Custom Copilot', id: 'copilot-custom', effort: { values: ['none', 'xhigh'] } }),
     });
     assert.equal(custom.status, 201);
   });
@@ -297,6 +328,45 @@ test('conversation search streams title matches before transcript results', asyn
     assert.equal(titlePayload.titleResults[0]?.sessionId, 'title-only-session');
     assert.equal(titlePayload.titleResults[0]?.sessionTitle, 'Release planning notes');
     assert.equal(titlePayload.titleResults[0]?.provider, 'codex');
+  });
+});
+
+test('conversation search reads what was said in a Copilot session, and nothing it only told the model', async () => {
+  await withProviderServer(async (baseUrl, workspacePath) => {
+    const nativeId = '26f4e54c-14d8-4cb0-a8fc-73e1747fb626';
+    const directory = path.join(process.env.COPILOT_HOME!, 'session-state', nativeId);
+    const transcriptPath = path.join(directory, 'events.jsonl');
+    const at = '2026-12-24T09:00:00.000Z';
+    const events = [
+      { type: 'system.message', data: { content: 'marmalade in the system prompt' }, id: 'e-1', timestamp: at },
+      { type: 'user.message', data: { content: 'Where is the marmalade factory?', messageId: 'm-1' }, id: 'e-2', timestamp: at },
+      { type: 'user.message', data: { content: 'marmalade in a skill body', source: 'skill-marmalade' }, id: 'e-3', timestamp: at },
+      { type: 'assistant.message', data: { content: 'marmalade, says an agent', messageId: 'm-2', model: 'gpt-6.1' }, id: 'e-4', timestamp: at, agentId: 'agent-1' },
+      { type: 'assistant.message', data: { content: 'The marmalade factory is in Dundee.', messageId: 'm-3', model: 'gpt-6.1' }, id: 'e-5', timestamp: at },
+    ];
+    await mkdir(directory, { recursive: true });
+    await writeFile(transcriptPath, `${events.map((event) => JSON.stringify(event)).join('\n')}\n{"type":"assistant.mess`);
+    sessionsDb.createSession(nativeId, 'copilot', workspacePath, 'Breakfast', undefined, undefined, transcriptPath);
+
+    const search = async (query: string) => (await (await fetch(
+      `${baseUrl}/api/providers/search/sessions?q=${encodeURIComponent(query)}&limit=50`,
+    )).text()).split('\n\n')
+      .filter((frame) => frame.startsWith('event: result\n'))
+      .flatMap((frame) => (JSON.parse(frame.split('\ndata: ')[1]!) as {
+        projectResult: { sessions: Array<{ sessionId: string; provider: string; sessionSummary: string; matches: Array<Record<string, unknown>> }> };
+      }).projectResult.sessions);
+
+    const [found, ...others] = await search('marmalade factory');
+    assert.deepEqual(others, []);
+    assert.deepEqual([found?.sessionId, found?.provider, found?.sessionSummary], [nativeId, 'copilot', 'Breakfast']);
+    assert.deepEqual(found?.matches.map((match) => [match.role, match.provider, match.messageUuid, match.timestamp]), [
+      ['user', 'copilot', 'm-1', at],
+      ['assistant', 'copilot', 'm-3', at],
+    ]);
+    assert.match(String(found?.matches[1]?.snippet), /marmalade factory is in Dundee/);
+    for (const hidden of ['system prompt', 'skill body', 'says an agent']) {
+      assert.deepEqual(await search(`marmalade ${hidden}`), [], hidden);
+    }
   });
 });
 

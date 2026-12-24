@@ -1,6 +1,6 @@
 import type { WorkbenchActions } from '@/modules/workbench-shell/actions/types';
 import { copiesOf, sessionKey } from '@/modules/workbench-shell/model/workbenchModel';
-import { reportPortalChanges } from '@/modules/workbench-shell/sync/activity';
+import { changeProvider, reportPortalChanges } from '@/modules/workbench-shell/sync/activity';
 import {
   LIST_CONCURRENCY,
   SYNC_TIMEOUT_MS,
@@ -142,7 +142,7 @@ export function createSessionActions(core: EngineCore, { listings, lists, openSe
     void reportPortalChanges(core, contexts.map((context) => ({
       ...refOf(context.key),
       change,
-      ...(context.provider === 'claude' || context.provider === 'codex' ? { provider: context.provider } : {}),
+      ...changeProvider(context.provider),
     })));
   };
 

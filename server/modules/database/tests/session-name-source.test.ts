@@ -72,6 +72,22 @@ test('Antigravity app-created names accept generated titles until the user renam
   });
 });
 
+test('Copilot app-created names accept generated titles until the user renames, without letting disk sync clobber them', async () => {
+  await withDatabase(() => {
+    sessionsDb.createAppSession('app-id', 'copilot', '/workspace/demo', 'First prompt');
+    sessionsDb.assignProviderSessionId('app-id', 'native-id');
+    assert.equal(sessionsDb.updateSessionSyncedName('app-id', 'Generated title', 'native-id'), true);
+    assert.equal(sessionsDb.getSessionById('app-id')?.custom_name, 'Generated title');
+    assert.equal(sessionsDb.getSessionById('app-id')?.custom_name_source, 'auto');
+    // Copilot's own summary of the prompt does not replace it.
+    sessionsDb.createSession('native-id', 'copilot', '/workspace/demo', 'First prompt');
+    assert.equal(sessionsDb.getSessionById('app-id')?.custom_name, 'Generated title');
+    sessionsDb.updateSessionCustomName('app-id', 'Manual title');
+    assert.equal(sessionsDb.updateSessionSyncedName('app-id', 'Late generated title', 'native-id'), false);
+    assert.equal(sessionsDb.getSessionById('app-id')?.custom_name, 'Manual title');
+  });
+});
+
 test('other providers keep their app-created name when the transcript is indexed', async () => {
   await withDatabase(() => {
     sessionsDb.createAppSession('app-id', 'cursor', '/workspace/demo', 'First prompt');

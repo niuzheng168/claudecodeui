@@ -4,7 +4,6 @@ import {
   type CustomAcpAgentsLoadOptions,
 } from './acp-custom-agents.js';
 import type { AcpDialect } from './acp-dialect.js';
-import { COPILOT_ACP_DIALECT } from './copilot.js';
 import { CURSOR_ACP_DIALECT } from './cursor.js';
 import { GEMINI_ACP_DIALECT } from './gemini.js';
 import { KIRO_ACP_DIALECT } from './kiro.js';
@@ -15,7 +14,6 @@ export const BUILTIN_ACP_DIALECTS: readonly AcpDialect[] = [
   OPENCODE_ACP_DIALECT,
   CURSOR_ACP_DIALECT,
   GEMINI_ACP_DIALECT,
-  COPILOT_ACP_DIALECT,
   KIRO_ACP_DIALECT,
 ];
 

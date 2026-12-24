@@ -334,7 +334,7 @@ test('the model picker says which providers list only your models', () => {
         provider="claude"
         setProvider={() => {}}
         textareaRef={{ current: null }}
-        providerModels={{ claude: 'default', codex: 'gpt-5.6-sol', cursor: 'auto', opencode: '', antigravity: 'gemini-4-carbon' }}
+        providerModels={{ claude: 'default', codex: 'gpt-5.6-sol', cursor: 'auto', opencode: '', antigravity: 'gemini-4-carbon', copilot: '' }}
         setProviderModel={() => {}}
         providerModelCatalog={providerModelCatalog}
         providerModelActions={createActions(async () => {})}
@@ -386,7 +386,7 @@ test('the model picker exposes Google models and selects the Antigravity SDK har
       provider="claude"
       setProvider={setProvider}
       textareaRef={{ current: null }}
-      providerModels={{ claude: 'default', codex: '', cursor: '', opencode: '', antigravity: 'gemini-4-carbon' }}
+      providerModels={{ claude: 'default', codex: '', cursor: '', opencode: '', antigravity: 'gemini-4-carbon', copilot: '' }}
       setProviderModel={setProviderModel}
       providerModelCatalog={{
         claude: MERGED_CATALOG,

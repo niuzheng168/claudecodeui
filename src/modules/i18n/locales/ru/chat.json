@@ -17,7 +17,8 @@
     "tool": "Инструмент",
     "claude": "Claude",
     "cursor": "Cursor",
-    "codex": "Codex"
+    "codex": "Codex",
+    "copilot": "GitHub Copilot"
   },
   "tools": {
     "settings": "Настройки инструмента",
@@ -96,7 +97,9 @@
     "needsInput": "{{agent}} ждёт вашего ответа",
     "dismiss": "Отклонить",
     "alwaysAllow": "Всегда разрешать",
-    "alwaysAllowCovers": "«Всегда разрешать» распространяется на"
+    "alwaysAllowCovers": "«Всегда разрешать» распространяется на",
+    "sessionAllow": "Разрешить в этом сеансе",
+    "sessionAllowCovers": "«Разрешить в этом сеансе» распространяется на"
   },
   "permissions": {
     "grant": "Предоставить разрешение для {{tool}}",
@@ -166,6 +169,7 @@
       "claude": "Готов использовать Claude с {{model}}. Начните вводить сообщение ниже.",
       "cursor": "Готов использовать Cursor с {{model}}. Начните вводить сообщение ниже.",
       "codex": "Готов использовать Codex с {{model}}. Начните вводить сообщение ниже.",
+      "copilot": "Готов использовать GitHub Copilot с {{model}}. Начните вводить сообщение ниже.",
       "default": "Выберите провайдера выше для начала"
     },
     "pressToSearch": "Нажмите <kbd>{{shortcut}}</kbd>, чтобы искать сессии, файлы и коммиты",

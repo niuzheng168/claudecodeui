@@ -5,6 +5,7 @@ import type { PortalApiClient } from '@/modules/workbench-shell/api/portalApi';
 import {
   AGENT_LABELS,
   PERMISSION_LABELS,
+  agentChoices,
   agentSummary,
   effortOptions,
   modelOptions,
@@ -52,7 +53,7 @@ function AgentChoiceFields({
         id={`${id}-provider`}
         label={labels[0]}
         value={choice.provider}
-        options={Object.entries(AGENT_LABELS)}
+        options={agentChoices(agents, choice.provider)}
         onChange={(provider) => select(provider, '')}
         hint={hint}
       />

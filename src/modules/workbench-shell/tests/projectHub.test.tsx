@@ -246,6 +246,41 @@ describe('a project\'s page', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('carries a plan out with GitHub Copilot only where the machine runs it itself', async () => {
+    const copilot = (permissionModes: string[]) => ({
+      available: true, models: [{ value: 'gpt-6.2', label: 'GPT-6.2', efforts: ['high', 'xhigh'], defaultEffort: 'medium' }],
+      defaultModel: 'gpt-6.2', permissionModes, defaultPermissionMode: 'bypassPermissions',
+    });
+    // Begun in a Copilot session; the project's other machine is from before the native harness.
+    const { callsTo } = await open({ portal: {
+      'GET PROJECT/plan-runs/options': {
+        items: [{ id: 3, title: '再做服务', step: 'queued', open: true, pullRequests: 0, selectable: true, checked: true }],
+        places: [{ nodeId: NODE_A, path: '/x', task: true }, { nodeId: NODE_B, path: '/y', task: false }], run: null,
+        choice: { how: {}, until: {}, session: null, maxParallel: 2, updateItems: true, nodeId: NODE_A, path: '/x', provider: 'copilot', model: '', effort: '', permission: '', note: '' },
+        addedHows: [],
+      },
+      'GET PROJECT/ado/intake/start-options': ({ url }: { url: URL }) => (url.searchParams.get('nodeId') === NODE_A
+        ? { machine: 'machine-1', startable: true, tasks: true, agents: { copilot: copilot(['default', 'auto', 'bypassPermissions']) } }
+        : { machine: 'machine-2', startable: true, tasks: true, agents: { copilot: copilot(['default', 'bypassPermissions']) } }),
+      'PUT PROJECT/plan-runs': { run: { id: 'r-1', status: 'running' } },
+    } });
+    fireEvent.click(within(await screen.findByRole('region', { name: '迁移接口' })).getByRole('button', { name: '一键全面贯彻…' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '全面贯彻：迁移接口' }));
+    await dialog.findByText(/GitHub Copilot · GPT-6\.2 · xhigh/);
+
+    const place = dialog.getByLabelText('在哪里做');
+    fireEvent.change(place, { target: { value: `${NODE_B}\n/y` } });
+    await dialog.findByText('machine-2 的 Codey 版本还不支持 GitHub Copilot，请先更新这台机器，或选别的 Agent。');
+    fireEvent.click(dialog.getByRole('button', { name: '开始全面贯彻' }));
+    await waitFor(() => expect(dialog.getAllByText(/^machine-2 的 Codey 版本还不支持/)).toHaveLength(2));
+    expect(callsTo(`/api/workbench/projects/${projectId}/plan-runs`, 'PUT')).toHaveLength(0);
+
+    fireEvent.change(place, { target: { value: `${NODE_A}\n/x` } });
+    await dialog.findByText(/GitHub Copilot · GPT-6\.2 · xhigh/);
+    fireEvent.click(dialog.getByRole('button', { name: '开始全面贯彻' }));
+    await waitFor(() => expect(callsTo(`/api/workbench/projects/${projectId}/plan-runs`, 'PUT')[0]?.body).toMatchObject({ provider: 'copilot', effort: 'xhigh' }));
+  });
+
   it('shows how far a plan is, takes the user\'s answer for an item, and stops it', async () => {
     const run = {
       id: 'r-1', status: 'running', counts: { total: 2, done: 1, working: 0, needsUser: 1 },

@@ -456,6 +456,9 @@
       },
       "opencode": {
         "description": "OpenCode, עוזר CLI"
+      },
+      "copilot": {
+        "description": "GitHub Copilot, עוזר AI"
       }
     },
     "connectionStatus": "סטטוס חיבור",
@@ -595,7 +598,8 @@
       "claude": "שרתי Model Context Protocol מספקים ל-Claude כלים ומקורות מידע נוספים",
       "cursor": "שרתי Model Context Protocol מספקים ל-Cursor כלים ומקורות מידע נוספים",
       "codex": "שרתי Model Context Protocol מספקים ל-Codex כלים ומקורות מידע נוספים",
-      "opencode": "שרתי Model Context Protocol מספקים ל-OpenCode כלים ומקורות מידע נוספים"
+      "opencode": "שרתי Model Context Protocol מספקים ל-OpenCode כלים ומקורות מידע נוספים",
+      "copilot": "שרתי Model Context Protocol מספקים ל-GitHub Copilot כלים ומקורות מידע נוספים"
     },
     "addButton": "הוספת שרת MCP",
     "empty": "לא הוגדרו שרתי MCP",
@@ -882,9 +886,9 @@
     "menuLabel": "הוספת שרת MCP",
     "globalButtonLabel": "הוספת שרת MCP גלובלי",
     "providerButtonLabel": "הוספת שרת MCP ל-{{provider}}",
-    "globalAddDescription": "הוספת שרת MCP גלובלי כותבת שרת stdio או HTTP משותף אחד ל-Claude, Cursor, Codex ו-OpenCode.",
+    "globalAddDescription": "הוספת שרת MCP גלובלי כותבת שרת stdio או HTTP משותף אחד ל-Claude, Cursor, Codex, OpenCode, Google Antigravity ו-GitHub Copilot.",
     "providerAddDescription": "{{button}} משנה רק את {{provider}}.",
-    "globalModalDescription": "מוסיף את שרת ה-MCP הזה לכל הספקים: Claude, Cursor, Codex ו-OpenCode. נתמכות רק תעבורות stdio ו-HTTP, כי אותה תצורה צריכה לעבוד בכל הספקים.",
+    "globalModalDescription": "מוסיף את שרת ה-MCP הזה לכל הספקים: Claude, Cursor, Codex, OpenCode, Google Antigravity ו-GitHub Copilot. נתמכות רק תעבורות stdio ו-HTTP, כי אותה תצורה צריכה לעבוד בכל הספקים.",
     "refreshingScopes": "מרענן את היקפי הפרויקט…",
     "loadingServers": "טוען שרתי MCP…",
     "configCwd": "Cwd",

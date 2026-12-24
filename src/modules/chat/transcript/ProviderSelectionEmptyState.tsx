@@ -38,6 +38,7 @@ const PROVIDER_META: { id: LLMProvider; name: string }[] = [
   { id: "cursor", name: "Cursor" },
   { id: "opencode", name: "OpenCode" },
   { id: "antigravity", name: "Google" },
+  { id: "copilot", name: "GitHub Copilot" },
 ];
 
 const enabledProviderIds = new Set(getEnabledProviders());
@@ -79,6 +80,7 @@ function getProviderDisplayName(p: LLMProvider) {
   if (p === "codex") return "Codex";
   if (p === "opencode") return "OpenCode";
   if (p === "antigravity") return "Antigravity";
+  if (p === "copilot") return "GitHub Copilot";
   return "Claude";
 }
 
@@ -352,6 +354,10 @@ export default function ProviderSelectionEmptyState({
                   antigravity: t("providerSelection.readyPrompt.antigravity", {
                     model: providerModels.antigravity,
                     defaultValue: "Ready with Google {{model}}",
+                  }),
+                  copilot: t("providerSelection.readyPrompt.copilot", {
+                    model: providerModels.copilot,
+                    defaultValue: "Ready with GitHub Copilot {{model}}",
                   }),
                 } as Record<string, string>
               )[provider]

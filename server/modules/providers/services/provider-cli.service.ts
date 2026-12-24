@@ -194,6 +194,7 @@ function getProviderLabel(provider: LLMProvider): string {
     cursor: 'Cursor CLI',
     opencode: 'OpenCode',
     antigravity: 'Google Antigravity SDK',
+    copilot: 'GitHub Copilot SDK',
   };
   return labels[provider];
 }

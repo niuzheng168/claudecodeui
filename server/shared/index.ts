@@ -139,3 +139,10 @@ export {
   isServerInternalEnvKey,
   stripServerInternalEnv,
 } from './utils.js';
+// The Codex and Copilot history readers draw one edit per file of an `apply_patch` call.
+export type { PatchFileChange } from './types.js';
+export { parseApplyPatch, unifiedDiffToTexts } from './utils.js';
+// The Claude and Copilot runtimes put MCP forms and side chats before the person the same way.
+export { MCP_ELICITATION_TOOL_NAME, sideChatNote, toElicitationResult } from './utils.js';
+// The Copilot runtime writes what a slash command printed into the conversation.
+export { stripAnsiSequences } from './utils.js';

@@ -170,12 +170,12 @@ export type QueuedMessageOperation = {
 /**
  * Core providers statically defined in the baseline capability and registry maps.
  */
-export type CoreLLMProvider = 'claude' | 'codex' | 'cursor' | 'opencode' | 'antigravity';
+export type CoreLLMProvider = 'claude' | 'codex' | 'cursor' | 'opencode' | 'antigravity' | 'copilot';
 
 /**
  * Built-in providers including native adapters and built-in ACP CLI dialects.
  */
-export type BuiltinLLMProvider = CoreLLMProvider | 'gemini' | 'copilot' | 'kiro';
+export type BuiltinLLMProvider = CoreLLMProvider | 'gemini' | 'kiro';
 
 /**
  * User-registered custom ACP provider identifiers (`acp-<name>`).
@@ -184,7 +184,7 @@ export type CustomAcpProvider = `acp-${string}`;
 
 /**
  * Providers supported by the unified server runtime (built-in native adapters,
- * built-in ACP dialects `gemini`/`copilot`/`kiro`, and custom `acp-*` agents).
+ * built-in ACP dialects `gemini`/`kiro`, and custom `acp-*` agents).
  * Uses template-literal widening for the dynamic ACP dialects so existing
  * `Record<LLMProvider, ...>` maps and control-flow narrowing stay strictly valid
  * while still rejecting arbitrary non-provider strings.
@@ -192,7 +192,6 @@ export type CustomAcpProvider = `acp-${string}`;
 export type LLMProvider =
   | CoreLLMProvider
   | `gemini${string}`
-  | `copilot${string}`
   | `kiro${string}`
   | CustomAcpProvider;
 
@@ -1118,6 +1117,22 @@ export type SubagentInfo = {
   activityCount?: number;
 };
 
+//----------------- PATCH FILE CHANGES ------------
+/**
+ * What one `apply_patch` call does to one file, as before/after text rebuilt
+ * from its hunks. Both sides hold only the patched regions and their context,
+ * never the whole file. Produced by `parseApplyPatch` in `shared/utils.ts` for
+ * the Codex and Copilot history readers.
+ */
+export type PatchFileChange = {
+  filePath: string;
+  /** `add` and `delete` are rendered as a whole-file write/removal. */
+  changeType: 'add' | 'update' | 'delete';
+  oldText: string;
+  newText: string;
+};
+
+// ---------------------------
 //----------------- CODEX GOAL COMMANDS ------------
 
 /**

@@ -8,7 +8,7 @@ import type { AnyRecord, LLMProvider, ProviderCapabilities, ProviderRunFunction,
 import { normalizeProjectPath } from '../../shared/utils.js';
 
 /** Baseline core providers when legacy query* dependencies are injected without a runtime service. */
-const AGENT_RUN_PROVIDERS = ['claude', 'cursor', 'codex', 'opencode', 'antigravity'];
+const AGENT_RUN_PROVIDERS = ['claude', 'cursor', 'codex', 'opencode', 'antigravity', 'copilot'];
 
 /**
  * Fallback permission modes per core provider when a capabilities service is
@@ -741,7 +741,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    *                          - Source for auto-generated branch names (if createBranch=true and no branchName)
    *                          - Fallback for PR title if no commits are made
    *
-   * @param {string} provider - (Optional) AI provider to use. Options: 'claude' | 'cursor' | 'codex' | 'opencode' | 'antigravity'
+   * @param {string} provider - (Optional) AI provider to use. Options: 'claude' | 'cursor' | 'codex' | 'opencode' | 'antigravity' | 'copilot'
    *                           Default: 'claude'
    *
    * @param {boolean} stream - (Optional) Enable Server-Sent Events (SSE) streaming for real-time updates.
@@ -890,7 +890,7 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
    * Input Validations (400 Bad Request):
    *   - Either githubUrl OR projectPath must be provided (not neither)
    *   - message must be non-empty string
-   *   - provider must be 'claude', 'cursor', 'codex', 'opencode', or 'antigravity'
+   *   - provider must be 'claude', 'cursor', 'codex', 'opencode', 'antigravity', or 'copilot'
    *   - createBranch/createPR requires githubUrl OR projectPath (not neither)
    *   - branchName must pass Git naming rules (if provided)
    *
@@ -1255,6 +1255,8 @@ export function createAgentRouter(dependencies: AgentRouterDependencies): expres
             model: model || providerModels?.DEFAULT,
             effort,
             permissionMode,
+            // Copilot asks the person watching, too, unless told there is none.
+            ...(provider === 'copilot' ? { unattended } : {}),
           };
 
       if (runtimeService && runtimeService.hasRuntime(provider)) {

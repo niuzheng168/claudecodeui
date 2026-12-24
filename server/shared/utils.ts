@@ -26,6 +26,7 @@ import type {
   AppErrorOptions,
   CliVersionProbe,
   NormalizedMessage,
+  PatchFileChange,
   ProviderCurrentActiveModel,
   ProviderModelsDefinition,
   ProviderSkillSource,
@@ -2180,4 +2181,151 @@ export function stripServerInternalEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEn
   }
   return cleaned;
 }
+
+// ---------------------------
+//----------------- UNIFIED PATCH PARSING UTILITIES ------------
+/**
+ * Rebuilds the before/after text of one unified diff.
+ *
+ * Only the hunks are available — never the whole file — so the reconstruction
+ * keeps context lines in both sides and drops hunk headers. Feeding that pair
+ * to the frontend's line differ reproduces exactly the additions, removals and
+ * surrounding context the patch described, which is what Claude's `Edit` rows
+ * already show.
+ *
+ * Used by the Codex history reader and by `parseApplyPatch` below.
+ */
+export function unifiedDiffToTexts(unifiedDiff: string): { oldText: string; newText: string } {
+  const oldLines: string[] = [];
+  const newLines: string[] = [];
+
+  for (const line of unifiedDiff.split('\n')) {
+    if (line.startsWith('@@') || line.startsWith('\\ No newline')) {
+      continue;
+    }
+    if (line.startsWith('+')) {
+      newLines.push(line.slice(1));
+      continue;
+    }
+    if (line.startsWith('-')) {
+      oldLines.push(line.slice(1));
+      continue;
+    }
+    const contextLine = line.startsWith(' ') ? line.slice(1) : line;
+    oldLines.push(contextLine);
+    newLines.push(contextLine);
+  }
+
+  // A unified diff ends with a newline, which would otherwise reconstruct as a
+  // phantom trailing blank line on both sides.
+  if (oldLines[oldLines.length - 1] === '' && newLines[newLines.length - 1] === '') {
+    oldLines.pop();
+    newLines.pop();
+  }
+
+  return { oldText: oldLines.join('\n'), newText: newLines.join('\n') };
+}
+
+/**
+ * Splits a `*** Begin Patch` body into one change per file. GPT models edit
+ * through this format in every harness that offers them an `apply_patch`
+ * tool, so the Codex and Copilot readers draw each file's change from it.
+ */
+export function parseApplyPatch(patch: string): PatchFileChange[] {
+  const changes: PatchFileChange[] = [];
+  const lines = patch.split('\n');
+  let current: { filePath: string; changeType: PatchFileChange['changeType']; body: string[] } | null = null;
+
+  const flush = () => {
+    if (!current) {
+      return;
+    }
+    const { oldText, newText } = unifiedDiffToTexts(current.body.join('\n'));
+    changes.push({
+      filePath: current.filePath,
+      changeType: current.changeType,
+      oldText: current.changeType === 'add' ? '' : oldText,
+      newText: current.changeType === 'delete' ? '' : newText,
+    });
+    current = null;
+  };
+
+  for (const line of lines) {
+    const fileHeader = /^\*\*\* (Add|Update|Delete) File:\s*(.+)$/.exec(line);
+    if (fileHeader) {
+      flush();
+      const changeType = fileHeader[1].toLowerCase() as PatchFileChange['changeType'];
+      current = { filePath: fileHeader[2].trim(), changeType, body: [] };
+      continue;
+    }
+
+    if (line.startsWith('*** ')) {
+      // `*** Begin Patch`, `*** End Patch`, `*** Move to:` — never diff content.
+      continue;
+    }
+
+    current?.body.push(line);
+  }
+
+  flush();
+  return changes;
+}
+
+// ---------------------------
+//----------------- SESSION PROMPT UTILITIES ------------
+/**
+ * An MCP server's request for input travels as a permission request under this
+ * name. It is not a tool the model can call: the name routes the request to the
+ * client's McpElicitation panel and keys it in the pending-approval list, so a
+ * page refresh replays it like any other prompt. The Claude and Copilot
+ * runtimes send it.
+ */
+export const MCP_ELICITATION_TOOL_NAME = 'McpElicitation';
+
+/**
+ * Turns the client's answer to an McpElicitation request into the MCP result,
+ * for the Claude and Copilot runtimes. The panel accepts with
+ * `updatedInput.content` and declines with a denial. No answer at all (an
+ * abort, a closed run) is `cancel`, never an invented accept.
+ */
+export function toElicitationResult(
+  decision: { allow?: boolean; updatedInput?: unknown } | null | undefined,
+  mode: 'form' | 'url' | undefined,
+): { action: 'accept' | 'decline' | 'cancel'; content?: Record<string, string | number | boolean | string[]> } {
+  if (!decision) {
+    return { action: 'cancel' };
+  }
+  if (!decision.allow) {
+    return { action: 'decline' };
+  }
+  // A URL request is accepted without content: accepting is consent to open
+  // the page, and the server learns the outcome from the page itself.
+  if (mode === 'url') {
+    return { action: 'accept' };
+  }
+  const content = (decision.updatedInput as AnyRecord | undefined)?.content;
+  const fields: Record<string, string | number | boolean | string[]> = {};
+  if (content && typeof content === 'object' && !Array.isArray(content)) {
+    for (const [key, value] of Object.entries(content as AnyRecord)) {
+      // Form fields are flat primitives, or string lists for multi-select.
+      const isPrimitive = typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean';
+      const isStringList = Array.isArray(value) && value.every((item) => typeof item === 'string');
+      if (isPrimitive || isStringList) {
+        fields[key] = value as string | number | boolean | string[];
+      }
+    }
+  }
+  return { action: 'accept', content: fields };
+}
+
+/**
+ * Tells a side chat what it is, so what the user decides there reaches the
+ * session it is about. `parent` is that session's ID. The Claude and Copilot
+ * runtimes put it beside the side chat's first prompt.
+ */
+export const sideChatNote = (parent: string): string => `Codey: this is a side chat the user opened beside the session ${parent}. That session sees nothing of it, and it is gone once closed. `
+  + 'When the user decides something here that changes that session\'s work or its plan — work items added or edited, something started, stopped or taken over — tell that session before you finish: '
+  + 'call the Codey send_message tool with the conclusion, who carries it on, and the user\'s own words in `said`. '
+  + 'Work items added to a plan that is being carried out go through plan_run `add`, which tells it by itself.';
+
 // ---------------------------

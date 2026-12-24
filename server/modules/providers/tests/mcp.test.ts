@@ -295,6 +295,98 @@ test('providerMcpService handles cursor MCP JSON config formats', { concurrency:
 });
 
 /**
+ * This test covers Copilot MCP support: its own user config, the project file it
+ * shares with Claude Code, and validation for unsupported scopes.
+ */
+test('providerMcpService handles copilot MCP config and shares the project file with claude', { concurrency: false }, async () => {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'llm-mcp-copilot-'));
+  const workspacePath = path.join(tempRoot, 'workspace');
+  const copilotHome = path.join(tempRoot, 'copilot-home');
+  const userConfigPath = path.join(copilotHome, 'mcp-config.json');
+  await fs.mkdir(workspacePath, { recursive: true });
+  await fs.mkdir(copilotHome, { recursive: true });
+  await fs.writeFile(userConfigPath, JSON.stringify({
+    mcpServers: { existing: { type: 'local', command: 'existing-server', args: [], tools: ['*'] } },
+  }), 'utf8');
+
+  const restoreHomeDir = patchHomeDir(tempRoot);
+  const previousCopilotHome = process.env.COPILOT_HOME;
+  process.env.COPILOT_HOME = copilotHome;
+  try {
+    await providerMcpService.upsertProviderMcpServer('copilot', {
+      name: 'copilot-user-stdio',
+      scope: 'user',
+      transport: 'stdio',
+      command: 'node',
+      args: ['server.js'],
+      env: { API_KEY: 'x' },
+    });
+    await providerMcpService.upsertProviderMcpServer('copilot', {
+      name: 'copilot-user-http',
+      scope: 'user',
+      transport: 'http',
+      url: 'https://copilot.example.com/mcp',
+      headers: { Authorization: 'Bearer token' },
+    });
+    await providerMcpService.upsertProviderMcpServer('copilot', {
+      name: 'copilot-project-stdio',
+      scope: 'project',
+      transport: 'stdio',
+      command: 'npx',
+      args: ['-y', 'my-server'],
+      workspacePath,
+    });
+
+    assert.deepEqual((await readJson(userConfigPath)).mcpServers, {
+      existing: { type: 'local', command: 'existing-server', args: [], tools: ['*'] },
+      'copilot-user-stdio': { type: 'local', command: 'node', args: ['server.js'], env: { API_KEY: 'x' }, tools: ['*'] },
+      'copilot-user-http': {
+        type: 'http', url: 'https://copilot.example.com/mcp', headers: { Authorization: 'Bearer token' }, tools: ['*'],
+      },
+    });
+
+    const grouped = await providerMcpService.listProviderMcpServers('copilot', { workspacePath });
+    assert.deepEqual(grouped.user.map((server) => [server.name, server.transport]).sort(), [
+      ['copilot-user-http', 'http'],
+      ['copilot-user-stdio', 'stdio'],
+      ['existing', 'stdio'],
+    ]);
+    assert.deepEqual(grouped.project.map((server) => [server.name, server.transport]), [['copilot-project-stdio', 'stdio']]);
+
+    // Claude Code reads the same `.mcp.json`, under the transport name it knows.
+    const claudeProject = await providerMcpService.listProviderMcpServersForScope('claude', 'project', { workspacePath });
+    assert.deepEqual(claudeProject.map((server) => [server.name, server.transport]), [['copilot-project-stdio', 'stdio']]);
+    const projectServers = (await readJson(path.join(workspacePath, '.mcp.json'))).mcpServers as Record<string, { type?: string }>;
+    assert.equal(projectServers['copilot-project-stdio']?.type, 'stdio');
+
+    const removeResult = await providerMcpService.removeProviderMcpServer('copilot', { name: 'copilot-user-http', scope: 'user' });
+    assert.equal(removeResult.removed, true);
+    assert.deepEqual(Object.keys((await readJson(userConfigPath)).mcpServers as object), ['existing', 'copilot-user-stdio']);
+
+    await assert.rejects(
+      providerMcpService.upsertProviderMcpServer('copilot', {
+        name: 'copilot-local',
+        scope: 'local',
+        transport: 'stdio',
+        command: 'node',
+      }),
+      (error: unknown) =>
+        error instanceof AppError &&
+        error.code === 'MCP_SCOPE_NOT_SUPPORTED' &&
+        error.statusCode === 400,
+    );
+  } finally {
+    if (previousCopilotHome === undefined) {
+      delete process.env.COPILOT_HOME;
+    } else {
+      process.env.COPILOT_HOME = previousCopilotHome;
+    }
+    restoreHomeDir();
+    await fs.rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+/**
  * This test covers the global MCP adder requirement: only http/stdio are allowed and
  * one payload is written to all providers.
  */
@@ -313,11 +405,21 @@ test('providerMcpService global adder writes to all providers and rejects unsupp
       workspacePath,
     });
 
-    assert.equal(globalResult.length, 5);
+    assert.deepEqual(
+      globalResult.map((entry) => entry.provider),
+      ['claude', 'codex', 'cursor', 'opencode', 'antigravity', 'copilot'],
+    );
     assert.ok(globalResult.every((entry) => entry.created === true));
 
-    const claudeProject = await readJson(path.join(workspacePath, '.mcp.json'));
-    assert.ok((claudeProject.mcpServers as Record<string, unknown>)['global-http']);
+    // Claude and Copilot share this file, so what the later one writes has to suit both.
+    const sharedProject = await readJson(path.join(workspacePath, '.mcp.json'));
+    const sharedServer = (sharedProject.mcpServers as Record<string, Record<string, unknown>>)['global-http'];
+    assert.equal(sharedServer?.type, 'http');
+    assert.equal(sharedServer?.url, 'https://global.example.com/mcp');
+    for (const provider of ['claude', 'copilot']) {
+      const listed = await providerMcpService.listProviderMcpServersForScope(provider, 'project', { workspacePath });
+      assert.deepEqual(listed.map((server) => server.name), ['global-http'], provider);
+    }
 
     const codexProject = TOML.parse(await fs.readFile(path.join(workspacePath, '.codex', 'config.toml'), 'utf8')) as Record<string, unknown>;
     assert.ok((codexProject.mcp_servers as Record<string, unknown>)['global-http']);

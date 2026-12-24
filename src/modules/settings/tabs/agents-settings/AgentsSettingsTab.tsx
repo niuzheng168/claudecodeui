@@ -4,7 +4,8 @@ import type { AgentCategory, AgentContextByProvider, AgentProvider, AgentSetting
 import AgentCategoryContentSection from '@/modules/settings/tabs/agents-settings/sections/AgentCategoryContentSection';
 import AgentCategoryTabsSection from '@/modules/settings/tabs/agents-settings/sections/AgentCategoryTabsSection';
 import AgentSelectorSection from '@/modules/settings/tabs/agents-settings/sections/AgentSelectorSection';
-import { getDefaultProvider, getEnabledProviders } from '@/shared/utils';
+import { useOfferedProviders } from '@/shared/hooks/useProviderCapabilities';
+import { getDefaultProvider } from '@/shared/utils';
 
 type ProviderAuthStatusByProvider = Record<AgentProvider, ProviderAuthStatus>;
 
@@ -32,20 +33,18 @@ export default function AgentsSettingsTab({
   onCodexPermissionModeChange,
   projects,
 }: AgentsSettingsTabProps) {
+  const visibleAgents: AgentProvider[] = useOfferedProviders();
   // Tracks which deployment-enabled provider's settings are currently visible.
   const [selectedAgent, setSelectedAgent] = useState<AgentProvider>(getDefaultProvider);
   const [selectedCategory, setSelectedCategory] = useState<AgentCategory>('account');
   const visibleCategories = useMemo<AgentCategory[]>(() => (
-    selectedAgent === 'antigravity'
+    // Neither keeps permission rules outside a session.
+    selectedAgent === 'antigravity' || selectedAgent === 'copilot'
       ? ['account', 'mcp', 'skills']
       : selectedAgent === 'opencode'
       ? ['account', 'permissions', 'mcp']
       : ['account', 'permissions', 'mcp', 'skills']
   ), [selectedAgent]);
-
-  const visibleAgents = useMemo<AgentProvider[]>(() => {
-    return getEnabledProviders();
-  }, []);
 
   const agentContextById = useMemo<AgentContextByProvider>(() => ({
     claude: {
@@ -68,6 +67,10 @@ export default function AgentsSettingsTab({
       authStatus: providerAuthStatus.antigravity,
       onLogin: () => onProviderLogin('antigravity'),
     },
+    copilot: {
+      authStatus: providerAuthStatus.copilot,
+      onLogin: () => onProviderLogin('copilot'),
+    },
   }), [
     onProviderLogin,
     providerAuthStatus.claude,
@@ -75,6 +78,7 @@ export default function AgentsSettingsTab({
     providerAuthStatus.cursor,
     providerAuthStatus.opencode,
     providerAuthStatus.antigravity,
+    providerAuthStatus.copilot,
   ]);
 
   useEffect(() => {

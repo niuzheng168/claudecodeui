@@ -179,7 +179,7 @@ export type AcpDialectClientCapabilities = {
 };
 
 export type AcpPermissionMapping = {
-  /** Orthogonal permission config option (e.g. Copilot `allow_all`). */
+  /** Orthogonal permission config option (e.g. an `allow_all` switch). */
   permissionConfig?: {
     category: string;
     id: string;
@@ -201,7 +201,7 @@ export type AcpFallbackConfig = {
  * Declarative + lightweight-hook adapter specification for one ACP v1 CLI agent.
  */
 export interface AcpDialect {
-  /** Unique provider identifier, e.g. `opencode`, `cursor`, `gemini`, `copilot`, `kiro`, `acp-goose`. */
+  /** Unique provider identifier, e.g. `opencode`, `cursor`, `gemini`, `kiro`, `acp-goose`. */
   readonly id: LLMProvider;
   /** Human-readable name shown in UI, notifications and logs. */
   readonly displayName: string;

@@ -274,8 +274,10 @@ test('stripHostSessionLineageEnv and applyDiscoveredSessionParent wire hook line
       CLAUDE_CODE_SESSION_ID: 'outer-claude',
       CODEX_THREAD_ID: 'outer-codex',
       CODEY_ANTIGRAVITY_SESSION_ID: 'outer-ag',
+      COPILOT_AGENT_SESSION_ID: 'outer-copilot',
       KEEP_ME: 'ok',
     });
+    assert.equal(HOST_SESSION_LINEAGE_ENV_KEYS.includes('COPILOT_AGENT_SESSION_ID'), true);
     for (const key of HOST_SESSION_LINEAGE_ENV_KEYS) {
       assert.equal(cleaned[key], undefined);
     }

@@ -9,6 +9,8 @@ import { sessionsDb } from '@/modules/database/index.js';
 import { acpDialectRegistry, acpUsageStore } from '@/modules/providers/acp/index.js';
 import { codeyClaudeGateway } from '@/modules/providers/services/codey-claude-gateway.service.js';
 import { readAntigravityTokenUsage } from '@/modules/providers/list/antigravity/antigravity-usage.service.js';
+import { copilotTranscriptPath } from '@/modules/providers/list/copilot/copilot-settings.service.js';
+import { readCopilotTokenUsage } from '@/modules/providers/list/copilot/copilot-usage.service.js';
 import type { AnyRecord, LLMProvider, ProviderTokenUsage as TokenUsageResult } from '@/shared/index.js';
 import { AppError, getOpenCodeDatabasePath } from '@/shared/index.js';
 
@@ -664,6 +666,14 @@ export function createProviderTokenUsageService(
           inputTokens: 0, outputTokens: 0, breakdown: { input: 0, output: 0 },
         };
         return readAntigravityTokenUsage(providerSessionId, file, { model: session.model ?? undefined });
+      }
+
+      if (session.provider === 'copilot') {
+        const file = session.jsonl_path ?? copilotTranscriptPath(providerSessionId);
+        return dependencies.fileExists(file) ? readCopilotTokenUsage(file) : {
+          used: 0, sessionTokens: 0, contextUsageAvailable: false,
+          inputTokens: 0, outputTokens: 0, breakdown: { input: 0, output: 0 },
+        };
       }
 
       if (session.provider === 'cursor') {

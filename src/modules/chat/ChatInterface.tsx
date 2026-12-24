@@ -24,6 +24,7 @@ import type {
   SessionEstablishedContext,
   SessionNavigationOptions,
 } from '@/shared/types';
+import { sendsJoinRunningTurn } from '@/shared/utils';
 import { useChatProviderState } from '@/modules/chat/hooks/useChatProviderState';
 import { useScheduledMessages } from '@/modules/chat/composer/useScheduledMessages';
 import { useChatSessionState } from '@/modules/chat/hooks/useChatSessionState';
@@ -802,6 +803,8 @@ function ChatInterface({
         ? t('messageTypes.codex')
         : provider === 'opencode'
             ? t('messageTypes.opencode', { defaultValue: 'OpenCode' })
+          : provider === 'copilot'
+            ? t('messageTypes.copilot', { defaultValue: 'GitHub Copilot' })
           : t('messageTypes.claude');
 
   if (!selectedProject) {
@@ -945,7 +948,7 @@ function ChatInterface({
           isLoading={isProcessing}
           onAbortSession={handleAbortSession}
           onSteerQueued={supportsSteering ? handleSteerQueued : undefined}
-          sendJoinsRunningTurn={provider === 'claude' && supportsSteering}
+          sendJoinsRunningTurn={sendsJoinRunningTurn(provider, supportsSteering)}
           onQueueUntilTurnEnds={handleQueueUntilTurnEnds}
           canSteer={steering.canSteerQueued}
           steerUnavailableReason={steering.queuedUnavailableReason}

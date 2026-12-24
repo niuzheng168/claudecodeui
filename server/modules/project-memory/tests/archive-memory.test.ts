@@ -263,6 +263,15 @@ test('reactivation during model inference fences the old result and leaves no su
   assert.match((await f.store.list('alice',PROJECT)).memory[0].body,/pending fact/);
 });
 
+test('an archive job names one of the harnesses whose conversations are read, Copilot among them',async t=>{
+  const f=await fixture(t);
+  const job=(provider:string)=>({jobId:sha(provider),source:{nodeId:NODE,sessionId:'app',nativeSessionId:'26f4e54c-14d8-4cb0-a8fc-73e1747fb626',provider,archiveRevision:'1',contentRevision:sha('content')}});
+  for (const provider of ['claude','codex','antigravity','copilot']) {
+    assert.equal((await f.worker.enqueue('alice',PROJECT,job(provider))).status,'queued',provider);
+  }
+  for (const provider of ['gemini','cursor','']) await assert.rejects(f.worker.enqueue('alice',PROJECT,job(provider)),{statusCode:400});
+});
+
 test('main waits for its verified Portal account and never processes a former owner namespace',async t=>{
   const f=await fixture(t);f.add('owner-isolated fact');const event=await f.archive();
   await new ArchiveJobsService(f.store,f.request,()=>undefined).tick();

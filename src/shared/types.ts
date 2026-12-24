@@ -60,6 +60,7 @@ export type LLMProvider =
   | 'codex'
   | 'opencode'
   | 'antigravity'
+  | 'copilot'
   | (string & {});
 
 /** One selectable model in a provider's model menu, including its optional reasoning-effort choices. */

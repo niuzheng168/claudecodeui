@@ -707,12 +707,14 @@ test('providerSkillsService rejects managed skill creation for opencode', { conc
   );
 });
 
-test('providerSkillsService shares skills across claude, codex, antigravity, cursor, and opencode with deduplication', { concurrency: false }, async () => {
+test('providerSkillsService shares skills across claude, codex, antigravity, cursor, opencode, and copilot with deduplication', { concurrency: false }, async () => {
   const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'llm-skills-shared-'));
   const workspacePath = path.join(tempRoot, 'workspace');
   await fs.mkdir(workspacePath, { recursive: true });
 
   const restoreHomeDir = patchHomeDir(tempRoot);
+  const previousCopilotHome = process.env.COPILOT_HOME;
+  process.env.COPILOT_HOME = path.join(tempRoot, '.copilot');
   try {
     // One skill in each shared location
     await writeSkill(path.join(workspacePath, '.agents', 'skills'), 'proj-agents-dir', 'proj-agents', 'Project agents skill');
@@ -732,6 +734,7 @@ test('providerSkillsService shares skills across claude, codex, antigravity, cur
       ['antigravity', '$'],
       ['cursor', '/'],
       ['opencode', '/'],
+      ['copilot', '/'],
     ] as const) {
       const skills = await providerSkillsService.listProviderSkills(provider, { workspacePath });
       const commands = skills.map((skill) => skill.command);
@@ -743,7 +746,21 @@ test('providerSkillsService shares skills across claude, codex, antigravity, cur
         );
       }
     }
+
+    // Copilot's own places, which no other harness reads.
+    await writeSkill(path.join(workspacePath, '.github', 'skills'), 'proj-github-dir', 'proj-github', 'Project Copilot skill');
+    await writeSkill(path.join(tempRoot, '.copilot', 'skills'), 'user-copilot-dir', 'user-copilot', 'User Copilot skill');
+    for (const provider of ['copilot', 'claude'] as const) {
+      const names = (await providerSkillsService.listProviderSkills(provider, { workspacePath })).map((skill) => skill.name);
+      assert.deepEqual(['proj-github', 'user-copilot'].filter((name) => names.includes(name)),
+        provider === 'copilot' ? ['proj-github', 'user-copilot'] : [], provider);
+    }
   } finally {
+    if (previousCopilotHome === undefined) {
+      delete process.env.COPILOT_HOME;
+    } else {
+      process.env.COPILOT_HOME = previousCopilotHome;
+    }
     restoreHomeDir();
     await fs.rm(tempRoot, { recursive: true, force: true });
   }

@@ -136,6 +136,7 @@ const PROVIDER_LABELS: Readonly<Record<string, string>> = {
   gemini: 'Gemini',
   opencode: 'OpenCode',
   antigravity: 'Google Antigravity',
+  copilot: 'GitHub Copilot',
 };
 
 export function providerLabel(provider: string | undefined): string {

@@ -50,7 +50,7 @@ const capabilitiesService = dependencies.capabilities ?? providerCapabilitiesSer
 const process = dependencies.runtime;
 const router = express.Router();
 
-const MODEL_PROVIDERS = ["claude", "cursor", "codex", "opencode", "antigravity"];
+const MODEL_PROVIDERS = ["claude", "cursor", "codex", "opencode", "antigravity", "copilot"];
 
 const MODEL_PROVIDER_LABELS = {
   claude: "Claude",
@@ -58,6 +58,7 @@ const MODEL_PROVIDER_LABELS = {
   codex: "Codex",
   opencode: "OpenCode",
   antigravity: "Google Antigravity",
+  copilot: "GitHub Copilot",
 };
 
 const MEMORY_FILES_BY_PROVIDER = {
@@ -66,6 +67,7 @@ const MEMORY_FILES_BY_PROVIDER = {
   antigravity: ["AGENTS.md", "GEMINI.md"],
   cursor: ["AGENTS.md", ".cursorrules"],
   opencode: ["AGENTS.md"],
+  copilot: ["AGENTS.md", ".github/copilot-instructions.md"],
 };
 
 const readModelProvider = (value) => {
@@ -333,6 +335,28 @@ const getProviderNativeCommands = (provider) => {
       },
     );
     return commands;
+  }
+
+  if (provider === "copilot") {
+    // Copilot's own commands that make sense in a chat. Ones that only take a
+    // prompt are completed for the user to write it.
+    const native = (name, description, completeOnly = false) => ({
+      name, description, namespace: "builtin",
+      metadata: { type: "native", provider: "copilot", ...(completeOnly ? { completeOnly: true } : {}) },
+    });
+    return [
+      native("/plan", "Toggle Copilot Plan Mode, or /plan <prompt> to plan a task"),
+      native("/compact", "Compact this Copilot conversation context to free up space"),
+      native("/autopilot", "Have Copilot work on an objective until it is done: /autopilot <objective>", true),
+      native("/fleet", "Split a task over parallel subagents: /fleet <prompt>", true),
+      native("/research", "Run a deep research investigation with GitHub and web sources: /research <topic>", true),
+      native("/review", "Run Copilot's code review agent on your changes"),
+      native("/security-review", "Scan uncommitted changes for security vulnerabilities"),
+      native("/every", "Schedule a recurring prompt for this session: /every <interval> <prompt>", true),
+      native("/after", "Schedule a one-time prompt for this session: /after <delay> <prompt>", true),
+      native("/init", "Write or improve this repository's Copilot instructions"),
+      native("/context", "Show what fills Copilot's context window"),
+    ];
   }
 
   if (capabilities?.permissionModes?.includes("plan")) {

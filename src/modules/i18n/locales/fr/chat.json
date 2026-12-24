@@ -18,7 +18,8 @@
     "claude": "Claude",
     "cursor": "Cursor",
     "codex": "Codex",
-    "opencode": "OpenCode"
+    "opencode": "OpenCode",
+    "copilot": "GitHub Copilot"
   },
   "tools": {
     "settings": "Paramètres de l'outil",
@@ -85,7 +86,9 @@
     "needsInput": "{{agent}} a besoin de votre réponse",
     "dismiss": "Refuser",
     "alwaysAllow": "Toujours autoriser",
-    "alwaysAllowCovers": "« Toujours autoriser » couvre"
+    "alwaysAllowCovers": "« Toujours autoriser » couvre",
+    "sessionAllow": "Autoriser pour cette session",
+    "sessionAllowCovers": "« Autoriser pour cette session » s’applique à"
   },
   "permissions": {
     "grant": "Autoriser {{tool}}",
@@ -156,6 +159,7 @@
       "cursor": "Prêt à utiliser Cursor avec {{model}}. Commencez à taper votre message ci-dessous.",
       "codex": "Prêt à utiliser Codex avec {{model}}. Commencez à taper votre message ci-dessous.",
       "opencode": "Prêt à utiliser OpenCode avec {{model}}. Commencez à taper votre message ci-dessous.",
+      "copilot": "Prêt à utiliser GitHub Copilot avec {{model}}. Commencez à taper votre message ci-dessous.",
       "default": "Sélectionnez un fournisseur ci-dessus pour commencer"
     },
     "pressToSearch": "Appuyez sur <kbd>{{shortcut}}</kbd> pour rechercher sessions, fichiers et commits",

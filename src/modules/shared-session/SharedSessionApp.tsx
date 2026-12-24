@@ -7,7 +7,7 @@ import type { LLMProvider, SharedSessionRuntime } from '@/shared/types';
 import { readSharedSessionPreviews } from '@/modules/shared-session/sharedSessionPreviews';
 import SharedSessionPage from '@/modules/shared-session/SharedSessionPage';
 
-const KNOWN_PROVIDERS = new Set<string>(['claude', 'cursor', 'codex', 'opencode', 'antigravity']);
+const KNOWN_PROVIDERS = new Set<string>(['claude', 'cursor', 'codex', 'opencode', 'antigravity', 'copilot']);
 
 /**
  * Validates the `window.__CODEY_SHARED_SESSION__` parameters the Portal

@@ -19,9 +19,10 @@ followed for a week from the merge; the prompt says until when.
 Without a `<codey-deploy-verify>` block you are in the user's own session. A
 rollout takes hours or days, so don't block the session: do one check-in in a
 background agent if your harness has one (Claude Code: the Agent tool with
-`run_in_background`; Codex: a spawned agent; Antigravity: `invoke_subagent`),
-and tell the user that 深化落实 on the session's 全面贯彻 page keeps checking on
-a schedule in a background session until every ring is verified.
+`run_in_background`; Codex: a spawned agent; Antigravity: `invoke_subagent`;
+GitHub Copilot: the `task` tool with `mode: "background"`), and tell the user
+that 深化落实 on the session's 全面贯彻 page keeps checking on a schedule in a
+background session until every ring is verified.
 
 ## Ground rules
 

@@ -37,3 +37,12 @@ test('Antigravity setup never asks managed Codey users for a Google login', () =
       .toBe('codey antigravity login');
   } finally { vi.unstubAllEnvs(); }
 });
+
+test('Copilot signs in with the GitHub login a managed node keeps, or with its own CLI', () => {
+  try {
+    vi.stubEnv('VITE_CODEY_MANAGED', 'true');
+    expect(resolveProviderLoginCommand({ provider: 'copilot', isAuthenticated: false })).toBe('codey copilot login');
+    vi.stubEnv('VITE_CODEY_MANAGED', 'false');
+    expect(resolveProviderLoginCommand({ provider: 'copilot', isAuthenticated: false })).toBe('copilot login');
+  } finally { vi.unstubAllEnvs(); }
+});

@@ -28,6 +28,8 @@ export type WorkbenchMachineSummary = {
   connectionStatus?: NodeConnectionStatus;
   version?: string;
   features?: readonly string[];
+  /** Whether it runs GitHub Copilot itself; only known, and only asked, once it lists a Copilot session. */
+  copilotIsNative?: boolean;
   lastSeenAt?: string | number | null;
   basePath?: string;
   [key: string]: unknown;

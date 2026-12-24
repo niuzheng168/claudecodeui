@@ -15,9 +15,10 @@ to fix, and enables auto-merge / auto-complete itself once everything passes.
 Without a `<codey-pr-auto-drive>` block you are in the user's own session.
 Don't block it: run this skill in a background agent if your harness has one
 (Claude Code: the Agent tool with `run_in_background`; Codex: a spawned
-agent; Antigravity: `invoke_subagent`), give it the PR URL and this file's
-path, and tell the user that 持续攻坚 on the session's 全面贯彻 page does the
-same in a background session that keeps watching the PR until it merges.
+agent; Antigravity: `invoke_subagent`; GitHub Copilot: the `task` tool with
+`mode: "background"`), give it the PR URL and this file's path, and tell the
+user that 持续攻坚 on the session's 全面贯彻 page does the same in a background
+session that keeps watching the PR until it merges.
 
 ## Ground rules
 

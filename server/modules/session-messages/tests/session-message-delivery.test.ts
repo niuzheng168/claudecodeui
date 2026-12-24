@@ -11,7 +11,7 @@ import test from 'node:test';
 import express from 'express';
 
 import { closeConnection, codeyInboundMessagesDb, initializeDatabase, sessionDraftsDb, sessionsDb, userDb } from '@/modules/database/index.js';
-import { providerModelsService } from '@/modules/providers/index.js';
+import { providerModelsService, providerRegistry } from '@/modules/providers/index.js';
 import { createCodeyV1Routes } from '@/modules/session-messages/codey-v1.routes.js';
 import { crossSessionMessage } from '@/modules/session-messages/services/claude-peer-message.service.js';
 import { askSession } from '@/modules/session-messages/services/session-ask.service.js';
@@ -127,6 +127,29 @@ test('an idle session starts a turn with the message; a busy one queues it', asy
     assert.deepEqual(queue[0].origin, { messageId: 'message-0001', user: 'alice', relation: 'other_user' }, 'the run it starts later names it');
     assert.equal(runs.length, 1, 'nothing ran in the busy session');
   });
+});
+
+test('a Copilot turn a message starts runs in the mode this machine gives Copilot by default', async () => {
+  const previousManaged = process.env.CODEY_MANAGED;
+  await withNode(async ({ userId, root }) => {
+    try {
+      for (const [managed, mode] of [['true', 'bypassPermissions'], [undefined, 'default']] as const) {
+        if (managed) process.env.CODEY_MANAGED = managed;
+        else delete process.env.CODEY_MANAGED;
+        const sessionId = `copilot-${mode}`;
+        sessionsDb.createAppSession(sessionId, 'copilot', root, 'Idle');
+        providerModelsService.setSessionModel('copilot', sessionId, 'gpt-6.1');
+        const runs: RunCall[] = [];
+        assert.equal((await deliverSessionMessage(input(sessionId), { userId, runtime: runtime(runs), nodeId: NODE })).status, 'started');
+        assert.deepEqual([runs[0].provider, runs[0].options.model, runs[0].options.permissionMode], ['copilot', 'gpt-6.1', mode]);
+      }
+    } finally {
+      if (previousManaged === undefined) delete process.env.CODEY_MANAGED;
+      else process.env.CODEY_MANAGED = previousManaged;
+    }
+  });
+  const fromCopilot = sessionMessageContent({ ...input('target'), from: { ...FROM, provider: 'copilot' } });
+  assert.match(fromCopilot, /^<codey-session-message [^>]*agent="GitHub Copilot">\n/);
 });
 
 test('a turn that fails to start is reported to the sender, and unknown or self targets are refused', async () => {
@@ -250,7 +273,7 @@ test('the Portal\'s node API reports its contract, resolves sessions, and delive
     sessionsDb.assignProviderSessionId('app-1', 'thread-1');
     assert.deepEqual((await get('/info')).body.data, {
       contract: 1, features: ['messages', 'sessions', 'session-archive', 'session-start', 'session-start-options', 'session-start-task', 'session-turn', 'session-stop', 'session-ask', 'session-live', 'automations',
-        'session-words', 'session-branches', 'owner-notice'],
+        'session-words', 'session-branches', 'owner-notice', 'copilot-native'],
     });
     const session = (await get('/sessions/thread-1')).body.data;
     assert.equal(session.sessionId, 'app-1');
@@ -382,7 +405,9 @@ test('a started session runs its first message as the user typed it, in a new wo
   });
 });
 
-test('a start may choose the model, effort and permission mode this machine offers', async () => {
+test('a start may choose the model, effort and permission mode this machine offers', async (t) => {
+  // The Copilot account's own models would come from GitHub.
+  t.mock.method(providerRegistry.resolveProvider('copilot').models, 'getSupportedModels', async () => ({ DEFAULT: 'auto', OPTIONS: [{ value: 'auto', label: 'Auto' }] }));
   await withNode(async ({ userId, root }) => {
     const runs: RunCall[] = [];
     const agent = (models: { value: string; efforts: string[] }[], permissionModes: string[]) => ({
@@ -396,6 +421,7 @@ test('a start may choose the model, effort and permission mode this machine offe
         { value: 'gemini-4-carbon', efforts: ['low', 'medium', 'high', 'extra_high'] },
         { value: 'gemini-4-neon', efforts: ['low', 'medium', 'high', 'extra_high'] },
       ], ['default', 'acceptEdits', 'bypassPermissions', 'plan']),
+      copilot: agent([{ value: 'gpt-6.1', efforts: ['low', 'high'] }, { value: 'auto', efforts: [] }], ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan']),
     });
     const dependencies = {
       directory: async (requested: string) => requested, register: async () => {},
@@ -439,6 +465,13 @@ test('a start may choose the model, effort and permission mode this machine offe
       { code: 'SESSION_START_INVALID', message: /Carbon or Neon/ },
     );
     assert.equal(runs.length, 4, 'a refused choice starts nothing');
+
+    const copilot = await startSession({ ...base, provider: 'copilot', model: 'gpt-6.1', effort: 'high', permissionMode: 'auto' }, { userId, runtime: runtime(runs) }, dependencies);
+    assert.deepEqual([copilot.provider, copilot.model, copilot.effort], ['copilot', 'gpt-6.1', 'high']);
+    assert.deepEqual([runs[4].provider, runs[4].options.permissionMode], ['copilot', 'auto']);
+    await assert.rejects(startSession({ ...base, provider: 'copilot', model: 'claude-opus-5.5' }, { userId, runtime: runtime(runs) }, dependencies),
+      { code: 'SESSION_START_INVALID', message: /no copilot model/ });
+    assert.equal(runs.length, 5);
   });
 });
 
@@ -554,6 +587,15 @@ test('the session start route validates its input, exposes antigravity Carbon/Ne
           ],
         };
       }
+      if (provider === 'copilot') {
+        return {
+          DEFAULT: 'auto',
+          OPTIONS: [
+            { value: 'auto', label: 'Auto', description: 'GitHub Copilot picks a model for each task' },
+            { value: 'gemini-4-argon', label: 'Gemini 4 Argon', description: '', effort: { default: 'medium', values: [{ value: 'low' }, { value: 'medium' }] } },
+          ],
+        };
+      }
       return { DEFAULT: '', OPTIONS: [] };
     });
     const opts = await get('/sessions/start-options');
@@ -567,6 +609,14 @@ test('the session start route validates its input, exposes antigravity Carbon/Ne
       'start-options excludes non-Carbon/Neon models such as argon and flash',
     );
     assert.equal(opts.body.data.agents.antigravity?.defaultModel, 'gemini-4-carbon');
+    assert.deepEqual(opts.body.data.agents.copilot, {
+      available: true, defaultModel: 'auto', defaultPermissionMode: 'default',
+      permissionModes: ['default', 'auto', 'acceptEdits', 'bypassPermissions', 'plan'],
+      models: [
+        { value: 'auto', label: 'Auto', description: 'GitHub Copilot picks a model for each task', efforts: [], defaultEffort: null },
+        { value: 'gemini-4-argon', label: 'Gemini 4 Argon', description: '', efforts: ['low', 'medium'], defaultEffort: 'medium' },
+      ],
+    }, 'every model of the Copilot account is offered');
 
     const start = { startId: 'start-0123456789', path: '/etc/codey', provider: 'claude', text: 'Fix it', branch: 'codey/wi-7' };
     for (const bad of [{ ...start, startId: 'x' }, { ...start, provider: 'cursor' }, { ...start, text: '' }, { ...start, extra: 1 },
@@ -582,6 +632,8 @@ test('the session start route validates its input, exposes antigravity Carbon/Ne
     assert.equal((await postTo('/sessions/start', start)).body.error.code, 'SESSION_START_INVALID_PATH', 'not reported as in progress');
     const agRefused = await postTo('/sessions/start', { ...start, startId: 'start-antigravity01', provider: 'antigravity' });
     assert.equal(agRefused.body.error.code, 'SESSION_START_INVALID_PATH', 'antigravity passes provider validation');
+    const copilotRefused = await postTo('/sessions/start', { ...start, startId: 'start-copilot00001', provider: 'copilot' });
+    assert.equal(copilotRefused.body.error.code, 'SESSION_START_INVALID_PATH', 'copilot passes provider validation');
     assert.equal(runs.length, 0);
   }, runs);
 });
@@ -835,12 +887,18 @@ test('a session is asked on the side once per ID, and its answer is read when it
     assert.equal((await postTo('/sessions/app-1/ask', { askId: 'x', question: 'How?' })).status, 400);
     assert.equal((await postTo('/sessions/app-1/ask', { askId: 'draft-0003', question: ' ' })).status, 400);
     assert.deepEqual((await postTo('/sessions/app-2/ask', { askId: 'draft-0004', question: 'How?' })).body.data, { state: 'failed', error: 'antigravity sessions cannot be asked on the side.' });
+    sessionsDb.createAppSession('app-3', 'copilot', root, 'Plan');
+    const copilotAnswer = postTo('/sessions/app-3/ask', { askId: 'draft-0006', question: 'How?' });
+    while (asked.length < 2) await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.equal(asked[1]!.provider, 'copilot');
+    answer({ status: 'done', answer: 'Like that.' });
+    assert.deepEqual((await copilotAnswer).body.data, { state: 'done', answer: 'Like that.' });
 
     // One nobody answers is given up, and the question is told to stop.
     const slow = { sessionId: 'app-1', askId: 'draft-0005', question: 'How?' };
     assert.deepEqual(await askSession(slow, gateway as never, { waitMs: 1, limitMs: 30 }), { state: 'running' });
     assert.deepEqual(await askSession(slow, gateway as never, { waitMs: 1000, limitMs: 30 }), { state: 'failed', error: 'The session took too long to answer.' });
-    assert.equal((asked[1]!.request.signal as AbortSignal).aborted, true);
+    assert.equal((asked[2]!.request.signal as AbortSignal).aborted, true);
     const session = (await get('/sessions/app-1')).body.data;
     assert.deepEqual([session.model, session.effort, session.permissionMode], [null, null, null]);
   }, [], gateway);

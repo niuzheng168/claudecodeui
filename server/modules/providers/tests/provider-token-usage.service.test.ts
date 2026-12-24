@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { appendFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -53,6 +53,51 @@ test('Google SDK usage reports cumulative spend without inventing current contex
   assert.equal(usage.sessionTokens, 250);
   assert.equal(usage.contextUsageAvailable, false);
   assert.equal(usage.cacheReadTokens, 100);
+});
+
+test('Copilot usage reports the current context and everything the session and its agents spent', async t => {
+  const home = await mkdtemp(path.join(tmpdir(), 'provider-token-usage-copilot-'));
+  const previousHome = process.env.COPILOT_HOME;
+  process.env.COPILOT_HOME = home;
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.COPILOT_HOME;
+    else process.env.COPILOT_HOME = previousHome;
+    return rm(home, { recursive: true, force: true });
+  });
+  const nativeId = '26f4e54c-14d8-4cb0-a8fc-73e1747fb626';
+  const record = (id: string, usage: Record<string, number>, agentId?: string) => JSON.stringify({
+    type: 'session.usage_record', data: { usage }, id, timestamp: '2026-12-24T09:00:00.000Z', ...(agentId ? { agentId } : {}),
+  });
+  const directory = path.join(home, 'session-state', nativeId);
+  await mkdir(directory, { recursive: true });
+  await writeFile(path.join(directory, 'events.jsonl'), [
+    record('1', { inputTokens: 1000, outputTokens: 50, cacheReadTokens: 400, cacheWriteTokens: 0, maxPromptTokens: 272_000 }),
+    record('2', { inputTokens: 300, outputTokens: 20, maxPromptTokens: 128_000 }, 'agent-1'),
+    record('3', { inputTokens: 2000, outputTokens: 100, cacheReadTokens: 1500, cacheWriteTokens: 100, maxPromptTokens: 272_000 }),
+    '{"type":"session.usage_rec',
+  ].join('\n'));
+
+  // The transcript is found by the session's native ID before the indexer has seen it.
+  const service = createProviderTokenUsageService({
+    getSessionById: () => createSessionRow({ provider: 'copilot', provider_session_id: nativeId }),
+  });
+  assert.deepEqual(await service.getSessionTokenUsage('app-session'), {
+    used: 2100,
+    total: 272_000,
+    sessionTokens: 3470,
+    inputTokens: 2000,
+    outputTokens: 100,
+    cacheReadTokens: 1500,
+    cacheCreationTokens: 100,
+    cacheTokens: 1600,
+    breakdown: { input: 2000, output: 100 },
+  });
+
+  const missing = createProviderTokenUsageService({
+    getSessionById: () => createSessionRow({ provider: 'copilot', provider_session_id: '11111111-1111-4111-8111-111111111111' }),
+  });
+  const nothing = await missing.getSessionTokenUsage('app-session');
+  assert.deepEqual([nothing.used, nothing.sessionTokens, nothing.contextUsageAvailable], [0, 0, false]);
 });
 
 test('token usage lookup requires only the app-facing session id for Claude', async () => {

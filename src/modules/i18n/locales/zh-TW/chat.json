@@ -65,7 +65,8 @@
     "tool": "工具",
     "claude": "Claude",
     "cursor": "Cursor",
-    "codex": "Codex"
+    "codex": "Codex",
+    "copilot": "GitHub Copilot"
   },
   "tools": {
     "settings": "工具設定",
@@ -126,7 +127,9 @@
     "needsInput": "{{agent}} 需要你的輸入",
     "dismiss": "拒絕",
     "alwaysAllow": "一律允許",
-    "alwaysAllowCovers": "「一律允許」適用於"
+    "alwaysAllowCovers": "「一律允許」適用於",
+    "sessionAllow": "本次工作階段內允許",
+    "sessionAllowCovers": "「本次工作階段內允許」適用於"
   },
   "permissions": {
     "grant": "授予 {{tool}} 權限",
@@ -270,6 +273,7 @@
       "claude": "準備好使用 {{model}} 的 Claude。請在下方開始輸入您的訊息。",
       "cursor": "準備好使用 {{model}} 的 Cursor。請在下方開始輸入您的訊息。",
       "codex": "準備好使用 {{model}} 的 Codex。請在下方開始輸入您的訊息。",
+      "copilot": "準備好使用 {{model}} 的 GitHub Copilot。請在下方開始輸入您的訊息。",
       "default": "請在上方選擇一個提供者以開始"
     },
     "pressToSearch": "按 <kbd>{{shortcut}}</kbd> 搜尋工作階段、檔案和提交",

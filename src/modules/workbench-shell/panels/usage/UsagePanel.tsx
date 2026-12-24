@@ -875,7 +875,7 @@ export function UsagePanel({
           </section>
 
           <p className="text-[11px] text-muted-foreground">
-            只算经过各机器 Codey 模型网关的调用；按项目和会话汇总要机器升级到新版本。
+            只算经过各机器 Codey 模型网关的调用，和 GitHub Copilot 会话自己记下的调用；按项目和会话汇总要机器升级到新版本。
           </p>
         </div>
       )}

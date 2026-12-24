@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { closeConnection, initializeDatabase, prAutoDrivesDb, sessionsDb, userDb } from '@/modules/database/index.js';
+import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import {
   buildPrDriveWakeupPrompt,
   clearPrInspectorCaches,
@@ -843,9 +844,11 @@ test('inspectPullRequestStatus caches live status with TTL, respects forceRefres
   }
 });
 
-test('resolveDriveTurnOptions enables bypassPermissions for all supporting providers and honors Claude root guard', async () => {
+test('resolveDriveTurnOptions enables bypassPermissions for all supporting providers and honors Claude root guard', async (t) => {
+  // The Copilot account's own models would come from GitHub.
+  t.mock.method(providerRegistry.resolveProvider('copilot').models, 'getSupportedModels', async () => ({ DEFAULT: 'auto', OPTIONS: [{ value: 'auto', label: 'Auto' }] }));
   await withIsolatedDatabase(async () => {
-    for (const provider of ['antigravity', 'claude', 'codex', 'opencode'] as const) {
+    for (const provider of ['antigravity', 'claude', 'codex', 'opencode', 'copilot'] as const) {
       const options = await resolveDriveTurnOptions(provider, SESSION_ID, {}, 1000);
       assert.equal(options.permissionMode, 'bypassPermissions', `${provider} should run auto-drive in bypassPermissions`);
     }
@@ -856,6 +859,9 @@ test('resolveDriveTurnOptions enables bypassPermissions for all supporting provi
 
     const claudeRootOptions = await resolveDriveTurnOptions('claude', SESSION_ID, {}, 0);
     assert.equal(claudeRootOptions.permissionMode, 'default');
+
+    // Copilot has no such rule.
+    assert.equal((await resolveDriveTurnOptions('copilot', SESSION_ID, {}, 0)).permissionMode, 'bypassPermissions');
 
     const claudeRootSandboxedOptions = await resolveDriveTurnOptions('claude', SESSION_ID, { IS_SANDBOX: '1' }, 0);
     assert.equal(claudeRootSandboxedOptions.permissionMode, 'bypassPermissions');
