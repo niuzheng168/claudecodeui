@@ -2531,6 +2531,8 @@ export type PullRequestLiveStatus = {
   approvalDetail?: string;
   autoMergeEnabled: boolean;
   mergeStatusDetail?: string;
+  /** The branch it merges, which tells the PRs of one session apart that were opened for different work items. */
+  sourceBranch?: string;
   checkedAt?: string;
 };
 
@@ -2686,6 +2688,7 @@ export type PrAutoDriveSummary = {
   autoMergeEnabled: boolean;
   failingChecks: string[];
   pendingChecks: string[];
+  sourceBranch?: string;
   detail?: string;
 };
 

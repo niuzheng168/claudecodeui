@@ -89,6 +89,8 @@ function readStatus(value: unknown): PullRequestLiveStatus | undefined {
   const checkedAt = isoTime(value.checkedAt);
   if (approvalDetail) status.approvalDetail = approvalDetail;
   if (mergeStatusDetail) status.mergeStatusDetail = mergeStatusDetail;
+  const sourceBranch = text(value.sourceBranch, 250);
+  if (sourceBranch) status.sourceBranch = sourceBranch;
   if (checkedAt) status.checkedAt = checkedAt;
   return status;
 }

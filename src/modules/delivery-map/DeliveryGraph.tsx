@@ -95,7 +95,7 @@ export function DeliveryGraph({ plan, lanesOf, selectedId, onSelect }: DeliveryG
     const step = shownStep(plan, item.id, Boolean(lane));
     const doing = step ? `${step.needsUser ? `${t('deliveryMap.needsYou')} · ` : ''}${stepText(step, t, i18n.language)}` : '';
     const status = t(`deliveryMap.graph.status.${item.status}`);
-    const added = plan.run?.status === 'running' && plan.run.steps.get(item.id)?.added ? t('deliveryMap.run.addedShort') : '';
+    const added = plan.run?.steps.get(item.id)?.added ? t('deliveryMap.run.addedShort') : '';
     const owner = item.assignedTo && item.assignedTo !== plan.root.assignedTo ? item.assignedTo : '';
     return (
       <button

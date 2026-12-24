@@ -963,6 +963,7 @@ export function buildSummaryFromSnapshot(snapshot: PrInspectionSnapshot, detail?
     autoMergeEnabled: snapshot.autoMergeEnabled,
     failingChecks: failed.slice(0, MAX_CHECKS_IN_SUMMARY).map((c) => c.name),
     pendingChecks: pending.slice(0, MAX_CHECKS_IN_SUMMARY).map((c) => c.name),
+    ...(snapshot.sourceBranch ? { sourceBranch: snapshot.sourceBranch } : {}),
     ...(detail ? { detail } : {}),
   };
 }
@@ -1125,6 +1126,7 @@ export function buildLiveStatusFromSnapshot(
     ...(snapshot.approvalDetail ? { approvalDetail: snapshot.approvalDetail } : {}),
     autoMergeEnabled: summary.autoMergeEnabled,
     ...(snapshot.mergeStatusDetail ? { mergeStatusDetail: snapshot.mergeStatusDetail } : {}),
+    ...(summary.sourceBranch ? { sourceBranch: summary.sourceBranch } : {}),
     checkedAt,
   };
 }
@@ -1143,6 +1145,7 @@ export function buildLiveStatusFromDriveSummary(
     unresolvedComments: summary.unresolvedComments,
     approvalSatisfied: summary.approvalSatisfied,
     autoMergeEnabled: summary.autoMergeEnabled,
+    ...(summary.sourceBranch ? { sourceBranch: summary.sourceBranch } : {}),
     ...(checkedAt ? { checkedAt } : {}),
   };
 }

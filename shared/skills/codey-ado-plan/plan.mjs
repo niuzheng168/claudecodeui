@@ -447,7 +447,7 @@ async function main([command, target, file]) {
     console.log(`\n${renderTree(plan, result.nodes)}\n\n${result.created} created. ${result.rootUrl}`);
     // What was there before belongs to a run already, if there is one.
     const some = result.added.length > 0 && result.added.length < result.items.length;
-    console.log(`\nItems for plan_run ${some ? 'add, the new ones' : 'start'}:\n${JSON.stringify(some ? result.added : result.items)}`);
+    console.log(`\nplan_run ${some ? 'add, of the new ones' : 'start'}: ${JSON.stringify({ root: `${plan.organization}/${plan.root.id}`, items: some ? result.added : result.items })}`);
   } else if (command === 'read' && target && file) {
     if (existsSync(file)) throw new PlanError(`${file} exists; name a new file.`);
     const address = parseItemUrl(target);
