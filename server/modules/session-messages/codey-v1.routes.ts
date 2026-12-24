@@ -203,7 +203,7 @@ export function createCodeyV1Routes({ runtime, environment = process.env }: {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const invalidTurn = (message: string) => new AppError(message, { code: 'SESSION_TURN_INVALID', statusCode: 400 });
     if (!SESSION_ID.test(id)) throw invalidTurn('sessionId is invalid.');
-    if (Object.keys(body).some((key) => !['turnId', 'text', 'model', 'effort', 'permissionMode'].includes(key))) {
+    if (Object.keys(body).some((key) => !['turnId', 'text', 'model', 'effort', 'permissionMode', 'overBackgroundWork'].includes(key))) {
       throw invalidTurn('The request has unsupported fields.');
     }
     if (typeof body.turnId !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(body.turnId)) throw invalidTurn('turnId is invalid.');
@@ -216,6 +216,7 @@ export function createCodeyV1Routes({ runtime, environment = process.env }: {
         throw invalidTurn(`${name} is invalid.`);
       }
     }
+    if (body.overBackgroundWork !== undefined && typeof body.overBackgroundWork !== 'boolean') throw invalidTurn('overBackgroundWork is invalid.');
     const key = `turn:${body.turnId}`;
     const claim = codeyInboundMessagesDb.claim(key, 'session-turn');
     if (claim.state === 'done') {
@@ -235,6 +236,7 @@ export function createCodeyV1Routes({ runtime, environment = process.env }: {
         model: typeof body.model === 'string' ? body.model : null,
         effort: typeof body.effort === 'string' ? body.effort : null,
         permissionMode: typeof body.permissionMode === 'string' ? body.permissionMode : null,
+        overBackgroundWork: body.overBackgroundWork === true,
       }, { userId, runtime });
     } catch (error) {
       codeyInboundMessagesDb.release(key);

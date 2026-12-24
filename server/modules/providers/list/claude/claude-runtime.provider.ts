@@ -948,6 +948,12 @@ function scheduleIdleProcess(proc: ClaudeProcess) {
   if (proc.retired || proc.status !== 'idle') {
     return;
   }
+  if (proc.cliBusy) {
+    // A turn the CLI started on its own ends with a `result`, however long the
+    // user takes to answer what it asks.
+    clearProcessTimer(proc);
+    return;
+  }
   if (proc.pendingNativeSideQuestions > 0) {
     proc.releaseDeferred = true;
     armProcessTimer(proc, BG_WAIT_CEILING_MS);
@@ -970,7 +976,7 @@ function scheduleIdleProcess(proc: ClaudeProcess) {
   }
   armProcessTimer(proc, idleProcessTimeoutMs());
   const idle = [...activeSessions.values()]
-    .filter((candidate) => candidate.status === 'idle' && !candidate.retired
+    .filter((candidate) => candidate.status === 'idle' && !candidate.retired && !candidate.cliBusy
       && !(candidate.heldForBackgroundWork && hasScheduledWork(candidate)))
     .sort((a, b) => Number(a.heldForBackgroundWork) - Number(b.heldForBackgroundWork) || a.lastActiveAt - b.lastActiveAt);
   for (const candidate of idle.slice(0, Math.max(0, idle.length - maxIdle))) {
@@ -2120,7 +2126,10 @@ function handleIdleMessage(proc: ClaudeProcess, message: AnyRecord) {
     // session scheduled keep holding it.
     proc.heldForBackgroundWork = hasScheduledWork(proc);
     scheduleIdleProcess(proc);
-  } else if (proc.heldForBackgroundWork && hasScheduledWork(proc) && !proc.cliBusy) {
+  } else if (proc.cliBusy) {
+    // The turn may wait for the user, so silence says nothing (see scheduleIdleProcess).
+    clearProcessTimer(proc);
+  } else if (proc.heldForBackgroundWork && hasScheduledWork(proc)) {
     // What the CLI says between turns (its `command_lifecycle` bookkeeping
     // after a scheduled task's turn) starts no countdown: the process waits
     // for the next task without one.
@@ -2304,7 +2313,7 @@ export function retireIdleClaudeProcesses() {
  */
 export function retireClaudeProcessesOpenedElsewhere(providerSessionId: string) {
   for (const proc of [...activeSessions.values()]) {
-    if (proc.providerSessionId === providerSessionId && proc.status === 'idle'
+    if (proc.providerSessionId === providerSessionId && proc.status === 'idle' && !proc.cliBusy
       && (!proc.heldForBackgroundWork || (hasScheduledWork(proc) && !hasOutstandingBackgroundWork(proc)))) {
       retireProcess(proc);
     }
@@ -2367,6 +2376,12 @@ export async function queryClaudeSDK(
   // 'start' when the running turn ends without taking the prompt up.
   let awaitingPrompt: 'start' | 'replay' | null = null;
   let promptUuid: string | null = null;
+  // Resuming a session whose process left background tasks behind, the CLI
+  // first runs an empty turn that says they stopped (CLI 2.1.310:
+  // `task_notification`, `init`, a `result` of no turns). Taken for this one,
+  // it ended the client's turn while the real one was still to come.
+  let leftoverReported = false;
+  let promptTaken = false;
   let finishTurn: () => void = () => {};
   const turnDone = new Promise<void>((resolve) => { finishTurn = resolve; });
 
@@ -2548,6 +2563,11 @@ export async function queryClaudeSDK(
       trackBackgroundWork(proc, message);
       const turnContextWindow = trackReportedContextWindow(proc, message);
 
+      if (message.isReplay === true && message.uuid === promptUuid) {
+        promptTaken = true;
+      } else if (!promptTaken && message.type === 'system' && message.subtype === 'task_notification') {
+        leftoverReported = true;
+      }
       if (awaitingPrompt && ((message.isReplay === true && message.uuid === promptUuid)
         || (awaitingPrompt === 'start' && message.type === 'system' && message.subtype === 'init'))) {
         awaitingPrompt = null;
@@ -2624,9 +2644,14 @@ export async function queryClaudeSDK(
       if (message.type !== 'result') {
         return;
       }
-      if (awaitingPrompt) {
+      const leftoverTurn = leftoverReported && !promptTaken && message.num_turns === 0 && message.is_error !== true;
+      if (awaitingPrompt || leftoverTurn) {
         // The turn the CLI was already running ended without taking up this
-        // prompt, which it runs next.
+        // prompt, which it runs next. A slash command is never replayed and may
+        // take no turns itself, so only one is passed over for it.
+        if (SLASH_COMMAND_INPUT.test(command.trimStart())) {
+          leftoverReported = false;
+        }
         noteCliTurnEnded(proc, true);
         awaitingPrompt = 'start';
         return;

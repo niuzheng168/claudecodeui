@@ -219,3 +219,37 @@ test('a resident process that dies between turns is replaced', { concurrency: fa
   assert.equal(completes(next).length, 1);
   assert.equal(next.sent.some((message) => message.kind === 'error'), false);
 });
+
+/** The question the session's process has open for the user, once it is there. */
+async function pendingQuestion(sessionId: string): Promise<string> {
+  await until(() => (claudeRuntime.permissions?.listPending(sessionId) ?? []).length > 0, 'the question never reached the host');
+  return (claudeRuntime.permissions!.listPending(sessionId) as AnyRecord[])[0]!.requestId as string;
+}
+const RED = { allow: true, updatedInput: { answers: { 'Pick a color': 'red' } } };
+
+test('the turn that says a former process\'s tasks stopped does not end the user\'s turn, which may wait for them as long as it takes', { concurrency: false }, async () => {
+  process.env.CLAUDE_IDLE_PROCESS_TIMEOUT_MS = '200';
+  await turn('resident-left', 'ECHO_PID');
+  await retireIdleClaudeProcesses();
+  const run = await runTurn('resident-left', 'AFTER_LEFTOVER ASK_USER');
+  const question = await pendingQuestion('resident-left');
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  assert.equal(completes(run).length, 0, 'still the turn the user sent');
+  claudeRuntime.permissions!.resolve(question, RED);
+  await run.done;
+  assert.equal(completes(run).length, 1);
+  assert.match(run.texts().join('\n'), /allow: .*red/);
+});
+
+test('a turn the CLI starts on its own keeps its process while it waits for the user', { concurrency: false }, async () => {
+  process.env.CLAUDE_IDLE_PROCESS_TIMEOUT_MS = '200';
+  const run = await turn('resident-ask', 'BG_ASK');
+  const question = await pendingQuestion('resident-ask');
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  // Another session's process needs the room meanwhile.
+  process.env.CLAUDE_MAX_IDLE_PROCESSES = '1';
+  await turn('resident-ask-other', 'ECHO_PID');
+  claudeRuntime.permissions!.resolve(question, RED);
+  await until(() => run.texts().some((text) => text.includes('background report')), 'the process went while it waited for the answer');
+  assert.match(run.texts().join('\n'), /allow: .*red/);
+});

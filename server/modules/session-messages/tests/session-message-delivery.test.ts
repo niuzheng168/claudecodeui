@@ -442,6 +442,10 @@ test('an idle session takes one more turn as typed, with a checked model; its la
       { code: 'SESSION_START_INVALID' });
     await assert.rejects(continueSession({ sessionId: started.sessionId, text: 'x' }, { userId, runtime: runtime(runs, { busy: true }) }, { runTurn, options }),
       { code: 'SESSION_TURN_BUSY' });
+    // Claude keeps its background tasks across turns, so a turn may run beside them.
+    const beside = await continueSession({ sessionId: started.sessionId, text: 'x', overBackgroundWork: true }, { userId, runtime: runtime(runs, { busy: true }) }, { runTurn, options });
+    assert.equal(beside.sessionId, started.sessionId);
+    chatRunRegistry.clearAll();
     await assert.rejects(continueSession({ sessionId: 'nope', text: 'x' }, { userId, runtime: runtime(runs) }, { runTurn, options }), { code: 'SESSION_TURN_NO_SESSION' });
 
     const agStarted = await startSession(
@@ -457,6 +461,8 @@ test('an idle session takes one more turn as typed, with a checked model; its la
     );
     assert.deepEqual([agTurn.provider, agTurn.model, agTurn.effort], ['antigravity', 'gemini-4-neon', 'extra_high']);
     chatRunRegistry.clearAll();
+    await assert.rejects(continueSession({ sessionId: agStarted.sessionId, text: 'x', overBackgroundWork: true }, { userId, runtime: runtime(runs, { busy: true }) }, { runTurn, options }),
+      { code: 'SESSION_TURN_BUSY' });
     await assert.rejects(continueSession({ sessionId: agStarted.sessionId, text: 'x', model: 'gemini-3.8-flash' }, { userId, runtime: runtime(runs) }, { runTurn, options }),
       { code: 'SESSION_START_INVALID' });
 
@@ -467,7 +473,7 @@ test('an idle session takes one more turn as typed, with a checked model; its la
       ...asked, message('assistant', 'tool_use', 'grep', 't4'), message('user', 'tool_result', 'match', 't5'), message('assistant', 'text', '根因在重试', 't6', 'opus'),
       message('assistant', 'text', '<diagnosis>{}</diagnosis>', 't7', 'opus'),
     ] }), () => 'completed');
-    assert.deepEqual(reply, { sessionId: started.sessionId, busy: false, failed: false, text: '根因在重试\n\n<diagnosis>{}</diagnosis>', at: 't7' });
+    assert.deepEqual(reply, { sessionId: started.sessionId, busy: false, turn: false, failed: false, text: '根因在重试\n\n<diagnosis>{}</diagnosis>', at: 't7' });
 
     // A turn that ended in an error failed, and so did one only Claude Code itself answered (an API error, a usage limit), even once the run is forgotten.
     const apiError = message('assistant', 'text', 'API Error: 422 {"type":"error"}', 't8');
@@ -476,6 +482,8 @@ test('an idle session takes one more turn as typed, with a checked model; its la
       () => 'failed')).failed, true);
     assert.equal((await lastReply(started.sessionId, runtime(runs, { busy: true }), async () => ({ messages: [...asked, apiError] }), () => null)).failed, false,
       'a running turn has not failed yet');
+    const between = await lastReply(started.sessionId, runtime(runs, { busy: true }), async () => ({ messages: asked }), () => null);
+    assert.deepEqual([between.busy, between.turn], [true, false], 'background work alone is no turn: the reply stands');
 
     // What only the user can answer keeps a turn running for as long as they do not.
     const waiting = async (pending: unknown[], busy = true) =>

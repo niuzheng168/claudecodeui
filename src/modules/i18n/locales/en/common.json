@@ -627,6 +627,7 @@
         "reached": "Done",
         "needs_user": "The session needs you",
         "no_pr": "The session stopped without a PR",
+        "stuck": "stopped moving",
         "failed": "No session could be opened",
         "foreign": "Its PR is not one of this project's sessions, so its progress is not known",
         "blocked": "The work item is marked blocked",

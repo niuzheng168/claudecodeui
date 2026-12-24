@@ -241,12 +241,17 @@ function isBusy(sessionId: string, runtime: ProviderRuntimeGateway): boolean {
   return chatRunRegistry.isProcessing(sessionId) || runtime.hasBackgroundWork?.(sessionId) === true;
 }
 
-export type SessionTurnInput = { sessionId: string; text: string; model?: string | null; effort?: string | null; permissionMode?: string | null };
+export type SessionTurnInput = {
+  sessionId: string; text: string; model?: string | null; effort?: string | null; permissionMode?: string | null;
+  /** Take the turn beside background work the session has going, where its provider keeps that running. */
+  overBackgroundWork?: boolean;
+};
 
 /**
  * One more turn of an existing session, with the user's own message as typed:
  * carrying out a diagnosis in the session that made it, or diagnosing again
- * (codey/docs/codey-ado-intake.md §7.2). An idle session only.
+ * (codey/docs/codey-ado-intake.md §7.2). An idle session only, unless
+ * `overBackgroundWork` lets it run beside background work.
  */
 export async function continueSession(
   input: SessionTurnInput,
@@ -259,7 +264,8 @@ export async function continueSession(
   if (!PROVIDER_ID.test(provider) || !runtime.hasRuntime(provider)) {
     throw new AppError(`This machine cannot run ${provider} sessions.`, { code: 'SESSION_TURN_UNAVAILABLE', statusCode: 409 });
   }
-  if (isBusy(input.sessionId, runtime)) {
+  const over = input.overBackgroundWork === true && providerCapabilitiesService.getProviderCapabilities(provider as LLMProvider)?.supportsSendingOverBackgroundWork;
+  if (over ? chatRunRegistry.isProcessing(input.sessionId) : isBusy(input.sessionId, runtime)) {
     throw new AppError('The session is busy; try again when its turn has ended.', { code: 'SESSION_TURN_BUSY', statusCode: 409 });
   }
   const chosen = await chosenOptions({ provider, model: input.model, effort: input.effort, permissionMode: input.permissionMode },
@@ -285,12 +291,14 @@ function turnOutcome(sessionId: string): string | null {
  * model wrote any of the reply, as with the API-error and usage-limit notices
  * Claude Code writes itself. The end of a long reply is kept. A running turn
  * that waits for the user says so (`waiting`): nothing moves it but them.
+ * `turn` tells a running turn from background work alone (`busy` is either):
+ * between turns the reply is all the session has to say for now.
  */
 export async function lastReply(
   sessionId: string, runtime: ProviderRuntimeGateway,
   history: (id: string) => Promise<{ messages: NormalizedMessage[] }> = (id) => sessionsService.fetchHistory(id, { limit: 100, offset: 0 }),
   outcome: (id: string) => string | null = turnOutcome,
-): Promise<{ sessionId: string; busy: boolean; failed: boolean; text: string; at: string | null; waiting?: { kind: 'question' | 'permission'; text: string } }> {
+): Promise<{ sessionId: string; busy: boolean; turn: boolean; failed: boolean; text: string; at: string | null; waiting?: { kind: 'question' | 'permission'; text: string } }> {
   const session = sessionsDb.getSessionById(sessionId);
   if (!session) {
     throw new AppError('No such session on this machine.', { code: 'SESSION_TURN_NO_SESSION', statusCode: 404 });
@@ -303,7 +311,7 @@ export async function lastReply(
   const waiting = busy ? waitingForUser(sessionId, runtime) : null;
   const unanswered = session.provider === 'claude' && reply.length > 0 && reply.every((message) => !message.model);
   return {
-    sessionId, busy, failed: !busy && (outcome(sessionId) === 'failed' || unanswered),
+    sessionId, busy, turn: chatRunRegistry.isProcessing(sessionId), failed: !busy && (outcome(sessionId) === 'failed' || unanswered),
     text: reply.map((message) => message.content).join('\n\n').slice(-MAX_REPLY_CHARS),
     at: reply.at(-1)?.timestamp ?? null,
     ...(waiting ? { waiting } : {}),

@@ -446,6 +446,7 @@
         "reached": "做完了",
         "needs_user": "會話等你處理",
         "no_pr": "會話停下了，沒有 PR",
+        "stuck": "停住了",
         "failed": "沒有開成會話",
         "foreign": "PR 不是這個專案的會話開的，看不到進展",
         "blocked": "工單標了受阻",

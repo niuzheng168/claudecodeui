@@ -530,10 +530,35 @@ function readCleanTitle(value: unknown): string | undefined {
   return normalized;
 }
 
+/** What Azure DevOps calls a PR's state; a build's or a work item's are other words. */
+const ADO_PR_STATUSES = new Set(['active', 'abandoned', 'completed', 'notset']);
+/** Fields of the other things a command that creates a PR may also print: builds, runs, work items, policies. */
+const NOT_A_PR_FIELDS = ['result', 'buildNumber', 'definition', 'workItemType', 'fields', 'state', 'isBlocking'];
+
+/**
+ * The PR number a projection renamed (`az repos pr create --query "{id:pullRequestId}"`),
+ * or undefined for the `id` of anything else. One command often creates the PR
+ * and looks at its build: that `id`, taken for a PR, never merges. Further
+ * PRs of the same output come in the first one's shape (`shape`).
+ */
+function projectedPrId(record: Record<string, unknown>, shape: { keys?: string }): unknown {
+  if (record.id === undefined || NOT_A_PR_FIELDS.some((name) => name in record)
+    || (typeof record.status === 'string' && !ADO_PR_STATUSES.has(record.status.toLowerCase()))) {
+    return undefined;
+  }
+  const keys = Object.keys(record).sort().join();
+  shape.keys ??= keys;
+  return shape.keys === keys ? record.id : undefined;
+}
+
 function extractPrsFromStructuredObject(
   value: unknown,
   hint: ToolHint,
-  options: { allowAnyGitHubHost?: boolean; createdAt?: string; remoteBase?: AdoBaseInfo | null; creationKind?: PrToolKind },
+  options: {
+    allowAnyGitHubHost?: boolean; createdAt?: string; remoteBase?: AdoBaseInfo | null; creationKind?: PrToolKind;
+    /** Shared by all of one command's output (see projectedPrId). */
+    projection: { keys?: string };
+  },
   depth = 0,
 ): ParsedPullRequest[] {
   if (depth > 6 || !value || typeof value !== 'object') {
@@ -550,7 +575,7 @@ function extractPrsFromStructuredObject(
   // Azure DevOps PR payload (`az repos pr create`, ADO REST API, ADO MCP), including `--query "{id:pullRequestId,...}"` projections.
   const rawPrId = record.pullRequestId
     ?? record.pull_request_id
-    ?? (options.creationKind === 'ado' ? record.id : undefined);
+    ?? (options.creationKind === 'ado' ? projectedPrId(record, options.projection) : undefined);
   const prId = typeof rawPrId === 'number'
     ? rawPrId
     : typeof rawPrId === 'string' && /^[1-9]\d*$/.test(rawPrId.trim())
@@ -715,14 +740,19 @@ function tryParseEmbeddedJson(text: string): unknown[] {
     }
   }
 
+  // Several values, or prose with braces around one: those that start a line and end one, over one line or many.
   if (parsed.length === 0) {
-    for (const line of text.split(/\r?\n/)) {
-      const trimmedLine = line.trim();
-      if (trimmedLine.startsWith('{') && trimmedLine.endsWith('}')) {
-        const lineObj = tryParseJson(trimmedLine);
-        if (lineObj !== null) {
-          parsed.push(lineObj);
-        }
+    const lines = text.split(/\r?\n/);
+    for (let start = 0; start < lines.length; start += 1) {
+      const opens = lines[start]!.trimEnd();
+      if (!opens.trimStart().startsWith('{')) continue;
+      // A pretty-printed object closes at the indentation it opened at.
+      const indent = opens.slice(0, opens.length - opens.trimStart().length);
+      const end = opens.endsWith('}') ? start : lines.findIndex((line, index) => index > start && line.trimEnd() === `${indent}}`);
+      const value = end < 0 ? null : tryParseJson(lines.slice(start, end + 1).join('\n'));
+      if (value !== null) {
+        parsed.push(value);
+        start = end;
       }
     }
   }
@@ -733,9 +763,9 @@ function tryParseEmbeddedJson(text: string): unknown[] {
 function extractTruncatedAdoJsonPr(
   text: string,
   hint: ToolHint,
-  options: { createdAt?: string; remoteBase?: AdoBaseInfo | null },
+  options: { createdAt?: string; remoteBase?: AdoBaseInfo | null; /** Values that could be read said already that their `id` is no PR's. */ readable: boolean },
 ): ParsedPullRequest | null {
-  const idMatch = text.match(/"(?:pullRequestId|pull_request_id|id)"\s*:\s*([1-9]\d*)/);
+  const idMatch = text.match(options.readable ? /"(?:pullRequestId|pull_request_id)"\s*:\s*([1-9]\d*)/ : /"(?:pullRequestId|pull_request_id|id)"\s*:\s*([1-9]\d*)/);
   if (!idMatch) {
     return null;
   }
@@ -2060,13 +2090,16 @@ export async function extractSessionPullRequestsFromMessages(
       )
       : null;
 
+    const readable = tryParseEmbeddedJson(invocation.resultContent);
     const structuredObjects: unknown[] = [
       ...(invocation.resultPayload && typeof invocation.resultPayload === 'object' ? [invocation.resultPayload] : []),
-      ...tryParseEmbeddedJson(invocation.resultContent),
+      ...readable,
     ];
 
+    const projection = {};
     for (const obj of structuredObjects) {
       const prs = extractPrsFromStructuredObject(obj, hint, {
+        projection,
         allowAnyGitHubHost,
         createdAt: invocation.timestamp,
         remoteBase,
@@ -2103,6 +2136,7 @@ export async function extractSessionPullRequestsFromMessages(
       const truncatedAdo = extractTruncatedAdoJsonPr(combinedText, hint, {
         createdAt: invocation.timestamp,
         remoteBase: fallbackRemoteBase,
+        readable: readable.length > 0,
       });
       if (truncatedAdo) {
         recordPr(truncatedAdo);
@@ -2457,7 +2491,7 @@ const LOOKUP_BUDGET_MS = 20_000;
 /** A session whose transcript is not one file is read again after this long. */
 const UNFILED_INDEX_TTL_MS = 10 * 60_000;
 /** Bumped whenever extraction changes, so lists read (and reported) by older code are read again. */
-export const PR_INDEX_VERSION = 'v5';
+export const PR_INDEX_VERSION = 'v6';
 
 type SessionRecord = NonNullable<ReturnType<typeof sessionsDb.getSessionById>>;
 

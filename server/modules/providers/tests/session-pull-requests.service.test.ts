@@ -547,6 +547,29 @@ test('extracts ADO PR from --query "{id:pullRequestId,url:url}" projection with 
   ]);
 });
 
+test('the build and work items a creating command also prints are not PRs', async () => {
+  const create = (query: string, content: string) => extractSessionPullRequestsFromMessages([
+    makeMessage({
+      id: 'm1', timestamp: '2026-12-23T14:15:34.328Z', kind: 'tool_use', toolName: 'Bash',
+      toolInput: { command: `az repos pr create --org https://dev.azure.com/contoso --project Platform --repository web --title "Add the pipeline" --query '${query}' -o json; sleep 15; curl -s "$B/build/builds?branchName=refs/pull/$ID/merge" | jq -c '.value[]|{id,status,result}'` },
+      toolResult: { content, isError: false },
+    }),
+  ]);
+  const numbers = async (query: string, content: string) => (await create(query, content)).map((pr) => pr.number);
+
+  // As a session of a plan had it: the build stood for a PR that never merged.
+  assert.deepEqual(await numbers('{id:pullRequestId,by:createdBy.uniqueName,status:status,auto:autoCompleteSetBy}', [
+    '{', '  "auto": null,', '  "by": "alex@example.com",', '  "id": 51349,', '  "status": "active"', '}', 'PR 51349',
+    '{', '  "status": "active",', '  "mergeStatus": "succeeded",', '  "reviewers": [', '    {', '      "n": "Dev",', '      "v": 0', '    }', '  ]', '}', 'description intact', '"42954"',
+    '{"id":752701,"status":"inProgress","result":null}', '"web-ci"',
+  ].join('\n')), [51349]);
+  // Nor when nothing else tells them apart than the first one's shape.
+  assert.deepEqual(await numbers('{id:pullRequestId}', '{"id":51349,"title":"Add the pipeline"}\n{"id":752701}\n{"id":42954,"state":"Active"}'), [51349]);
+  // Several PRs of one script come in one shape.
+  assert.deepEqual((await numbers('{id:pullRequestId,status:status}', '{"id":51,"status":"active"}\n{"id":52,"status":"active"}')).sort(), [51, 52]);
+  assert.deepEqual(await numbers('{id:pullRequestId}', '{"id":752701,"status":"completed","result":"succeeded"}'), []);
+});
+
 test('reads az repos pr create flags from the create call, not from mkdir -p before it', async () => {
   const messages = [
     makeMessage({

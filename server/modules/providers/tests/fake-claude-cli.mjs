@@ -20,7 +20,10 @@
 // one, and ECHO_ENTRYPOINT with the entrypoint it would register; BG_TASK starts background work that reports back in a turn of its own
 // shortly after the result, like a finished background shell does, and
 // BG_TASK_DUE background work whose report is ready just as the next input
-// arrives, so the CLI runs the report first.
+// arrives, so the CLI runs the report first. BG_ASK reports back in a turn
+// that asks the user. AFTER_LEFTOVER first says, in an empty turn of its own,
+// that a background task of the process before this one stopped, as the real
+// CLI does when it resumes such a session.
 import { randomUUID } from 'node:crypto';
 import readline from 'node:readline';
 
@@ -72,6 +75,19 @@ const wait = (ms) => new Promise((resolve) => {
   wakeTurn = () => { clearTimeout(timer); resolve(); };
 });
 
+async function askUser() {
+  const input = { questions: [{ question: 'Pick a color', header: 'Color', options: [{ label: 'red' }, { label: 'blue' }], multiSelect: false }] };
+  assistant([{ type: 'tool_use', id: 'toolu_ask', name: 'AskUserQuestion', input }]);
+  const requestId = randomUUID();
+  const decision = await new Promise((resolve) => {
+    pendingControl.set(requestId, resolve);
+    process.stdout.write(`${JSON.stringify({ type: 'control_request', request_id: requestId, request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', input, tool_use_id: 'toolu_ask' } })}\n`);
+  });
+  const answers = JSON.stringify(decision.updatedInput?.answers ?? null);
+  emit({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_ask', content: answers }] } });
+  assistant([{ type: 'text', text: `${decision.behavior}: ${answers}` }]);
+}
+
 async function runTurn(first) {
   turn = { interrupted: false, wakeOnInput: false };
   if (first.type === 'background-report') {
@@ -79,12 +95,18 @@ async function runTurn(first) {
     emit({ type: 'system', subtype: 'init', model: 'fake-model', tools: [] });
     // The follow-up takes a while, so a prompt sent meanwhile has to wait for it.
     await new Promise((resolve) => setTimeout(resolve, 400));
+    if (first.asks) await askUser();
     assistant([{ type: 'text', text: 'background report' }]);
     emit({ type: 'result', subtype: 'success', is_error: false, result: 'ok', num_turns: 1, usage: { input_tokens: 1, output_tokens: 1 } });
     return;
   }
-  emit({ type: 'system', subtype: 'init', model: 'fake-model', tools: [] });
   const prompt = textOf(first);
+  if (prompt.includes('AFTER_LEFTOVER')) {
+    emit({ type: 'system', subtype: 'task_notification', task_id: 'old-1', tool_use_id: 'toolu_old', status: 'stopped', summary: 'did not finish before the previous session ended' });
+    emit({ type: 'system', subtype: 'init', model: 'fake-model', tools: [] });
+    emit({ type: 'result', subtype: 'success', is_error: false, result: '', num_turns: 0, usage: ZERO_USAGE });
+  }
+  emit({ type: 'system', subtype: 'init', model: 'fake-model', tools: [] });
   // A local command is never echoed back, even with --replay-user-messages.
   if (!prompt.startsWith('/')) echo(first);
   const steered = [];
@@ -139,14 +161,14 @@ async function runTurn(first) {
     assistant([{ type: 'text', text: `pid: ${process.pid}` }]);
   } else if (prompt.includes('ECHO_ENTRYPOINT')) {
     assistant([{ type: 'text', text: `entrypoint: ${process.env.CLAUDE_CODE_ENTRYPOINT}` }]);
-  } else if (prompt.includes('BG_TASK')) {
+  } else if (prompt.includes('BG_TASK') || prompt.includes('BG_ASK')) {
     assistant([{ type: 'tool_use', id: 'toolu_bg', name: 'Bash', input: { command: 'sleep 1', run_in_background: true } }]);
     emit({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_bg', content: 'started in background' }] } });
     assistant([{ type: 'text', text: 'started' }]);
     if (prompt.includes('BG_TASK_DUE')) {
       reportDue = true;
     } else {
-      setTimeout(() => { queue.unshift({ type: 'background-report' }); void drain(); }, BG_REPORT_DELAY_MS);
+      setTimeout(() => { queue.unshift({ type: 'background-report', asks: prompt.includes('BG_ASK') }); void drain(); }, BG_REPORT_DELAY_MS);
     }
   } else if (prompt.includes('ECHO_UUID')) {
     assistant([{ type: 'text', text: `uuid: ${first.uuid ?? 'none'}` }]);
@@ -154,16 +176,7 @@ async function runTurn(first) {
     const allowFlag = process.argv.includes('--allow-dangerously-skip-permissions');
     assistant([{ type: 'text', text: `effort=${flag('--effort')} model=${flag('--model')} permission-mode=${flag('--permission-mode')} allow-dangerously-skip=${allowFlag}` }]);
   } else if (prompt.includes('ASK_USER')) {
-    const input = { questions: [{ question: 'Pick a color', header: 'Color', options: [{ label: 'red' }, { label: 'blue' }], multiSelect: false }] };
-    assistant([{ type: 'tool_use', id: 'toolu_ask', name: 'AskUserQuestion', input }]);
-    const requestId = randomUUID();
-    const decision = await new Promise((resolve) => {
-      pendingControl.set(requestId, resolve);
-      process.stdout.write(`${JSON.stringify({ type: 'control_request', request_id: requestId, request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', input, tool_use_id: 'toolu_ask' } })}\n`);
-    });
-    const answers = JSON.stringify(decision.updatedInput?.answers ?? null);
-    emit({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_ask', content: answers }] } });
-    assistant([{ type: 'text', text: `${decision.behavior}: ${answers}` }]);
+    await askUser();
   } else {
     assistant([{ type: 'text', text: `answer: ${prompt}` }]);
   }

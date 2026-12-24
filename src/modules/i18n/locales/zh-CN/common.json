@@ -624,6 +624,7 @@
         "reached": "做完了",
         "needs_user": "会话等你处理",
         "no_pr": "会话停下了，没有 PR",
+        "stuck": "停住了",
         "failed": "没有开成会话",
         "foreign": "PR 不是这个项目的会话开的，看不到进展",
         "blocked": "工单标了受阻",
