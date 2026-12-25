@@ -108,13 +108,14 @@ test('claude shared skills helpers expose external skills and rewrite explicit i
     const external = await resolveClaudeExternalSharedSkills(workspacePath);
     const names = external.map((skill) => skill.name).sort();
     // Codey's own skills (shared/skills) come with every workspace.
-    assert.deepEqual(names, ['codey-ado-plan', 'codey-deploy-verify', 'codey-pr-shepherd', 'shared-agent-skill', 'shared-codex-skill']);
+    // The old names are one-release stubs that point to the new ones.
+    assert.deepEqual(names, ['codey-ado-plan', 'codey-brood', 'codey-deploy-verify', 'codey-oversee', 'codey-pr-shepherd', 'codey-siege', 'shared-agent-skill', 'shared-codex-skill']);
 
     const systemAppend = buildClaudeSharedSkillsSystemPromptAppend(external);
     assert.ok(systemAppend, 'expected non-empty system prompt append');
     assert.match(systemAppend, /shared-agent-skill/);
     assert.match(systemAppend, /shared-codex-skill/);
-    assert.match(systemAppend, /codey-deploy-verify \(.*shared\/skills\/codey-deploy-verify\/SKILL\.md\)/);
+    assert.match(systemAppend, /codey-oversee \(.*shared\/skills\/codey-oversee\/SKILL\.md\)/);
     assert.match(systemAppend, /SKILL\.md/);
 
     const rewrittenSlash = rewriteClaudeSharedSkillCommand('/shared-agent-skill deploy staging', external);

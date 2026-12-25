@@ -149,7 +149,7 @@ export function ReviewChatSetting({ reviewChat, focus }: { reviewChat: ReturnTyp
       ) : (
         <p className="leading-relaxed">
           {t('sessionPullRequests.reviewChat.hint', {
-            defaultValue: 'Auto-Land posts a PR there once its CI passes and it needs approval, and again when new commits need a fresh approval.',
+            defaultValue: 'Zagara posts a PR there once its CI passes and it needs approval, and again when new commits need a fresh approval.',
           })}
         </p>
       )}

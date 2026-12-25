@@ -190,7 +190,7 @@ function Rollout({ lane }: { lane: DeliveryLane }) {
     return (
       <p className="text-xs leading-relaxed text-muted-foreground">
         {t('sessionPullRequests.deploy.hint', {
-          defaultValue: 'Follow the rollout (for example TIP → Canary → Prod) in a background session and run E2E checks in each ring; it checks every 2 hours, for up to a week',
+          defaultValue: 'After the merge the Overseer follows the rollout (for example TIP → Canary → Prod) in a background session and runs E2E checks in each ring; it checks every 2 hours, for up to a week',
         })}
       </p>
     );
@@ -217,7 +217,7 @@ function Rollout({ lane }: { lane: DeliveryLane }) {
         </Section>
       ) : tracking ? (
         <p className="text-xs text-muted-foreground">
-          {t('sessionPullRequests.deploy.firstCheck', { defaultValue: 'The background session is working out how this repository deploys…' })}
+          {t('sessionPullRequests.deploy.firstCheck', { defaultValue: 'The Overseer is working out how this repository deploys…' })}
         </p>
       ) : null}
     </>

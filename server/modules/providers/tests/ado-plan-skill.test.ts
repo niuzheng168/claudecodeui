@@ -3,8 +3,8 @@ import test from 'node:test';
 
 import { codeyBundledSkillFile } from '@/modules/providers/shared/skills/codey-bundled-skills.js';
 
-// The bundled `codey-ado-plan` skill's script runs by itself with Node, outside the server's build.
-const skill = await import(new URL('../../../../shared/skills/codey-ado-plan/plan.mjs', import.meta.url).href);
+// The bundled `codey-brood` skill's script runs by itself with Node, outside the server's build.
+const skill = await import(new URL('../../../../shared/skills/codey-brood/plan.mjs', import.meta.url).href);
 
 type Patch = Array<{ op: string; path: string; value: any }>;
 type Item = { id: number; rev: number; fields: Record<string, any>; relations: Array<{ rel: string; url: string }> };
@@ -90,7 +90,7 @@ const plan = () => ({
 const links = (item: Item, rel: string) => item.relations.filter((relation) => relation.rel === rel).map((relation) => Number(relation.url.split('/').at(-1)));
 
 test('the skill ships with its script', () => {
-  assert.match(codeyBundledSkillFile('codey-ado-plan') ?? '', /codey-ado-plan[\\/]SKILL\.md$/);
+  assert.match(codeyBundledSkillFile('codey-brood') ?? '', /codey-brood[\\/]SKILL\.md$/);
 });
 
 test('creates a plan parents and predecessors first, with links, assignees and the root tag', async () => {

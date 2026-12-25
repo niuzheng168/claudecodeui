@@ -60,7 +60,7 @@ export default function DeliveryActions({ lane, state, onOpenSession }: Delivery
   const busy = state.busyPrUrl === pr.url;
   const deploy = drive?.deploy ?? null;
   const rolloutHint = t('sessionPullRequests.deploy.hint', {
-    defaultValue: 'Follow the rollout (for example TIP → Canary → Prod) in a background session and run E2E checks in each ring; it checks every 2 hours, for up to a week',
+    defaultValue: 'After the merge the Overseer follows the rollout (for example TIP → Canary → Prod) in a background session and runs E2E checks in each ring; it checks every 2 hours, for up to a week',
   });
   const rocket = <Rocket className="h-3 w-3" aria-hidden="true" />;
   const checkNow = (
@@ -73,7 +73,7 @@ export default function DeliveryActions({ lane, state, onOpenSession }: Delivery
       tone="danger"
       disabled={busy}
       title={t('sessionPullRequests.autoDrive.stopHint', {
-        defaultValue: 'Codey stops working on this PR, and ends the background session\'s turn and the tasks it left running; you can start again later',
+        defaultValue: 'Codey stops working on this PR, and ends Zagara\'s turn and the tasks it left running; you can start again later',
       })}
       icon={<Square className="h-2.5 w-2.5 fill-current" aria-hidden="true" />}
       onClick={() => { void state.stopAutoDrive(pr.url); }}
@@ -96,7 +96,7 @@ export default function DeliveryActions({ lane, state, onOpenSession }: Delivery
         {t('sessionPullRequests.deploy.markDone', { defaultValue: 'Mark as done' })}
       </ActionButton>
     );
-    const stopVerifying = stop(t('sessionPullRequests.deploy.stop', { defaultValue: 'Stop verifying' }));
+    const stopVerifying = stop(t('sessionPullRequests.deploy.stop', { defaultValue: 'Stop overseeing' }));
     if (deploy?.status === 'tracking') {
       actions = <>{checkNow}{markDone}{stopVerifying}</>;
     } else if (state.canTrackDeployment) {
@@ -104,8 +104,8 @@ export default function DeliveryActions({ lane, state, onOpenSession }: Delivery
         <>
           <ActionButton tone="primary" busy={busy} title={rolloutHint} icon={rocket} onClick={() => { void state.startAutoDrive(pr, { trackDeployment: true }); }}>
             {deploy
-              ? t('sessionPullRequests.deploy.restart', { defaultValue: 'Verify rollout again' })
-              : t('sessionPullRequests.deploy.start', { defaultValue: 'Verify rollout' })}
+              ? t('sessionPullRequests.deploy.restart', { defaultValue: 'Oversee again' })
+              : t('sessionPullRequests.deploy.start', { defaultValue: 'Oversee rollout' })}
           </ActionButton>
           {markDone}
           {deploy && ROLLOUT_NEEDS_USER.has(deploy.status) && state.canStopStuck && stopVerifying}
@@ -116,7 +116,7 @@ export default function DeliveryActions({ lane, state, onOpenSession }: Delivery
     actions = (
       <>
         {checkNow}
-        {stop(t('sessionPullRequests.autoDrive.stop', { defaultValue: 'Stop Auto-Land' }))}
+        {stop(t('sessionPullRequests.autoDrive.stop', { defaultValue: 'Lift siege' }))}
         {state.canTrackDeployment && !drive.config.trackDeployment && (
           <ActionButton
             tone="primary"
@@ -130,7 +130,7 @@ export default function DeliveryActions({ lane, state, onOpenSession }: Delivery
                 : state.startAutoDrive(pr, { ...drive.config, trackDeployment: true }));
             }}
           >
-            {t('sessionPullRequests.deploy.add', { defaultValue: '+ Verify rollout' })}
+            {t('sessionPullRequests.deploy.add', { defaultValue: '+ Oversee rollout' })}
           </ActionButton>
         )}
       </>
@@ -140,15 +140,15 @@ export default function DeliveryActions({ lane, state, onOpenSession }: Delivery
       <>
         <ActionButton tone="primary" busy={busy} icon={<Play className="h-2.5 w-2.5 fill-current" aria-hidden="true" />} onClick={() => { void state.startAutoDrive(pr); }}>
           {drive?.status === 'error' || drive?.status === 'stopped'
-            ? t('sessionPullRequests.autoDrive.resume', { defaultValue: 'Resume Auto-Land' })
-            : t('sessionPullRequests.autoDrive.start', { defaultValue: 'Auto-Land' })}
+            ? t('sessionPullRequests.autoDrive.resume', { defaultValue: 'Resume siege' })
+            : t('sessionPullRequests.autoDrive.start', { defaultValue: 'Siege' })}
         </ActionButton>
         {state.canTrackDeployment && (
           <ActionButton tone="primary" disabled={busy} title={rolloutHint} icon={rocket} onClick={() => { void state.startAutoDrive(pr, { trackDeployment: true }); }}>
-            {t('sessionPullRequests.autoDrive.startWithDeploy', { defaultValue: 'Land & verify rollout' })}
+            {t('sessionPullRequests.autoDrive.startWithDeploy', { defaultValue: 'Siege & oversee' })}
           </ActionButton>
         )}
-        {drive?.status === 'error' && stop(t('sessionPullRequests.autoDrive.stop', { defaultValue: 'Stop Auto-Land' }))}
+        {drive?.status === 'error' && stop(t('sessionPullRequests.autoDrive.stop', { defaultValue: 'Lift siege' }))}
       </>
     );
   }
@@ -163,7 +163,7 @@ export default function DeliveryActions({ lane, state, onOpenSession }: Delivery
           type="button"
           onClick={() => onOpenSession(workerSessionId)}
           title={t('sessionPullRequests.autoDrive.openWorkerHint', {
-            defaultValue: 'The background session does the fixing and the rollout checks; open it to see everything it did',
+            defaultValue: 'Zagara\'s fixing and the Overseer\'s rollout checks happen in this background session; open it to see everything they did',
           })}
           className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/60"
         >

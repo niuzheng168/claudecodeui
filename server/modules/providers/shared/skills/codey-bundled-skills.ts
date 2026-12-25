@@ -2,9 +2,14 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** Skills Codey ships with the node for its own background workers (PR 持续攻坚, 深化落实); `codey-ado-plan` (统筹规划) beside them is only ever invoked by name. */
-export const CODEY_PR_SHEPHERD_SKILL = 'codey-pr-shepherd';
-export const CODEY_DEPLOY_VERIFY_SKILL = 'codey-deploy-verify';
+/**
+ * Skills Codey ships with the node for its own background workers (PR 持续攻坚 /
+ * Siege, 深化落实 / Oversee); `codey-brood` (统筹规划) beside them is only ever
+ * invoked by name. Their old names (`codey-pr-shepherd`, `codey-deploy-verify`,
+ * `codey-ado-plan`) stay one release as stubs that point to the new ones.
+ */
+export const CODEY_PR_SHEPHERD_SKILL = 'codey-siege';
+export const CODEY_DEPLOY_VERIFY_SKILL = 'codey-oversee';
 
 /**
  * The packaged `shared/skills` root, in source and compiled builds, or null

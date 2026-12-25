@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
 import type { PrAutoDriveSummary, PullRequestDetail, PullRequestLiveStatus, PullRequestPlatform, PullRequestReviewer } from '@/shared/index.js';
+import { CODEY_PR_SHEPHERD_SKILL } from '@/modules/providers/shared/skills/codey-bundled-skills.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -1043,7 +1044,7 @@ export function buildPrDriveWakeupPrompt(
         title: snapshot.title,
         sourceBranch: snapshot.sourceBranch,
         targetBranch: snapshot.targetBranch,
-      }, 'codey-pr-shepherd')
+      }, CODEY_PR_SHEPHERD_SKILL)
       : []),
     `PR Auto-Drive detected actionable blockers on ${snapshot.target.platform === 'github' ? 'GitHub' : 'Azure DevOps'} PR #${snapshot.target.number} (${snapshot.target.url}):`,
     '',

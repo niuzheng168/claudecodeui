@@ -1710,12 +1710,12 @@ test('reads PRs created by Antigravity scratch scripts named for it or posting t
   ]);
 });
 
-test('finds the plans a session made with codey-ado-plan, however the harness wraps the output', () => {
+test('finds the plans a session made with codey-brood, however the harness wraps the output', () => {
   const tree = (organization: string, id: number, created = 7) =>
     `#${id} Team dashboard\n#${id + 1} CI\n\n#${id} Team dashboard\n└─ [ci] #${id + 1} CI\n\n${created} created. https://dev.azure.com/${organization}/My%20Project/_workitems/edit/${id}`;
   const run = (toolName: string, toolInput: unknown, content: string, fields: Partial<NormalizedMessage> = {}) =>
     makeMessage({ toolName, toolInput, toolResult: { content, isError: false }, ...fields });
-  const script = '/opt/skills/codey-ado-plan/plan.mjs';
+  const script = '/opt/skills/codey-brood/plan.mjs';
   assert.deepEqual(extractSessionPlansFromMessages([
     // The script named by a variable, more commands after it, and one of those failing.
     run('Bash', { command: `S=${script}\nnode $S create ~/.codey/ado-plans/a.json; echo "exit $?"\naz rest --url x` }, `${tree('Contoso', 100)}\nexit 0\nERROR: denied`, {

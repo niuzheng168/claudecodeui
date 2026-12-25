@@ -366,7 +366,7 @@
     "openSettings": "Open settings",
     "toggleTheme": "Toggle theme",
     "navChat": "Go to Chat",
-    "navDelivery": "Go to Delivery map",
+    "navDelivery": "Go to Campaign",
     "navFiles": "Go to Files",
     "navShell": "Go to Shell",
     "navGit": "Go to Git",
@@ -461,14 +461,14 @@
     "revealTask": "Show in conversation"
   },
   "deliveryMap": {
-    "title": "Delivery map",
-    "subtitle": "Each PR of this session, from submit to rollout.",
+    "title": "Campaign",
+    "subtitle": "Carry out the flow graph: Siege takes every PR to the merge, Oversee follows it to production.",
     "empty": "No pull requests yet",
     "emptyHint": "Once this session opens a PR, its way out shows up here: checks, discussion, review, merge and rollout, each with what it waits for and what you can do about it.",
     "link": "Link other PRs",
     "needsYou": "Needs you",
     "working": "Working on it in the background…",
-    "workingHint": "The background session is working on this.",
+    "workingHint": "Zagara is working on this.",
     "tab": {
       "count": "{{count}} PR(s)",
       "fresh": "new PR"
@@ -496,20 +496,20 @@
       "noPullRequest": "No PR is linked yet. Link this work item when you open the PR, and its progress shows here.",
       "unknownPullRequest": "Not opened by a session of this project",
       "loose": "PRs in no graph ({{count}})",
-      "howTo": "To put them in order, say \"split these PRs into work items\" in the chat: it lists what it would create, creates it once you agree, and it is drawn here.",
+      "howTo": "To put them in order, say \"brood these PRs into work items\" (统筹规划) in the chat: Abathur lists the work items to create, creates them once you agree, and they are drawn here.",
       "closed": "Closed:"
     },
     "run": {
-      "start": "Carry out the plan…",
+      "start": "Launch campaign…",
       "more": "Do more of it…",
       "resume": "Go on…",
       "change": "Change…",
       "stop": "Stop…",
-      "running": "Carrying out the plan",
-      "stopped": "Stopped carrying out the plan",
-      "done": "The chosen items are done. The root work item is left open: close it once nothing else is left.",
+      "running": "Campaign running",
+      "stopped": "Campaign stopped",
+      "done": "The campaign has done the chosen items. The root work item is left open: close it once nothing else is left.",
       "progress": "{{done}}/{{total}} items done",
-      "working": "{{count}} session(s) at work",
+      "working": "{{count}} Broodmother(s) at work",
       "pullRequests": "{{count}} with a PR on its way",
       "queued": "{{count}} queued",
       "waiting": "{{count}} waiting for others",
@@ -520,7 +520,7 @@
       "retry": "Open a new session",
       "retryHint": "Does it again in a new session in the same task folder; the earlier session is kept",
       "include": "Do it",
-      "includeHint": "Joins this run and starts when its turn comes",
+      "includeHint": "Joins this campaign and starts when its turn comes",
       "exclude": "Not this time",
       "excludeHint": "Stays on the plan; tick it under “Change…” to have it done later",
       "added": "Added during the run",
@@ -528,34 +528,34 @@
       "addedFrom": "from",
       "addedNeeded": "#{{id}} is not done before it is",
       "failed": "#{{id}}: that did not work: {{reason}}",
-      "noProject": "This session is in no project. Move it to one in the Workbench to carry its plan out.",
-      "notice": "not carried out yet, {{count}} item(s) left",
+      "noProject": "This session is in no project. Move it to one in the Workbench to launch its campaign.",
+      "notice": "campaign not launched yet, {{count}} item(s) left",
       "noticeMore": "the chosen items are done, {{count}} left",
       "openMap": "See the graph",
       "dismiss": "Don't show this for the plan again",
       "dialog": {
         "title": {
-          "start": "Carry out: {{title}}",
-          "change": "Change the run: {{title}}",
-          "resume": "Go on with: {{title}}"
+          "start": "Campaign: {{title}}",
+          "change": "Change the campaign: {{title}}",
+          "resume": "Resume the campaign: {{title}}"
         },
         "submit": {
-          "start": "Carry it out",
+          "start": "Launch campaign",
           "change": "Save",
           "resume": "Go on"
         },
         "waiting": "Filling in the settings…",
-        "hint": "The items are done left to right as the graph has them, each in a session of its own; what waits for an item starts once that is through. Their PRs are driven to the merge, and the session that made a change judges whether its rollout is followed too. What comes onto the plan meanwhile is done too when your account or the agent at work made it, up to 10 items.",
+        "hint": "The items are done left to right as the graph has them, each by a Broodmother, a session of its own; what waits for an item starts once that is through. Siege takes their PRs to the merge, and the Broodmother that made a change judges whether its rollout is overseen too. What comes onto the plan meanwhile is done too when your account or the agent at work made it, up to 10 items.",
         "confirmHint": "It starts once you confirm, and can be stopped at any time.",
         "reading": "Reading the latest work items and PRs…",
         "stillReading": "Still reading, just a moment",
-        "started": "The plan is being carried out; the first sessions open within a minute or two",
+        "started": "The campaign has begun; the first Broodmothers start within a minute or two",
         "items": "Items to do ({{count}} chosen)",
         "item": {
           "waiting": "Waits for {{ids}}",
           "ready": "Can start",
-          "paused": "Stopped: its session goes on",
-          "pullRequests": "Has {{count}} PR(s): they are driven on"
+          "paused": "Stopped: its Broodmother goes on",
+          "pullRequests": "Has {{count}} PR(s): the siege goes on"
         },
         "note": {
           "other_person": "Assigned to {{name}}",
@@ -566,7 +566,7 @@
         },
         "until": {
           "merge": "PR up to the merge",
-          "rollout": "rollout followed after the merge",
+          "rollout": "rollout overseen after the merge",
           "deployed": "the next items wait for its rollout"
         },
         "howOf": "How #{{id}} is done",
@@ -575,12 +575,12 @@
           "operate": "Operation · here"
         },
         "howHint": {
-          "local": "Here: the session writes the code on this machine.",
-          "operate": "Operation: the session carries out what the item says, without changing code."
+          "local": "Here: the Broodmother writes the code on this machine.",
+          "operate": "Operation: the Broodmother carries out what the item says, without changing code."
         },
         "noteLabel": "Notes",
         "drafting": "This session is filling in the settings and the notes, about a minute…",
-        "draftingElsewhere": "The session that made the plan is filling in the settings and the notes, about a minute…",
+        "draftingElsewhere": "The Cerebrate, the session that made the plan, is filling in the settings and the notes, about a minute…",
         "skip": "Fill them in myself",
         "drafted": "Written from the session; edit as you like",
         "draft": "Write from the session",
@@ -588,14 +588,14 @@
         "draftFailed": "Could not be written: {{reason}}",
         "noAnswer": "the session did not answer",
         "notePending": "Shown here once written, for you to edit",
-        "notePlaceholder": "Optional: what every session should know besides its item",
-        "parallel": "Sessions at a time",
-        "parallelHere": "Sessions at a time here (items done elsewhere don't count)",
+        "notePlaceholder": "Optional: what every Broodmother should know besides its item",
+        "parallel": "Broodmothers at a time",
+        "parallelHere": "Broodmothers at a time here (items done elsewhere don't count)",
         "parallelCount": "{{count}}",
         "updateItems": "Update the work items: active when started, closed with a comment when done (the root stays open)",
         "place": "Where",
-        "runsHere": "The sessions run on this session's machine with",
-        "runsOn": "The sessions run on {{machine}} with",
+        "runsHere": "The Broodmothers run on this session's machine with",
+        "runsOn": "The Broodmothers run on {{machine}} with",
         "readingMachine": "reading what this machine has…",
         "machineFailed": "What this machine has could not be read: {{reason}}",
         "notStartable": "No session can start on this machine",
@@ -612,14 +612,14 @@
           "bypassPermissions": "Full access",
           "plan": "Plan first (read-only)"
         },
-        "attended": "Nobody watches these sessions: a mode that asks makes them stop and wait for you.",
+        "attended": "Nobody watches the Broodmothers: a mode that asks makes them stop and wait for you.",
         "pickOne": "Choose at least one item"
       },
       "stopDialog": {
-        "title": "Stop: {{title}}",
+        "title": "Stop the campaign: {{title}}",
         "submit": "Stop",
         "hint": "Nothing new starts and no work item is changed any more. It can go on from there later.",
-        "work": "Also stop the sessions at work, and the drives and rollouts it started",
+        "work": "Also stop the Broodmothers at work, and every Siege and Oversee they started",
         "problems": "Stopped, but {{count}} did not stop: {{problems}}"
       },
       "step": {
@@ -628,17 +628,17 @@
         "excluded": "Not this time",
         "waiting": "Waits for the one before",
         "queued": "Queued for a free place",
-        "starting": "Opening a session",
-        "working": "A session is on it",
-        "working_operate": "A session is carrying it out",
+        "starting": "Sending a Broodmother",
+        "working": "A Broodmother is on it",
+        "working_operate": "A Broodmother is carrying it out",
         "pr": "Its PR is on its way",
         "pr_unapproved": "Nobody has approved its PR",
         "closing": "Closing the work item",
         "reached": "Done",
-        "needs_user": "The session needs you",
-        "no_pr": "The session stopped without a PR",
+        "needs_user": "The Broodmother needs you",
+        "no_pr": "The Broodmother stopped without a PR",
         "stuck": "stopped moving",
-        "failed": "No session could be opened",
+        "failed": "No Broodmother could be started",
         "foreign": "Its PR is not one of this project's sessions, so its progress is not known",
         "blocked": "The work item is marked blocked",
         "elsewhere": "The work item inbox is on it",
@@ -659,7 +659,7 @@
       "loading": "Reading the work items and the PRs on each machine…",
       "noItems": "Nothing below this root work item yet.",
       "going": "PRs on their way ({{count}})",
-      "howTo": "To put them in order, say \"split into work items\" in the session where the plan was discussed: it lists the tree it would create, and creates it once you agree.",
+      "howTo": "To put them in order, say \"brood this into work items\" (统筹规划) in the session where the plan was discussed: Abathur lists the tree to create, and creates it once you agree.",
       "others": "Your other root work items, which have none of this project's PRs:",
       "unwatched": "Unwatched ({{count}})",
       "unwatchedHint": "Kept, but not counted anywhere. Background work goes on; stop it when you no longer need it.",
@@ -670,7 +670,7 @@
       "openSession": "Open the session",
       "failed": "That did not work: {{reason}}",
       "markedDone": "Marked as done: {{title}}",
-      "stopped": "Stopped verifying: {{title}}"
+      "stopped": "Stopped overseeing: {{title}}"
     },
     "phase": {
       "needsYou": "{{count}} need you",
@@ -746,7 +746,7 @@
       }
     },
     "need": {
-      "driveStopped": "Auto-Land stopped.",
+      "driveStopped": "The siege stopped.",
       "rollout": "The rollout needs a decision.",
       "conflict": "It conflicts with the target branch.",
       "checks": "Checks failed, and nobody is on it.",
@@ -761,16 +761,16 @@
       "waiting": "not yet"
     },
     "auto": {
-      "label": "Drive new PRs",
+      "label": "Auto-siege new PRs",
       "off": "Off",
       "merge": "To merge",
       "rollout": "To production",
-      "offHint": "New PRs wait for you to start Auto-Land.",
-      "mergeHint": "PRs your sessions open from now on, on any machine, are driven by themselves: fix CI, answer comments, resolve conflicts, ask for review, and merge once checks pass and no approval is missing.",
-      "rolloutHint": "PRs your sessions open from now on, on any machine, are driven by themselves to the merge, then followed ring by ring to production.",
-      "projectHint": "This session's project drives its new PRs to the merge.",
-      "pending": "Will be driven by itself once this session stops.",
-      "failed": "Could not be driven by itself: {{detail}}",
+      "offHint": "New PRs wait for you to start Siege.",
+      "mergeHint": "PRs your sessions open from now on, on any machine, are besieged by themselves: Zagara fixes CI, answers comments, resolves conflicts, asks for review, and merges once checks pass and no approval is missing.",
+      "rolloutHint": "PRs your sessions open from now on, on any machine, are besieged to the merge, then the Overseer follows them ring by ring to production.",
+      "projectHint": "This session's project has Auto-siege on: its new PRs are besieged to the merge.",
+      "pending": "Siege starts by itself once this session stops.",
+      "failed": "Siege did not start by itself: {{detail}}",
       "saveFailed": "The change was not saved. Try again."
     },
     "panel": {
@@ -791,8 +791,8 @@
       "autoMergeHint": "Turned off, it waits for you to merge.",
       "platformAutoMerge": "Auto-merge is on for this PR itself; turn it off on the PR page.",
       "created": "Opened {{time}}",
-      "lastWord": "Latest from Auto-Land",
-      "readyHint": "Auto-Land merges it for you, or merge it yourself on the PR page."
+      "lastWord": "Latest from Zagara",
+      "readyHint": "Start Siege and Zagara merges it, or merge it yourself on the PR page."
     }
   },
   "sessionPullRequests": {
@@ -806,46 +806,46 @@
     "ado": "ADO",
     "fallbackTitle": "Pull Request #{{number}}",
     "autoDrive": {
-      "start": "Auto-Land",
-      "resume": "Resume Auto-Land",
-      "stop": "Stop Auto-Land",
-      "stopHint": "Codey stops working on this PR, and ends the background session's turn and the tasks it left running; you can start again later",
+      "start": "Siege",
+      "resume": "Resume siege",
+      "stop": "Lift siege",
+      "stopHint": "Codey stops working on this PR, and ends Zagara's turn and the tasks it left running; you can start again later",
       "checkNow": "Check now",
       "rounds": "Round {{current}}/{{max}}",
       "status": {
         "watching": "Watching",
-        "driving": "Fixing PR…",
+        "driving": "Besieging…",
         "waitingApproval": "Waiting approval",
         "merged": "Landed",
         "closed": "Closed",
         "stopped": "Stopped",
         "error": "Needs attention"
       },
-      "startWithDeploy": "Land & verify rollout",
+      "startWithDeploy": "Siege & oversee",
       "openWorker": "Background session",
-      "openWorkerHint": "The background session does the fixing and the rollout checks; open it to see everything it did",
+      "openWorkerHint": "Zagara's fixing and the Overseer's rollout checks happen in this background session; open it to see everything they did",
       "workerBusy": "Working in background"
     },
     "deploy": {
-      "title": "Rollout",
-      "start": "Verify rollout",
-      "restart": "Verify rollout again",
-      "add": "+ Verify rollout",
-      "stop": "Stop verifying",
+      "title": "Oversee",
+      "start": "Oversee rollout",
+      "restart": "Oversee again",
+      "add": "+ Oversee rollout",
+      "stop": "Stop overseeing",
       "markDone": "Mark as done",
       "markDoneHint": "For example when the last regions fail for reasons of their own: counts as done and is followed no more, and the rings keep what the last check found",
       "markedDoneAt": "You marked it done at {{time}}; the rings show the last check",
-      "hint": "Follow the rollout (for example TIP → Canary → Prod) in a background session and run E2E checks in each ring; it checks every 2 hours, for up to a week",
+      "hint": "After the merge the Overseer follows the rollout (for example TIP → Canary → Prod) in a background session and runs E2E checks in each ring; it checks every 2 hours, for up to a week",
       "nextCheck": "Next check {{time}}",
       "until": "until {{time}}",
       "stages": "Deployment rings",
       "openStage": "Open {{name}}",
-      "firstCheck": "The background session is working out how this repository deploys…",
+      "firstCheck": "The Overseer is working out how this repository deploys…",
       "status": {
-        "tracking": "Following rollout",
+        "tracking": "Overseeing",
         "succeeded": "Rolled out",
         "markedDone": "Marked done",
-        "failed": "Rollout failed",
+        "failed": "Rollout blocked",
         "needsHuman": "Needs you",
         "stopped": "Stopped",
         "error": "Needs attention"
@@ -900,7 +900,7 @@
       "save": "Save",
       "pick": "Several chats have that name; pick one:",
       "unavailable": "This machine cannot post to Teams.",
-      "hint": "Auto-Land posts a PR there once its CI passes and it needs approval, and again when new commits need a fresh approval."
+      "hint": "Zagara posts a PR there once its CI passes and it needs approval, and again when new commits need a fresh approval."
     }
   },
   "cancel": "Cancel",
@@ -950,7 +950,7 @@
     "scheduled": "Scheduled",
     "once": "once",
     "childSessions": "Background sessions",
-    "drives": "PR drives",
+    "drives": "PR sieges",
     "finished": "Recently finished",
     "view": "See what it did",
     "ended": "Ended",
@@ -958,7 +958,7 @@
     "openSession": "Open this session",
     "driveServerOnly": "The node is checking the PR; an agent starts once there is something to fix.",
     "empty": "Nothing in the background",
-    "emptyHint": "Subagents, background commands, scheduled tasks, sessions started from this one and PR drives show up here.",
+    "emptyHint": "Subagents, background commands, scheduled tasks, sessions started from this one and PR sieges show up here.",
     "sessionState": {
       "running": "Running",
       "waiting": "Waiting for you",

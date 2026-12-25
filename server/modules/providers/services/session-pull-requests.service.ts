@@ -120,7 +120,7 @@ const BATCH_CREATION_REPORT = new RegExp([
 ].join('|'), 'im');
 const STANDALONE_PR_URL = /^[ \t]*(https?:\/\/[^\s?#]+\/(?:pull|pullrequest)\/[1-9]\d*)[ \t]*$/gim;
 const URL_ARTIFACT_TOOL_NAMES = new Set(['create_file', 'write_to_file']);
-/** codey-ado-plan's `plan.mjs create`, and the line it ends with once every item of the tree exists. */
+/** codey-brood's `plan.mjs create`, and the line it ends with once every item of the tree exists. */
 const PLAN_CREATE_CMD = /\bplan\.mjs\b[\s\S]*\bcreate\b/;
 const CREATED_PLAN_LINE = /^\d+ created\. https:\/\/dev\.azure\.com\/([^/\s]+)\/\S+\/_workitems\/edit\/([1-9]\d*)\s*$/gm;
 const TOOL_OUTPUT_TEXT_KEYS = ['output', 'stdout', 'stderr', 'text', 'content', 'result', 'message'] as const;
@@ -2277,7 +2277,7 @@ export async function extractSessionPullRequestsFromMessages(
 }
 
 /**
- * The plans in Azure DevOps a session created or added to with codey-ado-plan
+ * The plans in Azure DevOps a session created or added to with codey-brood
  * (统筹规划), so its 全面贯彻 page has their graph before any PR is linked.
  */
 export function extractSessionPlansFromMessages(messages: NormalizedMessage[]): SessionPlan[] {

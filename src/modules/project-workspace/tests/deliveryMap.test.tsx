@@ -134,7 +134,7 @@ const renderWorkspace = (session: ProjectSession | null, onOpenSession?: (sessio
 
 /** Opens the map once its tab shows `count` PRs. */
 async function openMap(count: number) {
-  fireEvent.click(await screen.findByRole('tab', { name: count > 0 ? new RegExp(`Delivery map · ${count} PR`) : /^Delivery map$/ }));
+  fireEvent.click(await screen.findByRole('tab', { name: count > 0 ? new RegExp(`Campaign · ${count} PR`) : /^Campaign$/ }));
 }
 
 const lane = (number: number) => within(screen.getByRole('article', { name: new RegExp(`^#${number} `) }));
@@ -222,7 +222,7 @@ function driveFixture(overrides: Record<string, unknown> = {}) {
 
 test('has no delivery map while no session is selected', () => {
   renderWorkspace(null);
-  assert.equal(screen.queryByRole('tab', { name: /Delivery map/i }) === null, true);
+  assert.equal(screen.queryByRole('tab', { name: /Campaign/i }) === null, true);
   assert.equal(sessionPullRequestsMock.mock.calls.length, 0);
 });
 
@@ -245,7 +245,7 @@ test('opens as a view of its own from the chat group of the tab bar, with a lane
     }),
   );
   renderWorkspace(SESSION);
-  const tab = await screen.findByRole('tab', { name: /Delivery map · 2 PR/ });
+  const tab = await screen.findByRole('tab', { name: /Campaign · 2 PR/ });
 
   // In the tab bar's chat group: after Chat, before Files.
   const tabBar = screen.getByRole('tablist', { name: /Workspace views/i });
@@ -260,7 +260,7 @@ test('opens as a view of its own from the chat group of the tab bar, with a lane
   // The arrow keys reach it like the other tabs.
   chatTab.focus();
   fireEvent.keyDown(chatTab, { key: 'ArrowRight' });
-  assert.equal(screen.getByRole('tab', { name: /Delivery map/ }).getAttribute('aria-selected'), 'true');
+  assert.equal(screen.getByRole('tab', { name: /Campaign/ }).getAttribute('aria-selected'), 'true');
 
   const link = lane(901).getByRole('link', { name: /Add ADO telemetry/ });
   assert.equal(link.getAttribute('href'), 'https://dev.azure.com/contoso/Engineering/_git/portal/pullrequest/901');
@@ -297,7 +297,7 @@ test('lights up when the session opens a PR, until the map is looked at', async 
       data: { pullRequests: [{ url: 'https://github.com/acme/codey/pull/55', platform: 'github', number: 55, title: 'Live created PR', repository: 'acme/codey' }] },
     }));
   renderWorkspace(SESSION);
-  await screen.findByRole('tab', { name: /^Delivery map$/ });
+  await screen.findByRole('tab', { name: /^Campaign$/ });
   await waitFor(() => assert.equal(sessionPullRequestsMock.mock.calls.length, 1));
 
   await act(async () => {
@@ -305,7 +305,7 @@ test('lights up when the session opens a PR, until the map is looked at', async 
       listener({ kind: 'tool_result', sessionId: SESSION.id, content: 'https://github.com/acme/codey/pull/55' } as ServerEvent);
     }
   });
-  fireEvent.click(await screen.findByRole('tab', { name: /Delivery map · 1 PR\(s\) · new PR/ }));
+  fireEvent.click(await screen.findByRole('tab', { name: /Campaign · 1 PR\(s\) · new PR/ }));
   await waitFor(() => assert.equal(screen.queryByRole('tab', { name: /new PR/ }) === null, true));
   lane(55);
 });
@@ -338,17 +338,17 @@ test('starts and stops a drive from its lane', async () => {
 
   renderWorkspace(SESSION);
   await openMap(1);
-  fireEvent.click(await screen.findByRole('button', { name: /^Auto-Land$/ }));
+  fireEvent.click(await screen.findByRole('button', { name: /^Siege$/ }));
   await lane(30113).findByText('Watching');
   lane(30113).getByRole('button', { name: '#30113 Checks: 2 of 3 passed, running' });
   lane(30113).getByRole('button', { name: '#30113 Discussion & conflicts: 3 open' });
   lane(30113).getByRole('button', { name: '#30113 Merge: Merges by itself once ready' });
   assert.equal(startPrAutoDriveMock.mock.calls.length, 1);
 
-  fireEvent.click(screen.getByRole('button', { name: /Stop Auto-Land/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Lift siege/ }));
   await lane(30113).findByText('Stopped');
   assert.equal(stopPrAutoDriveMock.mock.calls.length, 1);
-  screen.getByRole('button', { name: /Resume Auto-Land/ });
+  screen.getByRole('button', { name: /Resume siege/ });
 });
 
 test('reads live status when it opens and on refresh, and says what needs the user', async () => {
@@ -373,7 +373,7 @@ test('reads live status when it opens and on refresh, and says what needs the us
     }),
   );
   renderWorkspace(SESSION);
-  const tab = await screen.findByRole('tab', { name: /Delivery map · 2 PR/ });
+  const tab = await screen.findByRole('tab', { name: /Campaign · 2 PR/ });
   assert.equal(sessionPullRequestsMock.mock.calls.length, 1);
   assert.equal((sessionPullRequestsMock.mock.calls[0]?.[1] as { includeStatus?: boolean } | undefined)?.includeStatus, undefined);
 
@@ -391,7 +391,7 @@ test('reads live status when it opens and on refresh, and says what needs the us
 
   // The one that needs the user comes first; the merged one offers nothing to start.
   assert.deepEqual(screen.getAllByRole('article').map((article) => article.getAttribute('aria-label')?.slice(0, 4)), ['#88 ', '#901']);
-  assert.equal(screen.getAllByRole('button', { name: /^Auto-Land$/ }).length, 1);
+  assert.equal(screen.getAllByRole('button', { name: /^Siege$/ }).length, 1);
 
   fireEvent.click(screen.getByRole('button', { name: /Refresh pull requests and status/i }));
   await waitFor(() => assert.equal(sessionPullRequestsMock.mock.calls.at(-1)?.[1]?.refresh, true));
@@ -464,7 +464,7 @@ test('says so when the machine cannot read a PR, and asks nothing of an older no
   const first = renderWorkspace(SESSION);
   await openMap(1);
   // The strip under the lane's title leads to the step that is stuck.
-  fireEvent.click(await lane(88).findByRole('button', { name: /Needs you.*Auto-Land stopped.*max auto-drive rounds/ }));
+  fireEvent.click(await lane(88).findByRole('button', { name: /Needs you.*The siege stopped.*max auto-drive rounds/ }));
   await screen.findByText('GitHub did not return this PR.');
   // The failing check is still named, from the drive's last look.
   screen.getByText('unit gate');
@@ -500,7 +500,7 @@ test('leaves the merge to the user when they want it, on nodes that change a run
   assert.deepEqual(updateDriveMock.mock.calls[0], [SESSION.id, url, { autoMerge: false }]);
 
   // Following the rollout is added in place too, not by starting over.
-  fireEvent.click(lane(61).getByRole('button', { name: /\+ Verify rollout/ }));
+  fireEvent.click(lane(61).getByRole('button', { name: /\+ Oversee rollout/ }));
   await waitFor(() => assert.deepEqual(updateDriveMock.mock.calls[1], [SESSION.id, url, { trackDeployment: true }]));
   assert.equal(startPrAutoDriveMock.mock.calls.length, 0);
 });
@@ -549,17 +549,17 @@ test('offers 深化落实 only on nodes that follow deployments, and starts it w
   );
   startPrAutoDriveMock.mockResolvedValue(jsonResponse({ success: true, data: { drive: null } }));
 
-  // An older node announces no features: only the plain Auto-Land button.
+  // An older node announces no features: only the plain Siege button.
   const older = renderWorkspace(SESSION);
   await openMap(1);
-  await screen.findByRole('button', { name: /^Auto-Land$/i });
-  assert.equal(screen.queryByRole('button', { name: /Land & verify rollout/i }), null);
+  await screen.findByRole('button', { name: /^Siege$/i });
+  assert.equal(screen.queryByRole('button', { name: /Siege & oversee/i }), null);
   older.unmount();
 
   features = ['background-worker', 'deploy-tracking'];
   renderWorkspace(SESSION);
   await openMap(1);
-  fireEvent.click(await screen.findByRole('button', { name: /Land & verify rollout/i }));
+  fireEvent.click(await screen.findByRole('button', { name: /Siege & oversee/i }));
   await waitFor(() => assert.equal(startPrAutoDriveMock.mock.calls.length, 1));
   const [, body] = startPrAutoDriveMock.mock.calls[0] as [string, { prUrl: string; config?: { trackDeployment?: boolean } }];
   assert.equal(body.prUrl, prUrl);
@@ -586,7 +586,7 @@ test('shows the rollout ring by ring after the merge, and opens the background s
   renderWorkspace(SESSION, (id) => opened.push(id));
   await openMap(1);
 
-  await lane(950).findByText('Following rollout');
+  await lane(950).findByText('Overseeing');
   const map = lane(950).getByRole('list', { name: 'Deployment rings' });
   assert.match(map.textContent ?? '', /TIP.*Canary.*Prod/);
   fireEvent.click(lane(950).getByRole('button', { name: '#950 Rollout: 1 of 3 rings done' }));
@@ -600,7 +600,7 @@ test('shows the rollout ring by ring after the merge, and opens the background s
   assert.match(rings.textContent ?? '', /Prod.*not yet/);
   assert.equal(panel.getByRole('link', { name: /TIP/ }).getAttribute('href'), 'https://dev.azure.com/contoso/_build/results?buildId=1');
 
-  fireEvent.click(lane(950).getByRole('button', { name: /Stop verifying/i }));
+  fireEvent.click(lane(950).getByRole('button', { name: /Stop overseeing/i }));
   await lane(950).findAllByText('Stopped');
   assert.equal(stopPrAutoDriveMock.mock.calls.length, 1);
   fireEvent.click(lane(950).getByRole('button', { name: /Background session/i }));
@@ -621,16 +621,16 @@ test('a rollout that waits for the user can be stopped as well, on nodes that ta
   }));
   const older = renderWorkspace(SESSION);
   await openMap(1);
-  await lane(950).findByRole('button', { name: /Verify rollout again/ });
-  assert.equal(lane(950).queryByRole('button', { name: /Stop verifying/ }) === null, true, 'an older node would leave it as it is');
+  await lane(950).findByRole('button', { name: /Oversee again/ });
+  assert.equal(lane(950).queryByRole('button', { name: /Stop overseeing/ }) === null, true, 'an older node would leave it as it is');
   older.unmount();
 
   driveFeatures = [...driveFeatures, 'stop-stuck'];
   renderWorkspace(SESSION);
   await openMap(1);
-  fireEvent.click(await lane(950).findByRole('button', { name: /Stop verifying/ }));
-  await waitFor(() => assert.equal(lane(950).queryByRole('button', { name: /Stop verifying/ }) === null, true));
-  lane(950).getByRole('button', { name: /Verify rollout again/ });
+  fireEvent.click(await lane(950).findByRole('button', { name: /Stop overseeing/ }));
+  await waitFor(() => assert.equal(lane(950).queryByRole('button', { name: /Stop overseeing/ }) === null, true));
+  lane(950).getByRole('button', { name: /Oversee again/ });
 });
 
 test('the user marks a rollout done although a ring failed; it says so, and the ring stays failed', async () => {
@@ -648,7 +648,7 @@ test('the user marks a rollout done although a ring failed; it says so, and the 
   }));
   const older = renderWorkspace(SESSION);
   await openMap(1);
-  await lane(950).findByRole('button', { name: /Verify rollout again/ });
+  await lane(950).findByRole('button', { name: /Oversee again/ });
   assert.equal(lane(950).queryByRole('button', { name: 'Mark as done' }) === null, true);
   older.unmount();
 
@@ -658,8 +658,8 @@ test('the user marks a rollout done although a ring failed; it says so, and the 
   fireEvent.click(await lane(950).findByRole('button', { name: 'Mark as done' }));
   await lane(950).findByText('Marked done');
   assert.deepEqual(markPrRolloutDoneMock.mock.calls, [[SESSION.id, stuck.prUrl]]);
-  assert.equal(lane(950).queryByRole('button', { name: /Mark as done|Stop verifying/ }) === null, true);
-  lane(950).getByRole('button', { name: /Verify rollout again/ });
+  assert.equal(lane(950).queryByRole('button', { name: /Mark as done|Stop overseeing/ }) === null, true);
+  lane(950).getByRole('button', { name: /Oversee again/ });
   fireEvent.click(lane(950).getByRole('button', { name: '#950 Rollout: You marked it done' }));
   const panel = within(screen.getByRole('complementary', { name: 'Rollout of PR #950' }));
   panel.getByText(/You marked it done at .+; the rings show the last check/);
@@ -859,14 +859,14 @@ test('自动推进 is set from the map for every session, and a new PR says it w
     });
     renderWorkspace(SESSION);
     await openMap(3);
-    const control = await screen.findByRole('radiogroup', { name: 'Drive new PRs' });
+    const control = await screen.findByRole('radiogroup', { name: 'Auto-siege new PRs' });
     assert.equal(within(control).getByRole('radio', { name: 'Off' }).getAttribute('aria-checked'), 'true');
     assert.deepEqual(autoAdvanceGetMock.mock.calls[0], ['n-0123456789abcdef01234567', SESSION.id]);
 
     fireEvent.click(within(control).getByRole('radio', { name: 'To production' }));
-    await lane(70).findByText(/driven by itself once this session stops/);
+    await lane(70).findByText(/Siege starts by itself once this session stops/);
     assert.deepEqual(autoAdvanceSetMock.mock.calls, [['rollout']]);
-    screen.getByText(/followed ring by ring to production/);
+    screen.getByText(/follows them ring by ring to production/);
     // One from before it was turned on stays the user's, and one the Portal could not start says why.
     lane(69).getByText(/Checks failed, and nobody is on it/);
     assert.equal(lane(70).queryByText(/nobody is on it/) === null, true);
@@ -953,11 +953,11 @@ test('matches ADO *.visualstudio.com PRs against canonical dev.azure.com Auto-Dr
   await openMap(2);
 
   await screen.findByText('Watching');
-  await screen.findByText(/Fixing PR/);
+  await screen.findByText(/Besieging/);
   // Neither active PR should appear as unstarted.
-  assert.equal(screen.queryByRole('button', { name: /^Auto-Land$/i }) === null, true);
+  assert.equal(screen.queryByRole('button', { name: /^Siege$/i }) === null, true);
 
-  const stopButtons = screen.getAllByRole('button', { name: /Stop Auto-Land/i });
+  const stopButtons = screen.getAllByRole('button', { name: /Lift siege/i });
   assert.equal(stopButtons.length, 2);
   fireEvent.click(stopButtons[0]);
   await screen.findByText(/Stopped/i);
@@ -1077,7 +1077,7 @@ test('a session a plan\'s run opened shows the plan before it has a PR, with who
   renderWorkspace(SESSION);
   await openMap(0);
   const graph = within(await screen.findByRole('group', { name: 'What waits for what in MCP tools in the cart' }));
-  screen.getByText('1/3 items done · 1 session(s) at work · 1 waiting for others');
+  screen.getByText('1/3 items done · 1 Broodmother(s) at work · 1 waiting for others');
   screen.getByText('Needs you 1');
   fireEvent.click(graph.getByRole('button', { name: '#12 SDK, Not started, The cloud is on it' }));
   within(screen.getByRole('region', { name: 'SDK' })).getByText(/The cloud is on it/);
@@ -1154,12 +1154,12 @@ test('the chat of the session that made a plan carries it out, with settings the
   planRunsMock.readDraft.mockImplementation(() => new Promise<Response>((resolve) => { answer = resolve; }));
   planRunsMock.save.mockImplementation(async () => jsonResponse({ run: { id: 'r-1', status: 'running' } }));
   const { notice, openMapMock } = await openNotice();
-  notice.getByText(/not carried out yet, 3 item\(s\) left/);
+  notice.getByText(/campaign not launched yet, 3 item\(s\) left/);
   fireEvent.click(notice.getByRole('button', { name: 'See the graph' }));
   assert.equal(openMapMock.mock.calls.length, 1);
 
-  fireEvent.click(notice.getByRole('button', { name: 'Carry out the plan…' }));
-  const dialog = within(await screen.findByRole('dialog', { name: 'Carry out: MCP tools in the cart' }));
+  fireEvent.click(notice.getByRole('button', { name: 'Launch campaign…' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Campaign: MCP tools in the cart' }));
   await dialog.findByText('Items to do (3 chosen)');
   assert.deepEqual(planRunsMock.options.mock.calls[0], ['p-1', { organization: 'contoso', root: 1, node: NODE_ID, session: PLANNER }]);
   // Nothing about a machine or a folder: it is this session's.
@@ -1179,13 +1179,13 @@ test('the chat of the session that made a plan carries it out, with settings the
   dialog.getByText(/^Here: .* Cloud: an agent in the cloud writes the code\. Operation: /);
   dialog.getByText('Can start · the next items wait for its rollout');
   // How many at a time is asked for what is done here only.
-  dialog.getByLabelText(/Sessions at a time here/);
+  dialog.getByLabelText(/Broodmothers at a time here/);
   fireEvent.click(dialog.getByRole('checkbox', { name: /SDK/ }));
-  assert.equal(dialog.queryByLabelText(/Sessions at a time/) === null, true);
+  assert.equal(dialog.queryByLabelText(/Broodmothers at a time/) === null, true);
   fireEvent.click(dialog.getByRole('checkbox', { name: /SDK/ }));
   fireEvent.change(dialog.getByLabelText('How #11 is done'), { target: { value: 'local' } });
   fireEvent.change(dialog.getByLabelText('Notes'), { target: { value: 'Ask before merging. And be quick.' } });
-  fireEvent.click(dialog.getByRole('button', { name: 'Carry it out' }));
+  fireEvent.click(dialog.getByRole('button', { name: 'Launch campaign' }));
   await waitFor(() => assert.equal(screen.queryByRole('dialog') === null, true));
   assert.deepEqual(planRunsMock.save.mock.calls[0], ['p-1', {
     organization: 'contoso', root: 1, items: [10, 11, 12], how: { 10: 'cloud', 11: 'local', 12: 'operate' }, until: { 10: 'deployed', 11: 'merge' },
@@ -1195,13 +1195,13 @@ test('the chat of the session that made a plan carries it out, with settings the
   await waitFor(() => assert.deepEqual(deliveryPlansMock.mock.calls.at(-1), [NODE_ID, PLANNER, true, ['contoso/1']]));
 
   // Opened again soon, the session is not asked twice; asked for it, it writes anew.
-  fireEvent.click(notice.getByRole('button', { name: 'Carry out the plan…' }));
+  fireEvent.click(notice.getByRole('button', { name: 'Launch campaign…' }));
   await waitFor(() => assert.equal(planRunsMock.startDraft.mock.calls.length, 2));
   assert.equal((planRunsMock.startDraft.mock.calls[1]![1] as { id: string }).id, id);
   await waitFor(() => assert.equal(planRunsMock.readDraft.mock.calls.length, 2));
   await act(async () => answer(jsonResponse({ draft: { state: 'failed', error: 'usage limit' } })));
   assert.equal(screen.getByText('Could not be written: usage limit').getAttribute('role'), 'alert');
-  assert.equal((screen.getByRole('button', { name: 'Carry it out' }) as HTMLButtonElement).disabled, false, 'the user can go on without');
+  assert.equal((screen.getByRole('button', { name: 'Launch campaign' }) as HTMLButtonElement).disabled, false, 'the user can go on without');
   fireEvent.click(screen.getByRole('button', { name: 'Write anew' }));
   await waitFor(() => assert.equal(planRunsMock.startDraft.mock.calls.length, 3));
   assert.notEqual((planRunsMock.startDraft.mock.calls[2]![1] as { id: string }).id, id);
@@ -1216,7 +1216,7 @@ test('a run that is not through keeps its settings, and a closed notice stays cl
   planRunsMock.machine.mockImplementation(async () => jsonResponse(machineFixture));
   const { notice, view } = await openNotice();
   fireEvent.click(notice.getByRole('button', { name: 'Go on…' }));
-  const dialog = within(await screen.findByRole('dialog', { name: 'Go on with: MCP tools in the cart' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Resume the campaign: MCP tools in the cart' }));
   assert.equal((await dialog.findByLabelText('Notes') as HTMLTextAreaElement).value, 'As agreed.');
   assert.equal((dialog.getByLabelText('How #10 is done') as HTMLSelectElement).value, 'cloud');
   assert.equal(planRunsMock.startDraft.mock.calls.length, 0);
@@ -1224,7 +1224,7 @@ test('a run that is not through keeps its settings, and a closed notice stays cl
   fireEvent.click(dialog.getByRole('button', { name: 'Change' }));
   assert.equal((dialog.getByLabelText('Model') as HTMLSelectElement).value, '', 'a model the machine no longer has is not asked for');
   fireEvent.change(dialog.getByLabelText('Permissions'), { target: { value: 'default' } });
-  dialog.getByText(/Nobody watches these sessions/);
+  dialog.getByText(/Nobody watches the Broodmothers/);
   fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
 
   fireEvent.click(notice.getByRole('button', { name: 'Don\'t show this for the plan again' }));
@@ -1233,7 +1233,7 @@ test('a run that is not through keeps its settings, and a closed notice stays cl
   deliveryPlansMock.mockImplementation(async () => jsonResponse({ projectId: 'p-1', plans: [{ ...stopped, run: { ...stopped.run, status: 'running', counts: { total: 3, done: 1, needsUser: 1 } } }], pullRequests: [] }));
   const again = await openNotice();
   await again.notice.findByText('Needs you 1');
-  again.notice.getByText(/Carrying out the plan · 1\/3 items done/);
+  again.notice.getByText(/Campaign running · 1\/3 items done/);
 
   // Through with the chosen items, the rest is offered.
   again.view.unmount();
@@ -1250,7 +1250,7 @@ test('a session in no project says why its plan cannot be carried out from here'
   renderWorkspace({ ...SESSION, id: 'session-homeless' });
   await openMap(0);
   await screen.findByText(/This session is in no project/);
-  assert.equal(screen.queryByRole('button', { name: 'Carry out the plan…' }) === null, true);
+  assert.equal(screen.queryByRole('button', { name: 'Launch campaign…' }) === null, true);
 }));
 
 test('the session that made a plan shows it before anything of it has a PR', () => throughPortal(async () => {
@@ -1292,7 +1292,7 @@ test('shows every PR as a lane when there is no plan, or none that could be read
   await openMap(4);
   await screen.findByRole('article', { name: '#950 Service PR' });
   assert.equal(screen.getAllByRole('article').length, 4);
-  screen.getByText(/split these PRs into work items/);
+  screen.getByText(/brood these PRs into work items/);
   unmount();
 
   deliveryPlansMock.mockImplementation(async () => jsonResponse({ error: '主节点暂时不可用' }, 503));
@@ -1300,7 +1300,7 @@ test('shows every PR as a lane when there is no plan, or none that could be read
   await openMap(4);
   await screen.findByText('The graph could not be read: 主节点暂时不可用');
   assert.equal(screen.getAllByRole('article').length, 4);
-  assert.equal(screen.queryByText(/split these PRs/) === null, true);
+  assert.equal(screen.queryByText(/brood these PRs/) === null, true);
 }));
 
 test('a background session shows the graph of the PR it drives', () => throughPortal(async () => {

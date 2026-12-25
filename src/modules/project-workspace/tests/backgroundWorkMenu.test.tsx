@@ -10,7 +10,7 @@ import type { SessionBackgroundWork } from '@/modules/chat';
 /**
  * The header's background-work menu: one place to find what the open session
  * has going on — its agents, workflows and backgrounded commands, the tasks it
- * scheduled, the sessions started under it and its PR drives.
+ * scheduled, the sessions started under it and its PR sieges.
  */
 
 type WsListener = (event: ServerEvent) => void;
@@ -189,7 +189,7 @@ test('a drive with no worker at work says the node is checking the PR; one with 
   // A busy worker is listed as a busy child too once the node reports it; the drive alone does not count.
   fireEvent.click(await screen.findByRole('button', { name: 'Background work' }));
   const panel = screen.getByRole('region', { name: 'Background work' });
-  assert.ok(within(panel).getByText('PR drives'));
+  assert.ok(within(panel).getByText('PR sieges'));
   const waiting = within(panel).getByText('Attach voice calls').closest('li') as HTMLElement;
   assert.match(waiting.textContent ?? '', /Watching · Waiting on 1 CI check\(s\)…/);
   assert.match(waiting.textContent ?? '', /The node is checking the PR/);

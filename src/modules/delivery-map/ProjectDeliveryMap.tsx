@@ -60,7 +60,7 @@ export default function ProjectDeliveryMap({
   const [selected, setSelected] = useState<{ projectId: string; item: string } | null>(null);
   const onSettled = useCallback((entry: ListedLane, how: 'stop' | 'done', again: () => void) => {
     const { pr } = entry.lane;
-    onNotify(t(`deliveryMap.project.${how === 'done' ? 'markedDone' : 'stopped'}`, { title: pr.title || `#${pr.number}` }), { label: t('sessionPullRequests.deploy.restart', { defaultValue: 'Verify rollout again' }), run: again });
+    onNotify(t(`deliveryMap.project.${how === 'done' ? 'markedDone' : 'stopped'}`, { title: pr.title || `#${pr.number}` }), { label: t('sessionPullRequests.deploy.restart', { defaultValue: 'Oversee again' }), run: again });
   }, [onNotify, t]);
   const { data, loading, known, lanes, failures, controlsOf, refresh } = useProjectDelivery({ projectId, source, apiOf, onSettled });
 

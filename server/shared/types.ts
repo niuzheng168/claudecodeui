@@ -2573,7 +2573,7 @@ export type SessionPullRequest = {
   source?: 'created' | 'linked';
 };
 
-/** A plan the session made in Azure DevOps with codey-ado-plan (统筹规划): a tree of work items, by its root; `organization` in lower case. */
+/** A plan the session made in Azure DevOps with codey-brood (统筹规划): a tree of work items, by its root; `organization` in lower case. */
 export type SessionPlan = { organization: string; id: number };
 
 /** One reviewer of a PR and where their review stands; `waiting` also covers one asked again after new commits. */

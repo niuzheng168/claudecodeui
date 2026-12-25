@@ -128,7 +128,7 @@ test('PR fixes run in a background worker of the same harness while the owning s
       assert.match(prompt, /Do not modify it/);
       assert.match(prompt, /buildId=77/);
       assert.match(prompt, /<codey-pr-status/);
-      const skillFile = codeyBundledSkillFile('codey-pr-shepherd');
+      const skillFile = codeyBundledSkillFile('codey-siege');
       assert.ok(skillFile, 'the shepherd skill ships with the server');
       assert.ok(prompt.includes(skillFile!));
 
@@ -207,7 +207,7 @@ test('深化落实 follows the rollout after the merge every two hours until it 
     assert.equal(turns.length, 1);
     assert.match(turns[0]!.content, /<codey-deploy-verify /);
     assert.match(turns[0]!.content, /Merge commit: abc1234/);
-    assert.ok(turns[0]!.content.includes(codeyBundledSkillFile('codey-deploy-verify')!));
+    assert.ok(turns[0]!.content.includes(codeyBundledSkillFile('codey-oversee')!));
     assert.match(turns[0]!.content, /wakes you again in 2 hours/);
     assert.match(turns[0]!.content, /follows the rollout until 2026-12-17T08:00:00\.000Z/);
     assert.equal(started.deploy?.endsAt, '2026-12-17T08:00:00.000Z');

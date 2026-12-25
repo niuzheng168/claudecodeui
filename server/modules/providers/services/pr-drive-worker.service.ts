@@ -1,4 +1,5 @@
 import { buildPrWorkerBrief } from '@/modules/providers/services/pr-inspector.service.js';
+import { CODEY_DEPLOY_VERIFY_SKILL } from '@/modules/providers/shared/skills/codey-bundled-skills.js';
 import type { PrDriveWorkerContext } from '@/modules/providers/services/pr-inspector.service.js';
 import { sessionsService } from '@/modules/providers/services/sessions.service.js';
 import type {
@@ -15,7 +16,7 @@ import type {
  * made the PR, so it runs on whichever harness that session uses; everything
  * here is plain text in and plain text out. The worker ends a PR turn with a
  * `<codey-pr-status>` line and a deployment check with a JSON
- * `<codey-deploy-status>` block (shared/skills/codey-deploy-verify).
+ * `<codey-deploy-status>` block (shared/skills/codey-oversee).
  */
 
 const MAX_REPLY_CHARS = 32_000;
@@ -189,7 +190,7 @@ export function buildDeployCheckPrompt(input: DeployCheckInput): string {
   const { pr, worker } = input;
   const lines = [
     `<codey-deploy-verify pr="${pr.url}" platform="${pr.platform}" number="${pr.number}" check="${input.check}">`,
-    ...buildPrWorkerBrief(worker, { url: pr.url, title: pr.title }, 'codey-deploy-verify'),
+    ...buildPrWorkerBrief(worker, { url: pr.url, title: pr.title }, CODEY_DEPLOY_VERIFY_SKILL),
     `The PR is merged${input.startedAt ? ` (tracking since ${input.startedAt})` : ''}. Follow the change through this repository's deployment rings (for example TIP → Canary → Prod), run the E2E checks that are due in every ring it has reached, and report.`,
     `- Repository: ${pr.repository ?? '(see the PR)'}${pr.targetBranch ? `, target branch \`${pr.targetBranch}\`` : ''}`,
     input.mergeCommitSha
