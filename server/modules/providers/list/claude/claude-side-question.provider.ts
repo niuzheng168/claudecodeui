@@ -1,8 +1,8 @@
 import { query } from '@anthropic-ai/claude-agent-sdk';
 
+import { resolveClaudeExecutableOption } from '@/modules/providers/list/claude/claude-executable.js';
 import { buildClaudeContextLaunch, codeyClaudeGateway, findManagedClaudeModel } from '@/modules/providers/services/codey-claude-gateway.service.js';
 import { stripHostSessionLineageEnv } from '@/modules/providers/services/session-lineage.service.js';
-import { resolveClaudeCodeExecutablePath } from '@/shared/claude-cli-path.js';
 import { errorMessage, SIDE_QUESTION_ANSWER_SEPARATOR, stripServerInternalEnv } from '@/shared/utils.js';
 import type {
   AnyRecord,
@@ -66,6 +66,7 @@ type ForkExtraOptions = {
   resume?: string;
   forkSession?: true;
   model?: string;
+  pathToClaudeCodeExecutable?: string;
   env: NodeJS.ProcessEnv;
 };
 
@@ -133,7 +134,6 @@ async function runSideQuestionQuery(
     includePartialMessages: true,
     cwd: request.projectPath ?? undefined,
     abortController,
-    pathToClaudeCodeExecutable: resolveClaudeCodeExecutablePath(process.env.CLAUDE_CLI_PATH),
     systemPrompt: { type: 'preset', preset: 'claude_code', append: SIDE_QUESTION_SYSTEM_PROMPT_APPEND },
   };
 
@@ -247,9 +247,10 @@ export async function askClaudeSideQuestion(
     ?? (query as unknown as NonNullable<ProviderRuntimeContext['createQuery']>);
   const now = deps.now ?? Date.now;
   const promptText = buildForkPromptText(request.question, deps.liveTasks, now);
+  const gateway = deps.gateway ?? codeyClaudeGateway;
   let launch: Awaited<ReturnType<typeof forkLaunch>>;
   try {
-    launch = await forkLaunch(request.model, deps.gateway ?? codeyClaudeGateway);
+    launch = await forkLaunch(request.model, gateway);
   } catch (error) {
     return { status: 'error', error: errorMessage(error), answer: '' };
   }
@@ -260,6 +261,8 @@ export async function askClaudeSideQuestion(
     // Keeps the fork on the session's prompt cache; left unset lets the SDK
     // pick its own default instead of sending another provider's model id.
     model: launch.model,
+    // The session's own CLI: a managed node has no `claude` on its PATH.
+    pathToClaudeCodeExecutable: resolveClaudeExecutableOption(gateway),
     env: launch.env,
   }, createQueryFn);
 }

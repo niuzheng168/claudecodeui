@@ -37,11 +37,11 @@ import {
   errorMessage,
   normalizeImageDescriptors,
   readObjectRecord,
-  resolveClaudeCodeExecutablePath,
   sideChatNote,
   stripServerInternalEnv,
   toElicitationResult,
 } from '@/shared/index.js';
+import { resolveClaudeExecutableOption } from '@/modules/providers/list/claude/claude-executable.js';
 import {
   CLAUDE_PREDEFINED_MODELS,
   CLAUDE_ULTRACODE_EFFORT
@@ -408,23 +408,6 @@ function matchesToolPermission(entry: string, toolName: string, input: unknown) 
   }
 
   return false;
-}
-
-/**
- * The CLI the SDK should launch, or undefined for the binary the SDK ships.
- * Shared by runs and by slash-command discovery, which must ask the same CLI.
- * @returns {string|undefined}
- */
-export function resolveClaudeExecutableOption() {
-  // Resolve the executable eagerly on Windows because the SDK uses raw child_process.spawn,
-  // which does not reliably follow npm's shell wrappers like cross-spawn does.
-  // When nothing resolves the option stays unset on purpose: the SDK then falls back to the
-  // binary it ships, which beats handing it a bare `claude` that raw spawn can never launch.
-  // Managed deployments already bundle a tested SDK binary. An explicitly
-  // configured executable still wins; do not pick an unrelated global CLI.
-  return codeyClaudeGateway.isManaged() && !process.env.CLAUDE_CLI_PATH
-    ? undefined
-    : resolveClaudeCodeExecutablePath(process.env.CLAUDE_CLI_PATH);
 }
 
 /**

@@ -3,7 +3,7 @@ import os from 'node:os';
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import type { SDKUserMessage, SlashCommand } from '@anthropic-ai/claude-agent-sdk';
 
-import { resolveClaudeExecutableOption } from '@/modules/providers/list/claude/claude-runtime.provider.js';
+import { resolveClaudeExecutableOption } from '@/modules/providers/list/claude/claude-executable.js';
 import { codeyClaudeGateway } from '@/modules/providers/services/codey-claude-gateway.service.js';
 import { stripServerInternalEnv } from '@/shared/index.js';
 

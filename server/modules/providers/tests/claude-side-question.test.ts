@@ -512,7 +512,10 @@ test('side-question query strips server-internal and session-lineage env vars', 
   }
 });
 
-test('on a managed node the fork is signed in by the model gateway and sized by its catalog', { timeout: 5000 }, async () => {
+test('on a managed node the fork is signed in by the model gateway and sized by its catalog', { timeout: 5000 }, async (t) => {
+  const configured = process.env.CLAUDE_CLI_PATH;
+  delete process.env.CLAUDE_CLI_PATH;
+  t.after(() => { if (configured !== undefined) process.env.CLAUDE_CLI_PATH = configured; });
   const { createQuery, script } = createScriptedQuery();
   const { sink } = createSink();
   const outcome = askClaudeSideQuestion({ ...createRequest(), model: 'claude-opus-5-6' }, sink, {
@@ -529,6 +532,7 @@ test('on a managed node the fork is signed in by the model gateway and sized by 
   assert.equal(options.model, 'claude-opus-5.6[1m]');
   assert.deepEqual([env.ANTHROPIC_BASE_URL, env.ANTHROPIC_AUTH_TOKEN, env.DATABASE_PATH], ['http://127.0.0.1:4141', 'node-key', undefined]);
   assert.ok(Number(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW) > 500_000);
+  assert.equal(options.pathToClaudeCodeExecutable, undefined, 'the SDK runs the binary it ships, as in the session; the node has no `claude` on its PATH');
 
   // What Claude Code says instead of an answer is an error, not the answer.
   script.emit(assistantText('Not logged in · Please run /login'));
