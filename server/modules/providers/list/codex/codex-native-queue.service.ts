@@ -183,7 +183,10 @@ export class CodexNativeQueueRun {
   }
 
   private pausedTurn(turn: AnyRecord | null): boolean {
-    return Boolean(turn && ['failed', 'interrupted'].includes(turn.status) && Number.isFinite(turn.completedAt));
+    // Only a stopped turn pauses the owner's queue. After a failed one the
+    // owner still starts the next queued input (codex-cli 0.164.0 and
+    // 0.180.0-alpha.5.1), so refusing it would strand the session.
+    return Boolean(turn && turn.status === 'interrupted' && Number.isFinite(turn.completedAt));
   }
 
   private activeTurn(turn: AnyRecord | null): boolean {

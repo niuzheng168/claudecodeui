@@ -198,7 +198,7 @@ test('an observer that loaded a writer or returns incomplete turn items cannot r
 
 function ownerFixture(options: {
   noOwner?: boolean; previousStatus?: string; active?: boolean; source?: string;
-  pendingClientId?: string; lostAck?: boolean; neverStarts?: boolean;
+  pendingClientId?: string; lostAck?: boolean; neverStarts?: boolean; startsQueued?: boolean;
 } = {}) {
   const calls: Array<{ method: string; params: AnyRecord }> = [];
   const emitted: AnyRecord[] = [];
@@ -218,7 +218,7 @@ function ownerFixture(options: {
         : queued ? [{ id: 'new-queued-input', clientUserMessageId: clientId, input }] : [], nextCursor: null };
       if (method === 'thread/queue/add') {
         queued = true;
-        if (options.active) started = true;
+        if (options.active || options.startsQueued) started = true;
         return { queuedSubmission: { id: 'new-queued-input', clientUserMessageId: clientId } };
       }
       if (method === 'thread/turns/list') {
@@ -282,6 +282,13 @@ test('without an owner channel a paused native queue is rejected before adding a
   const f = ownerFixture({ noOwner: true });
   await assert.rejects(f.run.run(f.input), { code: 'CODEX_DESKTOP_QUEUE_PAUSED' });
   assert.ok(!f.calls.some(call => ['owner/start', 'thread/queue/add', 'thread/queue/delete'].includes(call.method)));
+});
+
+test('without an owner channel a session whose last turn failed still continues through the native queue', async () => {
+  const f = ownerFixture({ noOwner: true, previousStatus: 'failed', startsQueued: true });
+  assert.equal((await f.run.run(f.input)).turn?.id, 'desktop-owner-turn');
+  assert.equal(f.calls.filter(call => call.method === 'thread/queue/add').length, 1);
+  assert.ok(!f.calls.some(call => ['owner/start', 'thread/queue/delete', 'thread/resume', 'turn/start'].includes(call.method)));
 });
 
 test('an idle compatibility queue cannot silently wait a whole day without starting', async () => {
