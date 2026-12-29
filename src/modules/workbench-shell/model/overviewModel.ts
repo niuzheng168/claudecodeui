@@ -1,5 +1,5 @@
 import { ACTIVITY_CLOCK_SLACK_MS, sessionKey, splitSessionKey } from '@/modules/workbench-shell/model/workbenchModel';
-import type { SeenRecord } from '@/modules/workbench-shell/model/workbenchModel';
+import type { RunningSessionEntry, SeenRecord } from '@/modules/workbench-shell/model/workbenchModel';
 
 /**
  * Grouping for the Workbench overview from what machines report to the Portal
@@ -38,6 +38,7 @@ export type OverviewActivityEntry = {
   lastActivity?: number;
   turnEndedAt?: number;
   readAt?: number;
+  stale?: boolean;
   [key: string]: unknown;
 };
 
@@ -57,12 +58,36 @@ export const GROUP_LABELS: Readonly<Record<OverviewGroupId, string>> = Object.fr
   idle: '最近空闲',
 });
 
-/** Which group a session's activity puts it in. */
+/**
+ * What a session is doing as far as is known, once its machine stopped
+ * reporting (`entry` is what it last reported): what the machine itself says
+ * when it still answers (`running`: its running-sessions list), else `stale`.
+ */
+export function unreportedActivity<T extends Pick<OverviewActivityEntry, 'sessionId' | 'state' | 'waitingKind' | 'since'>>(
+  entry: T,
+  running: ReadonlyMap<string, RunningSessionEntry> | null | undefined,
+): T & { stale?: boolean } {
+  if (!running) return { ...entry, stale: true };
+  const now = running.get(entry.sessionId);
+  const state = !now ? 'idle' : now.waitingForUser ? 'waiting' : now.background ? 'background' : 'running';
+  const startedAt = typeof now?.startedAt === 'number' ? now.startedAt : entry.since;
+  return {
+    ...entry,
+    state,
+    waitingKind: state === 'waiting' ? now?.waitingKind : undefined,
+    since: state === entry.state ? entry.since : startedAt,
+  };
+}
+
+/**
+ * Which group a session's activity puts it in. One that last waited on a
+ * machine out of reach (`stale`) does not need the user: nobody can answer it there.
+ */
 export function activityGroup(
-  entry: Pick<OverviewActivityEntry, 'state' | 'turnEndedAt' | 'readAt' | 'outcome'>,
+  entry: Pick<OverviewActivityEntry, 'state' | 'turnEndedAt' | 'readAt' | 'outcome' | 'stale'>,
   { viewing = false }: { viewing?: boolean } = {},
 ): OverviewGroupId {
-  if (entry.state === 'waiting') return 'waiting';
+  if (entry.state === 'waiting') return entry.stale ? 'idle' : 'waiting';
   if (entry.state === 'running') return 'running';
   const unread =
     !viewing
@@ -142,6 +167,7 @@ export function groupDetail(entry: OverviewActivityEntry, group: OverviewGroupId
   }
   if (group === 'unread') return entry.outcome === 'interrupted' ? '上次打开后回合被中断' : '上次打开后已完成';
   if (group === 'running') return '进行中';
+  if (group === 'idle' && entry.state === 'waiting') return '机器停止上报前在等你';
   return group === 'background' ? '回合已结束，后台任务还在运行' : '';
 }
 

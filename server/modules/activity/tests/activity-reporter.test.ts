@@ -185,6 +185,25 @@ test('a failed report is retried unchanged; changes meanwhile go in the next one
   assert.deepEqual([f.state.sent[2].seq, f.state.sent[2].sessions.map((s) => s.sessionId)], [2, ['b']]);
 });
 
+test('the log says why reports do not get through, once an hour for the same reason, and when they do again', async (t) => {
+  const warnings = t.mock.method(console, 'warn', () => {});
+  const messages = t.mock.method(console, 'log', () => {});
+  const f = fixture();
+  await f.step();
+  f.state.fail = {};
+  await f.step(5 * 60_000);
+  for (let minutes = 0; minutes < 55; minutes += 5) await f.step(5 * 60_000);
+  assert.deepEqual(warnings.mock.calls.map((call) => call.arguments), [['[Activity] Session activity does not reach the Portal:', 'refused']]);
+  await f.step(5 * 60_000);
+  assert.equal(warnings.mock.callCount(), 2, 'an hour later it still does not');
+  assert.equal(messages.mock.callCount(), 0);
+  f.state.fail = null;
+  await f.step(5 * 60_000);
+  await f.step(5 * 60_000);
+  assert.deepEqual(messages.mock.calls.map((call) => call.arguments), [['[Activity] Session activity reaches the Portal again.']]);
+  assert.equal(f.state.sent.length, 3);
+});
+
 test('a Portal without the route is asked again an hour later, with a full report', async () => {
   const f = fixture();
   f.state.busy = [claude('a', 'running')];

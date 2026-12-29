@@ -1,3 +1,4 @@
+import { unreportedActivity } from '@/modules/workbench-shell/model/overviewModel';
 import { projectFileRoots } from '@/modules/workbench-shell/model/projectFileRoots';
 import {
   arrange,
@@ -258,14 +259,15 @@ function readPortalEntry(core: EngineCore, entry: PortalSession, sessions: Reado
   const session = sessions[key];
   // Listed, but as a copy another machine shows.
   const found = session ? null : core.findSession(entry.nodeId, entry.sessionId);
+  const reports = core.reportsToPortal(entry.nodeId);
   return {
-    ...entry,
+    ...(reports ? entry : unreportedActivity(entry, core.state.running.nodes.get(entry.nodeId))),
     key,
     title: session?.title ?? (found ? sessionTitle(found.session) : unknownTitle(entry.sessionId)),
     provider: entry.provider || session?.provider || '',
     machine: core.nodeName(entry.nodeId),
     projectId: session ? session.projectId ?? null : core.projectById(core.state.workbench.placements.get(key))?.id ?? null,
-    offline: !core.reportsToPortal(entry.nodeId),
+    offline: !reports,
   };
 }
 

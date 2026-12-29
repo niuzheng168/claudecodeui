@@ -128,6 +128,8 @@ const UNACCEPTABLE_STATUSES = new Set([400, 413]);
 const REFUSED_PAUSE_MS = 60 * 60_000;
 const RETRY_BASE_MS = 15_000;
 const RETRY_MAX_MS = 5 * 60_000;
+/** Reports that keep failing for the same reason are logged this often. */
+const FAILURE_LOG_MS = 60 * 60_000;
 const MAX_REPORT_SESSIONS = 200;
 /** The Portal takes request bodies of up to 64 KiB, so one report carries at most this many summaries. */
 const MAX_REPORT_SUMMARIES = 40;
@@ -179,6 +181,8 @@ export class ActivityReporter {
   private settings: ReporterSettings = { ...DEFAULT_REPORTER_SETTINGS };
   private inflight: ActivityReport | null = null;
   private failures = 0;
+  /** Why reports do not get through right now, and when that was last logged. */
+  private failure: { reason: string; loggedAt: number } | null = null;
   private retryAt = 0;
   private pausedUntil = 0;
   private lastSentAt = 0;
@@ -366,6 +370,7 @@ export class ActivityReporter {
           this.inflightCarriers = null;
           this.settleChanges();
           this.failures = 0;
+          this.logRecovery();
           this.lastSentAt = this.deps.now();
           this.settings = readSettings(this.settings, reply?.settings);
           this.acceptSummaries(reply?.features?.summary === true);
@@ -385,6 +390,7 @@ export class ActivityReporter {
             this.settleChanges();
             continue;
           }
+          this.logFailure(error);
           if (typeof status === 'number' && REFUSED_STATUSES.has(status)) {
             // An older Portal, or a machine it does not take reports from. Start over later.
             this.inflight = null;
@@ -404,6 +410,24 @@ export class ActivityReporter {
     } finally {
       this.sending = false;
     }
+  }
+
+  /**
+   * Says in the log why reports do not get through: until they do, the Portal
+   * shows the sessions here as they last were.
+   */
+  private logFailure(error: unknown): void {
+    const reason = error instanceof Error ? error.message : String(error);
+    const now = this.deps.now();
+    if (this.failure?.reason === reason && now - this.failure.loggedAt < FAILURE_LOG_MS) return;
+    this.failure = { reason, loggedAt: now };
+    console.warn('[Activity] Session activity does not reach the Portal:', reason);
+  }
+
+  private logRecovery(): void {
+    if (!this.failure) return;
+    this.failure = null;
+    console.log('[Activity] Session activity reaches the Portal again.');
   }
 
   /**

@@ -141,6 +141,8 @@ export type WorkbenchSessionActivity = {
   provider?: string;
   /** Its machine stopped reporting. */
   offline?: boolean;
+  /** Its machine does not answer either: `state` is the one it last reported. */
+  stale?: boolean;
   /** Why an unwatched session without activity cannot be shown. */
   note?: string;
   archived?: boolean;

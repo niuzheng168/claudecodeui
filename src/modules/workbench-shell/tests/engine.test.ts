@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { activityGroup } from '@/modules/workbench-shell/model';
 import {
   NODE_A,
   NODE_B,
@@ -186,6 +187,35 @@ describe('what sessions are doing', () => {
     // Only the overview and 置顶 show it: its directory's list does not reach that far.
     expect(state().sessionsByKey[`${NODE_A}/older-than-the-page`].outsideListing).toBe(true);
     expect(state().repositories[0].sessionKeys).toEqual([`${NODE_A}/listed`]);
+  });
+
+  it('takes the word of a machine that stopped reporting, and out of reach leaves what waited there alone', async () => {
+    const waiting = { state: 'waiting', waitingKind: 'permission', since: 5 };
+    const { state } = await open({
+      portal: {
+        'GET /api/workbench/activity': {
+          now: 1,
+          nodes: [{ nodeId: NODE_A, online: false, reportedAt: 1 }, { nodeId: NODE_B, online: false, reportedAt: 1 }],
+          sessions: [
+            { nodeId: NODE_A, sessionId: 'finished', ...waiting },
+            { nodeId: NODE_A, sessionId: 'waits', ...waiting },
+            { nodeId: NODE_B, sessionId: 'unknown', ...waiting },
+          ],
+        },
+      },
+      machines: {
+        [NODE_A]: {
+          'GET /api/projects': [listedProject('dir', '/x', [{ id: 'finished' }, { id: 'waits' }])],
+          'GET /api/providers/sessions/running': { data: { sessions: [{ sessionId: 'waits', waitingForUser: true }] } },
+        },
+        [NODE_B]: { 'GET /api/projects': [listedProject('dir', '/y', [{ id: 'unknown' }])] },
+      },
+    });
+    const groups = () => Object.fromEntries((state().overview?.entries ?? []).map((entry) => [entry.sessionId, activityGroup(entry)]));
+    await vi.waitFor(() => expect(groups()).toEqual({ finished: 'idle', waits: 'waiting', unknown: 'idle' }));
+    expect(state().overview?.entries.map((entry) => [entry.state, entry.offline, entry.stale])).toEqual([
+      ['idle', true, undefined], ['waiting', true, undefined], ['waiting', true, true],
+    ]);
   });
 
   it('drops an archived session from the overview and tells the Portal', async () => {
